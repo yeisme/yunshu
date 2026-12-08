@@ -55,7 +55,6 @@ import {
   VALUATION_SOURCE_OPTIONS,
   formatMinorForBalanceInput,
   getBalanceWriteNotice,
-  isRealBalanceDataset,
   parseDisplayAmountToMinor,
 } from "@/components/yunshu/balance";
 import { recognizeBrand } from "@/lib/brands";
@@ -110,7 +109,7 @@ export function ValuationCheckinSheet({
   const wasOpenRef = useRef(false);
   const dirtyDraftIdsRef = useRef<Set<string>>(new Set());
   const previewMode = isPreview();
-  const realMode = isRealBalanceDataset(dataset);
+
   const writeNotice = getBalanceWriteNotice(dataset, previewMode);
 
   const sortedAssets = useMemo(
@@ -250,7 +249,6 @@ export function ValuationCheckinSheet({
     source: string,
     noteText: string,
   ): Promise<{ updatedAsset: AssetValuation; valuationId?: string }> => {
-    if (realMode || previewMode) {
       const res = await BalanceSheet.recordValuationCheckin({
         asset_id: asset.asset_id,
         market_value_minor: minor,
@@ -258,10 +256,7 @@ export function ValuationCheckinSheet({
         valuation_source: source,
         note: noteText,
       });
-      return { updatedAsset: res.asset, valuationId: res.valuation_id };
-    }
-    const updatedAsset = await BalanceSheet.recordValuation(asset.asset_id, minor, valuationAt, source);
-    return { updatedAsset };
+    return { updatedAsset: res.asset, valuationId: res.valuation_id };
   };
 
   const handleSaveOne = async (asset: AssetValuation) => {
@@ -469,7 +464,7 @@ export function ValuationCheckinSheet({
         {writeNotice?.readOnly && (
           <div className="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning-bg px-3 py-2 text-xs text-warning">
             <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <span>演示模式下快速更新仅作用于内存视图；切换至真实账本可持久化历史快照与截图凭证。</span>
+            <span>{writeNotice.message}</span>
           </div>
         )}
 

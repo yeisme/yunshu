@@ -50,7 +50,7 @@ export function BudgetRolloverDetails({ item, progress }: {
   );
 }
 
-export function BudgetManagementSection({ month, categories, dataset }: {
+export function BudgetManagementSection({ month, categories }: {
   month: string;
   categories: ManagedCategory[];
   dataset?: string;
@@ -161,7 +161,7 @@ export function BudgetManagementSection({ month, categories, dataset }: {
     });
   }, [items, statusFilter, progress]);
 
-  const readOnlyReason = isPreview() ? "请在桌面端的真实账本中保存预算。" : dataset === "demo" ? "切换至真实账本后即可保存预算。" : "";
+  const readOnlyReason = isPreview() ? "请在桌面端的真实账本中保存预算。" : "";
   const prevMonth = previousMonth(month);
   const copyFromPrev = async () => {
     if (busy || budgets.loading || !budgets.data || readOnlyReason || !prevMonth) return;

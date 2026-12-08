@@ -285,15 +285,6 @@ export function newestBackup<T extends Pick<StoreBackupRecord, "created_at">>(re
   return best;
 }
 
-/** Writes (backup / restore) are only allowed against the real ledger; every other dataset is read-only. */
-export type BackupMode = "real" | "demo";
-
-export function backupModeOf(dataset: string | null | undefined): BackupMode {
-  return dataset === "real" ? "real" : "demo";
-}
-
-export const DEMO_READ_ONLY_NOTICE = "当前为演示数据模式（只读）— 切换至真实账本后可执行本地快照写入与恢复";
-
 /** Snapshots older than this many days turn the protection verdict into a nudge. */
 export const BACKUP_STALE_DAYS = 7;
 
@@ -309,18 +300,8 @@ export interface BackupProtection {
  */
 export function backupProtection(
   records: readonly Pick<StoreBackupRecord, "created_at">[],
-  mode: BackupMode,
   now: string | Date,
 ): BackupProtection {
-  if (mode === "demo") {
-    return {
-      tone: "info",
-      title: DEMO_READ_ONLY_NOTICE,
-      detail: records.length > 0
-        ? "仍可校验演示快照；立即备份与恢复写入已停用。"
-        : "演示数据集不包含本地快照；立即备份与恢复写入已停用。",
-    };
-  }
   const latest = newestBackup(records);
   if (!latest) {
     return { tone: "warning", title: "还没有本地快照", detail: "立即备份一次，为当前账本建立第一个恢复点。" };

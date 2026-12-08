@@ -10,7 +10,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { Rules, type ClassificationRuleSnapshot, type EntryRow, type WriteResult } from "@/mygo";
-import { isPreview } from "@/lib/go-rpc";
+
 import {
   categoryCompatibleWithDirection,
   type CategoryKind,
@@ -20,9 +20,7 @@ import { UNCATEGORIZED_ID, type CategoryAnalyticsSuite } from "@/lib/derive/cate
 import { deriveRules } from "@/lib/derive/settings";
 import {
   buildRuleIdempotencyKey,
-  DEMO_READONLY_RULE_HINT,
   findMatchingPersistedRule,
-  isReadOnlyDemoRulesMode,
 } from "@/lib/rules";
 import { parseDomainApiError } from "@/components/yunshu/shared/form-utils";
 import {
@@ -97,7 +95,6 @@ export function CategoryRulesPanel({
   const [showAllUncat, setShowAllUncat] = useState(false);
   // 窄屏：覆盖条细段点不准，改成纯展示条，点按交给下方图例列表（每项 ≥ 40px 高）
   const isMobile = useIsMobile();
-  const readOnlyDemo = isReadOnlyDemoRulesMode(dataset, isPreview());
 
   const accountOptions = useMemo(() => deriveAccountOptions(allRows), [allRows]);
   const activeCategories = useMemo(
@@ -236,10 +233,7 @@ export function CategoryRulesPanel({
 
   const handleSaveSuggestionRule = async (merchant: string, categoryId: string, categoryName: string) => {
     if (savingRuleMerchant) return;
-    if (readOnlyDemo) {
-      onActionError(DEMO_READONLY_RULE_HINT);
-      return;
-    }
+
     setSavingRuleMerchant(merchant);
     try {
       const req = {
@@ -680,7 +674,7 @@ export function CategoryRulesPanel({
                             size="sm"
                             variant="outline"
                             className="max-md:h-10 max-md:flex-1"
-                            disabled={savingRule || savingRuleMerchant != null || readOnlyDemo}
+                            disabled={savingRule || savingRuleMerchant != null}
                             data-testid={`cat-save-suggestion-${s.merchant}`}
                             onClick={() => void handleSaveSuggestionRule(s.merchant, s.category_id, s.category_name)}
                           >

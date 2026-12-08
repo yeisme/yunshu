@@ -7,7 +7,7 @@ import { WorkspaceProvider } from "@/lib/go";
 import { PageAnchorBar, PageAnchorProvider } from "@/lib/page-anchors";
 import { ThemeProvider } from "@/lib/theme";
 import { GOALS_TAB_STORAGE_KEY, navigateToPlanningTimeline } from "@/lib/timeline-events";
-import { clearLocalTaskStore } from "@/lib/timeline-tasks";
+import { clearLocalTaskStore } from "@/lib/timeline-tasks.test-support";
 import GoalsPage from "@/pages/Goals";
 import { BudgetUsage } from "@/components/yunshu/budget/BudgetProgressStrip";
 import { TimelineAnalyticsDashboard } from "@/components/yunshu/timeline/TimelineAnalyticsDashboard";

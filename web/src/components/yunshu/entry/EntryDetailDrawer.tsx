@@ -10,7 +10,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
-  FileText,
+
   History,
   PenLine,
   PieChart,
@@ -21,7 +21,7 @@ import {
   Store,
   Tag,
   Wallet,
-  type LucideIcon,
+  type LucideIcon
 } from "lucide-react";
 import type {
   AttachmentItem,
@@ -76,7 +76,6 @@ import {
   deriveAccountOptions,
   directionLabel,
   generateIdempotencyKey,
-  getPreviewEntryMeta,
   listEntrySettlements,
   parseEntryApiError,
   UNCATEGORIZED_VALUE,
@@ -269,10 +268,7 @@ export function EntryDetailDrawer({
     () => (liveRow ? deriveEntryAnalytics(liveRow, allRows) : null),
     [liveRow, allRows],
   );
-  const previewMeta = useMemo(
-    () => (liveRow ? getPreviewEntryMeta(liveRow.entry_id, info?.dataset) : null),
-    [liveRow, info?.dataset],
-  );
+
 
   const isVoided = liveRow?.status === "voided";
   const isPending = liveRow?.status === "pending";
@@ -828,12 +824,7 @@ export function EntryDetailDrawer({
           )}
 
           {/* 备注（仅当存在时展示） */}
-          {previewMeta?.note && (
-            <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs">
-              <FileText className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-              <span className="leading-5 text-foreground">{previewMeta.note}</span>
-            </div>
-          )}
+
 
           {/* 3.8 凭证截图仓库与结构化备注（支持本地文件与远程链接双模） */}
           <section

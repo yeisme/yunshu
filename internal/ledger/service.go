@@ -11,7 +11,7 @@ type Reader interface {
 	Dataset(asOf time.Time) (*Dataset, error)
 }
 
-// ReaderFunc adapts a snapshot provider (including a fixed demo snapshot).
+// ReaderFunc adapts a snapshot provider.
 type ReaderFunc func(time.Time) (*Dataset, error)
 
 func (f ReaderFunc) Dataset(asOf time.Time) (*Dataset, error) { return f(asOf) }

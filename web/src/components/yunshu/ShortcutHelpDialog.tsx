@@ -59,7 +59,6 @@ export function ShortcutHelpDialog({
       {
         title: "工作区与高频动作",
         items: [
-          { keys: formatKeyTokens(bindings["toggle-dataset"], platform), label: "切换真实账本 / 演示沙盒" },
           { keys: formatKeyTokens(bindings["open-account-switcher"], platform), label: "打开工作区与账户切换器" },
           { keys: formatKeyTokens(bindings["quick-entry"], platform), label: "新建记账" },
           { keys: formatKeyTokens(bindings["paste-quick-entry"], platform), label: "粘贴截图并快记一笔", note: "读取剪贴板图片并直接定位到凭证区" },

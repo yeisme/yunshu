@@ -2,6 +2,7 @@ package main
 
 import (
 	"testing"
+	"yunshu/internal/testfixture"
 
 	"yunshu/internal/app"
 	"yunshu/internal/model"
@@ -53,10 +54,13 @@ func TestRealSnapshotFollowsAggregationSpec(t *testing.T) {
 	}
 }
 
-func TestDemoIsComparable(t *testing.T) {
+func TestSeededLedgerIsComparable(t *testing.T) {
 	installTestStore(t, testStore(t))
-	useDataset(t, "demo")
-	defer useDataset(t, "real")
+	fixture := testfixture.Ledger()
+	if err := appStore.Seed(fixture.SeedData()); err != nil {
+		t.Fatal(err)
+	}
+	realClock = fixture.AsOf
 	c, _ := Ledger{}.Compare()
 	if c.State != "comparable" || c.Ratio == nil || c.DeltaMinor == nil {
 		t.Fatalf("demo comparison = %+v, want comparable", c)
@@ -69,34 +73,6 @@ func TestDemoIsComparable(t *testing.T) {
 	m, _ := Ledger{}.MonthSpend()
 	if sum != *m.TotalMinor {
 		t.Fatalf("categories sum %d != mtd %d", sum, *m.TotalMinor)
-	}
-}
-
-func TestSimulateReproducesPlanVectors(t *testing.T) {
-	installTestStore(t, testStore(t))
-	useDataset(t, "demo")
-	defer useDataset(t, "real")
-	for _, c := range []struct {
-		goal      string
-		pace      int64
-		required  int64
-		projected string
-	}{
-		{"goal_trip", 200000, 127000, "2027-01-10"},   // V2, V3
-		{"goal_house", 900000, 1033200, "2030-03-10"}, // V4, V5
-		{"goal_car", 150000, 371700, "2029-05-10"},    // V6
-	} {
-		r, err := Planner{}.Simulate(c.goal, c.pace, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if r.RequiredMonthlyMinor != c.required || r.ProjectedDate == nil || *r.ProjectedDate != c.projected {
-			t.Errorf("%s: got required %d projected %v, want %d %s", c.goal, r.RequiredMonthlyMinor, r.ProjectedDate, c.required, c.projected)
-		}
-	}
-	bs, _ := BalanceSheet{}.Snapshot()
-	if bs.Health[0].Metrics.NetWorthMinor != 46347635 { // V13
-		t.Errorf("net worth = %d, want 46347635", bs.Health[0].Metrics.NetWorthMinor)
 	}
 }
 
@@ -117,17 +93,7 @@ func TestRealGoalsPlannerEndToEndAndNegativeCases(t *testing.T) {
 		t.Fatalf("real empty envelopePlanner.Goals = %+v", emptyEnv)
 	}
 
-	// 2. Demo writes rejected, negative baseline rejected.
-	useDataset(t, "demo")
 	posIncome := int64(2000000)
-	if _, err := (Planner{}).SavePlanningBaseline(app.SavePlanningBaselineRequest{MonthlyIncomeMinor: &posIncome}); app.ErrorCode(err) != model.CodePermissionDenied {
-		t.Fatalf("demo SavePlanningBaseline err = %v", err)
-	}
-	if err := (Planner{}).ClearPlanningBaseline(); app.ErrorCode(err) != model.CodePermissionDenied {
-		t.Fatalf("demo ClearPlanningBaseline err = %v", err)
-	}
-
-	useDataset(t, "real")
 	neg := int64(-100)
 	if _, err := (Planner{}).SavePlanningBaseline(app.SavePlanningBaselineRequest{MonthlyIncomeMinor: &neg}); app.ErrorCode(err) != model.CodeInvalidArgument {
 		t.Fatalf("negative income SavePlanningBaseline err = %v", err)
@@ -227,3 +193,5 @@ func TestRealGoalsPlannerEndToEndAndNegativeCases(t *testing.T) {
 		t.Fatalf("Audit.VerifyChain = %+v err=%v", chain, err)
 	}
 }
+
+func buildReal() model.LedgerSeed { return testfixture.HistoricalSample().SeedData() }

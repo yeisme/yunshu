@@ -4,39 +4,37 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   EVIDENCE_MAX_BYTES,
   arrayBufferToBase64,
-  attachEntityEvidence,
+
   attachRemoteEntityEvidence,
-  evidenceRoleLabel,
+
   extractEvidenceFiles,
   extractRemoteEvidenceURL,
   fileToBase64,
   getAttachmentRemoteProvider,
   getAttachmentSourceURL,
-  getEntityMemo,
+
   inferRemoteProvider,
   isRemoteLinkAttachment,
-  listEntityEvidence,
+
   normalizeEntityMemoInput,
   normalizeMimeType,
   promoteRemoteEntityEvidence,
-  readEntityEvidenceDataURL,
+
   remoteProviderLabel,
-  removeEntityEvidence,
-  resetDemoEvidenceStore,
-  searchEntityMemos,
-  shortSha256Digest,
-  upsertEntityMemo,
+
+
+
+
   validateEvidenceFile,
   validateRemoteEvidenceURL,
   type AttachRemoteURLRequest,
-  type HybridAttachmentItem,
+  type HybridAttachmentItem
 } from "./evidence-service";
 import { EvidencePasteDropzone } from "./EvidencePasteDropzone";
 import { EvidenceGallery } from "./EvidenceGallery";
 
 describe("evidence-service", () => {
   test("validates MIME types and 20 MiB client size limit", () => {
-    resetDemoEvidenceStore();
     expect(validateEvidenceFile({ size: 0, type: "image/png", name: "a.png" }).ok).toBe(false);
     const tooLarge = validateEvidenceFile({ size: EVIDENCE_MAX_BYTES + 1, type: "image/png", name: "big.png" });
     expect(tooLarge.ok).toBe(false);
@@ -124,56 +122,6 @@ describe("evidence-service", () => {
       expect(valid.value.order_no).toBe("ORD-99");
       expect(valid.value.warranty_until).toBe("2027-11-30");
     }
-  });
-
-  test("demo mode memory vault supports attach, list, readDataURL, remove, memo upsert & search", async () => {
-    resetDemoEvidenceStore();
-    const seeded = await listEntityEvidence("entry", "led_demo_0460", "demo");
-    expect(seeded.length).toBe(2);
-
-    const attached = await attachEntityEvidence(
-      {
-        entity_type: "entry",
-        entity_id: "led_demo_0459",
-        role: "receipt",
-        caption: "午饭小票",
-        orig_filename: "lunch.png",
-        mime_type: "image/png",
-        data_base64: "iVBORw0KGgo=",
-      },
-      "demo",
-    );
-    expect(attached.entity_id).toBe("led_demo_0459");
-    expect(attached.exif_stripped).toBe(true);
-    expect(evidenceRoleLabel(attached.role)).toBe("小票/收据");
-    expect(shortSha256Digest(attached.sha256, 8).length).toBe(8);
-
-    const listed = await listEntityEvidence("entry", "led_demo_0459", "demo");
-    expect(listed.length).toBe(1);
-
-    const urlPayload = await readEntityEvidenceDataURL(attached.link_id, true, "demo");
-    expect(urlPayload.data_url.startsWith("data:image/png;base64,")).toBe(true);
-
-    await removeEntityEvidence(attached.link_id, "demo");
-    expect((await listEntityEvidence("entry", "led_demo_0459", "demo")).length).toBe(0);
-
-    await upsertEntityMemo(
-      {
-        entity_type: "entry",
-        entity_id: "led_demo_0459",
-        tags: ["面馆", "工作餐"],
-        order_no: "ORD20261127",
-        location: "静安寺",
-        memo_markdown: "加班工作餐",
-      },
-      "demo",
-    );
-    const memo = await getEntityMemo("entry", "led_demo_0459", "demo");
-    expect(memo?.order_no).toBe("ORD20261127");
-
-    const hits = await searchEntityMemos("ORD20261127", "demo");
-    expect(hits.length).toBe(1);
-    expect(hits[0]?.entity_id).toBe("led_demo_0459");
   });
 
   test("infers remote providers and validates http(s) URLs strictly", () => {
@@ -331,40 +279,7 @@ describe("evidence-service", () => {
     expect(archiveCalls[0]?.provider).toBe("s3");
     expect(archivedReal.storage_mode).toBe("local");
 
-    // 3) Demo mode lifecycle: link -> promote -> readable local dataURL
-    resetDemoEvidenceStore();
-    const demoLink = await attachRemoteEntityEvidence(
-      {
-        entity_type: "entry",
-        entity_id: "led_demo_remote",
-        role: "receipt",
-        url: "https://bills.oss-cn-hangzhou.aliyuncs.com/receipt.png",
-        mode: "link",
-        caption: "OSS 外链小票",
-      },
-      "demo",
-    );
-    expect(isRemoteLinkAttachment(demoLink)).toBe(true);
-    expect(demoLink.remote_provider).toBe("oss");
-    expect(demoLink.byte_size).toBe(0);
 
-    const demoPromoted = await promoteRemoteEntityEvidence(demoLink.link_id, "demo");
-    expect(isRemoteLinkAttachment(demoPromoted)).toBe(false);
-    expect(demoPromoted.exif_stripped).toBe(true);
-    expect(demoPromoted.byte_size > 0).toBe(true);
-
-    const data = await readEntityEvidenceDataURL(demoPromoted.link_id, true, "demo");
-    expect(data.data_url.startsWith("data:image/png;base64,")).toBe(true);
-
-    // Demo seeded receipt ("双十一订单截图") must be a real miniature receipt PNG (>= 160x120), never a 4x4 blank square
-    const seededReceipt = await readEntityEvidenceDataURL("att_demo_001", true, "demo");
-    expect(seededReceipt.data_url.startsWith("data:image/png;base64,")).toBe(true);
-    const pngBytes = Buffer.from(seededReceipt.data_url.slice("data:image/png;base64,".length), "base64");
-    expect(pngBytes.readUInt32BE(0)).toBe(0x89504e47);
-    const pngWidth = pngBytes.readUInt32BE(16);
-    const pngHeight = pngBytes.readUInt32BE(20);
-    expect(pngWidth >= 160).toBe(true);
-    expect(pngHeight >= 120).toBe(true);
   });
 
   test("EvidencePasteDropzone & EvidenceGallery render dual-mode remote controls and safe external link actions", () => {
@@ -377,7 +292,7 @@ describe("evidence-service", () => {
     );
     expect(localHtml.includes("本地文件")).toBe(true);
     expect(localHtml.includes("远程链接")).toBe(true);
-    expect(localHtml.includes("支持 ⌘V 截图粘贴与远程链接")).toBe(true);
+    expect(localHtml.includes("支持 ⌘V 粘贴截图或链接")).toBe(true);
     expect(localHtml.includes("演示内存预览 · 支持 ⌘V 粘贴")).toBe(false);
     expect(localHtml.includes("evidence-paste-dropzone-mode-local")).toBe(true);
     expect(localHtml.includes("evidence-paste-dropzone-mode-remote")).toBe(true);

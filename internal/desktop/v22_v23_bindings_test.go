@@ -6,7 +6,7 @@ import (
 )
 
 func TestV22V23Bindings(t *testing.T) {
-	s, rt, _ := newTestService(t, openTestStore(t))
+	s, _, _ := newTestService(t, openTestStore(t))
 	acct, err := s.CreateUnifiedAccount(app.UnifiedAccountCreateRequest{Kind: "cash_account", AccountWriteRequest: app.AccountWriteRequest{Name: "unit", IdempotencyKey: "acct"}})
 	if err != nil {
 		t.Fatal(err)
@@ -35,11 +35,7 @@ func TestV22V23Bindings(t *testing.T) {
 	if _, err = s.UpsertTag(app.TagUpsertRequest{IdempotencyKey: "tag", Name: "示例"}); err != nil {
 		t.Fatal(err)
 	}
-	rt.setDataset(DatasetDemo)
-	if tags, err := s.ListTags(false); err != nil || len(tags) != 0 {
+	if tags, err := s.ListTags(false); err != nil || len(tags) != 1 || tags[0].Name != "示例" {
 		t.Fatal(tags, err)
-	}
-	if _, err := s.RefreshQuotes(nil); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatal(err)
 	}
 }

@@ -11,24 +11,10 @@ import (
 	"yunshu/internal/store"
 )
 
-func TestStoreBindingsLifecycleAndDemoIsolation(t *testing.T) {
+func TestStoreBindingsLifecycle(t *testing.T) {
 	s := testStore(t)
 	installTestStore(t, s)
 
-	// 1. Demo mode is read-only: ListBackups returns empty non-nil, Backup/Restore fail with CodePermissionDenied.
-	useDataset(t, "demo")
-	demoList, err := (StoreService{}).ListBackups()
-	if err != nil || demoList == nil || len(demoList) != 0 {
-		t.Fatalf("demo ListBackups = %+v, err=%v", demoList, err)
-	}
-	if _, err := (StoreService{}).Backup(""); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo Backup error = %v", err)
-	}
-	if _, err := (StoreService{}).Restore(filepath.Join(store.DefaultBackupDir(s.Path()), "yunshu-v6-20261121T150000.db")); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo Restore error = %v", err)
-	}
-
-	// 2. Real mode lifecycle: ListBackups -> Backup -> Verify -> Mutate -> Restore -> Verify checkpoint.
 	useDataset(t, "real")
 	emptyList, err := (StoreService{}).ListBackups()
 	if err != nil || emptyList == nil || len(emptyList) != 0 {

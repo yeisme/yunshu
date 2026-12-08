@@ -15,7 +15,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function startGoPreviewServer({
   webDir,
   distDir,
-  dataset = "demo",
+  dataset = "real",
   timeoutMs = 30_000,
 }) {
   const absWebDir = resolve(webDir);

@@ -247,7 +247,7 @@ export function AgentVaultOnboardingCard({
           data-testid="agent-vault-readonly-notice"
           className="rounded-md border border-info/30 bg-info-bg px-3 py-2.5 text-xs text-info-text"
         >
-          当前处于演示数据只读模式，无法初始化或修改真实账本的 Agent 密钥保险箱。请切换回真实账本后再配置。
+          密钥保险箱当前只读。
         </div>
       ) : (
         <>
@@ -722,7 +722,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
                   data-testid="agent-vault-readonly-notice"
                   className="rounded-md border border-info/30 bg-info-bg px-3 py-2 text-xs text-info-text"
                 >
-                  当前为演示沙盒只读示例密钥（隔离临时保险箱）。切换至真实账本后即可初始化本地主密码并签发您自己的 MCP / CLI Key。
+                  密钥保险箱当前只读。
                 </div>
               )}
 

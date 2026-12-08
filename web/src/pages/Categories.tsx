@@ -20,7 +20,6 @@ import { Categories, Ledger, type EntryRow, type WriteResult } from "@/mygo";
 import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import {
-  syncCategoriesFromBackend,
   useCategories,
   type CategoryKind,
   type CategoryQuickPreset,
@@ -246,10 +245,6 @@ export default function CategoriesPage({
     !fullHistory && (createEntryOpen || editEntryTarget || voidEntryTarget) ? readKey("form-history") : null,
     async () => (await Ledger.queryEntriesPage({ page_size: 200, as_of: cutoff })).rows,
   );
-
-  useEffect(() => {
-    void syncCategoriesFromBackend(info?.dataset);
-  }, [info?.dataset, version]);
 
   const { categories, auditLog } = useCategories(info?.dataset);
 

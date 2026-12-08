@@ -39,7 +39,6 @@ import {
   extractRemoteEvidenceURL,
   fileToBase64,
   formatEvidenceError,
-  isRealDataset,
   remoteProviderLabel,
   validateEvidenceFile,
   validateRemoteEvidenceURL,
@@ -307,7 +306,7 @@ export function EvidencePasteDropzone({
           onAttached?.(item);
         }
         setCaption("");
-        const modeNote = isRealDataset(dataset) ? "已脱敏存入凭证库" : "已存入演示内存预览";
+        const modeNote = "已脱敏存入凭证库";
         setStatusMessage(
           attachedCount === 1
             ? `凭证已上传（${modeNote}）`
@@ -476,7 +475,6 @@ export function EvidencePasteDropzone({
     }
   };
 
-  const realMode = isRealDataset(dataset);
   const resolvedPlatform = resolvePasteShortcutPlatform(platform);
   const pasteShortcut = formatPasteShortcutHint(resolvedPlatform);
 
@@ -556,9 +554,7 @@ export function EvidencePasteDropzone({
 
         <span className="shrink-0 text-[11px] text-muted-foreground">
           {mode === "local"
-            ? realMode
-              ? `自动清 EXIF/GPS · 支持 ${pasteShortcut} 粘贴截图或链接`
-              : `支持 ${pasteShortcut} 截图粘贴与远程链接`
+            ? `自动清 EXIF/GPS · 支持 ${pasteShortcut} 粘贴截图或链接`
             : "支持飞书 / S3 / OSS / 外链直连"}
         </span>
       </div>

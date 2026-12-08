@@ -1,3 +1,4 @@
+import { resetCategoryCatalogue, syncCategoriesFromBackend } from "@/lib/categories";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Profiles, Workspace, type WorkspaceInfo } from "@/mygo";
 import { logger } from "@/lib/logger";
@@ -215,7 +216,7 @@ interface WorkspaceState {
   scopeKey: string | null;
   profileId: string | null;
   version: number;
-  setDataset: (key: string) => Promise<void>;
+
   refresh: () => Promise<void>;
 }
 
@@ -230,35 +231,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     info: null, scopeKey: null, version: 0, profileId: null,
   });
   const generation = useRef(0);
-  const queue = useRef(Promise.resolve());
-  const update = useCallback((dataset?: string) => {
+  const update = useCallback(async () => {
     const visit = ++generation.current;
     invalidateQueryCache();
+    resetCategoryCatalogue();
     setState(last => ({ ...last, info: null, scopeKey: null, profileId: null }));
-    // Serialize native mutations as well as publication. An older SetDataset must
-    // never finish on the native side after a newer selection was published.
-    const task = queue.current.then(async () => {
-      if (visit !== generation.current) return;
-      const publish = async (read: Promise<WorkspaceInfo>) => {
-        const [info, profiles] = await Promise.all([read, Profiles.listProfiles().catch(() => null)]);
-        // Older bridges can lack the profiles binding. Each visit still gets an isolated read generation.
-        const profileId = profiles?.active_profile_id ?? null;
-        if (visit === generation.current) {
-          const nextScopeKey = workspaceScopeKey(profileId ?? "", info.dataset, visit);
-          syncQueryCacheVersion(nextScopeKey);
-          setState({ info, profileId, version: visit, scopeKey: nextScopeKey });
-        }
-      };
-      if (!dataset) return publish(Workspace.info());
-      try {
-        await publish(Workspace.setDataset(dataset));
-      } catch (error) {
-        if (visit === generation.current) await publish(Workspace.info());
-        throw error;
-      }
-    });
-    queue.current = task.catch(() => {});
-    return task;
+    const [info, profiles] = await Promise.all([Workspace.info(), Profiles.listProfiles().catch(() => null)]);
+    if (visit !== generation.current) return;
+    const profileId = profiles?.active_profile_id ?? null;
+    const scopeKey = workspaceScopeKey(profileId ?? "", info.dataset, visit);
+    syncQueryCacheVersion(scopeKey);
+    setState({ info, profileId, version: visit, scopeKey });
+    void syncCategoriesFromBackend();
   }, []);
   useEffect(() => {
     if (state.scopeKey) {
@@ -266,11 +250,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, [state.scopeKey, state.version]);
   useEffect(() => {
-    void update(new URLSearchParams(location.search).get("dataset") || undefined).catch(() => {});
+    void update().catch(() => {});
     return () => { generation.current++; };
   }, [update]);
   const refresh = useCallback(() => update().catch(() => {}), [update]);
-  const value = useMemo(() => ({ ...state, setDataset: update, refresh }), [state, update, refresh]);
+  const value = useMemo(() => ({ ...state, refresh }), [state, update, refresh]);
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
 

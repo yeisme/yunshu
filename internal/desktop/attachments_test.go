@@ -30,24 +30,8 @@ func makeDesktopTestPNGDataURL(t *testing.T) string {
 
 func TestDesktopAttachmentsAndArchiveBundle(t *testing.T) {
 	st := openTestStore(t)
-	svc, rt, _ := newTestService(t, st)
+	svc, _, _ := newTestService(t, st)
 
-	// Demo mode blocks writes and returns empty reads.
-	rt.setDataset(DatasetDemo)
-	if _, err := svc.AttachAttachment(app.AttachRequest{
-		EntityType: "entry", EntityID: "led_1", Role: "receipt", DataBase64: makeDesktopTestPNGDataURL(t),
-	}); app.ErrorCode(err) != model.CodePermissionDenied {
-		t.Fatalf("demo AttachAttachment err = %v", err)
-	}
-	if _, err := svc.ExportArchiveBundle(""); app.ErrorCode(err) != model.CodePermissionDenied {
-		t.Fatalf("demo ExportArchiveBundle err = %v", err)
-	}
-	if list, err := svc.ListAttachments("entry", "led_1"); err != nil || len(list) != 0 {
-		t.Fatalf("demo ListAttachments = %+v err=%v", list, err)
-	}
-
-	// Real mode full lifecycle.
-	rt.setDataset(DatasetReal)
 	att, err := svc.AttachAttachment(app.AttachRequest{
 		EntityType:   "entry",
 		EntityID:     "led_d_1",
@@ -99,19 +83,10 @@ func TestDesktopAttachmentsAndArchiveBundle(t *testing.T) {
 		t.Fatalf("expected traversal rejection on RestoreArchiveBundle, got %v", err)
 	}
 
-	// ListArchiveBundles returns exported archives in real mode and empty in demo mode.
 	archList, err := svc.ListArchiveBundles()
 	if err != nil || len(archList) != 1 || archList[0].ArchivePath != exp.ArchivePath || archList[0].Bytes <= 0 {
 		t.Fatalf("ListArchiveBundles = %+v err=%v", archList, err)
 	}
-	rt.setDataset(DatasetDemo)
-	if demoList, err := svc.ListArchiveBundles(); err != nil || len(demoList) != 0 {
-		t.Fatalf("demo ListArchiveBundles = %+v err=%v", demoList, err)
-	}
-	if _, err := svc.RestoreArchiveBundle(exp.ArchivePath); app.ErrorCode(err) != model.CodePermissionDenied {
-		t.Fatalf("demo RestoreArchiveBundle err = %v", err)
-	}
-	rt.setDataset(DatasetReal)
 
 	// Symlink archive rejected on RestoreArchiveBundle.
 	symArchive := filepath.Join(t.TempDir(), "sym.ysarchive.zip")
@@ -146,16 +121,8 @@ func TestDesktopAttachmentsAndArchiveBundle(t *testing.T) {
 
 func TestDesktopListEntityAttachmentSummaries(t *testing.T) {
 	st := openTestStore(t)
-	svc, rt, _ := newTestService(t, st)
+	svc, _, _ := newTestService(t, st)
 
-	// Demo mode returns empty map.
-	rt.setDataset(DatasetDemo)
-	demoRes, err := svc.ListEntityAttachmentSummaries("goal")
-	if err != nil || demoRes == nil || len(demoRes) != 0 {
-		t.Fatalf("demo ListEntityAttachmentSummaries = %+v err=%v", demoRes, err)
-	}
-
-	rt.setDataset(DatasetReal)
 	if _, err := svc.ListEntityAttachmentSummaries("bad_entity"); app.ErrorCode(err) != model.CodeInvalidArgument {
 		t.Fatalf("expected CodeInvalidArgument for invalid entityType, got %v", err)
 	}
@@ -200,21 +167,8 @@ func TestDesktopListEntityAttachmentSummaries(t *testing.T) {
 
 func TestDesktopRemoteEvidenceLinkAndDemoAndSSRFGuards(t *testing.T) {
 	st := openTestStore(t)
-	svc, rt, _ := newTestService(t, st)
+	svc, _, _ := newTestService(t, st)
 
-	// Demo mode blocks remote URL attach & promote.
-	rt.setDataset(DatasetDemo)
-	if _, err := svc.AttachRemoteURL(AttachRemoteURLRequest{
-		EntityType: "entry", EntityID: "led_demo_1", Role: "receipt", URL: "https://open.feishu.cn/file/a.png", Mode: "link",
-	}); app.ErrorCode(err) != model.CodePermissionDenied {
-		t.Fatalf("demo AttachRemoteURL err = %v", err)
-	}
-	if _, err := svc.PromoteRemoteAttachment("att_demo_1"); app.ErrorCode(err) != model.CodePermissionDenied {
-		t.Fatalf("demo PromoteRemoteAttachment err = %v", err)
-	}
-
-	// Real mode: link creation, SSRF rejection on archive, missing link promote, and intact audit chain.
-	rt.setDataset(DatasetReal)
 	linked, err := svc.AttachRemoteURL(AttachRemoteURLRequest{
 		EntityType: "entry",
 		EntityID:   "led_rem_1",

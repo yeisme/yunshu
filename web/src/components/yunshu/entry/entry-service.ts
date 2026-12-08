@@ -1,23 +1,21 @@
-import { useSyncExternalStore } from "react";
+
 import {
-  FX,
+
   Ledger,
   type AccountSnapshot,
   type EntryRow,
   type EntrySettlement,
-  type EntrySettlementInput,
+
   type EntrySettlementWriteRequest,
   type EntrySettlementWriteResult,
-  type EntrySnapshot,
-  type FXRateSnapshot,
+
   type WriteRequest,
-  type WriteResult,
+  type WriteResult
 } from "@/mygo";
-import { isPreview } from "@/lib/go-rpc";
+
 import {
-  computeEffectiveRational,
-  convertMinorBigInt,
-  formatMinorDecimal,
+
+  formatMinorDecimal
 } from "@/lib/fx";
 import { ICONS } from "@/lib/icons";
 import { normalizeNumericInput } from "@/lib/ime";
@@ -276,7 +274,7 @@ const KNOWN_ERROR_GUIDANCE: Record<string, { message: string; retryable: boolean
     retryable: false,
   },
   YUNSHU_PERMISSION_DENIED: {
-    message: "演示数据模式为只读，请切换到真实数据后再执行写入操作",
+    message: "当前操作缺少写入权限。",
     retryable: false,
   },
   YUNSHU_NOT_FOUND: {
@@ -350,185 +348,9 @@ export function parseEntryApiError(err: unknown): ParsedEntryError {
 // 浏览器预览模式会话态镜像（严格仅在 isPreview() 时启用；MyGo 真桌面环境直连 Go 绑定）
 // ---------------------------------------------------------------------------
 
-type DatasetKey = "demo" | "real";
-
-interface EntryNoteMeta {
-  note: string | null;
-  voided_at: string | null;
-  void_reason: string | null;
+export function useMergedEntryRows(baseRows: EntryRow[], dataset?: string): EntryRow[] {
+  return useCategoryProjectedRows(baseRows, dataset);
 }
-
-interface PreviewBucket {
-  created: EntryRow[];
-  overrides: Record<string, EntryRow>;
-  meta: Record<string, EntryNoteMeta>;
-  settlements: Record<string, EntrySettlement[]>;
-  idempotency: Record<string, { fingerprint: string; result: unknown }>;
-  auditSeq: number;
-  lastEventHash: string;
-}
-
-function emptyBucket(): PreviewBucket {
-  return {
-    created: [],
-    overrides: {},
-    meta: {},
-    settlements: {},
-    idempotency: {},
-    auditSeq: 0,
-    lastEventHash: "",
-  };
-}
-
-const previewBuckets: Record<DatasetKey, PreviewBucket> = {
-  demo: emptyBucket(),
-  real: emptyBucket(),
-};
-
-let previewSnapshotVersion = 0;
-const previewListeners = new Set<() => void>();
-
-function emitPreviewChange() {
-  previewSnapshotVersion += 1;
-  for (const listener of previewListeners) listener();
-}
-
-function subscribePreview(listener: () => void) {
-  previewListeners.add(listener);
-  return () => previewListeners.delete(listener);
-}
-
-function getPreviewVersion() {
-  return previewSnapshotVersion;
-}
-
-function simpleHexHash(input: string): string {
-  let h1 = 0xdeadbeef ^ input.length;
-  let h2 = 0x41c6ce57 ^ input.length;
-  for (let i = 0; i < input.length; i++) {
-    const ch = input.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  const partA = (h1 >>> 0).toString(16).padStart(8, "0");
-  const partB = (h2 >>> 0).toString(16).padStart(8, "0");
-  return `sha256:${partA}${partB}${partA}${partB}`;
-}
-
-function toDatasetKey(dataset: string | undefined): DatasetKey {
-  return dataset === "real" ? "real" : "demo";
-}
-
-/**
- * 订阅浏览器预览模式下的会话写变更版本，并将新增/编辑/作废/确认合并到基础行列表。
- * 在真实 MyGo 环境下直接原样返回 baseRows（权威数据来自 SQLite）。
- */
-export function mergeSessionEntryRows(baseRows: EntryRow[], dataset: string | undefined): EntryRow[] {
-  const bucket = previewBuckets[toDatasetKey(dataset)];
-  if (!bucket.created.length && !Object.keys(bucket.overrides).length) return baseRows;
-  const merged = baseRows.map((row) => bucket.overrides[row.entry_id] ?? row);
-  const ids = new Set(merged.map((row) => row.entry_id));
-  return [...bucket.created.filter((row) => !ids.has(row.entry_id)).map((row) => bucket.overrides[row.entry_id] ?? row), ...merged];
-}
-
-export function useMergedEntryRows(baseRows: EntryRow[], dataset: string | undefined): EntryRow[] {
-  useSyncExternalStore(subscribePreview, getPreviewVersion, getPreviewVersion);
-  const merged = isPreview() ? mergeSessionEntryRows(baseRows, dataset) : baseRows;
-  return useCategoryProjectedRows(merged, dataset);
-}
-
-/** 读取浏览器预览会话中已新建的账目（真实 MyGo 环境始终返回空数组）。 */
-export function usePreviewCreatedEntries(dataset: string | undefined): EntryRow[] {
-  const version = useSyncExternalStore(subscribePreview, getPreviewVersion, getPreviewVersion);
-  void version;
-  if (!isPreview()) return [];
-  const bucket = previewBuckets[toDatasetKey(dataset)];
-  return bucket.created.map((r) => bucket.overrides[r.entry_id] ?? r);
-}
-
-/** 读取浏览器预览会话中已记录的备注或作废元数据（用于编辑抽屉回显）。 */
-export function getPreviewEntryMeta(entryId: string, dataset: string | undefined): EntryNoteMeta | null {
-  if (!isPreview()) return null;
-  return previewBuckets[toDatasetKey(dataset)].meta[entryId] ?? null;
-}
-
-function buildSnapshot(row: EntryRow, meta: EntryNoteMeta | undefined, nowIso: string): EntrySnapshot {
-  const sourceId = `src_manual_${row.business_date}`;
-  return {
-    entry_id: row.entry_id,
-    occurred_at: row.occurred_at,
-    business_date: row.business_date,
-    amount_minor: row.amount_minor,
-    currency: row.currency,
-    direction: row.direction,
-    account_id: resolveAccountIdFromName(row.account_name) || "acct_manual_cny",
-    category_id: row.category_id,
-    merchant_name: row.merchant_name,
-    note: meta?.note ?? null,
-    status: row.status,
-    pending_reason: row.pending_reason,
-    confirmed_at: row.status === "confirmed" ? nowIso : null,
-    excluded_reason: row.status === "excluded" ? "user_excluded" : null,
-    voided_at: meta?.voided_at ?? null,
-    void_reason: meta?.void_reason ?? null,
-    dedupe_key: simpleHexHash(`${sourceId}|${row.entry_id}`),
-    import_batch_id: null,
-    lineage_id: `lin_${row.entry_id.replace(/^led_/, "")}`,
-    external_ref: null,
-    source_id: sourceId,
-    revision: row.revision,
-    source_refs: [sourceId],
-    updated_at: nowIso,
-    ...(row.settlement_currency ? { settlement_currency: row.settlement_currency } : {}),
-    ...(row.settlement_amount_minor != null ? { settlement_amount_minor: row.settlement_amount_minor } : {}),
-    ...(row.settlement_mode ? { settlement_mode: row.settlement_mode } : {}),
-    ...(row.settlement_date ? { settlement_date: row.settlement_date } : {}),
-    ...(row.effective_rate_num != null ? { effective_rate_num: row.effective_rate_num } : {}),
-    ...(row.effective_rate_den != null ? { effective_rate_den: row.effective_rate_den } : {}),
-    ...(row.fx_snapshot_id ? { fx_snapshot_id: row.fx_snapshot_id } : {}),
-    ...(row.settlement_rate_ref ? { settlement_rate_ref: row.settlement_rate_ref } : {}),
-  };
-}
-
-function nextPreviewWriteResult(
-  bucket: PreviewBucket,
-  action: string,
-  before: EntrySnapshot | null,
-  after: EntrySnapshot,
-  nowIso: string,
-): WriteResult {
-  bucket.auditSeq += 1;
-  const seq = bucket.auditSeq;
-  const auditId = `aud_prev_${seq.toString().padStart(4, "0")}`;
-  const changeId = `chg_prev_${seq.toString().padStart(4, "0")}`;
-  const beforeHash = before ? simpleHexHash(JSON.stringify(before)) : "";
-  const afterHash = simpleHexHash(JSON.stringify(after));
-  const prevEventHash = bucket.lastEventHash;
-  const eventHash = simpleHexHash(`${auditId}|${prevEventHash}|${action}|${beforeHash}|${afterHash}|${nowIso}`);
-  bucket.lastEventHash = eventHash;
-
-  return {
-    entry_id: after.entry_id,
-    status: after.status,
-    revision: after.revision,
-    audit_id: auditId,
-    before_hash: beforeHash || undefined,
-    after_hash: afterHash,
-    prev_event_hash: prevEventHash || undefined,
-    event_hash: eventHash,
-    change_id: changeId,
-    change_seq: seq,
-    occurred_at: nowIso,
-    idempotent_replay: false,
-    entry: after,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// 四大写接口统一入口（真实 MyGo 直连 Ledger.*；浏览器预览走会话态镜像）
-// ---------------------------------------------------------------------------
 
 export interface WriteCallContext {
   dataset: string | undefined;
@@ -538,518 +360,37 @@ export interface WriteCallContext {
   allRows?: EntryRow[];
 }
 
-async function applyPreviewSettlementToBucket(
-  bucket: PreviewBucket,
-  dataset: string | undefined,
-  entryId: string,
-  entryAmountMinor: number,
-  entryCurrency: string,
-  entryBusinessDate: string,
-  input: EntrySettlementInput,
-  nowIso: string,
-): Promise<{ settlement: EntrySettlement; snapshot?: FXRateSnapshot; rowFields: Partial<EntryRow> }> {
-  const mode = (input.settlement_mode || "").trim().toLowerCase();
-  if (mode !== "actual_billed" && mode !== "fx_snapshot") {
-    throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的 settlement_mode "${input.settlement_mode}"`);
-  }
-  const settlementCurrency = (input.settlement_currency || "CNY").trim().toUpperCase() || "CNY";
-  const settlementDate = (input.settlement_date || "").trim() || entryBusinessDate;
-  const lookupDate = (input.business_date || "").trim() || settlementDate;
-  const settlementId = `stl_ui_${Date.now().toString(36)}_${(bucket.auditSeq + 1).toString(36)}`;
-  const auditId = `aud_stl_${(bucket.auditSeq + 1).toString().padStart(4, "0")}`;
-
-  let settledAmount = 0;
-  let effNum = 1;
-  let effDen = 1;
-  let fxSnapshotId: string | undefined;
-  let rateRef = input.rate_ref?.trim() || undefined;
-  let createdSnap: FXRateSnapshot | undefined;
-
-  if (mode === "actual_billed") {
-    const amt = Number(input.settlement_amount_minor);
-    if (!Number.isSafeInteger(amt) || amt <= 0) {
-      throw new Error("YUNSHU_INVALID_ARGUMENT: actual_billed 模式必须提供正整数 settlement_amount_minor");
-    }
-    const rat = computeEffectiveRational(entryAmountMinor, entryCurrency, amt, settlementCurrency);
-    if (!rat) {
-      throw new Error("YUNSHU_INVALID_ARGUMENT: 无法计算有效汇率");
-    }
-    settledAmount = amt;
-    effNum = rat.rateNum;
-    effDen = rat.rateDen;
-    rateRef = rateRef ?? "银行入账实付";
-  } else {
-    if (entryCurrency === settlementCurrency) {
-      throw new Error("YUNSHU_INVALID_ARGUMENT: fx_snapshot 模式要求结算币种与原账目币种不同");
-    }
-    let snapMatch: FXRateSnapshot | undefined;
-    if (input.fx_snapshot_id) {
-      const list = await FX.listSnapshots(entryCurrency, settlementCurrency);
-      snapMatch = list.find((s) => s.snapshot_id === input.fx_snapshot_id);
-      if (!snapMatch) {
-        const dr = await FX.lookupDateRate(entryCurrency, settlementCurrency, lookupDate);
-        if (dr.snapshot?.snapshot_id === input.fx_snapshot_id) {
-          snapMatch = dr.snapshot;
-        }
-      }
-      if (!snapMatch) {
-        throw new Error(`YUNSHU_NOT_FOUND: 找不到汇率快照 ${input.fx_snapshot_id}`);
-      }
-    } else if (input.rate_num && input.rate_den) {
-      if (!Number.isSafeInteger(input.rate_num) || !Number.isSafeInteger(input.rate_den) || input.rate_num <= 0 || input.rate_den <= 0) {
-        throw new Error("YUNSHU_INVALID_ARGUMENT: rate_num 与 rate_den 必须同为正整数");
-      }
-      if (!rateRef) {
-        throw new Error("YUNSHU_INVALID_ARGUMENT: 内联汇率快照必须提供 rate_ref");
-      }
-      if (dataset === "real") {
-        const fxRes = await FX.recordSnapshot({
-          idempotency_key: generateIdempotencyKey("settle"),
-          base_currency: entryCurrency,
-          quote_currency: settlementCurrency,
-          rate_num: input.rate_num,
-          rate_den: input.rate_den,
-          rate_ref: rateRef,
-          rate_timestamp: input.rate_timestamp?.trim() || `${lookupDate}T12:00:00+08:00`,
-          stale_after_seconds: input.stale_after_seconds && input.stale_after_seconds > 0 ? input.stale_after_seconds : 86400,
-        });
-        snapMatch = fxRes.snapshot;
-        createdSnap = fxRes.snapshot;
-      } else {
-        snapMatch = {
-          snapshot_id: `fx_ui_${Date.now().toString(36)}`,
-          base_currency: entryCurrency,
-          quote_currency: settlementCurrency,
-          rate_num: input.rate_num,
-          rate_den: input.rate_den,
-          rate_ref: rateRef,
-          rate_timestamp: input.rate_timestamp?.trim() || `${lookupDate}T12:00:00+08:00`,
-          stale_after_seconds: input.stale_after_seconds && input.stale_after_seconds > 0 ? input.stale_after_seconds : 86400,
-          rounding_mode: "half_away_from_zero",
-          confirmed_by: "preview-user",
-          audit_id: auditId,
-          created_at: nowIso,
-        };
-        createdSnap = snapMatch;
-      }
-    } else {
-      const dr = await FX.lookupDateRate(entryCurrency, settlementCurrency, lookupDate);
-      if (!dr.found || dr.stale || !dr.snapshot) {
-        throw new Error(`YUNSHU_NOT_FOUND: ${dr.warning ?? `fx_missing:${entryCurrency}/${settlementCurrency}`}`);
-      }
-      snapMatch = dr.snapshot;
-    }
-
-    const converted = convertMinorBigInt(entryAmountMinor, entryCurrency, settlementCurrency, snapMatch.rate_num, snapMatch.rate_den);
-    if (converted == null || converted <= 0) {
-      throw new Error("YUNSHU_AMOUNT_OVERFLOW: 折算金额无效或溢出");
-    }
-    settledAmount = converted;
-    effNum = snapMatch.rate_num;
-    effDen = snapMatch.rate_den;
-    fxSnapshotId = snapMatch.snapshot_id;
-    rateRef = rateRef ?? snapMatch.rate_ref;
-  }
-
-  const prevList = bucket.settlements[entryId] ?? [];
-  const supersededList = prevList.map((item) =>
-    item.settlement_currency === settlementCurrency && !item.superseded_at
-      ? { ...item, superseded_at: nowIso, superseded_by: settlementId }
-      : item,
-  );
-  const settlement: EntrySettlement = {
-    settlement_id: settlementId,
-    entry_id: entryId,
-    settlement_currency: settlementCurrency,
-    settlement_amount_minor: settledAmount,
-    settlement_mode: mode,
-    settlement_date: settlementDate,
-    ...(fxSnapshotId ? { fx_snapshot_id: fxSnapshotId } : {}),
-    effective_rate_num: effNum,
-    effective_rate_den: effDen,
-    ...(rateRef ? { rate_ref: rateRef } : {}),
-    ...(input.source_ref ? { source_ref: input.source_ref } : {}),
-    audit_id: auditId,
-    created_at: nowIso,
-  };
-  bucket.settlements[entryId] = [settlement, ...supersededList];
-
-  const rowFields: Partial<EntryRow> = {
-    settlement_currency: settlement.settlement_currency,
-    settlement_amount_minor: settlement.settlement_amount_minor,
-    settlement_mode: settlement.settlement_mode,
-    settlement_date: settlement.settlement_date,
-    effective_rate_num: settlement.effective_rate_num,
-    effective_rate_den: settlement.effective_rate_den,
-    ...(settlement.fx_snapshot_id ? { fx_snapshot_id: settlement.fx_snapshot_id } : {}),
-    ...(settlement.rate_ref ? { settlement_rate_ref: settlement.rate_ref } : {}),
-  };
-  return { settlement, ...(createdSnap ? { snapshot: createdSnap } : {}), rowFields };
+export async function createEntry(req: WriteRequest, _ctx: WriteCallContext): Promise<WriteResult> {
+  return Ledger.createEntry(req);
 }
 
-export async function createEntry(req: WriteRequest, ctx: WriteCallContext): Promise<WriteResult> {
-  if (!isPreview()) {
-    return Ledger.createEntry(req);
-  }
-  const bucket = previewBuckets[toDatasetKey(ctx.dataset)];
-  const key = (req.idempotency_key || "").trim();
-  if (!key) throw new Error("YUNSHU_INVALID_ARGUMENT: 写操作必须提供 idempotency_key");
-  if (!req.amount_minor || req.amount_minor <= 0) {
-    throw new Error("YUNSHU_INVALID_ARGUMENT: 金额必须为正整数（分）");
-  }
-  if (req.status && req.status !== "pending") {
-    throw new Error("YUNSHU_INVALID_ARGUMENT: 新增账目初始状态必须为 pending，不能直接写入 confirmed");
-  }
-
-  const fp = simpleHexHash(JSON.stringify({ op: "create", req: { ...req, idempotency_key: "" } }));
-  const hit = bucket.idempotency[`create:${key}`];
-  if (hit) {
-    if (hit.fingerprint !== fp) {
-      throw new Error("YUNSHU_IDEMPOTENCY_CONFLICT: 相同 idempotency_key 已被用于另一笔不同请求");
-    }
-    return { ...(hit.result as WriteResult), idempotent_replay: true };
-  }
-
-  const nowIso = new Date().toISOString();
-  const businessDate = (req.occurred_at || todayInShanghai()).slice(0, 10);
-  const occurredAt = req.occurred_at && req.occurred_at.includes("T") ? req.occurred_at : `${businessDate}T12:00:00+08:00`;
-  const entryId = `led_ui_${Date.now().toString(36)}_${(bucket.auditSeq + 1).toString(36)}`;
-  const direction = req.direction || (req.is_refund ? "refund" : "expense");
-  const currency = (req.currency || "CNY").toUpperCase();
-  const accountName = resolveAccountNameFromId(req.account_id ?? "", ctx.accountOptions ?? [], ctx.accounts, currency);
-  const categoryId = req.category_id && req.category_id.trim() ? req.category_id.trim() : null;
-
-  let settlementRowFields: Partial<EntryRow> = {};
-  if (req.settlement) {
-    const applied = await applyPreviewSettlementToBucket(
-      bucket,
-      ctx.dataset,
-      entryId,
-      req.amount_minor,
-      currency,
-      businessDate,
-      req.settlement,
-      nowIso,
-    );
-    settlementRowFields = applied.rowFields;
-  }
-
-  const newRow: EntryRow = {
-    entry_id: entryId,
-    business_date: businessDate,
-    occurred_at: occurredAt,
-    merchant_name: req.merchant_name?.trim() || null,
-    category_id: categoryId,
-    category_name: categoryNameById(categoryId),
-    account_name: accountName,
-    amount_minor: req.amount_minor,
-    currency,
-    direction,
-    status: "pending",
-    pending_reason: req.pending_reason || "missing_evidence",
-    source_ref_count: 1 + (req.evidence_refs?.length ?? 0),
-    revision: 1,
-    ...settlementRowFields,
-  };
-
-  const meta: EntryNoteMeta = {
-    note: req.note?.trim() || null,
-    voided_at: null,
-    void_reason: null,
-  };
-  bucket.created.unshift(newRow);
-  bucket.meta[entryId] = meta;
-
-  const snap = buildSnapshot(newRow, meta, nowIso);
-  const res = nextPreviewWriteResult(bucket, "entry.record", null, snap, nowIso);
-  bucket.idempotency[`create:${key}`] = { fingerprint: fp, result: res };
-  emitPreviewChange();
-  return res;
+export async function updateEntry(entryId: string, req: WriteRequest, _ctx: WriteCallContext): Promise<WriteResult> {
+  return Ledger.updateEntry(entryId, req);
 }
 
-export async function updateEntry(entryId: string, req: WriteRequest, ctx: WriteCallContext): Promise<WriteResult> {
-  if (!isPreview()) {
-    return Ledger.updateEntry(entryId, req);
-  }
-  const bucket = previewBuckets[toDatasetKey(ctx.dataset)];
-  const key = (req.idempotency_key || "").trim();
-  if (!key) throw new Error("YUNSHU_INVALID_ARGUMENT: 写操作必须提供 idempotency_key");
-  if (!req.expected_revision || req.expected_revision <= 0) {
-    throw new Error("YUNSHU_INVALID_ARGUMENT: 编辑账目必须提供正整数 expected_revision");
-  }
-  if (req.amount_minor != null && req.amount_minor < 0) {
-    throw new Error("YUNSHU_INVALID_ARGUMENT: 金额必须为正整数（分）");
-  }
-
-  const fp = simpleHexHash(JSON.stringify({ op: "edit", entryId, req: { ...req, idempotency_key: "" } }));
-  const hit = bucket.idempotency[`edit:${key}`];
-  if (hit) {
-    if (hit.fingerprint !== fp) {
-      throw new Error("YUNSHU_IDEMPOTENCY_CONFLICT: 相同 idempotency_key 已被用于另一笔不同请求");
-    }
-    return { ...(hit.result as WriteResult), idempotent_replay: true };
-  }
-
-  const baseRow =
-    bucket.overrides[entryId] ??
-    bucket.created.find((r) => r.entry_id === entryId) ??
-    ctx.allRows?.find((r) => r.entry_id === entryId) ??
-    ctx.currentRow;
-  if (!baseRow) throw new Error(`YUNSHU_NOT_FOUND: 找不到账目 ${entryId}`);
-  if (baseRow.status === "voided") throw new Error("YUNSHU_INVALID_ARGUMENT: 已作废账目不可编辑");
-  if (baseRow.revision !== req.expected_revision) {
-    throw new Error(`YUNSHU_REVISION_CONFLICT: 版本冲突：期望 revision=${req.expected_revision}，当前 revision=${baseRow.revision}`);
-  }
-
-  const nowIso = new Date().toISOString();
-  const prevMeta = bucket.meta[entryId] ?? { note: null, voided_at: null, void_reason: null };
-  const beforeSnap = buildSnapshot(baseRow, prevMeta, nowIso);
-
-  const nextCategoryId =
-    req.category_id !== undefined ? (req.category_id.trim() || null) : baseRow.category_id;
-  const nextBusinessDate = req.occurred_at ? req.occurred_at.slice(0, 10) : baseRow.business_date;
-  const nextOccurredAt = req.occurred_at
-    ? req.occurred_at.includes("T")
-      ? req.occurred_at
-      : `${nextBusinessDate}T12:00:00+08:00`
-    : baseRow.occurred_at;
-  const nextAccountName =
-    req.account_id !== undefined && req.account_id !== ""
-      ? resolveAccountNameFromId(req.account_id, ctx.accountOptions ?? [], ctx.accounts)
-      : baseRow.account_name;
-
-  const updatedRow: EntryRow = {
-    ...baseRow,
-    business_date: nextBusinessDate,
-    occurred_at: nextOccurredAt,
-    amount_minor: req.amount_minor && req.amount_minor > 0 ? req.amount_minor : baseRow.amount_minor,
-    direction: req.direction || baseRow.direction,
-    merchant_name: req.merchant_name !== undefined ? req.merchant_name.trim() || null : baseRow.merchant_name,
-    category_id: nextCategoryId,
-    category_name: categoryNameById(nextCategoryId),
-    account_name: nextAccountName,
-    revision: baseRow.revision + 1,
-  };
-  const nextMeta: EntryNoteMeta = {
-    ...prevMeta,
-    note: req.note !== undefined ? req.note.trim() || null : prevMeta.note,
-  };
-
-  bucket.overrides[entryId] = updatedRow;
-  bucket.meta[entryId] = nextMeta;
-
-  const afterSnap = buildSnapshot(updatedRow, nextMeta, nowIso);
-  const res = nextPreviewWriteResult(bucket, "entry.edit", beforeSnap, afterSnap, nowIso);
-  bucket.idempotency[`edit:${key}`] = { fingerprint: fp, result: res };
-  emitPreviewChange();
-  return res;
-}
-
-export async function voidEntry(entryId: string, req: WriteRequest, ctx: WriteCallContext): Promise<WriteResult> {
-  if (!isPreview()) {
-    return Ledger.voidEntry(entryId, req);
-  }
-  const bucket = previewBuckets[toDatasetKey(ctx.dataset)];
-  const key = (req.idempotency_key || "").trim();
-  if (!key) throw new Error("YUNSHU_INVALID_ARGUMENT: 写操作必须提供 idempotency_key");
-  if (!req.expected_revision || req.expected_revision <= 0) {
-    throw new Error("YUNSHU_INVALID_ARGUMENT: 作废账目必须提供正整数 expected_revision");
-  }
-
-  const fp = simpleHexHash(JSON.stringify({ op: "void", entryId, req: { ...req, idempotency_key: "" } }));
-  const hit = bucket.idempotency[`void:${key}`];
-  if (hit) {
-    if (hit.fingerprint !== fp) {
-      throw new Error("YUNSHU_IDEMPOTENCY_CONFLICT: 相同 idempotency_key 已被用于另一笔不同请求");
-    }
-    return { ...(hit.result as WriteResult), idempotent_replay: true };
-  }
-
-  const baseRow =
-    bucket.overrides[entryId] ??
-    bucket.created.find((r) => r.entry_id === entryId) ??
-    ctx.allRows?.find((r) => r.entry_id === entryId) ??
-    ctx.currentRow;
-  if (!baseRow) throw new Error(`YUNSHU_NOT_FOUND: 找不到账目 ${entryId}`);
-  if (baseRow.revision !== req.expected_revision) {
-    throw new Error(`YUNSHU_REVISION_CONFLICT: 版本冲突：期望 revision=${req.expected_revision}，当前 revision=${baseRow.revision}`);
-  }
-  if (baseRow.status === "voided") {
-    throw new Error("YUNSHU_INVALID_ARGUMENT: 账目已处于作废状态");
-  }
-
-  const nowIso = new Date().toISOString();
-  const prevMeta = bucket.meta[entryId] ?? { note: null, voided_at: null, void_reason: null };
-  const beforeSnap = buildSnapshot(baseRow, prevMeta, nowIso);
-
-  const voidedRow: EntryRow = {
-    ...baseRow,
-    status: "voided",
-    pending_reason: null,
-    revision: baseRow.revision + 1,
-  };
-  const nextMeta: EntryNoteMeta = {
-    ...prevMeta,
-    voided_at: nowIso,
-    void_reason: req.reason?.trim() || null,
-  };
-  bucket.overrides[entryId] = voidedRow;
-  bucket.meta[entryId] = nextMeta;
-
-  const afterSnap = buildSnapshot(voidedRow, nextMeta, nowIso);
-  const res = nextPreviewWriteResult(bucket, "entry.void", beforeSnap, afterSnap, nowIso);
-  bucket.idempotency[`void:${key}`] = { fingerprint: fp, result: res };
-  emitPreviewChange();
-  return res;
+export async function voidEntry(entryId: string, req: WriteRequest, _ctx: WriteCallContext): Promise<WriteResult> {
+  return Ledger.voidEntry(entryId, req);
 }
 
 export async function confirmEntries(
   entryIds: string[],
   req: WriteRequest,
-  ctx: WriteCallContext,
+  _ctx: WriteCallContext,
 ): Promise<WriteResult[]> {
-  if (!isPreview()) {
-    return Ledger.confirmEntries(entryIds, req);
-  }
-  const bucket = previewBuckets[toDatasetKey(ctx.dataset)];
-  const key = (req.idempotency_key || "").trim();
-  if (!key) throw new Error("YUNSHU_INVALID_ARGUMENT: 写操作必须提供 idempotency_key");
-  if (entryIds.length === 0) throw new Error("YUNSHU_INVALID_ARGUMENT: 批量确认至少需要 1 条账目 ID");
-
-  const fp = simpleHexHash(JSON.stringify({ op: "confirm", entryIds, req: { ...req, idempotency_key: "" } }));
-  const hit = bucket.idempotency[`confirm:${key}`];
-  if (hit) {
-    if (hit.fingerprint !== fp) {
-      throw new Error("YUNSHU_IDEMPOTENCY_CONFLICT: 相同 idempotency_key 已被用于另一笔不同请求");
-    }
-    return (hit.result as WriteResult[]).map((r) => ({ ...r, idempotent_replay: true }));
-  }
-
-  // All-or-nothing 预检（镜像后端单事务语义）
-  const targets: EntryRow[] = [];
-  for (const id of entryIds) {
-    const row =
-      bucket.overrides[id] ??
-      bucket.created.find((r) => r.entry_id === id) ??
-      ctx.allRows?.find((r) => r.entry_id === id);
-    if (!row) throw new Error(`YUNSHU_NOT_FOUND: 找不到账目 ${id}`);
-    if (row.status !== "pending") {
-      if (row.status === "confirmed") {
-        throw new Error(`YUNSHU_REVISION_CONFLICT: 账目 ${id} 已确认，无法重复确认`);
-      }
-      throw new Error(`YUNSHU_INVALID_ARGUMENT: 账目 ${id} 当前状态为 ${row.status}，仅待确认账目可确认`);
-    }
-    const wantRev = req.expected_revisions?.[id] ?? (req.expected_revision || 0);
-    if (wantRev > 0 && row.revision !== wantRev) {
-      throw new Error(`YUNSHU_REVISION_CONFLICT: 账目 ${id} 版本冲突：期望 ${wantRev}，当前 ${row.revision}`);
-    }
-    targets.push(row);
-  }
-
-  const nowIso = new Date().toISOString();
-  const results: WriteResult[] = [];
-  for (const baseRow of targets) {
-    const prevMeta = bucket.meta[baseRow.entry_id] ?? { note: null, voided_at: null, void_reason: null };
-    const beforeSnap = buildSnapshot(baseRow, prevMeta, nowIso);
-    const confirmedRow: EntryRow = {
-      ...baseRow,
-      status: "confirmed",
-      pending_reason: null,
-      revision: baseRow.revision + 1,
-    };
-    bucket.overrides[baseRow.entry_id] = confirmedRow;
-    const afterSnap = buildSnapshot(confirmedRow, prevMeta, nowIso);
-    results.push(nextPreviewWriteResult(bucket, "entry.confirm", beforeSnap, afterSnap, nowIso));
-  }
-
-  bucket.idempotency[`confirm:${key}`] = { fingerprint: fp, result: results };
-  emitPreviewChange();
-  return results;
+  return Ledger.confirmEntries(entryIds, req);
 }
 
 export async function listEntrySettlements(
   entryId: string,
-  dataset: string | undefined,
+  _dataset: string | undefined,
 ): Promise<EntrySettlement[]> {
-  if (!isPreview()) {
-    return Ledger.listEntrySettlements(entryId);
-  }
-  const bucket = previewBuckets[toDatasetKey(dataset)];
-  const local = bucket.settlements[entryId];
-  if (local && local.length > 0) {
-    return local.map((item) => ({ ...item }));
-  }
-  return Ledger.listEntrySettlements(entryId).catch(() => []);
+  return Ledger.listEntrySettlements(entryId);
 }
 
 export async function recordEntrySettlement(
   entryId: string,
   req: EntrySettlementWriteRequest,
-  ctx: WriteCallContext,
+  _ctx: WriteCallContext,
 ): Promise<EntrySettlementWriteResult> {
-  if (!isPreview()) {
-    return Ledger.recordEntrySettlement(entryId, req);
-  }
-  if (toDatasetKey(ctx.dataset) === "demo") {
-    throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，请切换到真实数据后再录入人民币结算");
-  }
-  const bucket = previewBuckets[toDatasetKey(ctx.dataset)];
-  const key = (req.idempotency_key || "").trim();
-  if (!key) throw new Error("YUNSHU_INVALID_ARGUMENT: 写操作必须提供 idempotency_key");
-
-  const fp = simpleHexHash(JSON.stringify({ op: "settle", entryId, req: { ...req, idempotency_key: "" } }));
-  const hit = bucket.idempotency[`settle:${key}`];
-  if (hit) {
-    if (hit.fingerprint !== fp) {
-      throw new Error("YUNSHU_IDEMPOTENCY_CONFLICT: 相同 idempotency_key 已被用于另一笔不同请求");
-    }
-    return { ...(hit.result as EntrySettlementWriteResult), idempotent_replay: true };
-  }
-
-  const baseRow =
-    bucket.overrides[entryId] ??
-    bucket.created.find((r) => r.entry_id === entryId) ??
-    ctx.allRows?.find((r) => r.entry_id === entryId) ??
-    ctx.currentRow;
-  if (!baseRow) throw new Error(`YUNSHU_NOT_FOUND: 找不到账目 ${entryId}`);
-  if (baseRow.status === "voided") throw new Error("YUNSHU_INVALID_ARGUMENT: 已作废账目不能登记结算");
-
-  const nowIso = new Date().toISOString();
-  const prevMeta = bucket.meta[entryId] ?? { note: null, voided_at: null, void_reason: null };
-  const beforeSnap = buildSnapshot(baseRow, prevMeta, nowIso);
-  const applied = await applyPreviewSettlementToBucket(
-    bucket,
-    ctx.dataset,
-    entryId,
-    baseRow.amount_minor,
-    baseRow.currency,
-    baseRow.business_date,
-    req,
-    nowIso,
-  );
-  const updatedRow: EntryRow = {
-    ...baseRow,
-    ...applied.rowFields,
-  };
-  bucket.overrides[entryId] = updatedRow;
-  const afterSnap = buildSnapshot(updatedRow, prevMeta, nowIso);
-  const writeRes = nextPreviewWriteResult(bucket, "entry.settlement_record", beforeSnap, afterSnap, nowIso);
-  const result: EntrySettlementWriteResult = {
-    settlement_id: applied.settlement.settlement_id,
-    entry_id: entryId,
-    audit_id: writeRes.audit_id,
-    before_hash: writeRes.before_hash,
-    after_hash: writeRes.after_hash,
-    prev_event_hash: writeRes.prev_event_hash,
-    event_hash: writeRes.event_hash,
-    change_id: writeRes.change_id,
-    change_seq: writeRes.change_seq,
-    occurred_at: nowIso,
-    idempotent_replay: false,
-    settlement: applied.settlement,
-    ...(applied.snapshot ? { snapshot: applied.snapshot } : {}),
-  };
-  bucket.idempotency[`settle:${key}`] = { fingerprint: fp, result };
-  emitPreviewChange();
-  return result;
+  return Ledger.recordEntrySettlement(entryId, req);
 }

@@ -393,9 +393,7 @@ export function UnifiedAccountWizard({
         });
       } else {
         // M1 兼容路径：先创建账户并自动关联资产/负债，零概念割裂
-        let createdAccountId = "";
-        try {
-          const acctRes = await Accounts.createAccount({
+        const acctRes = await Accounts.createAccount({
             idempotency_key: `${idempotencyKeyRef.current}:acct`,
             name: trimmedName,
             account_type: accountType,
@@ -403,10 +401,7 @@ export function UnifiedAccountWizard({
             currency,
             last4: cleanLast4,
           });
-          createdAccountId = acctRes.account_id;
-        } catch {
-          // 演示模式或同名账户时继续写资产/负债投影
-        }
+        const createdAccountId = acctRes.account_id;
 
         if (kind === "credit_debt") {
           const debtMinor = parsedAmount.minor ?? 0;

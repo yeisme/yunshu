@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"yunshu/internal/testfixture"
 
 	"yunshu/internal/app"
-	"yunshu/internal/ledger"
 	"yunshu/internal/model"
 	"yunshu/internal/store"
 )
@@ -63,7 +63,7 @@ func pageText(s *string) string {
 }
 
 func TestLedgerPageAllRowsAgainstSnapshotEverySortAndSize(t *testing.T) {
-	demo := ledger.Demo()
+	demo := testfixture.Ledger()
 	a, st := openTestApp(t, app.WithClock(demo.AsOf))
 	if err := st.Seed(demo.SeedData()); err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestLedgerPageAllRowsAgainstSnapshotEverySortAndSize(t *testing.T) {
 
 func ledgerPageSeed(t *testing.T, st *store.Store, at time.Time, entries []model.LedgerEntry) {
 	t.Helper()
-	data := ledger.HistoricalSample().SeedData()
+	data := testfixture.HistoricalSample().SeedData()
 	prototype := data.Entries[0]
 	data.At = at
 	data.Entries = nil

@@ -31,7 +31,7 @@ import {
 import { cn } from "@/lib/utils";
 import {
   categoryNameById, createEntry, DEFAULT_MANUAL_ACCOUNT, deriveAccountOptions, deriveTopMerchants,
-  DIRECTION_OPTIONS, directionLabel, formatMinorForInput, generateIdempotencyKey, getPreviewEntryMeta,
+  DIRECTION_OPTIONS, directionLabel, formatMinorForInput, generateIdempotencyKey,
   isValidYmd, parseEntryApiError, resolveAccountIdFromName, resolveAccountNameFromId,
   todayInShanghai, UNCATEGORIZED_VALUE, updateEntry, type EntryDirection, type ParsedEntryError,
 } from "./entry-service";
@@ -381,10 +381,7 @@ export function EntryFormDialog({
   const busy = busyIntent !== null;
   const isEdit = mode === "edit";
   const isConfirmedEdit = isEdit && entry?.status === "confirmed";
-  const initialEditNote = useMemo(
-    () => (isEdit && entry ? (getPreviewEntryMeta(entry.entry_id, info?.dataset)?.note ?? "") : ""),
-    [isEdit, entry, info?.dataset],
-  );
+  const initialEditNote = "";
 
   const resetIdempotency = () => {
     idempotencyKeyRef.current = generateIdempotencyKey(isEdit ? "edit" : "create");
@@ -572,7 +569,7 @@ export function EntryFormDialog({
           merchant: entry.merchant_name ?? "",
           categoryValue: entry.category_id ?? UNCATEGORIZED_VALUE,
           accountValue: matchedAcct?.account_id ?? resolveAccountIdFromName(entry.account_name),
-          note: getPreviewEntryMeta(entry.entry_id, info?.dataset)?.note ?? "",
+          note: initialEditNote,
         });
         setForm(next);
         setBaseline(next);

@@ -17,7 +17,7 @@ const shockLookbackMonths = 6
 
 // BuildLiveShockService constructs a read-only live *planning.Service for ShockRunway
 // from persisted SQLite balance sheet assets, liabilities, goals, planning_baseline,
-// sources, and confirmed ledger entries without mixing demo data.
+// sources, and confirmed ledger entries.
 func (a *App) BuildLiveShockService(ctx context.Context) (*planning.Service, error) {
 	if err := a.requireStore(); err != nil {
 		return nil, err

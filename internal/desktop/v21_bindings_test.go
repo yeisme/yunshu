@@ -6,7 +6,7 @@ import (
 )
 
 func TestV21BindingsEndToEnd(t *testing.T) {
-	svc, rt, _ := newTestService(t, openTestStore(t))
+	svc, _, _ := newTestService(t, openTestStore(t))
 	day := "2026-11-01"
 	amount := int64(10000)
 	create := func(name string) string {
@@ -55,13 +55,6 @@ func TestV21BindingsEndToEnd(t *testing.T) {
 	if err != nil || *rec.Account.ComputedBalanceMinor != 1234 {
 		t.Fatal(rec, err)
 	}
-	rt.setDataset(DatasetDemo)
-	if _, err := svc.CreateTransfer(tr); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatal(err)
-	}
-	if list, err := svc.ListTransfers(app.TransferListQuery{}); err != nil || len(list.Items) != 0 {
-		t.Fatal(list, err)
-	}
 	zero := int64(0)
 	schedule, err := svc.PreviewLoanSchedule(app.LoanScheduleRequest{Method: "equal_principal", PrincipalMinor: 100, AnnualRateBps: &zero, TotalMonths: 2, StartDate: day})
 	if err != nil || len(schedule.Schedule) != 2 {
@@ -79,18 +72,5 @@ func TestV21BindingsEndToEnd(t *testing.T) {
 	})
 	if err != nil || len(zeroPrepaySchedule.Schedule) != 360 {
 		t.Fatalf("demo PreviewLoanSchedule(prepayment_minor=0, shorten_term) = len %d err=%v", len(zeroPrepaySchedule.Schedule), err)
-	}
-	demoCenter, err := svc.MonthlyCenter("2026-11")
-	if err != nil {
-		t.Fatalf("demo MonthlyCenter(2026-11): %v", err)
-	}
-	if demoCenter.TotalIncomeMinor == nil || *demoCenter.TotalIncomeMinor != 2_400_000 {
-		t.Fatalf("demo MonthlyCenter income = %v, want 2400000", demoCenter.TotalIncomeMinor)
-	}
-	if demoCenter.FixedExpenseMinor == nil || *demoCenter.FixedExpenseMinor <= 0 || demoCenter.DiscretionaryExpenseMinor == nil || *demoCenter.DiscretionaryExpenseMinor <= 0 {
-		t.Fatalf("demo MonthlyCenter expenses should be positive: fixed=%v disc=%v", demoCenter.FixedExpenseMinor, demoCenter.DiscretionaryExpenseMinor)
-	}
-	if demoCenter.NetSavingsMinor == nil || demoCenter.SavingsRate == nil || len(demoCenter.Waterfall) != 4 {
-		t.Fatalf("demo MonthlyCenter missing savings/waterfall: %+v", demoCenter)
 	}
 }

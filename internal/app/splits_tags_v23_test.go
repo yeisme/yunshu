@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"yunshu/internal/ledger"
 	"yunshu/internal/store"
+	"yunshu/internal/testfixture"
 )
 
 func TestSplitsTagsAndIndexedPage(t *testing.T) {
@@ -16,7 +16,7 @@ func TestSplitsTagsAndIndexedPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	demo := ledger.Demo()
+	demo := testfixture.Ledger()
 	if err := st.Seed(demo.SeedData()); err != nil {
 		t.Fatal(err)
 	}

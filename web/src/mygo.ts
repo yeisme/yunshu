@@ -650,6 +650,13 @@ export interface CashflowResult {
   safe_to_spend: SafeToSpend;
 }
 
+export interface CategoryDetails {
+  icon_key?: string;
+  group_tag?: string;
+  monthly_budget_minor?: number;
+  note?: string;
+}
+
 export interface CategoryMonthlyFastItem {
   category_id: string;
   category_name: string;
@@ -673,6 +680,23 @@ export interface CategoryMonthlyFastSummary {
   as_of: string;
 }
 
+export interface CategoryReorderItem {
+  category_id: string;
+  expected_revision: number;
+  sort_order: number;
+}
+
+export interface CategoryReorderRequest {
+  idempotency_key: string;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  items: CategoryReorderItem[];
+}
+
 export interface CategoryShare {
   category_id: string;
   name: string;
@@ -681,6 +705,56 @@ export interface CategoryShare {
   delta_minor: number | null;
   direction: string;
   entry_count: number;
+}
+
+export interface CategorySnapshot {
+  details?: CategoryDetails;
+  category_id: string;
+  name: string;
+  kind: string;
+  is_system: boolean;
+  sort_order: number;
+  status: string;
+  revision: number;
+  entry_count: number;
+  confirmed_entry_count: number;
+  confirmed_total_minor: number;
+}
+
+export interface CategoryWriteRequest {
+  details?: CategoryDetails;
+  idempotency_key: string;
+  expected_revision?: number;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  category_id?: string;
+  name?: string;
+  kind?: string;
+  sort_order?: number;
+  target_category_id?: string;
+}
+
+export interface CategoryWriteResult {
+  category_id: string;
+  status: string;
+  revision: number;
+  audit_id: string;
+  before_hash?: string;
+  after_hash: string;
+  prev_event_hash?: string;
+  event_hash: string;
+  change_id: string;
+  change_seq: number;
+  occurred_at: string;
+  idempotent_replay: boolean;
+  category: CategorySnapshot;
+  target_category_id?: string;
+  migrated_entry_count: number;
+  migrated_confirmed_count: number;
 }
 
 export interface ClassificationRuleApplyRequest {
@@ -2205,6 +2279,16 @@ export interface ListAccountsQuery {
   limit?: number;
 }
 
+export interface ListCategoriesPayload {
+  items: CategorySnapshot[];
+  total: number;
+}
+
+export interface ListCategoriesQuery {
+  kind?: string;
+  include_archived?: boolean;
+}
+
 export interface ListClassificationRulesPayload {
   items: ClassificationRuleSnapshot[];
   total: number;
@@ -3422,6 +3506,17 @@ export const Categories = {
   monthlySummaryFast: bind<[string], CategoryMonthlyFastSummary>("Categories.MonthlySummaryFast", (month: string) => [month]),
 } as const;
 
+/** Category bindings expose the persisted catalogue and audited mutations. */
+export const Category = {
+  archive: bind<[string, CategoryWriteRequest], CategoryWriteResult>("Category.Archive", (id: string, req: CategoryWriteRequest) => [id, req]),
+  create: bind<[CategoryWriteRequest], CategoryWriteResult>("Category.Create", (req: CategoryWriteRequest) => [req]),
+  list: bind<[ListCategoriesQuery], ListCategoriesPayload>("Category.List", (q: ListCategoriesQuery) => [q]),
+  merge: bind<[string, CategoryWriteRequest], CategoryWriteResult>("Category.Merge", (id: string, req: CategoryWriteRequest) => [id, req]),
+  reorder: bind<[CategoryReorderRequest], CategoryWriteResult[]>("Category.Reorder", (req: CategoryReorderRequest) => [req]),
+  restore: bind<[string, CategoryWriteRequest], CategoryWriteResult>("Category.Restore", (id: string, req: CategoryWriteRequest) => [id, req]),
+  update: bind<[string, CategoryWriteRequest], CategoryWriteResult>("Category.Update", (id: string, req: CategoryWriteRequest) => [id, req]),
+} as const;
+
 /**
  * Subscriptions exposes audited subscription CRUD and lifecycle transitions
  * (create, edit, pause, cancel) backed by internal/app.
@@ -3716,11 +3811,11 @@ export const BalanceSheet = {
   /** ListValuationHistory lists immutable asset_valuation_history entries (filtered by assetID when non-empty). */
   listValuationHistory: bind<[string], ValuationHistoryItem[]>("BalanceSheet.ListValuationHistory", (assetID: string) => [assetID]),
   previewLoanSchedule: bind<[LoanScheduleRequest], LoanScheduleResult>("BalanceSheet.PreviewLoanSchedule", (req: LoanScheduleRequest) => [req]),
-  /** RecordValuation updates one asset's latest valuation (in memory for demo; persisted with history + audit for real). */
+  /** RecordValuation updates one asset's latest valuation (persisted with history and audit). */
   recordValuation: bind<[string, number, string, string], AssetValuation>("BalanceSheet.RecordValuation", (assetID: string, marketValueMinor: number, valuationAt: string, source: string) => [assetID, marketValueMinor, valuationAt, source]),
   /** RecordValuationCheckin records a valuation check-in with optional note and returns the updated asset and valuation ID. */
   recordValuationCheckin: bind<[ValuationCheckinRequest], ValuationCheckinResult>("BalanceSheet.RecordValuationCheckin", (req: ValuationCheckinRequest) => [req]),
-  /** Snapshot returns the active dataset's balance sheet (demo vector or real SQLite + FX). */
+  /** Snapshot returns the active dataset's balance sheet (SQLite + FX). */
   snapshot: bind<[], BalanceSheetScreen>("BalanceSheet.Snapshot", () => []),
   /** UpdateAsset updates an active persisted asset. */
   updateAsset: bind<[AssetUpdateRequest], AssetWriteResult>("BalanceSheet.UpdateAsset", (req: AssetUpdateRequest) => [req]),
@@ -3728,7 +3823,7 @@ export const BalanceSheet = {
   updateLiability: bind<[LiabilityUpdateRequest], LiabilityWriteResult>("BalanceSheet.UpdateLiability", (req: LiabilityUpdateRequest) => [req]),
 } as const;
 
-/** Workspace switches between persisted real data and the isolated, generated demo. */
+/** Workspace describes the active SQLite ledger. */
 export const Workspace = {
   info: bind<[], WorkspaceInfo>("Workspace.Info", () => []),
   /**
@@ -3736,6 +3831,7 @@ export const Workspace = {
    * workspace home. It deliberately does not recalculate any ledger formula.
    */
   personalBrief: bind<[], PersonalBrief>("Workspace.PersonalBrief", () => []),
+  /** SetDataset is retained for compatibility with earlier clients. */
   setDataset: bind<[string], WorkspaceInfo>("Workspace.SetDataset", (key: string) => [key]),
 } as const;
 

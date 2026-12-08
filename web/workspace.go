@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"yunshu/internal/desktop"
@@ -16,6 +17,33 @@ import (
 	"yunshu/internal/model"
 	"yunshu/internal/obs"
 )
+
+var cst = model.Shanghai
+
+var (
+	mu        sync.RWMutex
+	appStore  *Store
+	realClock = time.Now
+)
+
+func setAppStore(s *Store) { mu.Lock(); appStore = s; mu.Unlock() }
+
+func activeReader() (ledger.Reader, time.Time) {
+	mu.RLock()
+	s, now := appStore, realClock
+	mu.RUnlock()
+	if s == nil {
+		return ledger.ReaderFunc(func(time.Time) (*ledger.Dataset, error) {
+			return nil, fmt.Errorf("SQLite store is not ready")
+		}), now()
+	}
+	return s, now()
+}
+
+func active() (*ledger.Dataset, error) {
+	reader, asOf := activeReader()
+	return reader.Dataset(asOf)
+}
 
 type ConfirmationTicket struct {
 	TicketID         string    `json:"ticket_id"`
@@ -51,13 +79,10 @@ func randomToken(bytes int) string {
 }
 
 func logCall(method string) {
-	mu.RLock()
-	key := current
-	mu.RUnlock()
 	obs.Default().Logger("runtime").Debug("bound_call",
 		slog.String("event", "bound_call"),
 		slog.String("method", method),
-		slog.String("dataset", key),
+		slog.String("dataset", desktop.DatasetReal),
 	)
 }
 
@@ -75,27 +100,23 @@ func (envelopeWorkspace) Info() model.Envelope[WorkspaceInfo] {
 		Refs: []string{}, Warnings: []string{}}
 }
 
-// Workspace switches between persisted real data and the isolated, generated demo.
+// Workspace describes the active SQLite ledger.
 type Workspace struct{}
 
 // PersonalBrief composes existing read-only domain services for the personal
 // workspace home. It deliberately does not recalculate any ledger formula.
 func (Workspace) PersonalBrief() (PersonalBrief, error) {
 	mu.RLock()
-	key, store, now := current, appStore, realClock
+	store, now := appStore, realClock
 	mu.RUnlock()
-	d := demo
-	if key == "real" {
-		if store == nil {
-			return PersonalBrief{}, fmt.Errorf("SQLite store is not ready")
-		}
-		var err error
-		d, err = store.Dataset(now())
-		if err != nil {
-			return PersonalBrief{}, err
-		}
+	if store == nil {
+		return PersonalBrief{}, fmt.Errorf("SQLite store is not ready")
 	}
-	info, err := workspaceInfo(key, d.AsOf(), store)
+	d, err := store.Dataset(now())
+	if err != nil {
+		return PersonalBrief{}, err
+	}
+	info, err := workspaceInfo(d.AsOf(), store)
 	if err != nil {
 		return PersonalBrief{}, err
 	}
@@ -122,52 +143,26 @@ func (Workspace) PersonalBrief() (PersonalBrief, error) {
 
 func (Workspace) Info() (WorkspaceInfo, error) {
 	mu.RLock()
-	key, s, now := current, appStore, realClock
-	mu.RUnlock()
-	if key == "demo" {
-		return workspaceInfo(key, demo.AsOf(), s)
-	}
-	return workspaceInfo(key, now().In(model.Shanghai), s)
-}
-
-func workspaceInfo(key string, asOf time.Time, s *Store) (WorkspaceInfo, error) {
-	if s == nil && key == "real" {
-		return WorkspaceInfo{}, fmt.Errorf("SQLite store is not ready")
-	}
-	n := 0
-	if s != nil {
-		var err error
-		n, err = s.CountEntries()
-		if err != nil {
-			return WorkspaceInfo{}, err
-		}
-	}
-	return WorkspaceInfo{Dataset: key, Datasets: []DatasetInfo{{Key: "real", Label: "真实数据", Description: "SQLite 本地账本", EntryCount: n}, demo.Info()}, AsOf: asOf.Format(time.RFC3339), Timezone: "Asia/Shanghai", GoVersion: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH}, nil
-}
-func (w Workspace) SetDataset(key string) (WorkspaceInfo, error) {
-	if key != "real" && key != "demo" {
-		return WorkspaceInfo{}, fmt.Errorf("unknown dataset %q", key)
-	}
-	mu.RLock()
 	s, now := appStore, realClock
 	mu.RUnlock()
-	if key == "real" {
-		if s == nil {
-			return WorkspaceInfo{}, fmt.Errorf("SQLite store is not ready")
-		}
-		if _, err := s.Dataset(now()); err != nil {
-			return WorkspaceInfo{}, err
-		}
+	return workspaceInfo(now().In(model.Shanghai), s)
+}
+
+func workspaceInfo(asOf time.Time, s *Store) (WorkspaceInfo, error) {
+	if s == nil {
+		return WorkspaceInfo{}, fmt.Errorf("SQLite store is not ready")
 	}
-	mu.Lock()
-	current = key
-	mu.Unlock()
-	if s != nil {
-		// Persisting is best effort: a read-only data directory must not stop
-		// the in-memory switch the user just asked for.
-		if err := desktop.SaveDatasetPreference(s.Path(), key); err != nil {
-			slog.Warn("save dataset preference", slog.String("dataset", key), slog.Any("error", err))
-		}
+	n, err := s.CountEntries()
+	if err != nil {
+		return WorkspaceInfo{}, err
+	}
+	return WorkspaceInfo{Dataset: desktop.DatasetReal, Datasets: []DatasetInfo{{Key: desktop.DatasetReal, Label: "本地账本", Description: "SQLite 本地账本", EntryCount: n}}, AsOf: asOf.Format(time.RFC3339), Timezone: "Asia/Shanghai", GoVersion: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH}, nil
+}
+
+// SetDataset is retained for compatibility with earlier clients.
+func (w Workspace) SetDataset(key string) (WorkspaceInfo, error) {
+	if key != desktop.DatasetReal {
+		return WorkspaceInfo{}, fmt.Errorf("unknown dataset %q", key)
 	}
 	return w.Info()
 }

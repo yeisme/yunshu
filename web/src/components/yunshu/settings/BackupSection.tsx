@@ -24,9 +24,7 @@ import { useGo, type GoState } from "@/lib/go";
 import {
   backupAgeLabel,
   backupKindLabel,
-  backupModeOf,
   backupProtection,
-  DEMO_READ_ONLY_NOTICE,
   formatBackupSize,
   formatBackupTime,
   formatRowCount,
@@ -73,7 +71,6 @@ interface Notice {
 }
 
 export interface BackupSectionProps {
-  /** Workspace dataset key. Anything other than "real" is read-only demo mode. */
   dataset?: string;
   /** Snapshot list. The page owns the fetch so its「上次备份」overview reads the same state. */
   backups: GoState<StoreBackupRecord[]>;
@@ -91,16 +88,13 @@ const PROTECTION_TONE: Record<BackupProtection["tone"], { box: string; icon: str
  * 本地 SQLite 快照备份与恢复（docs/backup-restore-2026-11-22.md），直接调用类型化的 `Store.*` 绑定：
  * - 真实账本（dataset === "real"）：一键 `Store.backup("")`、`Store.verify(path)` 实时 PRAGMA 校验、
  *   `Store.restore(path)` 恢复（Go 侧先留存 `.pre-restore` 再原子替换），成功后通知页面整体刷新
- * - 演示数据（其余数据集）：只读。保留演示快照的校验，备份与恢复写入停用并说明原因
  * - 列表与恢复确认框都展示各关键表的记录数，覆盖前可以逐项核对
  */
 export function BackupSection({ dataset, backups, onRestored }: BackupSectionProps) {
-  const mode = backupModeOf(dataset);
-  const readOnly = mode === "demo";
   const records = backups.data ?? [];
   const latest = newestBackup(records);
   const now = new Date();
-  const protection = backupProtection(records, mode, now);
+  const protection = backupProtection(records, now);
 
   const archives = useGo(() => Store.listArchiveBundles(), [dataset]);
   const archiveItems = archives.data ?? [];
@@ -115,7 +109,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [archiveExported, setArchiveExported] = useState<StoreArchiveResult | null>(null);
   const [archiveVerifyPath, setArchiveVerifyPath] = useState(
-    readOnly ? "/preview/demo/archives/yunshu-archive-20261130-080000.ysarchive.zip" : "",
+    "",
   );
   const [archiveVerified, setArchiveVerified] = useState<StoreArchiveVerifyResult | null>(null);
   const [archiveError, setArchiveError] = useState<string | null>(null);
@@ -127,7 +121,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
     busy?.action === action && (path == null || ("path" in busy && busy.path === path));
 
   const handleBackupNow = async () => {
-    if (readOnly || busy) return;
+    if (busy) return;
     setBusy({ action: "backup" });
     setNotice(null);
     try {
@@ -182,7 +176,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
   };
 
   const handleConfirmRestore = async () => {
-    if (!restoreTarget || !ackOverwrite || readOnly || busy) return;
+    if (!restoreTarget || !ackOverwrite || busy) return;
     const target = restoreTarget;
     setBusy({ action: "restore", path: target.path });
     setRestoreError(null);
@@ -205,7 +199,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
   };
 
   const handleExportArchive = async () => {
-    if (readOnly || busy) return;
+    if (busy) return;
     setBusy({ action: "archive_export" });
     setArchiveError(null);
     setNotice(null);
@@ -261,7 +255,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
   };
 
   const handleConfirmArchiveRestore = async () => {
-    if (!archiveRestoreTarget || !ackArchiveOverwrite || readOnly || busy) return;
+    if (!archiveRestoreTarget || !ackArchiveOverwrite || busy) return;
     const target = archiveRestoreTarget;
     setBusy({ action: "archive_restore", path: target.archive_path });
     setArchiveRestoreError(null);
@@ -313,10 +307,10 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
           <Button
             type="button"
             size="sm"
-            disabled={readOnly || busy != null}
+            disabled={busy != null}
             onClick={() => void handleBackupNow()}
             aria-label={
-              readOnly ? "立即备份（演示数据只读，不可用）" : isBusy("backup") ? "正在备份当前数据库" : "立即备份当前数据库"
+              isBusy("backup") ? "正在备份当前数据库" : "立即备份当前数据库"
             }
             data-testid="backup-now-btn"
           >
@@ -328,7 +322,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
       contentClassName="flex flex-col gap-3"
     >
       {backups.error ? (
-        <div data-testid="backup-backend-status" data-mode={mode} data-tone="error">
+        <div data-testid="backup-backend-status" data-mode={dataset} data-tone="error">
           <EmptyState
             variant="sync_failed"
             layout="banner"
@@ -340,7 +334,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
       ) : (
         <div
           data-testid="backup-backend-status"
-          data-mode={mode}
+          data-mode={dataset}
           data-tone={protection.tone}
           className={cn("flex items-start gap-2.5 rounded-lg border px-3 py-2.5", tone.box)}
         >
@@ -385,7 +379,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
           <span className="num font-normal text-muted-foreground">{backups.error ? "—" : records.length}</span>
         </h3>
         <span className="text-xs text-muted-foreground">
-          {readOnly ? "演示快照 · 只读" : "按时间倒序 · 自动保留最近 10 份"}
+          {"按时间倒序 · 自动保留最近 10 份"}
         </span>
       </div>
 
@@ -399,11 +393,9 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
           variant="no_data"
           layout="compact"
           icon={Archive}
-          title={readOnly ? "演示数据集不包含本地快照" : "还没有本地快照 · 执行一次备份建立保护点"}
+          title={"还没有本地快照 · 执行一次备份建立保护点"}
           description={
-            readOnly
-              ? "切换至真实账本后，可在这里创建、校验与恢复 SQLite 快照。"
-              : "立即备份会生成一致性快照，并记录时间、大小、schema 版本、SHA-256 与各表记录数。"
+            "立即备份会生成一致性快照，并记录时间、大小、schema 版本、SHA-256 与各表记录数。"
           }
         />
       ) : (
@@ -462,7 +454,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
                     variant="outline"
                     disabled={busy != null}
                     onClick={() => openRestore(b)}
-                    aria-label={readOnly ? `恢复 ${b.file}（演示只读，仅可查看恢复步骤）` : `恢复 ${b.file}`}
+                    aria-label={`恢复 ${b.file}`}
                     data-testid={`restore-backup-${b.file}`}
                   >
                     <RotateCcw className="size-3" aria-hidden="true" />
@@ -498,12 +490,10 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
             type="button"
             size="sm"
             variant="outline"
-            disabled={readOnly || busy != null}
+            disabled={busy != null}
             onClick={() => void handleExportArchive()}
             aria-label={
-              readOnly
-                ? "导出完整档案包（演示数据只读，不可用）"
-                : isBusy("archive_export")
+              isBusy("archive_export")
                   ? "正在导出完整档案包"
                   : "导出完整档案包 (.ysarchive.zip)"
             }
@@ -571,7 +561,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
               </span>
             </h4>
             <span className="text-xs text-muted-foreground">
-              {readOnly ? "演示档案 · 只读" : "按修改时间倒序 · 支持校验与整包恢复"}
+              {"按修改时间倒序 · 支持校验与整包恢复"}
             </span>
           </div>
 
@@ -635,9 +625,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
                         disabled={busy != null}
                         onClick={() => openArchiveRestore(item)}
                         aria-label={
-                          readOnly
-                            ? `恢复档案包 ${item.archive_file}（演示只读，仅可查看恢复步骤）`
-                            : `从档案包 ${item.archive_file} 恢复`
+                          `从档案包 ${item.archive_file} 恢复`
                         }
                         data-testid={`archive-restore-item-${item.archive_file}`}
                         className="max-md:min-h-9"
@@ -714,15 +702,13 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
         <DialogContent size="sm" preventOutsideClose data-testid="restore-confirm-dialog">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-              {readOnly ? (
-                <Eye className="size-4 shrink-0 text-info-text" aria-hidden="true" />
-              ) : (
+              {(
                 <AlertTriangle className="size-4 shrink-0 text-negative" aria-hidden="true" />
               )}
-              {readOnly ? "恢复步骤预览（演示只读）" : "确认从快照恢复数据库"}
+              {"确认从快照恢复数据库"}
             </DialogTitle>
             <DialogDescription>
-              {readOnly ? "可以核对快照与其中的记录数；演示数据不会被覆盖。" : "核对快照与其中的记录数；确认之后才会覆盖当前账本。"}
+              {"核对快照与其中的记录数；确认之后才会覆盖当前账本。"}
             </DialogDescription>
           </DialogHeader>
 
@@ -730,7 +716,6 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
             <RestoreReview
               target={restoreTarget}
               verifiedResult={verified[restoreTarget.path]}
-              readOnly={readOnly}
               now={now}
               ackOverwrite={ackOverwrite}
               onAckChange={setAckOverwrite}
@@ -746,11 +731,11 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
               type="button"
               variant="destructive"
               size="sm"
-              disabled={readOnly || !ackOverwrite || busy != null}
+              disabled={!ackOverwrite || busy != null}
               onClick={() => void handleConfirmRestore()}
               data-testid="restore-confirm-submit"
             >
-              {readOnly ? "演示数据不可恢复" : isBusy("restore") ? "正在恢复…" : "确认恢复并覆盖"}
+              {isBusy("restore") ? "正在恢复…" : "确认恢复并覆盖"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -765,28 +750,19 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
         <DialogContent size="sm" preventOutsideClose data-testid="archive-restore-confirm-dialog">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-              {readOnly ? (
-                <Eye className="size-4 shrink-0 text-info-text" aria-hidden="true" />
-              ) : (
+              {(
                 <AlertTriangle className="size-4 shrink-0 text-negative" aria-hidden="true" />
               )}
-              {readOnly ? "档案包恢复步骤预览（演示只读）" : "确认从完整档案包恢复"}
+              {"确认从完整档案包恢复"}
             </DialogTitle>
             <DialogDescription>
-              {readOnly
-                ? "可查看档案包信息与恢复校验说明；演示数据不会被覆盖。"
-                : "核对档案包文件信息；恢复将替换当前数据库与全部凭证附件。"}
+              {"核对档案包文件信息；恢复将替换当前数据库与全部凭证附件。"}
             </DialogDescription>
           </DialogHeader>
 
           {archiveRestoreTarget && (
             <div className="flex flex-col gap-3 text-xs">
-              {readOnly ? (
-                <p className="flex items-start gap-2 rounded-lg border border-info/30 bg-info-bg px-3 py-2.5 leading-5 text-info-text">
-                  <Eye className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                  <span>{DEMO_READ_ONLY_NOTICE}</span>
-                </p>
-              ) : (
+              {(
                 <div className="rounded-lg border border-negative/40 bg-negative-bg px-3 py-2.5 text-negative">
                   <p className="font-semibold">恢复会覆盖当前数据库与凭证附件</p>
                   <p className="mt-1 leading-5">
@@ -821,13 +797,12 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
               <label
                 className={cn(
                   "flex items-start gap-2.5 rounded-md border border-border px-3 py-2.5",
-                  readOnly ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+                  "cursor-pointer",
                 )}
               >
                 <input
                   type="checkbox"
                   checked={ackArchiveOverwrite}
-                  disabled={readOnly}
                   onChange={(e) => setAckArchiveOverwrite(e.target.checked)}
                   data-testid="archive-restore-ack-checkbox"
                   className="mt-0.5 size-4 shrink-0 rounded border-input accent-[var(--series-accent)]"
@@ -863,13 +838,11 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
               type="button"
               variant="destructive"
               size="sm"
-              disabled={readOnly || !ackArchiveOverwrite || busy != null}
+              disabled={!ackArchiveOverwrite || busy != null}
               onClick={() => void handleConfirmArchiveRestore()}
               data-testid="archive-restore-confirm-submit"
             >
-              {readOnly
-                ? "演示数据不可恢复"
-                : isBusy("archive_restore")
+              {isBusy("archive_restore")
                   ? "正在恢复档案包…"
                   : "确认从档案包恢复"}
             </Button>
@@ -1016,7 +989,6 @@ function ArchiveVerifyResultPanel({ result }: { result: StoreArchiveVerifyResult
 function RestoreReview({
   target,
   verifiedResult,
-  readOnly,
   now,
   ackOverwrite,
   onAckChange,
@@ -1024,7 +996,6 @@ function RestoreReview({
 }: {
   target: StoreBackupRecord;
   verifiedResult?: StoreVerifyResult;
-  readOnly: boolean;
   now: Date;
   ackOverwrite: boolean;
   onAckChange: (next: boolean) => void;
@@ -1034,12 +1005,7 @@ function RestoreReview({
   const age = backupAgeLabel(target.created_at, now);
   return (
     <div className="flex flex-col gap-3 text-xs">
-      {readOnly ? (
-        <p className="flex items-start gap-2 rounded-lg border border-info/30 bg-info-bg px-3 py-2.5 leading-5 text-info-text">
-          <Eye className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-          <span>{DEMO_READ_ONLY_NOTICE}</span>
-        </p>
-      ) : (
+      {(
         <div className="rounded-lg border border-negative/40 bg-negative-bg px-3 py-2.5 text-negative">
           <p className="font-semibold">恢复会覆盖当前数据</p>
           <p className="mt-1 leading-5">当前数据库内容将被所选快照替换；请先确认已停止其他导入任务或客户端写入。</p>
@@ -1111,13 +1077,12 @@ function RestoreReview({
       <label
         className={cn(
           "flex items-start gap-2.5 rounded-md border border-border px-3 py-2.5",
-          readOnly ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+          "cursor-pointer",
         )}
       >
         <input
           type="checkbox"
           checked={ackOverwrite}
-          disabled={readOnly}
           onChange={(e) => onAckChange(e.target.checked)}
           data-testid="restore-ack-checkbox"
           className="mt-0.5 size-4 shrink-0 rounded border-input accent-[var(--series-accent)]"

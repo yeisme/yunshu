@@ -6,8 +6,6 @@ import (
 	"yunshu/internal/planning"
 )
 
-var planningService = planning.DefaultDemo()
-
 type Planner struct{}
 type BalanceSheet struct{}
 type envelopePlanner struct{}
@@ -15,15 +13,15 @@ type envelopeBalanceSheet struct{}
 
 func (Planner) Goals() (planning.GoalsScreen, error) {
 	logCall("Planner.Goals")
-	return shared.GoalsScreen(planningService)
+	return shared.GoalsScreen()
 }
 func (Planner) Simulate(goalID string, paceMinor int64, annualRate float64) (planning.SimulateResult, error) {
 	logCall("Planner.Simulate")
-	return shared.SimulateGoal(planningService, goalID, paceMinor, annualRate)
+	return shared.SimulateGoal(goalID, paceMinor, annualRate)
 }
 func (Planner) Coordinate(in planning.CoordinateInput) (planning.CoordinateResult, error) {
 	logCall("Planner.Coordinate")
-	return shared.CoordinateGoals(planningService, in)
+	return shared.CoordinateGoals(in)
 }
 
 // GetPlanningBaseline returns the optional manual monthly cashflow baseline for real goals planning.
@@ -52,23 +50,23 @@ func (Planner) ForecastCashflow(horizonDays int) model.Envelope[planning.Cashflo
 // PreviewShockRunway is read-only and follows the selected workspace dataset.
 func (Planner) PreviewShockRunway(in planning.ShockInput) (planning.ShockResult, error) {
 	logCall("Planner.PreviewShockRunway")
-	return shared.ShockRunway(planningService, in)
+	return shared.ShockRunway(in)
 }
 
 func (envelopePlanner) PreviewShockRunway(in planning.ShockInput) model.Envelope[planning.ShockResult] {
-	return shared.ShockRunwayEnvelope(planningService, in)
+	return shared.ShockRunwayEnvelope(in)
 }
 
-// Snapshot returns the active dataset's balance sheet (demo vector or real SQLite + FX).
+// Snapshot returns the active dataset's balance sheet (SQLite + FX).
 func (BalanceSheet) Snapshot() (planning.BalanceSheetScreen, error) {
 	logCall("BalanceSheet.Snapshot")
-	return shared.BalanceSheetSnapshot(planningService)
+	return shared.BalanceSheetSnapshot()
 }
 
-// RecordValuation updates one asset's latest valuation (in memory for demo; persisted with history + audit for real).
+// RecordValuation updates one asset's latest valuation (persisted with history and audit).
 func (BalanceSheet) RecordValuation(assetID string, marketValueMinor int64, valuationAt string, source string) (planning.AssetValuation, error) {
 	logCall("BalanceSheet.RecordValuation")
-	return shared.RecordBalanceSheetValuation(planningService, assetID, marketValueMinor, valuationAt, source)
+	return shared.RecordBalanceSheetValuation(assetID, marketValueMinor, valuationAt, source)
 }
 
 // RecordValuationCheckin records a valuation check-in with optional note and returns the updated asset and valuation ID.
@@ -120,14 +118,14 @@ func (BalanceSheet) ListValuationHistory(assetID string) ([]app.ValuationHistory
 }
 
 func (envelopePlanner) Goals() model.Envelope[planning.GoalsPayload] {
-	return shared.GoalsEnvelope(planningService)
+	return shared.GoalsEnvelope()
 }
 func (envelopePlanner) Simulate(goalID string, paceMinor int64, annualRate float64) model.Envelope[planning.SimulateResult] {
-	return shared.SimulateEnvelope(planningService, goalID, paceMinor, annualRate)
+	return shared.SimulateEnvelope(goalID, paceMinor, annualRate)
 }
 func (envelopePlanner) Coordinate(in planning.CoordinateInput) model.Envelope[planning.CoordinateResult] {
-	return shared.CoordinateEnvelope(planningService, in)
+	return shared.CoordinateEnvelope(in)
 }
 func (envelopeBalanceSheet) Snapshot() model.Envelope[planning.BalancePayload] {
-	return shared.BalanceSheetSnapshotEnvelope(planningService)
+	return shared.BalanceSheetSnapshotEnvelope()
 }

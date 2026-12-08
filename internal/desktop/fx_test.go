@@ -9,25 +9,6 @@ import (
 	"yunshu/internal/model"
 )
 
-func TestDesktopFXDemoListRecordAndConversion(t *testing.T) {
-	rt := &fakeRuntime{dataset: DatasetDemo, clock: func() time.Time { return testAsOf }}
-	svc := New(rt)
-	snapshots, err := svc.ListFXSnapshots("USD", "CNY")
-	if err != nil || len(snapshots) != 1 || snapshots[0].RateNum != 725 || snapshots[0].RateDen != 100 || snapshots[0].RateRef != "演示参考汇率" {
-		t.Fatalf("demo snapshots=%+v err=%v", snapshots, err)
-	}
-	if filtered, err := svc.ListFXSnapshots("EUR", "CNY"); err != nil || len(filtered) != 0 {
-		t.Fatalf("demo filtered snapshots=%+v err=%v", filtered, err)
-	}
-	if _, err := svc.RecordFXSnapshot(app.FXSnapshotWriteRequest{BaseCurrency: "USD", QuoteCurrency: "CNY"}); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo record error=%v", err)
-	}
-	env, err := svc.ConvertCurrentMonth("CNY")
-	if err != nil || env.State != model.StateComplete || env.Data == nil || env.Data.TotalMinor == nil || env.Refs == nil || env.Warnings == nil {
-		t.Fatalf("demo conversion=%+v err=%v", env, err)
-	}
-}
-
 func TestDesktopFXRealRecordAndConversion(t *testing.T) {
 	st := openTestStore(t)
 	svc, rt, _ := newTestService(t, st)
@@ -68,18 +49,6 @@ func TestDesktopFXRealRecordAndConversion(t *testing.T) {
 }
 
 func TestDesktopLookupDateRateSettlementAndPerDateConversion(t *testing.T) {
-	// Demo mode checks.
-	demoSvc := New(&fakeRuntime{dataset: DatasetDemo, clock: func() time.Time { return testAsOf }})
-	demoRate, err := demoSvc.LookupDateRate("USD", "CNY", "2026-11-24")
-	if err != nil || !demoRate.Found || demoRate.Stale || demoRate.Snapshot == nil || demoRate.Snapshot.RateNum != 725 {
-		t.Fatalf("demo LookupDateRate = %+v err=%v", demoRate, err)
-	}
-	if _, err := demoSvc.RecordEntrySettlement("led_demo", app.EntrySettlementWriteRequest{
-		EntrySettlementInput: app.EntrySettlementInput{SettlementMode: "actual_billed", SettlementCurrency: "CNY", SettlementAmountMinor: 100},
-	}); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo RecordEntrySettlement err=%v, want permission denied", err)
-	}
-
 	// Real mode: two unsettled USD entries on 2026-11-05 and 2026-11-27 + one settled USD entry.
 	st := openTestStore(t)
 	svc, rt, _ := newTestService(t, st)
@@ -160,19 +129,7 @@ func TestDesktopLookupDateRateSettlementAndPerDateConversion(t *testing.T) {
 	}
 }
 
-func TestDesktopDefaultFXRatesDemoAndReal(t *testing.T) {
-	demoSvc := New(&fakeRuntime{dataset: DatasetDemo, clock: func() time.Time { return testAsOf }})
-	demoRates, err := demoSvc.ListDefaultFXRates()
-	if err != nil || len(demoRates) != 8 {
-		t.Fatalf("demo ListDefaultFXRates = len %d err=%v", len(demoRates), err)
-	}
-	if _, err := demoSvc.UpsertDefaultFXRate(app.FXDefaultRateUpsertRequest{BaseCurrency: "USD", RateNum: 730, RateDen: 100}); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo UpsertDefaultFXRate err=%v, want permission denied", err)
-	}
-	if _, err := demoSvc.SetDefaultFXRateEnabled("USD", false); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo SetDefaultFXRateEnabled err=%v, want permission denied", err)
-	}
-
+func TestDesktopDefaultFXRates(t *testing.T) {
 	st := openTestStore(t)
 	svc, rt, _ := newTestService(t, st)
 	a, err := svc.WriteApp()

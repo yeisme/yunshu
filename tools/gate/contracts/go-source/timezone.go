@@ -38,14 +38,6 @@ var clockExceptions = []clockUse{
 
 	// CLI clock already normalizes to the shared Shanghai zone.
 	{"internal/cli/cli.go", "Run", "clock = func() time.Time { return time.Now().In(model.Shanghai) }"},
-
-	// Legacy planning fallbacks feed ReadError or snapshot builders that
-	// normalize the response timestamp through the shared Shanghai zone.
-	{"internal/planning/envelope.go", "GoalsEnvelope", "return ledger.ReadError[GoalsPayload](time.Now(), \"plan; dataset=demo\", planFormula, err)"},
-	{"internal/planning/envelope.go", "SnapshotEnvelope", "return ledger.ReadError[BalancePayload](time.Now(), \"plan; dataset=demo\", balanceFormula, err)"},
-	{"internal/planning/envelope.go", "SimulateEnvelope", "return ledger.ReadError[SimulateResult](time.Now(), \"plan; dataset=demo\", planFormula, s.err)"},
-	{"internal/planning/envelope.go", "CoordinateEnvelope", "return ledger.ReadError[CoordinateResult](time.Now(), \"plan; dataset=demo\", coordinateFormula, s.err)"},
-	{"internal/planning/shock.go", "ShockRunwayEnvelope", "at = time.Now()"},
 }
 
 func timeImports(f *ast.File) map[string]bool {

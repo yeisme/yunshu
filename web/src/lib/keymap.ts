@@ -11,7 +11,6 @@ export type KeymapActionId =
   | "quick-entry"
   | "import-csv"
   | "toggle-privacy"
-  | "toggle-dataset"
   | "open-account-switcher"
   | "paste-quick-entry"
   | "cycle-theme"
@@ -115,12 +114,6 @@ export const KEYMAP_ACTIONS: readonly KeymapActionSpec[] = [
     group: "workspace",
   },
   {
-    id: "toggle-dataset",
-    label: "切换真实账本 / 演示沙盒",
-    description: "在本地真实 SQLite 账本与演示数据之间快速切换",
-    group: "workspace",
-  },
-  {
     id: "open-account-switcher",
     label: "打开工作区与账户切换器",
     description: "切换默认账户、云同步身份与工作区状态",
@@ -212,7 +205,6 @@ export function getDefaultKeyBindings(platform: KeymapPlatform): Record<KeymapAc
     "quick-entry": isMac ? { key: "n", mod: true } : { key: "n", alt: true },
     "import-csv": isMac ? { key: "i", mod: true } : { key: "i", alt: true },
     "toggle-privacy": { key: "p", mod: true, shift: true },
-    "toggle-dataset": { key: "d", mod: true, shift: true },
     "open-account-switcher": { key: "a", mod: true, shift: true },
     "paste-quick-entry": isMac ? { key: "v", mod: true, shift: true } : { key: "v", alt: true, shift: true },
     "cycle-theme": isMac ? { key: "l", mod: true, shift: true } : { key: "l", alt: true, shift: true },

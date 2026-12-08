@@ -1124,23 +1124,22 @@ function RecentEntries({
 }
 
 export default function TodayPage() {
-  const { info, version, setDataset } = useWorkspace();
+  const { info, version } = useWorkspace();
   const [cashflowHorizon, setCashflowHorizon] = useState<30 | 90>(30);
   const cashflow = useGo(() => Planner.forecastCashflow(cashflowHorizon), [version, cashflowHorizon], { cacheKey: "today.cashflow" });
   const today = useGo(() => LedgerEnvelope.today(), [version], { cacheKey: "today.envelope" });
   const onboardingAccounts = useGo(
-    () => (info?.dataset && info.dataset !== "demo" ? Accounts.listAccounts({ status: "active" }) : Promise.resolve({ items: [], total: 0 })),
+    () => (info?.dataset ? Accounts.listAccounts({ status: "active" }) : Promise.resolve({ items: [], total: 0 })),
     [version, info?.dataset],
     { cacheKey: "today.onboarding-accounts" },
   );
   const onboardingAgentStatus = useGo(
-    () => (info?.dataset && info.dataset !== "demo" ? AgentAuth.status().catch(() => null) : Promise.resolve(null)),
+    () => (info?.dataset ? AgentAuth.status().catch(() => null) : Promise.resolve(null)),
     [version, info?.dataset],
     { cacheKey: "today.onboarding-agent-status" },
   );
   const entries = useGo(() => Ledger.queryEntriesPage({ status: "pending", page_size: 50 }), [version], { cacheKey: "today.pending-page" });
   const valuations = useGo(async () => {
-    if (info?.dataset !== "demo") return 0;
     const balance = await BalanceSheet.snapshot();
     return balance.assets.filter(asset => asset.valuation_status === "stale").length;
   }, [version], { cacheKey: "today.stale-valuations" });
@@ -1280,14 +1279,10 @@ export default function TodayPage() {
     return pending === data.pending ? data : { ...data, pending };
   }, [data, allEntries]);
   const onboarding = deriveTodayOnboarding({
-    dataset: info?.dataset,
+    ready: Boolean(info && data && !today.loading),
     todayState: state,
     confirmedCount: data?.confirmed_count ?? 0,
     pendingCount: data?.pending.count ?? 0,
-    totalEntries: Math.max(allEntries.length, info?.datasets.find(d => d.key === info.dataset)?.entry_count ?? 0),
-    sourceCount: coverage.sources.length,
-    demoEntryCount: info?.datasets.find((d) => d.key === "demo")?.entry_count,
-    realEntryCount: info?.datasets.find((d) => d.key === "real")?.entry_count,
   });
   const todayYmd = asOf?.slice(0, 10) ?? "";
   const hasFullGap = (data?.daily ?? []).some((p) => p.state === "unavailable");
@@ -1430,30 +1425,28 @@ export default function TodayPage() {
           </Button>
         </div>
       )}
-      {info && info.dataset !== "demo" && !onboardingAccounts.loading && (
+      {info && onboarding.visible && !onboardingAccounts.loading && !onboardingAccounts.error && (
         <RealLedgerOnboardingCard
           accountsCount={onboardingAccounts.data?.total ?? onboardingAccounts.data?.items.length ?? 0}
           entriesCount={info.datasets.find((d) => d.key === "real")?.entry_count ?? allEntries.length}
           agentKeysCount={(onboardingAgentStatus.data?.keys ?? []).filter((k) => k.status === "active").length}
-          isDemo={false}
           onNavigateAgents={() => {
-            window.location.hash = "#/agents";
+            window.location.hash = "#/agents?tab=keys";
           }}
           onOpenImport={() => {
             sessionStorage.setItem("yunshu.openImport", "1");
             window.location.hash = "#/ledger";
           }}
           onOpenNewAccount={() => {
+            sessionStorage.setItem("yunshu.openAccountWizard", "1");
             window.location.hash = "#/accounts";
           }}
-          onSwitchDemo={() => setDataset("demo")}
+          onCreateEntry={() => openCreateModal()}
         />
       )}
       {onboarding.visible ? (
         <TodayOnboarding
           model={onboarding}
-          onSwitchToDemo={() => setDataset("demo")}
-          onImported={reloadLedger}
         />
       ) : isCurrencyMixed ? (
         <MultiCurrencyTodayCard

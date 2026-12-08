@@ -2,10 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type { ClassificationRuleApplyResult, ClassificationRuleSnapshot } from "@/mygo";
 import {
   buildRuleIdempotencyKey,
-  DEMO_READONLY_RULE_HINT,
   findMatchingPersistedRule,
   formatRuleApplySummary,
-  isReadOnlyDemoRulesMode,
   isSafeIdempotencyKey,
   MATCHER_TYPE_LABEL,
   matcherTypeLabel,
@@ -166,10 +164,6 @@ describe("rules helpers — positive cases", () => {
     expect(findMatchingPersistedRule(rules, "merchant_exact", "starbucks coffee")?.rule_id).toBe("rule_1");
     expect(findMatchingPersistedRule(rules, "merchant_contains", "starbucks")).toBe(undefined);
 
-    expect(isReadOnlyDemoRulesMode("demo", false)).toBe(true);
-    expect(isReadOnlyDemoRulesMode("demo", true)).toBe(false);
-    expect(isReadOnlyDemoRulesMode("real", false)).toBe(false);
-    expect(DEMO_READONLY_RULE_HINT).toBe("演示模式下规则只读，切换至真实账本可持久化写入");
 
     const applyRes: ClassificationRuleApplyResult = {
       rule_id: "rule_1",

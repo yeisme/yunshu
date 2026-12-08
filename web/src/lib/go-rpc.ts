@@ -189,7 +189,7 @@ export function isPreview(): boolean {
  * Resets the isolated Go preview SQLite database via `POST /api/reset`.
  */
 export async function resetPreviewStore(
-  options: HttpRpcOptions & { dataset?: "demo" | "real"; seed?: boolean } = {},
+  options: HttpRpcOptions & { dataset?: "real"; seed?: boolean } = {},
 ): Promise<unknown> {
   const baseUrl = normalizeBaseUrl(options.baseUrl);
   const fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis);

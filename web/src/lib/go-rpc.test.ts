@@ -17,7 +17,7 @@ describe("Real Browser HTTP RPC transport (go-rpc)", () => {
         method: init?.method ?? "GET",
         body: String(init?.body ?? ""),
       });
-      return new Response(JSON.stringify({ result: { dataset: "demo", total_count: 3 } }), {
+      return new Response(JSON.stringify({ result: { dataset: "real", total_count: 3 } }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
@@ -25,7 +25,7 @@ describe("Real Browser HTTP RPC transport (go-rpc)", () => {
 
     const rt = createHttpRpcRuntime({ baseUrl: "http://127.0.0.1:18421/", fetchImpl });
     const res = await rt.callWith("Ledger.SearchFast", [{ query: "星巴克", limit: 10 }]);
-    expect(res).toEqual({ dataset: "demo", total_count: 3 });
+    expect(res).toEqual({ dataset: "real", total_count: 3 });
     expect(seen).toEqual([
       {
         url: "http://127.0.0.1:18421/api/rpc/Ledger/SearchFast",

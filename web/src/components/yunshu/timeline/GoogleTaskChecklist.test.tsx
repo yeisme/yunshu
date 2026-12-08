@@ -1,20 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PlanningTaskCreateRequest, PlanningTaskUpdateRequest } from "@/mygo";
-import {
-  addLocalSubtask,
-  archiveLocalSubtask,
-  archiveLocalTask,
-  clearCompletedLocalTasks,
-  clearLocalTaskStore,
-  computeQuickDueDate,
-  createLocalTask,
-  cycleTaskPriority,
-  listLocalTasks,
-  setLocalSubtaskDone,
-  toggleLocalSubtask,
-  updateLocalTask,
-} from "@/lib/timeline-tasks";
+import { computeQuickDueDate, cycleTaskPriority } from "@/lib/timeline-tasks";
+import { addLocalSubtask, archiveLocalSubtask, archiveLocalTask, clearCompletedLocalTasks, clearLocalTaskStore, createLocalTask, listLocalTasks, setLocalSubtaskDone, toggleLocalSubtask, updateLocalTask } from "@/lib/timeline-tasks.test-support";
 import { checklistCheckProps, GoogleTaskChecklist } from "./GoogleTaskChecklist";
 import { makeSubtaskUndoKey, makeTaskUndoKey } from "./TimelineTaskUndoToast";
 

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"yunshu/internal/ledger"
 	"yunshu/internal/model"
 )
 
@@ -26,7 +25,7 @@ var cutLabels = map[string]string{
 }
 
 // LiveShockInput supplies persisted SQLite planning facts for real-dataset
-// ShockRunway calculations without mixing demo data.
+// ShockRunway calculations.
 type LiveShockInput struct {
 	LiquidMinor       int64
 	OutflowMinor      int64
@@ -51,8 +50,6 @@ type shockBaseline struct {
 	live                           bool
 }
 
-var shockDemoLedger = ledger.Demo()
-
 func (s *Service) shockBaseline() (shockBaseline, error) {
 	asOf, err := time.Parse(time.RFC3339, s.plan.AsOf)
 	if err != nil {
@@ -64,44 +61,8 @@ func (s *Service) shockBaseline() (shockBaseline, error) {
 		b.populateLiveBaseline(*s.shockLive)
 		return b, nil
 	}
-	if s.shockLiveUnavailable || s.live {
-		b.unavailable = "真实账本尚未接入可动用资产、月供和必要订阅的规划快照；不会用演示数据代替"
-		b.assumptions = append(b.assumptions, "无可用的真实规划快照或覆盖日期")
-		return b, nil
-	}
-	var health *HealthMetrics
-	for i := range s.plan.Health {
-		if s.plan.Health[i].Key == "now" {
-			health = &s.plan.Health[i].Metrics
-			break
-		}
-	}
-	b.coverage.Sources = append(b.coverage.Sources, model.CoverageSource{
-		SourceID: "planning-demo", Name: "规划演示快照", Status: "active", LastSuccessAt: &s.plan.AsOf,
-	})
-	b.assumptions = append(b.assumptions,
-		fmt.Sprintf("规划演示快照截至 %s：采用 HealthMetrics.now 的可动用流动资产、月供、收入与总月流出。", asOf.Format(time.DateOnly)),
-		"收入为演示画像推断，非实际工资单；未假设投资收益、税费、续借、赔付或变现折价。",
-		"收入中断时按刚性支出模式生活，只考虑居住、负债月供、必要订阅；其它生活开支不在中断期模型内。",
-		"削减候选按分类月均估算，不保证每笔可以停掉；中断期已停止非刚性支出，额外削减只影响恢复后。",
-	)
-	b.warnings = append(b.warnings, "规划资产和收入来自演示估算，不是你的真实账户或工资单")
-	if health == nil {
-		b.unavailable = "规划快照缺少当前 HealthMetrics，无法计算 runway"
-		return b, nil
-	}
-	b.liquid, b.outflow, b.income = health.LiquidMinor, health.OutflowMinor, health.IncomeMinor
-	if health.DebtServiceMinor < 0 || b.outflow < health.DebtServiceMinor {
-		return shockBaseline{}, fmt.Errorf("invalid monthly debt service in planning snapshot")
-	}
-	end := time.Date(asOf.Year(), asOf.Month(), 1, 0, 0, 0, 0, model.Shanghai)
-	start := end.AddDate(0, -shockLookback, 0)
-	b.addSpending(shockDemoLedger.SeedData(), start, end, health.DebtServiceMinor)
-	for _, goal := range s.plan.Goals {
-		if goal.DateFlexibility != "fixed" && goal.MaxDelayMonths > 0 {
-			b.goals = append(b.goals, goal.Name)
-		}
-	}
+	b.unavailable = "尚无可用的资产与收支规划快照"
+	b.assumptions = append(b.assumptions, "无可用的规划快照或覆盖日期")
 	return b, nil
 }
 
@@ -217,30 +178,6 @@ func (b *shockBaseline) addLiveSpending(data LiveShockInput, from, end time.Time
 	}
 	if capped {
 		b.warnings = appendUniqueWarning(b.warnings, "部分可削减分类月均支出之和高于非刚性月支出余量，已按月流出上限收窄可削减额度。")
-	}
-}
-
-func (b *shockBaseline) addSpending(seed model.LedgerSeed, from, end time.Time, debt int64) {
-	start, last := from.Format(time.DateOnly), end.AddDate(0, 0, -1).Format(time.DateOnly)
-	b.assumptions = append(b.assumptions, fmt.Sprintf("居住和可削减分类来自共享演示账本 %s 至 %s 的 6 个完整月 CNY 已确认净支出；覆盖缺口不补零。", start, last))
-	b.addCoverage(seed.Sources, from, end, true)
-	avg := shockAverages(seed.Entries, start, last, seed.Sources)
-	// In the current catalogue, no generic subscription is proven essential.
-	b.assumptions = append(b.assumptions, "必要订阅只认明确的必要分类；演示账本无该分类，未将任何通用订阅计作必要。")
-	b.rigid = debt + avg["cat_housing"] + avg[neededSubscriptionCategory]
-	for category, label := range cutLabels {
-		if avg[category] > 0 {
-			b.cuts = append(b.cuts, Cuttable{Category: category, Label: label, MonthlyMinor: avg[category]})
-		}
-	}
-	// The planning profile and ledger demos are separate fixture sources.
-	// Never offer to cut more than the room between profile outflow and rigid costs.
-	room := b.outflow - b.rigid
-	for _, cut := range b.cuts {
-		room -= cut.MonthlyMinor
-	}
-	if room < 0 {
-		b.unavailable = "分类月均支出与规划月流出不一致，无法可靠计算 runway"
 	}
 }
 

@@ -447,7 +447,7 @@ try {
   cdp = await launchCdp(resolveChromeBin());
   session = await openSession(cdp, srv.baseUrl, false);
   const run = (fn, ...args) => session.evaluate('(' + fn.toString() + ')(...' + JSON.stringify(args) + ')', true);
-  await session.goto('/?dataset=demo#/today');
+  await session.goto('/?dataset=real#/today');
   await run(installHelpers);
   const search = await run(searchStress);
   async function firstShortcut(key, id, modifiers) {
@@ -464,12 +464,12 @@ try {
   await firstShortcut('?', 'shortcut-help-dialog', 8);
   await firstShortcut('i', 'import-wizard-dialog', 4);
   await session.cmd('Page.addScriptToEvaluateOnNewDocument', { source: seedScript });
-  await session.goto('/?bench50k=1&dataset=demo#/today');
+  await session.goto('/?bench50k=1&dataset=real#/today');
   await run(installHelpers);
   const render = await session.evaluate(seedScript, true);
   const ledger = await run(ledgerStress);
   const routeRpc = await run(routeRpcAudit);
-  await session.goto('/?dataset=demo#/today');
+  await session.goto('/?dataset=real#/today');
   await run(installHelpers);
   await run(installDatasetProbe);
   await session.cmd('Performance.enable');

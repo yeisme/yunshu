@@ -10,7 +10,6 @@ export type Lifecycle = "trial" | "active" | "cancelled_pending_end" | "suspecte
 
 /**
  * 订阅档案：账本推不出来、只能由人声明的字段（试用到期、退订生效、续费方式、涨价通知）。
- * 后端 subscription 表接上前，只在「演示数据」里放一份演示档案，界面一律标「演示」。
  */
 export interface SubscriptionProfile {
   merchant_name: string;
@@ -309,26 +308,7 @@ export function deriveSubscriptions(rows: EntryRow[], opts: { asOf: string; earl
   return { subs, irregular };
 }
 
-/** 演示档案：只在「演示数据」里使用，与演示账本一致（爱奇艺每月 8 日扣费、Netflix 每月 12 日 ¥68）。 */
-export const DEMO_PROFILES: SubscriptionProfile[] = [
-  { merchant_name: "爱奇艺", plan_name: "黄金会员 · 连续包月", renewal: "auto", cancel_effective_at: "2026-10-12", note: "10-12 在 App 里点了退订，之后仍扣了一期" },
-  {
-    merchant_name: "Apple Music", plan_name: "个人 · 首月试用", renewal: "auto", category_id: "cat_subscription", started_on: "2026-11-02", trial_until: "2026-12-01",
-    billing_period: "monthly", price_minor: 1100, next_renewal_at: "2026-12-02", note: "试用到 12-01，12-02 起自动按月扣",
-  },
-  {
-    merchant_name: "个人域名", plan_name: "年付 · 没开自动续费", renewal: "manual", category_id: "cat_software", billing_period: "yearly", price_minor: 7900,
-    next_renewal_at: "2026-12-08", note: "12-08 到期，过期后博客会打不开",
-  },
-  { merchant_name: "Netflix", plan_name: "标准", renewal: "auto", price_change: { from_minor: 6800, to_minor: 7800, effective_on: "2026-12-12", source: "11-15 官方邮件通知" } },
-  { merchant_name: "中国联通", plan_name: "5G 畅爽冰激凌", renewal: "auto", category_id: "cat_subscription", note: "每月 1 日支付宝代扣，与移动及 VPS 同日" },
-  { merchant_name: "RackNerd VPS（洛杉矶）", plan_name: "2C2G DC02 节点", renewal: "auto", category_id: "cat_cloud", note: "海外年付云主机，每年 12-01 自动续费" },
-  { merchant_name: "搬瓦工 VPS（CN2 GIA）", plan_name: "CN2 GIA-E 节点", renewal: "auto", category_id: "cat_cloud", note: "每季 2 日自动续费，主力海外线路" },
-  { merchant_name: "Cloudflare Pro", plan_name: "Pro 站点加速与 WAF", renewal: "auto", category_id: "cat_cloud", note: "每月 8 日信用卡自动续费，与个人域名同日" },
-  { merchant_name: "GitHub Copilot", plan_name: "个人开发者", renewal: "auto", category_id: "cat_software", billing_period: "monthly", price_minor: 7000, next_renewal_at: "2026-12-15", note: "演示档案：用于展示软件订阅周期" },
-  { merchant_name: "Microsoft 365", plan_name: "个人版", renewal: "auto", category_id: "cat_software", billing_period: "monthly", price_minor: 4900, next_renewal_at: "2026-12-18", note: "演示档案：用于展示软件订阅周期" },
-  { merchant_name: "Dropbox", plan_name: "Plus", renewal: "auto", category_id: "cat_cloud", billing_period: "monthly", price_minor: 7900, next_renewal_at: "2026-12-21", note: "演示档案：用于展示云服务周期" },
-];
+
 
 export const PERIOD_TEXT: Record<BillingPeriod, string> = {
   weekly: "每周", monthly: "每月", quarterly: "每季", half_yearly: "每半年", yearly: "每年", irregular: "不规律", unknown: "周期未知",

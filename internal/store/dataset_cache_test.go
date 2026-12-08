@@ -7,14 +7,14 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"yunshu/internal/testfixture"
 
-	"yunshu/internal/ledger"
 	"yunshu/internal/model"
 )
 
 func TestDatasetCacheHitAndMissOnAsOf(t *testing.T) {
 	s := testStore(t)
-	if err := s.Seed(ledger.HistoricalSample().SeedData()); err != nil {
+	if err := s.Seed(testfixture.HistoricalSample().SeedData()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -58,7 +58,7 @@ func TestDatasetCacheInvalidatesOnSameConnectionWrites(t *testing.T) {
 
 	t.Run("WithTx", func(t *testing.T) {
 		s := testStore(t)
-		if err := s.Seed(ledger.HistoricalSample().SeedData()); err != nil {
+		if err := s.Seed(testfixture.HistoricalSample().SeedData()); err != nil {
 			t.Fatal(err)
 		}
 		before, err := s.Dataset(testAsOf)
@@ -116,7 +116,7 @@ func TestDatasetCacheInvalidatesOnSameConnectionWrites(t *testing.T) {
 
 	t.Run("WithTxRollbackPreservesCache", func(t *testing.T) {
 		s := testStore(t)
-		if err := s.Seed(ledger.HistoricalSample().SeedData()); err != nil {
+		if err := s.Seed(testfixture.HistoricalSample().SeedData()); err != nil {
 			t.Fatal(err)
 		}
 		before, err := s.Dataset(testAsOf)
@@ -198,7 +198,7 @@ func TestDatasetCacheInvalidatesOnSameConnectionWrites(t *testing.T) {
 
 	t.Run("CommitReview", func(t *testing.T) {
 		s := testStore(t)
-		if err := s.Seed(ledger.HistoricalSample().SeedData()); err != nil {
+		if err := s.Seed(testfixture.HistoricalSample().SeedData()); err != nil {
 			t.Fatal(err)
 		}
 		// HistoricalSample has 3 confirmed entries and 1 pending entry (led_real_0004).
@@ -264,7 +264,7 @@ func TestDatasetCacheInvalidatesOnSameConnectionWrites(t *testing.T) {
 		t.Cleanup(func() { _ = s.Close() })
 		s.now = func() time.Time { return testAsOf }
 
-		if err := s.Seed(ledger.HistoricalSample().SeedData()); err != nil {
+		if err := s.Seed(testfixture.HistoricalSample().SeedData()); err != nil {
 			t.Fatal(err)
 		}
 		manifest, err := s.Backup(filepath.Join(dir, "backups"))
@@ -328,7 +328,7 @@ func TestDatasetCacheInvalidatesOnCrossConnectionWrite(t *testing.T) {
 	t.Cleanup(func() { _ = s1.Close() })
 	s1.now = func() time.Time { return testAsOf }
 
-	if err := s1.Seed(ledger.HistoricalSample().SeedData()); err != nil {
+	if err := s1.Seed(testfixture.HistoricalSample().SeedData()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -405,7 +405,7 @@ func TestDatasetCacheClearedOnClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.now = func() time.Time { return testAsOf }
-	if err := s.Seed(ledger.HistoricalSample().SeedData()); err != nil {
+	if err := s.Seed(testfixture.HistoricalSample().SeedData()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -470,7 +470,7 @@ func TestDatasetCacheDraftProposeDoesNotBreakCommit(t *testing.T) {
 
 func TestDatasetPersistedCategoryAndExactCutoff(t *testing.T) {
 	s := testStore(t)
-	seed := ledger.HistoricalSample().SeedData()
+	seed := testfixture.HistoricalSample().SeedData()
 	custom := "cat_courses"
 	if err := s.WithTx(context.Background(), func(tx *sql.Tx) error {
 		_, err := tx.Exec("INSERT INTO category VALUES(?, '课程', 'expense', 0, 17, 'archived')", custom)
@@ -511,7 +511,7 @@ func TestDatasetPersistedCategoryAndExactCutoff(t *testing.T) {
 func TestDatasetCacheFXCutoffAcrossBusinessDays(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	seed := ledger.HistoricalSample().SeedData()
+	seed := testfixture.HistoricalSample().SeedData()
 	seed.Entries = seed.Entries[:1]
 	seed.Entries[0].Currency = "USD"
 	seed.Entries[0].AmountMinor = 100

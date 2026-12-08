@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
-	"yunshu/internal/ledger"
 	"yunshu/internal/model"
+	"yunshu/internal/testfixture"
 )
 
 var testAsOf = time.Date(2026, 11, 21, 15, 0, 0, 0, model.Shanghai)
@@ -45,7 +45,7 @@ func importCSV(t *testing.T, s *Store, content string) ImportResult {
 
 func TestStoreMigrationIsIdempotent(t *testing.T) {
 	s := testStore(t)
-	if err := s.Seed(ledger.HistoricalSample().SeedData()); err != nil {
+	if err := s.Seed(testfixture.HistoricalSample().SeedData()); err != nil {
 		t.Fatal(err)
 	}
 	before, err := s.Entries()
@@ -75,7 +75,7 @@ func TestStoreMigrationIsIdempotent(t *testing.T) {
 
 func TestEntriesJoinFetchesMetadataAndRejectsMissingMetadata(t *testing.T) {
 	s := testStore(t)
-	seed := ledger.HistoricalSample().SeedData()
+	seed := testfixture.HistoricalSample().SeedData()
 	if err := s.Seed(seed); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestStoreReopenPersistsData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Seed(ledger.HistoricalSample().SeedData()); err != nil {
+	if err := s.Seed(testfixture.HistoricalSample().SeedData()); err != nil {
 		t.Fatal(err)
 	}
 	before, err := s.Entries()
@@ -270,10 +270,10 @@ func TestPendingDoesNotEnterSum(t *testing.T) {
 
 func TestStoreRejectsConstraintFailuresNotAsDuplicates(t *testing.T) {
 	s := testStore(t)
-	if err := s.Seed(ledger.HistoricalSample().SeedData()); err != nil {
+	if err := s.Seed(testfixture.HistoricalSample().SeedData()); err != nil {
 		t.Fatal(err)
 	}
-	e := ledger.HistoricalSample().SeedData().Entries[0]
+	e := testfixture.HistoricalSample().SeedData().Entries[0]
 	e.EntryID = "led_invalid"
 	e.DedupeKey = "invalid"
 	e.Status = "pending"

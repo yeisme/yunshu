@@ -162,13 +162,6 @@ export const SEARCH_COMMANDS: CommandSearchSpec[] = [
     route: "/agents",
   },
   {
-    id: "cmd:toggle-dataset",
-    title: "切换真实 / 演示数据",
-    subtitle: "在本地真实 SQLite 账本与演示沙盒之间一键切换",
-    shortcut: "⌘⇧D",
-    keywords: "切换 真实 演示 数据 沙盒 real demo dataset toggle switch",
-  },
-  {
     id: "cmd:open-accounts",
     title: "打开账户管理",
     subtitle: "管理银行卡、信用卡、电子钱包、尾号与停用状态",

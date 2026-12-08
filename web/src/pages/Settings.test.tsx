@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { YUNSHU_COMMERCIAL_VERSION } from "@/components/yunshu/settings/AboutLicenseCard";
 
 describe("Settings & Shell v2.2.1 Craft Invariants", () => {
-  test("App.tsx removes sidebar indicator ghost on settings route and syncs 2.2.1 version badge", () => {
+  test("App.tsx removes sidebar indicator ghost on settings route and syncs 1.0.0 version badge", () => {
     const appSrc = readFileSync(fileURLToPath(new URL("../App.tsx", import.meta.url)), "utf8");
 
     expect(appSrc.includes('route !== "settings"')).toBe(true);
@@ -12,7 +11,7 @@ describe("Settings & Shell v2.2.1 Craft Invariants", () => {
     expect(appSrc.includes("if (!active)")).toBe(true);
     expect(appSrc.includes("indicator.hidden = true")).toBe(true);
     expect(appSrc.includes('data-testid="sidebar-version-badge"')).toBe(true);
-    expect(appSrc.includes(YUNSHU_COMMERCIAL_VERSION)).toBe(true);
+    expect(appSrc.includes("1.0.0")).toBe(true);
 
     expect(/#[0-9a-f]{3,8}\b/i.test(appSrc)).toBe(false);
     expect(/\brgba?\s*\(/i.test(appSrc)).toBe(false);

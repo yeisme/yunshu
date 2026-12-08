@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+
 import {
   Importer,
   type CSVDetectionResult,
@@ -144,15 +144,7 @@ export const MAX_CSV_BYTES = 16 * 1024 * 1024;
 export const MAX_XLSX_BYTES = MAX_CSV_BYTES;
 export const IMPORT_SOURCE_ID = "src_csv_ui";
 
-export const SAMPLE_IMPORT_CSV = [
-  "交易日期,金额,商户名称,收支方向,备注,流水号",
-  "2026-11-22,37.90,星巴克,支出,重复样本测试,ref_demo_dup_1",
-  "2026-11-28,46.50,盒马鲜生,支出,周末生鲜采买,ref_demo_new_101",
-  "2026-11-29,128.00,京东,支出,办公耗材补充,ref_demo_new_102",
-  "2026-11-30,-19.90,瑞幸咖啡,,退款测试,ref_demo_new_103",
-  "2026-13-40,32.00,楼下面馆,支出,非法日期行演示,ref_demo_bad_1",
-  "2026-11-30,12.345,便利店,支出,超过两位小数演示,ref_demo_bad_2",
-].join("\n");
+
 
 export interface ParsedCsvTable {
   headers: string[];
@@ -1023,61 +1015,11 @@ function entryFingerprint(businessDate: string, amountMinor: number, merchant: s
 }
 
 // 浏览器会话态导入状态（仅保留用于本地 CSV 预览单测）
-type DatasetKey = "demo" | "real";
-interface SessionImportStore {
-  demo: { rows: EntryRow[]; refs: Set<string>; fingerprints: Set<string> };
-  real: { rows: EntryRow[]; refs: Set<string>; fingerprints: Set<string> };
-}
-
-const sessionStore: SessionImportStore = {
-  demo: { rows: [], refs: new Set(), fingerprints: new Set() },
-  real: { rows: [], refs: new Set(), fingerprints: new Set() },
-};
-let sessionCacheSnapshot: { demo: EntryRow[]; real: EntryRow[] } = { demo: [], real: [] };
-const sessionListeners = new Set<() => void>();
-
-function emitSession() {
-  sessionCacheSnapshot = {
-    demo: [...sessionStore.demo.rows],
-    real: [...sessionStore.real.rows],
-  };
-  for (const fn of sessionListeners) fn();
-}
-
-function subscribeSession(listener: () => void) {
-  sessionListeners.add(listener);
-  return () => sessionListeners.delete(listener);
-}
-
-function getSessionSnapshot() {
-  return sessionCacheSnapshot;
-}
-
-export function sessionImportedRows(dataset: "real" | "demo"): EntryRow[] {
-  return sessionCacheSnapshot[dataset];
-}
-
-/** 订阅当前数据集会话中新导入的待确认账目（现统一由 Go SQLite 驱动，返回空数组）。 */
-export function useSessionImportedEntries(_dataset: string | undefined): EntryRow[] {
-  useSyncExternalStore(subscribeSession, getSessionSnapshot, getSessionSnapshot);
-  return [];
-}
-
-export function resetSessionImportedEntries(dataset?: DatasetKey) {
-  if (!dataset || dataset === "demo") {
-    sessionStore.demo = { rows: [], refs: new Set(), fingerprints: new Set() };
-  }
-  if (!dataset || dataset === "real") {
-    sessionStore.real = { rows: [], refs: new Set(), fingerprints: new Set() };
-  }
-  emitSession();
-}
-
 export function previewCSVLocally(
   csvText: string,
   mapping: ImportMapping,
   existingEntries: EntryRow[],
-  dataset: DatasetKey,
+  _dataset: string,
 ): ImportPreview {
   const table = parseCsvTable(csvText);
   const fileHash = fnv1aHex(csvText);
@@ -1089,10 +1031,7 @@ export function previewCSVLocally(
       entryFingerprint(r.business_date, r.amount_minor, r.merchant_name ?? "", r.currency, r.direction),
     ),
   );
-  const sessionBucket = sessionStore[dataset];
-  for (const fp of sessionBucket.fingerprints) existingFingerprints.add(fp);
-
-  const seenRefs = new Set<string>(sessionBucket.refs);
+  const seenRefs = new Set<string>();
   const seenBatchIdentities = new Set<string>();
   const drafts: ImportDraft[] = [];
   const failures: ImportFailure[] = [...table.parseErrors];
