@@ -21,7 +21,7 @@ import { SpatialCard } from "@/components/yunshu/spatial";
 import { YunshuMark } from "@/components/yunshu/YunshuMark";
 import { cn } from "@/lib/utils";
 
-export const YUNSHU_COMMERCIAL_VERSION = "2.2.3";
+export const YUNSHU_COMMERCIAL_VERSION = "2.3.0";
 
 export interface BundledFontLicenseEntry {
   readonly id: "inter" | "jetbrains-mono" | "noto-sans-sc" | "lxgw-wenkai" | "noto-serif-sc";
@@ -191,9 +191,15 @@ export function AboutLicenseCard({
               >
                 v{version}
               </span>
+              <span
+                data-testid="about-platform-badge"
+                className="inline-flex items-center rounded-full border border-border-hairline bg-muted/45 px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+              >
+                macOS · Windows 离线桌面版
+              </span>
             </div>
             <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-              本地优先 · Agent 驱动的个人财富与复式账本工作台（macOS / Windows 离线桌面版）
+              本地优先 · Agent 驱动的个人财富与复式账本工作台（SQLite 单文件离线运行）
             </p>
           </div>
         </div>
