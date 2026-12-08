@@ -14,7 +14,9 @@ import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import {
   ChartBarGradientDef,
+  ChartFloatingTooltip,
   ChartHoverTooltip,
+  ChartTooltipCard,
   ChartTooltipRow,
   formatChartMoneyAxis,
   MobileChartReadoutBar,
@@ -152,13 +154,18 @@ export function AccountAnalyticsCharts({
     return Math.max(0, analytics.monthlySeries.length - 1);
   }, [analytics.monthlySeries.length, monthlyTotalsForScale]);
 
-  const activeMonthIdx =
-    hoveredMonthIdx ??
-    (selectedMonthIdx != null && selectedMonthIdx < analytics.monthlySeries.length
+  const pinnedMonthIdx =
+    selectedMonthIdx != null && selectedMonthIdx < analytics.monthlySeries.length
       ? selectedMonthIdx
-      : defaultMonthIdx);
+      : defaultMonthIdx;
+  const pinnedMonthPoint = analytics.monthlySeries[pinnedMonthIdx] ?? null;
+  const activeMonthIdx = hoveredMonthIdx ?? pinnedMonthIdx;
   const activeMonthPoint = analytics.monthlySeries[activeMonthIdx] ?? null;
   const activeMonthTotalMinor = monthlyTotalsForScale[activeMonthIdx] ?? 0;
+  const hoveredMonthPoint =
+    !isMobile && hoveredMonthIdx != null ? analytics.monthlySeries[hoveredMonthIdx] ?? null : null;
+  const hoveredMonthTotalMinor =
+    hoveredMonthIdx != null ? monthlyTotalsForScale[hoveredMonthIdx] ?? 0 : 0;
 
   if (analytics.structure.totalAccounts === 0) {
     return null;
@@ -441,6 +448,49 @@ export function AccountAnalyticsCharts({
 
             {/* 6 列月度交互柱区 */}
             <div className="relative min-w-0 flex-1">
+              {hoveredMonthPoint && hoveredMonthIdx != null && (
+                <ChartFloatingTooltip
+                  xPct={((hoveredMonthIdx + 0.5) / Math.max(1, analytics.monthlySeries.length)) * 100}
+                  yPct={
+                    (1 - Math.min(1, hoveredMonthTotalMinor / Math.max(1, yAxis.maxMinor))) * 82
+                  }
+                  containerWidth={360}
+                  containerHeight={160}
+                  placement="top"
+                  estimatedWidth={210}
+                  estimatedHeight={116}
+                  data-testid="account-trend-floating-tooltip"
+                >
+                  <ChartTooltipCard
+                    title={hoveredMonthPoint.month}
+                    value={money(hoveredMonthTotalMinor, "CNY")}
+                    icon={TrendingUp}
+                  >
+                    {displayedTrendAccounts.every(
+                      (acct) => (hoveredMonthPoint.byAccountMinor[acct.account_id] ?? 0) === 0,
+                    ) ? (
+                      <ChartTooltipRow label="已确认支出" value="¥0.00" />
+                    ) : (
+                      displayedTrendAccounts.map((acct, idx) => {
+                        const m = hoveredMonthPoint.byAccountMinor[acct.account_id] ?? 0;
+                        if (m <= 0) return null;
+                        const token = colorByAccountId.get(acct.account_id) ?? seriesTokenFor(idx);
+                        return (
+                          <ChartTooltipRow
+                            key={acct.account_id}
+                            label={acct.name}
+                            value={money(m, "CNY")}
+                            color={token}
+                            swatch="dot"
+                            dimmed={hoveredLegendId != null && hoveredLegendId !== acct.account_id}
+                          />
+                        );
+                      })
+                    )}
+                  </ChartTooltipCard>
+                </ChartFloatingTooltip>
+              )}
+
               {/* 水平虚线网格 */}
               <div
                 className="pointer-events-none absolute inset-x-0 top-0 bottom-6 flex flex-col justify-between"
@@ -567,20 +617,20 @@ export function AccountAnalyticsCharts({
             </div>
           </div>
 
-          {/* 选中月份各账户明细条（固定单行/折行容器，充当无遮挡可点击 Tooltip） */}
-          {activeMonthPoint && (
+          {/* 选中月份各账户明细条（固定绑定点击选中月，悬停由上方悬浮卡片承载，避免折行抖动） */}
+          {pinnedMonthPoint && (
             <div
               data-testid="account-trend-month-breakdown"
               className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2 text-xs text-muted-foreground"
             >
-              <span className="num font-medium text-foreground">{activeMonthPoint.month}</span>
+              <span className="num font-medium text-foreground">{pinnedMonthPoint.month}</span>
               {displayedTrendAccounts.every(
-                (acct) => (activeMonthPoint.byAccountMinor[acct.account_id] ?? 0) === 0,
+                (acct) => (pinnedMonthPoint.byAccountMinor[acct.account_id] ?? 0) === 0,
               ) ? (
                 <span>该月暂无匹配账户的已确认支出</span>
               ) : (
                 displayedTrendAccounts.map((acct, idx) => {
-                  const m = activeMonthPoint.byAccountMinor[acct.account_id] ?? 0;
+                  const m = pinnedMonthPoint.byAccountMinor[acct.account_id] ?? 0;
                   if (m <= 0) return null;
                   const token = colorByAccountId.get(acct.account_id) ?? seriesTokenFor(idx);
                   return (

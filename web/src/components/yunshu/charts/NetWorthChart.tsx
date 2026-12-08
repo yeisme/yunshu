@@ -16,6 +16,7 @@ import { buildSvgPolylinePath } from "./NativeSvgCharts";
 import {
   ChartAreaGradientDef,
   ChartEmptyState,
+  ChartFloatingTooltip,
   ChartFocusBar,
   ChartSparseSummary,
   ChartTooltipCard,
@@ -64,6 +65,7 @@ export function NetWorthChart({
   dataset,
   highlightedClass = null,
   onPointSelect,
+  initialHoveredIndex = null,
 }: {
   points: NetWorthPoint[];
   height?: number;
@@ -71,6 +73,8 @@ export function NetWorthChart({
   dataset?: string | null;
   highlightedClass?: keyof NetWorthPoint | null;
   onPointSelect?: ChartPointSelectHandler<NetWorthPoint>;
+  /** 仅用于测试/预设初始悬停点索引，默认 null。 */
+  initialHoveredIndex?: number | null;
 }) {
   const theme = useAccessibleChartTheme();
   const isMobile = useIsMobile();
@@ -82,7 +86,7 @@ export function NetWorthChart({
   const [endOffset, setEndOffset] = useState(0);
   const series = useInteractiveSeries(NET_WORTH_SERIES_KEYS);
   const [touchedIdx, setTouchedIdx] = useState<number | null>(null);
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(initialHoveredIndex);
   const gradPrefix = useId();
 
   const [checkinInspectPoint, setCheckinInspectPoint] = useState<NetWorthPoint | null>(null);
@@ -621,55 +625,67 @@ export function NetWorthChart({
         />
       )}
 
-      {hoveredRow && (
-        <ChartTooltipCard
-          title={hoveredRow.date}
-          value={`净值 ${money(hoveredRow.raw.nw_minor)}`}
-          icon={TrendingUp}
-          subtitle={
-            hoveredRow.checkinIds.length > 0
-              ? `含 ${hoveredRow.checkinIds.length} 笔估值盘点（点击查看凭证）`
-              : hoveredRow.flags.length > 0
-                ? hoveredRow.flags.join(" · ")
-                : undefined
-          }
-        >
-          {(
-            [
-              { k: "cash", label: SERIES_LABELS.cash, val: hoveredRow.raw.cash_minor, color: layerColor.cash },
-              { k: "fixed", label: SERIES_LABELS.fixed, val: hoveredRow.raw.fixed_minor, color: layerColor.fixed },
-              { k: "equity", label: SERIES_LABELS.equity, val: hoveredRow.raw.equity_minor, color: layerColor.equity },
-              { k: "locked", label: SERIES_LABELS.locked, val: hoveredRow.raw.locked_minor, color: layerColor.locked },
-              { k: "use", label: SERIES_LABELS.use, val: hoveredRow.raw.self_use_minor, color: layerColor.use },
-            ] as const
-          ).map((item) => (
-            <ChartTooltipRow
-              key={item.k}
-              label={item.label}
-              value={money(item.val)}
-              color={item.color}
-              swatch="dot"
-              dimmed={series.hoveredKey != null && series.hoveredKey !== "assets"}
-            />
-          ))}
-          <ChartTooltipRow
-            label="负债"
-            value={money(-hoveredRow.raw.liabilities_minor)}
-            color={theme.negativeSafe}
-            swatch="dot"
-            valueClassName="text-negative"
-            dimmed={series.hoveredKey != null && series.hoveredKey !== "liab"}
-          />
-        </ChartTooltipCard>
-      )}
+      <div className="relative">
+        {hoveredRow && hoveredIdx != null && (
+          <ChartFloatingTooltip
+            x={xAt(hoveredIdx)}
+            y={yAt(hoveredRow.nw)}
+            containerWidth={plotWidth}
+            containerHeight={height}
+            placement="auto"
+            estimatedWidth={240}
+            estimatedHeight={196}
+            data-testid="networth-floating-tooltip"
+          >
+            <ChartTooltipCard
+              title={hoveredRow.date}
+              value={`净值 ${money(hoveredRow.raw.nw_minor)}`}
+              icon={TrendingUp}
+              subtitle={
+                hoveredRow.checkinIds.length > 0
+                  ? `含 ${hoveredRow.checkinIds.length} 笔估值盘点（点击查看凭证）`
+                  : hoveredRow.flags.length > 0
+                    ? hoveredRow.flags.join(" · ")
+                    : undefined
+              }
+            >
+              {(
+                [
+                  { k: "cash", label: SERIES_LABELS.cash, val: hoveredRow.raw.cash_minor, color: layerColor.cash },
+                  { k: "fixed", label: SERIES_LABELS.fixed, val: hoveredRow.raw.fixed_minor, color: layerColor.fixed },
+                  { k: "equity", label: SERIES_LABELS.equity, val: hoveredRow.raw.equity_minor, color: layerColor.equity },
+                  { k: "locked", label: SERIES_LABELS.locked, val: hoveredRow.raw.locked_minor, color: layerColor.locked },
+                  { k: "use", label: SERIES_LABELS.use, val: hoveredRow.raw.self_use_minor, color: layerColor.use },
+                ] as const
+              ).map((item) => (
+                <ChartTooltipRow
+                  key={item.k}
+                  label={item.label}
+                  value={money(item.val)}
+                  color={item.color}
+                  swatch="dot"
+                  dimmed={series.hoveredKey != null && series.hoveredKey !== "assets"}
+                />
+              ))}
+              <ChartTooltipRow
+                label="负债"
+                value={money(-hoveredRow.raw.liabilities_minor)}
+                color={theme.negativeSafe}
+                swatch="dot"
+                valueClassName="text-negative"
+                dimmed={series.hoveredKey != null && series.hoveredKey !== "liab"}
+              />
+            </ChartTooltipCard>
+          </ChartFloatingTooltip>
+        )}
 
-      <svg
-        role="img"
-        aria-label="净值与资产负债堆叠曲线"
-        viewBox={`0 0 ${plotWidth} ${height}`}
-        className="block h-auto w-full overflow-visible"
-        onMouseLeave={() => setHoveredIdx(null)}
-      >
+        <svg
+          role="img"
+          aria-label="净值与资产负债堆叠曲线"
+          viewBox={`0 0 ${plotWidth} ${height}`}
+          className="block h-auto w-full overflow-visible"
+          onMouseLeave={() => setHoveredIdx(null)}
+        >
         <defs>
           {stackOrder.map((k) => (
             <ChartAreaGradientDef
@@ -869,7 +885,8 @@ export function NetWorthChart({
             </g>
           );
         })}
-      </svg>
+        </svg>
+      </div>
 
       {/* 盘点事件节点标记条：可直接点击查阅对应估值盘点明细与截图凭证 */}
       {renderCheckinMarkers(visiblePoints)}

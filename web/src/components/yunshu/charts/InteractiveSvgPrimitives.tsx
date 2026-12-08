@@ -1,5 +1,6 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { ChartFloatingTooltip } from "./shared";
 
 export interface SvgChartTooltipItem {
   label: string;
@@ -13,6 +14,8 @@ export interface SvgChartTooltipProps {
   subtitle?: ReactNode;
   items?: readonly SvgChartTooltipItem[];
   align?: "left" | "center" | "right";
+  /** 当外层已由 ChartFloatingTooltip 提供 role="status" 时传 false，避免重复朗读。 */
+  live?: boolean;
   className?: string;
 }
 
@@ -22,22 +25,23 @@ export function SvgChartTooltip({
   subtitle,
   items,
   align = "center",
+  live = true,
   className,
 }: SvgChartTooltipProps) {
   return (
     <div
-      role="status"
-      aria-live="polite"
+      role={live ? "status" : undefined}
+      aria-live={live ? "polite" : undefined}
       className={cn(
-        "pointer-events-none z-20 max-w-full rounded-lg border border-border bg-popover/95 px-2.5 py-1.5 text-xs text-popover-foreground shadow-sm backdrop-blur-sm",
+        "pointer-events-none z-30 min-w-[164px] max-w-[280px] rounded-xl border border-border/80 bg-popover/95 px-2.5 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-md",
         align === "left" && "text-left",
         align === "center" && "text-left",
         align === "right" && "text-right",
         className,
       )}
     >
-      <div className="flex items-center justify-between gap-3 font-medium text-foreground">
-        <span className="truncate">{title}</span>
+      <div className="flex items-center justify-between gap-3 font-medium whitespace-nowrap text-foreground">
+        <span className="min-w-0 truncate">{title}</span>
         {value != null ? <span className="num shrink-0 font-semibold">{value}</span> : null}
       </div>
       {subtitle != null ? (
@@ -46,7 +50,7 @@ export function SvgChartTooltip({
       {items && items.length > 0 ? (
         <div className="mt-1 flex flex-col gap-0.5 border-t border-border/70 pt-1">
           {items.map((item, idx) => (
-            <div key={`${item.label}-${idx}`} className="flex items-center justify-between gap-3 text-[11px]">
+            <div key={`${item.label}-${idx}`} className="flex items-center justify-between gap-3 text-[11px] whitespace-nowrap">
               <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
                 {item.color ? (
                   <span
@@ -79,6 +83,8 @@ export interface SvgSparklineProps {
   decorative?: boolean;
   formatValue?: (val: number) => string;
   onHoverIndex?: (index: number | null) => void;
+  /** 仅用于测试/预设初始悬停索引，默认 null。 */
+  initialHoverIndex?: number | null;
   className?: string;
 }
 
@@ -93,10 +99,11 @@ export function SvgSparkline({
   decorative = false,
   formatValue,
   onHoverIndex,
+  initialHoverIndex = null,
   className,
 }: SvgSparklineProps) {
   const gradId = useId();
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(initialHoverIndex);
 
   const geometry = useMemo(() => {
     const padX = 4;
@@ -235,12 +242,20 @@ export function SvgSparkline({
       </svg>
 
       {!decorative && activePoint ? (
-        <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-          <span className="truncate">{labels?.[activePoint.idx] ?? `第 ${activePoint.idx + 1} 期`}</span>
-          <span className="num font-medium text-foreground">
-            {formatValue ? formatValue(activePoint.value) : String(activePoint.value)}
-          </span>
-        </div>
+        <ChartFloatingTooltip
+          x={activePoint.x}
+          containerWidth={width}
+          aboveContainer
+          edgePadding={0}
+          data-testid="svg-sparkline-tooltip"
+        >
+          <SvgChartTooltip
+            title={labels?.[activePoint.idx] ?? `第 ${activePoint.idx + 1} 期`}
+            value={formatValue ? formatValue(activePoint.value) : String(activePoint.value)}
+            live={false}
+            className="min-w-[120px] px-2 py-1"
+          />
+        </ChartFloatingTooltip>
       ) : null}
     </div>
   );
@@ -395,6 +410,8 @@ export interface SvgStackedRatioBarProps {
   selectedId?: string | null;
   onSelectSegment?: (segment: SvgStackedSegment) => void;
   showLegend?: boolean;
+  /** 仅用于测试/预设初始悬停分段，默认 null。 */
+  initialHoveredId?: string | null;
   className?: string;
 }
 
@@ -405,9 +422,10 @@ export function SvgStackedRatioBar({
   selectedId,
   onSelectSegment,
   showLegend = true,
+  initialHoveredId = null,
   className,
 }: SvgStackedRatioBarProps) {
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(initialHoveredId);
 
   const computed = useMemo(() => {
     const positive = segments.filter((s) => Number.isFinite(s.value) && s.value > 0);
@@ -429,11 +447,36 @@ export function SvgStackedRatioBar({
     return { total, items };
   }, [segments]);
 
-  const active = computed.items.find((s) => s.id === (hoveredId ?? selectedId)) ?? null;
+  const hovered = hoveredId != null ? computed.items.find((s) => s.id === hoveredId) ?? null : null;
 
   return (
     <div className={cn("min-w-0 space-y-2", className)}>
       <div className="relative">
+        {hovered ? (
+          <ChartFloatingTooltip
+            xPct={hovered.xPct + hovered.wPct / 2}
+            aboveContainer
+            edgePadding={0}
+            data-testid="stacked-ratio-bar-tooltip"
+          >
+            <SvgChartTooltip
+              title={
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="size-2 shrink-0 rounded-[2px]"
+                    style={{ backgroundColor: hovered.color }}
+                  />
+                  <span className="truncate">{hovered.label}</span>
+                </span>
+              }
+              value={`${hovered.pct}%`}
+              subtitle={hovered.displayValue}
+              live={false}
+            />
+          </ChartFloatingTooltip>
+        ) : null}
+
         <svg
           viewBox={`0 0 100 ${height}`}
           preserveAspectRatio="none"
@@ -466,22 +509,6 @@ export function SvgStackedRatioBar({
             })
           )}
         </svg>
-
-        {active ? (
-          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-            <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-              <span
-                aria-hidden="true"
-                className="size-2 shrink-0 rounded-[2px]"
-                style={{ backgroundColor: active.color }}
-              />
-              <span className="truncate">{active.label}</span>
-            </span>
-            <span className="num shrink-0 font-medium text-foreground">
-              {active.displayValue ? `${active.displayValue} · ${active.pct}%` : `${active.pct}%`}
-            </span>
-          </div>
-        ) : null}
       </div>
 
       {showLegend && computed.items.length > 0 ? (
@@ -496,7 +523,9 @@ export function SvgStackedRatioBar({
                   aria-pressed={activePill}
                   onClick={() => onSelectSegment(seg)}
                   onMouseEnter={() => setHoveredId(seg.id)}
-                  onMouseLeave={() => setHoveredId(null)}
+                  onMouseLeave={() => setHoveredId((cur) => (cur === seg.id ? null : cur))}
+                  onFocus={() => setHoveredId(seg.id)}
+                  onBlur={() => setHoveredId((cur) => (cur === seg.id ? null : cur))}
                   className={cn(
                     "inline-flex min-h-6 max-md:min-h-9 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                     activePill
@@ -517,6 +546,8 @@ export function SvgStackedRatioBar({
             return (
               <span
                 key={seg.id}
+                onMouseEnter={() => setHoveredId(seg.id)}
+                onMouseLeave={() => setHoveredId((cur) => (cur === seg.id ? null : cur))}
                 className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"
               >
                 <span
@@ -546,6 +577,8 @@ export interface SvgPaceCurveProps {
   deadlineLabel?: string;
   formatAmount?: (minor: number) => string;
   ariaLabel?: string;
+  /** 仅用于测试/预设初始悬停步进，默认 null。 */
+  initialHoverStep?: number | null;
   className?: string;
 }
 
@@ -558,10 +591,11 @@ export function SvgPaceCurve({
   deadlineLabel = "目标日",
   formatAmount,
   ariaLabel = "储蓄节奏对比轨迹",
+  initialHoverStep = null,
   className,
 }: SvgPaceCurveProps) {
   const simAreaId = useId();
-  const [hoverStep, setHoverStep] = useState<number | null>(null);
+  const [hoverStep, setHoverStep] = useState<number | null>(initialHoverStep);
 
   const width = 260;
   const height = 88;
@@ -650,13 +684,35 @@ export function SvgPaceCurve({
 
   return (
     <div className={cn("min-w-0 space-y-1", className)}>
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="block h-auto w-full overflow-visible"
-        role="img"
-        aria-label={ariaLabel}
-        onMouseLeave={() => setHoverStep(null)}
-      >
+      <div className="relative">
+        {activePoint ? (
+          <ChartFloatingTooltip
+            x={chart.toX(activePoint.step)}
+            y={chart.toY(activePoint.simVal)}
+            containerWidth={width}
+            containerHeight={height}
+            aboveContainer
+            edgePadding={0}
+            data-testid="svg-pace-curve-tooltip"
+          >
+            <SvgChartTooltip
+              title={`第 ${Math.round(activePoint.month)} 月`}
+              items={[
+                { label: "模拟速度", value: fmt(Math.round(activePoint.simVal)), color: "var(--primary)" },
+                { label: "按需轨迹", value: fmt(Math.round(activePoint.reqVal)), color: "var(--muted-foreground)" },
+              ]}
+              live={false}
+            />
+          </ChartFloatingTooltip>
+        ) : null}
+
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="block h-auto w-full overflow-visible"
+          role="img"
+          aria-label={ariaLabel}
+          onMouseLeave={() => setHoverStep(null)}
+        >
         <defs>
           <linearGradient id={simAreaId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.22" />
@@ -749,7 +805,8 @@ export function SvgPaceCurve({
             />
           );
         })}
-      </svg>
+        </svg>
+      </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
         <span className="flex items-center gap-2">
@@ -762,11 +819,6 @@ export function SvgPaceCurve({
             <span>按需轨迹</span>
           </span>
         </span>
-        {activePoint ? (
-          <span className="num font-medium text-foreground">
-            第 {Math.round(activePoint.month)} 月 · {fmt(Math.round(activePoint.simVal))}
-          </span>
-        ) : null}
       </div>
     </div>
   );

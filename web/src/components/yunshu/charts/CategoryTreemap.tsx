@@ -4,6 +4,7 @@ import { money, percent } from "@/lib/format";
 import { resolveCategoryColorIndex } from "@/lib/category-palette";
 import {
   ChartEmptyState,
+  ChartFloatingTooltip,
   ChartTooltipCard,
   ChartTooltipRow,
   ChartUnitBar,
@@ -146,7 +147,7 @@ export function CategoryTreemap({
     );
   }
 
-  const hovered = hoverIdx != null ? activeRows[hoverIdx] ?? null : null;
+  const hoveredRect = hoverIdx != null ? rects.find((r) => r.index === hoverIdx) ?? null : null;
 
   const tileFill = (r: CategoryShare, rank: number) => {
     if (r.category_id === "uncategorized") return t.warningSafe;
@@ -162,23 +163,39 @@ export function CategoryTreemap({
         right={<span>面积 = 已确认金额，点击色块下钻分类明细</span>}
       />
 
-      {hovered ? (
-        <ChartTooltipCard
-          title={hovered.name}
-          value={money(hovered.amount_minor)}
-          subtitle={hovered.category_id === "uncategorized" ? "未归类 · 建议补充分类" : `${hovered.entry_count} 笔已确认`}
-        >
-          <ChartTooltipRow label="占区间总额" value={percent(hovered.share, 1)} />
-        </ChartTooltipCard>
-      ) : null}
+      <div className="relative">
+        {hoveredRect ? (
+          <ChartFloatingTooltip
+            x={hoveredRect.x + hoveredRect.w / 2}
+            y={hoveredRect.y + hoveredRect.h / 2}
+            containerWidth={width}
+            containerHeight={height}
+            placement="auto"
+            estimatedWidth={210}
+            estimatedHeight={96}
+            data-testid="category-treemap-floating-tooltip"
+          >
+            <ChartTooltipCard
+              title={hoveredRect.row.name}
+              value={money(hoveredRect.row.amount_minor)}
+              subtitle={
+                hoveredRect.row.category_id === "uncategorized"
+                  ? "未归类 · 建议补充分类"
+                  : `${hoveredRect.row.entry_count} 笔已确认`
+              }
+            >
+              <ChartTooltipRow label="占区间总额" value={percent(hoveredRect.row.share, 1)} />
+            </ChartTooltipCard>
+          </ChartFloatingTooltip>
+        ) : null}
 
-      <svg
-        role="img"
-        aria-label="分类消费面积树图，点击分类块查看明细"
-        viewBox={`0 0 ${width} ${height}`}
-        className="block h-auto w-full overflow-hidden rounded-xl"
-        onMouseLeave={() => setHoverIdx(null)}
-      >
+        <svg
+          role="img"
+          aria-label="分类消费面积树图，点击分类块查看明细"
+          viewBox={`0 0 ${width} ${height}`}
+          className="block h-auto w-full overflow-hidden rounded-xl"
+          onMouseLeave={() => setHoverIdx(null)}
+        >
         {rects.map((rect, rank) => {
           const pad = 2;
           const rx = rect.x + pad;
@@ -237,7 +254,8 @@ export function CategoryTreemap({
             </g>
           );
         })}
-      </svg>
+        </svg>
+      </div>
 
       {drill.sheetElement}
     </div>

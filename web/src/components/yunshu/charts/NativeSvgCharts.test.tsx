@@ -7,6 +7,7 @@ import { TopbarSubnavProvider, TopbarSubnavSlot } from "@/lib/topbar-slot";
 import { DesktopScrollTopButton } from "@/components/yunshu/DesktopScrollTopButton";
 import { LedgerCalendarView } from "@/components/yunshu/ledger/LedgerCalendarView";
 import { CategoryTreemap } from "./CategoryTreemap";
+import { ChartFloatingTooltip, ChartTooltipCard } from "./shared";
 import { Sparkline } from "./Sparkline";
 import {
   NativeAreaLineChart,
@@ -100,6 +101,64 @@ describe("Zero-Dependency Native SVG Chart Primitives", () => {
     assertSafeSvgMarkup(horizontalHtml);
     expect(horizontalHtml.includes("餐饮")).toBe(true);
     expect(horizontalHtml.includes("房租")).toBe(true);
+    expect(horizontalHtml.includes('data-testid="native-bar-tooltip"')).toBe(false);
+
+    const hoveredVerticalHtml = renderToStaticMarkup(
+      <NativeBarChart
+        data={outlierData}
+        orientation="vertical"
+        ariaLabel="月度分类支出"
+        initialHoverIndex={1}
+      />,
+    );
+    assertSafeSvgMarkup(hoveredVerticalHtml);
+    expect(hoveredVerticalHtml.includes('data-testid="native-bar-tooltip"')).toBe(true);
+    expect(hoveredVerticalHtml.includes("pointer-events-none")).toBe(true);
+    expect(hoveredVerticalHtml.includes("absolute")).toBe(true);
+    expect(hoveredVerticalHtml.includes("z-30")).toBe(true);
+    expect(hoveredVerticalHtml.includes("交通")).toBe(true);
+
+    const hoveredHorizHtml = renderToStaticMarkup(
+      <NativeBarChart
+        data={outlierData}
+        orientation="horizontal"
+        ariaLabel="横向分类支出"
+        initialHoverIndex={2}
+      />,
+    );
+    assertSafeSvgMarkup(hoveredHorizHtml);
+    expect(hoveredHorizHtml.includes('data-testid="native-bar-tooltip"')).toBe(true);
+    expect(hoveredHorizHtml.includes("pointer-events-none")).toBe(true);
+  });
+
+  test("ChartFloatingTooltip renders pointer-events-none frosted overlay with edge-flipped sides", () => {
+    const rightSideHtml = renderToStaticMarkup(
+      <ChartFloatingTooltip x={90} y={120} containerWidth={600} containerHeight={240} placement="auto">
+        <ChartTooltipCard title="2026-02" value="¥540,000" />
+      </ChartFloatingTooltip>,
+    );
+    expect(rightSideHtml.includes('data-tooltip-side="right"')).toBe(true);
+    expect(rightSideHtml.includes("pointer-events-none")).toBe(true);
+    expect(rightSideHtml.includes("absolute")).toBe(true);
+    expect(rightSideHtml.includes("z-30")).toBe(true);
+    expect(rightSideHtml.includes("backdrop-blur-md")).toBe(true);
+    expect(rightSideHtml.includes("NaN")).toBe(false);
+
+    const leftSideHtml = renderToStaticMarkup(
+      <ChartFloatingTooltip x={560} y={120} containerWidth={600} containerHeight={240} placement="auto">
+        <ChartTooltipCard title="2026-12" value="¥620,000" />
+      </ChartFloatingTooltip>,
+    );
+    expect(leftSideHtml.includes('data-tooltip-side="left"')).toBe(true);
+    expect(leftSideHtml.includes("pointer-events-none")).toBe(true);
+    expect(leftSideHtml.includes("NaN")).toBe(false);
+
+    const flippedBottomHtml = renderToStaticMarkup(
+      <ChartFloatingTooltip x={300} y={12} containerWidth={600} containerHeight={240} placement="top">
+        <ChartTooltipCard title="峰值日" value="12 次" />
+      </ChartFloatingTooltip>,
+    );
+    expect(flippedBottomHtml.includes('data-tooltip-side="bottom"')).toBe(true);
   });
 
   test("NativeBarChart integerTicks produces whole-number Y-axis ticks without fractional labels", () => {

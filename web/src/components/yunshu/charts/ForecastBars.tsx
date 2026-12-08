@@ -3,7 +3,10 @@ import type { ForecastDay } from "@/lib/derive/subscriptions";
 import { money, mmdd } from "@/lib/format";
 import {
   ChartEmptyState,
+  ChartFloatingTooltip,
   ChartSparseSummary,
+  ChartTooltipCard,
+  ChartTooltipRow,
   ChartUnitBar,
   computeNiceScale,
   computeTickInterval,
@@ -44,6 +47,7 @@ export function ForecastBars({
   const [wrapRef, measuredW] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [keyboardFocused, setKeyboardFocused] = useState(false);
   const hatchId = useId();
 
   const populatedDays = days.filter((d) => d.items.length);
@@ -156,7 +160,7 @@ export function ForecastBars({
 
   const width = measuredW > 120 ? measuredW : 600;
   const xInterval = computeTickInterval(days.length, width, 46, 68);
-  const focusedDayIdx = hoveredIdx ?? (drill.activeIndex >= 0 ? drill.activeIndex : null);
+  const focusedDayIdx = hoveredIdx ?? (keyboardFocused && drill.activeIndex >= 0 ? drill.activeIndex : null);
   const focusedDay = focusedDayIdx != null ? days[focusedDayIdx] ?? null : null;
   const focusedDayTotal = focusedDay
     ? focusedDay.renewal + focusedDay.trial_convert + focusedDay.after_cancel + focusedDay.manual
@@ -172,6 +176,16 @@ export function ForecastBars({
   const baseY = padT + plotH;
   const slotW = plotW / days.length;
   const barW = Math.max(4, Math.min(20, slotW * 0.72));
+  const focusedAnchorX = focusedDayIdx != null ? padL + focusedDayIdx * slotW + slotW / 2 : 0;
+  const focusedAnchorY = focusedDay
+    ? yAt(
+        Math.max(
+          focusedDayTotal / 100,
+          focusedDay.prev_actual / 100,
+          focusedDay.variable.length > 0 ? scaleMax * 0.5 : 0,
+        ),
+      )
+    : baseY;
 
   return (
     <div
@@ -183,43 +197,70 @@ export function ForecastBars({
           ? "flex flex-col gap-2"
           : "flex flex-col gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       }
+      onFocus={() => setKeyboardFocused(true)}
+      onBlur={() => setKeyboardFocused(false)}
       onClick={(e) => {
         if (insideButton) e.stopPropagation();
       }}
       onMouseLeave={() => setHoveredIdx(null)}
     >
       <ChartUnitBar unit={unit} right={<span>点击任意日期柱查看当日预计与往期对照</span>} />
-      {focusedDay && (focusedDay.items.length > 0 || focusedDay.prev_items.length > 0) && (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="forecast-live-readout"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-1.5 text-xs"
-        >
-          <span className="num font-medium text-foreground">
-            {mmdd(focusedDay.date)} ·{" "}
-            {focusedDay.items.length > 0
-              ? focusedDay.items.map((it) => it.name).join("、")
-              : "当日无预计扣费"}
-          </span>
-          <span className="num text-muted-foreground">
-            预计{" "}
-            <strong className="font-semibold text-foreground">
-              {focusedDay.items.length > 0 && focusedDay.items.every((it) => it.amount_minor == null)
-                ? "金额不定"
-                : money(focusedDayTotal)}
-            </strong>{" "}
-            · 对照 {mmdd(focusedDay.prev_date)} 实扣 {money(focusedDay.prev_actual)}
-          </span>
-        </div>
-      )}
 
-      <svg
-        role="img"
-        aria-label="未来 30 天预计扣费柱状图"
-        viewBox={`0 0 ${width} ${height}`}
-        className="block h-auto w-full overflow-visible"
-      >
+      <div className="relative">
+        {focusedDay && (focusedDay.items.length > 0 || focusedDay.prev_items.length > 0) && (
+          <ChartFloatingTooltip
+            x={focusedAnchorX}
+            y={focusedAnchorY}
+            containerWidth={width}
+            containerHeight={height}
+            placement="top"
+            estimatedWidth={236}
+            estimatedHeight={124}
+            data-testid="forecast-live-readout"
+          >
+            <ChartTooltipCard
+              title={mmdd(focusedDay.date)}
+              value={
+                focusedDay.items.length > 0 && focusedDay.items.every((it) => it.amount_minor == null)
+                  ? "金额不定"
+                  : money(focusedDayTotal)
+              }
+              subtitle={`对照 ${mmdd(focusedDay.prev_date)} 实扣 ${money(focusedDay.prev_actual)}`}
+            >
+              {focusedDay.items.slice(0, 4).map((it, i) => (
+                <ChartTooltipRow
+                  key={`${it.name}-${i}`}
+                  label={it.price_up ? `${it.name} · 涨价` : it.name}
+                  badge={KIND_TEXT[it.kind] ?? "预计"}
+                  value={it.amount_minor == null ? "金额不定" : money(it.amount_minor)}
+                  color={
+                    it.kind === "after_cancel"
+                      ? t.negativeSafe
+                      : it.kind === "manual" || it.kind === "variable"
+                        ? t.warningSafe
+                        : it.kind === "trial_convert"
+                          ? t.referenceSafe
+                          : t.accentSafe
+                  }
+                  swatch="dot"
+                />
+              ))}
+              {focusedDay.items.length > 4 && (
+                <ChartTooltipRow label="其余项目" value={`共 ${focusedDay.items.length} 笔`} />
+              )}
+              {focusedDay.items.length === 0 && (
+                <ChartTooltipRow label="预计扣费" value="当日无预计" />
+              )}
+            </ChartTooltipCard>
+          </ChartFloatingTooltip>
+        )}
+
+        <svg
+          role="img"
+          aria-label="未来 30 天预计扣费柱状图"
+          viewBox={`0 0 ${width} ${height}`}
+          className="block h-auto w-full overflow-visible"
+        >
         <defs>
           <GapPatternDef id={hatchId} />
         </defs>
@@ -351,7 +392,8 @@ export function ForecastBars({
             </g>
           );
         })}
-      </svg>
+        </svg>
+      </div>
       {drill.sheetElement}
     </div>
   );
