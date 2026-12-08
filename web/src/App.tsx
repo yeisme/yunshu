@@ -1132,7 +1132,7 @@ export default function App() {
       <aside
         data-platform={shellPlatform}
         data-collapsed={sidebarCollapsed ? "true" : undefined}
-        style={!isMac ? { paddingTop: "0.75rem" } : undefined}
+        style={!isMac ? { paddingTop: "max(1rem, env(safe-area-inset-top))" } : undefined}
         className={cn(
           "yunshu-sidebar sticky top-0 hidden h-svh shrink-0 flex-col p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pr-0 pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] transition-[width] duration-200 md:flex",
           sidebarCollapsed
@@ -1317,12 +1317,12 @@ export default function App() {
           </div>
 
           {/* 居中全局命令与搜索触发器 */}
-          <div className="app-titlebar-no-drag hidden flex-1 justify-center md:flex">
+          <div className="app-titlebar-no-drag hidden min-w-0 flex-1 justify-center md:flex">
             <button
               type="button"
               data-testid="global-search-trigger"
               onClick={() => setSearchOpen(true)}
-              className="ys-spatial-command-pill flex h-9 w-full max-w-sm cursor-pointer items-center justify-between gap-2 rounded-full px-3.5 text-xs text-muted-foreground"
+              className="ys-spatial-command-pill flex h-9 w-full min-w-0 max-w-sm cursor-pointer items-center justify-between gap-2 rounded-full px-3.5 text-xs text-muted-foreground"
             >
               <span className="flex min-w-0 items-center gap-2 truncate">
                 <Search className="size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
@@ -1330,7 +1330,7 @@ export default function App() {
               </span>
               <kbd
                 data-testid="topbar-search-kbd"
-                className="ys-kbd shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px]"
+                className="ys-kbd hidden shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] lg:inline-flex"
               >
                 {searchShortcutLabel}
               </kbd>

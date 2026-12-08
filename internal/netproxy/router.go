@@ -353,7 +353,7 @@ func diagnoseConnection(err error) connectionDiagnostic {
 		return "连接已取消"
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
 		return "连接超时，请检查网络后重试"
-	case errors.Is(err, syscall.ECONNREFUSED), strings.Contains(err.Error(), "connection refused"):
+	case isConnectionRefused(err):
 		return "连接被拒绝，请检查地址、端口及服务是否已启动"
 	case errors.As(err, &dnsErr):
 		return "地址解析失败，请检查主机名"
@@ -362,4 +362,16 @@ func diagnoseConnection(err error) connectionDiagnostic {
 	default:
 		return "连接失败，请检查网络及代理设置"
 	}
+}
+
+func isConnectionRefused(err error) bool {
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return true
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) && errno == 10061 { // WSAECONNREFUSED on Windows
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "connection refused") || strings.Contains(msg, "actively refused")
 }

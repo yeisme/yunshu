@@ -91,7 +91,7 @@ describe("App shell platform chrome & v2.3.0 shortcut fidelity", () => {
     expect(html.includes('data-testid="topbar-search-kbd"')).toBe(true);
     expect(html.includes(">⌘K<")).toBe(true);
     expect(html.includes("app-titlebar-drag")).toBe(true);
-    expect(html.includes("padding-top:0.75rem")).toBe(false);
+    expect(html.includes("padding-top:max(1rem, env(safe-area-inset-top))")).toBe(false);
     expect(html.includes("⌘⇧P")).toBe(true);
     expect(html.includes("⌘⇧L")).toBe(true);
   });
@@ -101,7 +101,7 @@ describe("App shell platform chrome & v2.3.0 shortcut fidelity", () => {
     expect(html.includes('data-platform="windows"')).toBe(true);
     expect(html.includes(">2.3.0<")).toBe(true);
     expect(html.includes(">Ctrl K<")).toBe(true);
-    expect(html.includes("padding-top:0.75rem")).toBe(true);
+    expect(html.includes("padding-top:max(1rem, env(safe-area-inset-top))")).toBe(true);
     expect(html.includes("app-titlebar-drag")).toBe(false);
     expect(html.includes("Ctrl+Shift+P")).toBe(true);
     expect(html.includes("Alt+Shift+L")).toBe(true);
