@@ -22,7 +22,7 @@ import {
   useInsideButton,
 } from "@/components/yunshu/charts/shared";
 import { deltaTone } from "./chart-math";
-import { ChartTooltipCard, ChartTooltipRow, DELTA_TEXT_CLASS } from "./primitives";
+import { CategoryFloatingTooltip, ChartTooltipRow, DELTA_TEXT_CLASS } from "./primitives";
 
 /** 帕累托集中度曲线：单类金额柱 + 累计占比折线 + 80% 参考线，下方附结构特征速览。 */
 export function CategoryParetoChart({
@@ -168,21 +168,14 @@ export function CategoryParetoChart({
         </div>
       )}
 
-      {hoveredItem && (
-        <ChartTooltipCard title={hoveredItem.name} value={money(hoveredItem.amountMinor, suite.currency)}>
-          <ChartTooltipRow label="笔数" value={`${hoveredItem.entryCount} 笔`} />
-          <ChartTooltipRow label="占比" value={percent(hoveredItem.share, 1)} />
-          <ChartTooltipRow label="累计占比" value={`${hoveredItem.cumPct.toFixed(1)}%`} color={t.accentSafe} swatch="dot" />
-        </ChartTooltipCard>
-      )}
-
-      <svg
-        role="img"
-        aria-label="分类帕累托集中度曲线"
-        viewBox={`0 0 ${plotW} ${plotH}`}
-        className="block h-auto w-full overflow-visible"
-        onMouseLeave={() => setHoveredIdx(null)}
-      >
+      <div className="relative">
+        <svg
+          role="img"
+          aria-label="分类帕累托集中度曲线"
+          viewBox={`0 0 ${plotW} ${plotH}`}
+          className="block h-auto w-full overflow-visible"
+          onMouseLeave={() => setHoveredIdx(null)}
+        >
         {yScale.ticks.map((tickVal, idx) => {
           const y = yLeftAt(tickVal);
           return (
@@ -311,7 +304,27 @@ export function CategoryParetoChart({
             ))}
           </g>
         )}
-      </svg>
+        </svg>
+        {hoveredItem && hoveredIdx != null && (
+          <CategoryFloatingTooltip
+            x={padL + hoveredIdx * slotW + slotW / 2}
+            y={yLeftAt(hoveredItem.yuan)}
+            containerWidth={plotW}
+            containerHeight={plotH}
+            offsetX={Math.round(barW / 2) + 10}
+            offsetY={10}
+            title={hoveredItem.name}
+            value={money(hoveredItem.amountMinor, suite.currency)}
+            categoryId={hoveredItem.categoryId}
+            iconKey={hoveredItem.iconKey}
+            testId="pareto-floating-tooltip"
+          >
+            <ChartTooltipRow label="笔数" value={`${hoveredItem.entryCount} 笔`} />
+            <ChartTooltipRow label="占比" value={percent(hoveredItem.share, 1)} />
+            <ChartTooltipRow label="累计占比" value={`${hoveredItem.cumPct.toFixed(1)}%`} color={t.accentSafe} swatch="dot" />
+          </CategoryFloatingTooltip>
+        )}
+      </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-xs text-muted-foreground">
         <span className="num">
