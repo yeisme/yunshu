@@ -59,4 +59,64 @@ test("ruler exposes ticket index, native amount and business countdown; reuses a
   expect(html.includes('data-surface="paper"')).toBe(true);
   expect(html.includes('data-surface="sky"')).toBe(false);
   expect((html.match(/class="ys-ruler-tick"/g) ?? []).length).toBe(41);
+  expect(html.includes('data-testid="subs-ruler-multi-strip"')).toBe(true);
+  expect(html.includes('data-testid="subs-ruler-multi-badge-6"')).toBe(true);
+  expect(html.includes('data-count="2"')).toBe(true);
+  expect(html.includes("×2")).toBe(true);
+});
+
+test("ruler renders count badge for multi-bill ticks (count >= 2) and omits strip when all days have a single bill", () => {
+  const mk = (id: string, merchant: string, date: string, dayOffset: number): DeckTicket => ({
+    key: `${id}:${date}`,
+    subscription_id: id,
+    merchant_name: merchant,
+    plan_name: null,
+    date,
+    dayOffset,
+    amount_minor: 5900,
+    currency: "CNY",
+    kind: "renewal",
+    billing_period: "monthly",
+    price_up: false,
+    account_id: null,
+    is_forecast: true,
+  });
+  const multi = [
+    mk("cmcc", "中国移动", "2026-12-01", 1),
+    mk("unicom", "中国联通", "2026-12-01", 1),
+    mk("rn", "RackNerd VPS（洛杉矶）", "2026-12-01", 1),
+    mk("ali", "阿里云", "2026-12-02", 2),
+    mk("bwh", "搬瓦工 VPS（CN2 GIA）", "2026-12-02", 2),
+    mk("solo", "网易云音乐", "2026-12-03", 3),
+  ];
+  const multiHtml = renderToStaticMarkup(
+    <ThemeProvider>
+      <DateRulerScrubber
+        asOf="2026-11-30"
+        selected={0}
+        tickets={multi}
+        channel={createScrubChannel(multi.map((t) => t.dayOffset))}
+        onCommit={() => {}}
+      />
+    </ThemeProvider>,
+  );
+  expect(multiHtml.includes('data-testid="subs-ruler-multi-badge-1"')).toBe(true);
+  expect(multiHtml.includes("×3")).toBe(true);
+  expect(multiHtml.includes('data-testid="subs-ruler-multi-badge-2"')).toBe(true);
+  expect(multiHtml.includes("×2")).toBe(true);
+  expect(multiHtml.includes('data-testid="subs-ruler-multi-badge-3"')).toBe(false);
+
+  const singleOnly = [mk("cmcc", "中国移动", "2026-12-01", 1), mk("solo", "网易云音乐", "2026-12-03", 3)];
+  const singleHtml = renderToStaticMarkup(
+    <ThemeProvider>
+      <DateRulerScrubber
+        asOf="2026-11-30"
+        selected={0}
+        tickets={singleOnly}
+        channel={createScrubChannel(singleOnly.map((t) => t.dayOffset))}
+        onCommit={() => {}}
+      />
+    </ThemeProvider>,
+  );
+  expect(singleHtml.includes('data-testid="subs-ruler-multi-strip"')).toBe(false);
 });

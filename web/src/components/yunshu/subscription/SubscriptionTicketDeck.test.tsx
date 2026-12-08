@@ -4,7 +4,7 @@ import { ThemeProvider } from "@/lib/theme";
 import type { DeckTicket } from "@/lib/derive/subscription-deck";
 import { createScrubChannel } from "./scrub-channel";
 import { SubscriptionTicketDeck, ticketAmount } from "./SubscriptionTicketDeck";
-import { SubscriptionTicketHero } from "./SubscriptionTicketHero";
+import { formatSameDaySummary, SubscriptionTicketHero } from "./SubscriptionTicketHero";
 
 const MERCHANTS = [
   "iCloud+",
@@ -157,4 +157,129 @@ test("hero replaces heavy opaque ambient sky with restrained radial ambient glow
   expect(nonEmptyHero.includes('data-surface="paper"')).toBe(true);
   expect(nonEmptyHero.includes("ys-hatch-future")).toBe(true);
   expect(nonEmptyHero.includes("1 / 9")).toBe(true);
+});
+
+test("same-day multi-subscription cluster shows summary pill, interactive switcher chips, and frosted card pill", () => {
+  const clusterTickets: DeckTicket[] = [
+    {
+      key: "sub_cmcc:2026-12-01",
+      dayOffset: 1,
+      subscription_id: "sub_cmcc",
+      currency: "CNY",
+      merchant_name: "中国移动",
+      plan_name: null,
+      billing_period: "monthly",
+      date: "2026-12-01",
+      amount_minor: 8800,
+      kind: "renewal",
+      price_up: false,
+      account_id: null,
+      is_forecast: true,
+    },
+    {
+      key: "sub_unicom:2026-12-01",
+      dayOffset: 1,
+      subscription_id: "sub_unicom",
+      currency: "CNY",
+      merchant_name: "中国联通",
+      plan_name: "5G 畅爽冰激凌",
+      billing_period: "monthly",
+      date: "2026-12-01",
+      amount_minor: 5900,
+      kind: "renewal",
+      price_up: false,
+      account_id: null,
+      is_forecast: true,
+    },
+    {
+      key: "sub_racknerd:2026-12-01",
+      dayOffset: 1,
+      subscription_id: "sub_racknerd",
+      currency: "CNY",
+      merchant_name: "RackNerd VPS（洛杉矶）",
+      plan_name: "2C2G DC02 节点",
+      billing_period: "yearly",
+      date: "2026-12-01",
+      amount_minor: 13800,
+      kind: "renewal",
+      price_up: false,
+      account_id: null,
+      is_forecast: true,
+    },
+    {
+      key: "sub_solo:2026-12-03",
+      dayOffset: 3,
+      subscription_id: "sub_solo",
+      currency: "CNY",
+      merchant_name: "网易云音乐",
+      plan_name: null,
+      billing_period: "monthly",
+      date: "2026-12-03",
+      amount_minor: 1500,
+      kind: "renewal",
+      price_up: false,
+      account_id: null,
+      is_forecast: true,
+    },
+  ];
+
+  // Pure integer minor-unit summary tests (single-currency, mixed-currency, variable, masked)
+  expect(formatSameDaySummary(clusterTickets.slice(0, 3), false)).toBe("当日 3 项 · 合计 ¥285.00");
+  expect(formatSameDaySummary(clusterTickets.slice(0, 3), true)).toBe("当日 3 项 · 合计 ••••");
+  expect(
+    formatSameDaySummary(
+      [clusterTickets[0]!, { ...clusterTickets[1]!, currency: "USD", amount_minor: 2000 }],
+      false,
+    ),
+  ).toBe("当日 2 项 · 合计 ¥88.00 + USD 20.00（含外币不折算）");
+  expect(
+    formatSameDaySummary([clusterTickets[0]!, { ...clusterTickets[1]!, amount_minor: null }], false),
+  ).toBe("当日 2 项 · 合计 ¥88.00 · 另 1 项不定额");
+  expect(formatSameDaySummary([clusterTickets[3]!], false)).toBe("");
+
+  const clusterHero = renderToStaticMarkup(
+    <ThemeProvider>
+      <SubscriptionTicketHero
+        asOf="2026-11-30"
+        tickets={clusterTickets}
+        excludedUnknownCycle={0}
+        month={{ month: "2026-11", pending_count: 0, byCurrency: [] }}
+        coverage={{ rows: [], unlinkedByCurrency: {}, unlinkedCount: 0 }}
+        coverageStatus="ready"
+        onOpen={() => {}}
+      />
+    </ThemeProvider>,
+  );
+
+  expect(clusterHero.includes('data-testid="subs-same-day-summary"')).toBe(true);
+  expect(clusterHero.includes("当日 3 项 · 合计 ¥285.00")).toBe(true);
+  expect(clusterHero.includes('data-testid="subs-same-day-switcher"')).toBe(true);
+  expect(clusterHero.includes('data-testid="subs-same-day-chip-sub_cmcc"')).toBe(true);
+  expect(clusterHero.includes('data-testid="subs-same-day-chip-sub_unicom"')).toBe(true);
+  expect(clusterHero.includes('data-testid="subs-same-day-chip-sub_racknerd"')).toBe(true);
+  expect(clusterHero.includes("¥88")).toBe(true);
+  expect(clusterHero.includes("¥59")).toBe(true);
+  expect(clusterHero.includes("¥138")).toBe(true);
+  expect(clusterHero.includes('data-testid="subs-ticket-same-day-pill"')).toBe(true);
+  expect(clusterHero.includes("同日 1/3")).toBe(true);
+  expect(clusterHero.includes('data-brand-card="china-unicom"')).toBe(true);
+  expect(clusterHero.includes('data-brand-card="racknerd"')).toBe(true);
+
+  // Single-bill day hides same-day cluster header & card pill
+  const soloHero = renderToStaticMarkup(
+    <ThemeProvider>
+      <SubscriptionTicketHero
+        asOf="2026-11-30"
+        tickets={[clusterTickets[3]!]}
+        excludedUnknownCycle={0}
+        month={{ month: "2026-11", pending_count: 0, byCurrency: [] }}
+        coverage={{ rows: [], unlinkedByCurrency: {}, unlinkedCount: 0 }}
+        coverageStatus="ready"
+        onOpen={() => {}}
+      />
+    </ThemeProvider>,
+  );
+  expect(soloHero.includes('data-testid="subs-same-day-summary"')).toBe(false);
+  expect(soloHero.includes('data-testid="subs-same-day-switcher"')).toBe(false);
+  expect(soloHero.includes('data-testid="subs-ticket-same-day-pill"')).toBe(false);
 });

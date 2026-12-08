@@ -92,6 +92,8 @@ export interface Subscription {
   missed: number;
   /** 有演示档案参与 */
   declared: boolean;
+  /** 最近一笔账本扣费记录的账户名（仅观测，不自动视为显式绑定账户） */
+  last_account_name?: string | null;
   note: string | null;
 }
 
@@ -296,6 +298,7 @@ export function deriveSubscriptions(rows: EntryRow[], opts: { asOf: string; earl
       variable,
       missed,
       declared: prof != null,
+      last_account_name: (confirmed[confirmed.length - 1]?.account_name || all[all.length - 1]?.account_name || "").trim() || null,
       note: prof?.note ?? null,
     });
   }
@@ -318,6 +321,10 @@ export const DEMO_PROFILES: SubscriptionProfile[] = [
     next_renewal_at: "2026-12-08", note: "12-08 到期，过期后博客会打不开",
   },
   { merchant_name: "Netflix", plan_name: "标准", renewal: "auto", price_change: { from_minor: 6800, to_minor: 7800, effective_on: "2026-12-12", source: "11-15 官方邮件通知" } },
+  { merchant_name: "中国联通", plan_name: "5G 畅爽冰激凌", renewal: "auto", category_id: "cat_subscription", note: "每月 1 日支付宝代扣，与移动及 VPS 同日" },
+  { merchant_name: "RackNerd VPS（洛杉矶）", plan_name: "2C2G DC02 节点", renewal: "auto", category_id: "cat_cloud", note: "海外年付云主机，每年 12-01 自动续费" },
+  { merchant_name: "搬瓦工 VPS（CN2 GIA）", plan_name: "CN2 GIA-E 节点", renewal: "auto", category_id: "cat_cloud", note: "每季 2 日自动续费，主力海外线路" },
+  { merchant_name: "Cloudflare Pro", plan_name: "Pro 站点加速与 WAF", renewal: "auto", category_id: "cat_cloud", note: "每月 8 日信用卡自动续费，与个人域名同日" },
   { merchant_name: "GitHub Copilot", plan_name: "个人开发者", renewal: "auto", category_id: "cat_software", billing_period: "monthly", price_minor: 7000, next_renewal_at: "2026-12-15", note: "演示档案：用于展示软件订阅周期" },
   { merchant_name: "Microsoft 365", plan_name: "个人版", renewal: "auto", category_id: "cat_software", billing_period: "monthly", price_minor: 4900, next_renewal_at: "2026-12-18", note: "演示档案：用于展示软件订阅周期" },
   { merchant_name: "Dropbox", plan_name: "Plus", renewal: "auto", category_id: "cat_cloud", billing_period: "monthly", price_minor: 7900, next_renewal_at: "2026-12-21", note: "演示档案：用于展示云服务周期" },

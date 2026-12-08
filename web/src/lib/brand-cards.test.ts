@@ -218,6 +218,42 @@ describe("Brand-Colored Full-Card OKLCH Palette", () => {
     assertPureOklchTheme("抖音商城");
   });
 
+  test("v2.2.2 telecom, VPS, cloud & AI subscription brands expose monochrome SVG paths and WCAG AA >= 4.5:1 OKLCH cards", () => {
+    const v222Brands: ReadonlyArray<{
+      merchant: string;
+      expectedKey: string;
+      hueRange: readonly [number, number];
+    }> = [
+      { merchant: "中国联通", expectedKey: "china-unicom", hueRange: [14, 28] },
+      { merchant: "中国电信", expectedKey: "china-telecom", hueRange: [240, 258] },
+      { merchant: "RackNerd VPS（洛杉矶）", expectedKey: "racknerd", hueRange: [252, 272] },
+      { merchant: "搬瓦工 VPS（CN2 GIA）", expectedKey: "bandwagonhost", hueRange: [162, 182] },
+      { merchant: "VPS 云主机", expectedKey: "vps-cloud", hueRange: [266, 286] },
+      { merchant: "Vultr", expectedKey: "vultr", hueRange: [236, 254] },
+      { merchant: "DigitalOcean", expectedKey: "digitalocean", hueRange: [244, 262] },
+      { merchant: "Cloudflare Pro", expectedKey: "cloudflare", hueRange: [40, 56] },
+      { merchant: "Vercel", expectedKey: "vercel", hueRange: [245, 275] },
+      { merchant: "Claude Pro", expectedKey: "claude", hueRange: [30, 48] },
+      { merchant: "ChatGPT", expectedKey: "openai", hueRange: [164, 184] },
+      { merchant: "Cursor", expectedKey: "cursor", hueRange: [258, 278] },
+      { merchant: "腾讯云", expectedKey: "tencent-cloud", hueRange: [246, 266] },
+      { merchant: "华为云", expectedKey: "huawei-cloud", hueRange: [14, 28] },
+    ];
+
+    for (const item of v222Brands) {
+      const theme = resolveBrandCardTheme(item.merchant);
+      expect(theme.brandKey).toBe(item.expectedKey);
+      expect(theme.isLightCard).toBe(false);
+      expect(theme.brandHue >= item.hueRange[0] && theme.brandHue <= item.hueRange[1]).toBe(true);
+      assertPureOklchTheme(item.merchant);
+
+      const silhouette = resolveBrandSilhouette(item.merchant);
+      expect(silhouette.kind).toBe("path");
+      expect(silhouette.viewBox).toBe("0 0 24 24");
+      expect((silhouette.path ?? "").length > 10).toBe(true);
+    }
+  });
+
   test("oklchContrastRatio math matches WCAG 2.1 canonical white-on-black (~21:1) and equal-color (1:1)", () => {
     const whiteBlack = oklchContrastRatio("oklch(1 0 0)", "oklch(0 0 0)");
     expect(whiteBlack > 20.9 && whiteBlack <= 21.01).toBe(true);
