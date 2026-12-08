@@ -7,6 +7,7 @@ import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import {
   ChartEmptyState,
+  ChartFloatingTooltip,
   ChartFocusBar,
   ChartHoverTooltip,
   ChartSparseSummary,
@@ -162,6 +163,7 @@ export function LedgerDailyChart({
   const xInterval = computeTickInterval(data.length, plotWidth, 46, 68);
   const touchedDay = isMobile && touchedIdx != null ? days[touchedIdx] ?? null : null;
   const hoveredDay = !isMobile && hoveredIdx != null ? days[hoveredIdx] ?? null : null;
+  const hoveredDatum = !isMobile && hoveredIdx != null ? data[hoveredIdx] ?? null : null;
   const padL = 58;
   const padR = 16;
   const padT = 10;
@@ -174,6 +176,18 @@ export function LedgerDailyChart({
   const zeroY = yAt(0);
   const slotW = innerW / Math.max(1, data.length);
   const barW = Math.max(4, Math.min(18, slotW * 0.7));
+  const hoveredAnchorX = hoveredIdx != null ? padL + hoveredIdx * slotW + slotW / 2 : 0;
+  const hoveredAnchorY = hoveredDatum
+    ? hoveredDatum.state === "gap"
+      ? yAt(hoveredDatum.gap)
+      : Math.min(
+          zeroY,
+          showConfirmed ? yAt(hoveredDatum.confirmed) : zeroY,
+          showPending && hoveredDatum.pending > 0
+            ? yAt(Math.max(0, showConfirmed ? hoveredDatum.confirmed : 0) + hoveredDatum.pending)
+            : zeroY,
+        )
+    : zeroY;
 
   const activateDay = (idx: number) => {
     if (isMobile) {
@@ -240,55 +254,67 @@ export function LedgerDailyChart({
           onDismiss={() => setTouchedIdx(null)}
         />
       )}
-      {hoveredDay && (
-        <ChartTooltipCard
-          title={mmdd(hoveredDay.date)}
-          value={
-            hoveredDay.state === "gap"
-              ? "缺口"
-              : hoveredDay.state === "no_record"
-                ? "无记录"
-                : money(hoveredDay.confirmed_minor)
-          }
-          subtitle={
-            hoveredDay.state === "gap"
-              ? "来源未覆盖，不补 0"
-              : hoveredDay.state === "no_record"
-                ? "来源已覆盖，当日无消费"
-                : `${hoveredDay.count} 笔已确认`
-          }
-          icon={CheckCircle2}
-        >
-          {hoveredDay.state === "observed" && showConfirmed && (
-            <ChartTooltipRow
-              icon={CheckCircle2}
-              label="已确认支出"
-              value={money(hoveredDay.confirmed_minor)}
-              color={t.series1Safe}
-              dimmed={series.hoveredKey != null && series.hoveredKey !== "confirmed"}
-            />
-          )}
-          {hoveredDay.pending_minor > 0 && showPending && (
-            <ChartTooltipRow
-              icon={Clock}
-              label="待确认"
-              badge="不计入"
-              value={money(hoveredDay.pending_minor)}
-              color={t.warningSafe}
-              dimmed={series.hoveredKey != null && series.hoveredKey !== "pending"}
-            />
-          )}
-        </ChartTooltipCard>
-      )}
       {ready ? (
         <div className={cn("w-full", fill && "flex flex-1 items-end")} style={fill ? { minHeight: height } : { height }}>
-          <svg
-            role="img"
-            aria-label="近 30 天每日支出柱状图"
-            viewBox={`0 0 ${plotWidth} ${height}`}
-            className="block h-auto w-full overflow-visible"
-            onMouseLeave={() => setHoveredIdx(null)}
-          >
+          <div className="relative w-full">
+            {hoveredDay && (
+              <ChartFloatingTooltip
+                x={hoveredAnchorX}
+                y={hoveredAnchorY}
+                containerWidth={plotWidth}
+                containerHeight={height}
+                placement="top"
+                estimatedWidth={210}
+                estimatedHeight={106}
+                data-testid="ledger-daily-floating-tooltip"
+              >
+                <ChartTooltipCard
+                  title={mmdd(hoveredDay.date)}
+                  value={
+                    hoveredDay.state === "gap"
+                      ? "缺口"
+                      : hoveredDay.state === "no_record"
+                        ? "无记录"
+                        : money(hoveredDay.confirmed_minor)
+                  }
+                  subtitle={
+                    hoveredDay.state === "gap"
+                      ? "来源未覆盖，不补 0"
+                      : hoveredDay.state === "no_record"
+                        ? "来源已覆盖，当日无消费"
+                        : `${hoveredDay.count} 笔已确认`
+                  }
+                  icon={CheckCircle2}
+                >
+                  {hoveredDay.state === "observed" && showConfirmed && (
+                    <ChartTooltipRow
+                      icon={CheckCircle2}
+                      label="已确认支出"
+                      value={money(hoveredDay.confirmed_minor)}
+                      color={t.series1Safe}
+                      dimmed={series.hoveredKey != null && series.hoveredKey !== "confirmed"}
+                    />
+                  )}
+                  {hoveredDay.pending_minor > 0 && showPending && (
+                    <ChartTooltipRow
+                      icon={Clock}
+                      label="待确认"
+                      badge="不计入"
+                      value={money(hoveredDay.pending_minor)}
+                      color={t.warningSafe}
+                      dimmed={series.hoveredKey != null && series.hoveredKey !== "pending"}
+                    />
+                  )}
+                </ChartTooltipCard>
+              </ChartFloatingTooltip>
+            )}
+            <svg
+              role="img"
+              aria-label="近 30 天每日支出柱状图"
+              viewBox={`0 0 ${plotWidth} ${height}`}
+              className="block h-auto w-full overflow-visible"
+              onMouseLeave={() => setHoveredIdx(null)}
+            >
             <defs>
               <GapPatternDef id={hatchId} />
             </defs>
@@ -434,7 +460,8 @@ export function LedgerDailyChart({
                 </g>
               );
             })}
-          </svg>
+            </svg>
+          </div>
         </div>
       ) : (
         <div aria-hidden="true" className={cn("w-full", fill && "flex-1")} style={fill ? { minHeight: height } : { height }} />

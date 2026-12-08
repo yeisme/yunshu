@@ -20,6 +20,7 @@ import {
 } from "./InteractiveSvgPrimitives";
 import { DeadlineTimeline, RequiredVsPace } from "./GoalCharts";
 import { LifecycleGantt } from "./LifecycleGantt";
+import { NetWorthChart } from "./NetWorthChart";
 import { SubscriptionCalendarView } from "./SubscriptionCalendarView";
 
 function renderWithTheme(node: ReactNode): string {
@@ -277,6 +278,167 @@ describe("InteractiveSvgPrimitives edge-case probes", () => {
     );
     assertSafeSvgMarkup(html);
     expect(html.includes("2026-12")).toBe(true);
+  });
+
+  test("SvgStackedRatioBar renders floating absolute pointer-events-none tooltip above bar with zero flow shift", () => {
+    const segments = [
+      { id: "monthly", label: "月付 (5)", value: 42000, displayValue: "¥420.00/月", color: "var(--chart-1)" },
+      { id: "yearly", label: "年付 (2)", value: 18000, displayValue: "¥180.00/月", color: "var(--chart-2)" },
+      { id: "quarterly", label: "季付 (1)", value: 5000, displayValue: "¥50.00/月", color: "var(--chart-3)" },
+    ];
+
+    const idleHtml = renderToStaticMarkup(
+      <SvgStackedRatioBar segments={segments} ariaLabel="周期支出结构" onSelectSegment={() => {}} />,
+    );
+    expect(idleHtml.includes('data-testid="stacked-ratio-bar-tooltip"')).toBe(false);
+
+    const hoveredHtml = renderToStaticMarkup(
+      <SvgStackedRatioBar
+        segments={segments}
+        ariaLabel="周期支出结构"
+        initialHoveredId="monthly"
+        onSelectSegment={() => {}}
+      />,
+    );
+    assertSafeSvgMarkup(hoveredHtml);
+    expect(hoveredHtml.includes('data-testid="stacked-ratio-bar-tooltip"')).toBe(true);
+    expect(hoveredHtml.includes("pointer-events-none")).toBe(true);
+    expect(hoveredHtml.includes("absolute")).toBe(true);
+    expect(hoveredHtml.includes("bottom-full")).toBe(true);
+    expect(hoveredHtml.includes("mb-2")).toBe(true);
+    expect(hoveredHtml.includes("z-30")).toBe(true);
+    expect(hoveredHtml.includes("¥420.00/月")).toBe(true);
+
+    // Confirm nothing is inserted in-flow between </svg> and the legend container
+    const afterSvgIdle = idleHtml.slice(idleHtml.indexOf("</svg>"));
+    const afterSvgHovered = hoveredHtml.slice(hoveredHtml.indexOf("</svg>"));
+    expect(afterSvgHovered).toBe(afterSvgIdle);
+
+    // Unknown segment id renders no tooltip
+    const invalidHoverHtml = renderToStaticMarkup(
+      <SvgStackedRatioBar segments={segments} ariaLabel="周期支出结构" initialHoveredId="unknown" />,
+    );
+    expect(invalidHoverHtml.includes('data-testid="stacked-ratio-bar-tooltip"')).toBe(false);
+  });
+
+  test("SvgSparkline and SvgPaceCurve float tooltips cleanly without shifting flow layout", () => {
+    const sparkHtml = renderToStaticMarkup(
+      <SvgSparkline
+        values={[100, 240, 180]}
+        labels={["1月", "2月", "3月"]}
+        initialHoverIndex={1}
+        formatValue={(v) => `¥${v}`}
+      />,
+    );
+    assertSafeSvgMarkup(sparkHtml);
+    expect(sparkHtml.includes('data-testid="svg-sparkline-tooltip"')).toBe(true);
+    expect(sparkHtml.includes("absolute")).toBe(true);
+    expect(sparkHtml.includes("bottom-full")).toBe(true);
+    expect(sparkHtml.includes("pointer-events-none")).toBe(true);
+    expect(sparkHtml.includes("¥240")).toBe(true);
+
+    // Decorative sparkline must never render tooltip
+    const decorativeSparkHtml = renderToStaticMarkup(
+      <SvgSparkline values={[100, 240]} initialHoverIndex={1} decorative />,
+    );
+    expect(decorativeSparkHtml.includes('data-testid="svg-sparkline-tooltip"')).toBe(false);
+
+    const paceIdleHtml = renderToStaticMarkup(
+      <SvgPaceCurve
+        targetMinor={1200000}
+        savedMinor={200000}
+        requiredMonthlyMinor={100000}
+        simulatedMonthlyMinor={120000}
+        monthsRemaining={10}
+      />,
+    );
+    const paceHoveredHtml = renderToStaticMarkup(
+      <SvgPaceCurve
+        targetMinor={1200000}
+        savedMinor={200000}
+        requiredMonthlyMinor={100000}
+        simulatedMonthlyMinor={120000}
+        monthsRemaining={10}
+        initialHoverStep={5}
+      />,
+    );
+    assertSafeSvgMarkup(paceHoveredHtml);
+    expect(paceHoveredHtml.includes('data-testid="svg-pace-curve-tooltip"')).toBe(true);
+    expect(paceHoveredHtml.includes("pointer-events-none")).toBe(true);
+    expect(paceHoveredHtml.includes("absolute")).toBe(true);
+    // Bottom legend stays identical when hovered (zero layout shift)
+    expect(paceHoveredHtml.slice(paceHoveredHtml.indexOf("</svg>"))).toBe(
+      paceIdleHtml.slice(paceIdleHtml.indexOf("</svg>")),
+    );
+  });
+
+  test("NetWorthChart renders hovered breakdown inside pointer-events-none floating overlay without shifting SVG", () => {
+    const points = [
+      {
+        d: "2026-01",
+        nw_minor: 50000000,
+        assets_minor: 60000000,
+        liabilities_minor: 10000000,
+        cash_minor: 15000000,
+        fixed_minor: 15000000,
+        equity_minor: 20000000,
+        locked_minor: 5000000,
+        self_use_minor: 5000000,
+        flags: [],
+      },
+      {
+        d: "2026-02",
+        nw_minor: 54000000,
+        assets_minor: 63000000,
+        liabilities_minor: 9000000,
+        cash_minor: 16000000,
+        fixed_minor: 16000000,
+        equity_minor: 21000000,
+        locked_minor: 5000000,
+        self_use_minor: 5000000,
+        flags: [],
+      },
+      {
+        d: "2026-03",
+        nw_minor: 56000000,
+        assets_minor: 64500000,
+        liabilities_minor: 8500000,
+        cash_minor: 17000000,
+        fixed_minor: 16500000,
+        equity_minor: 21000000,
+        locked_minor: 5000000,
+        self_use_minor: 5000000,
+        flags: [],
+      },
+      {
+        d: "2026-04",
+        nw_minor: 58000000,
+        assets_minor: 66000000,
+        liabilities_minor: 8000000,
+        cash_minor: 18000000,
+        fixed_minor: 17000000,
+        equity_minor: 21000000,
+        locked_minor: 5000000,
+        self_use_minor: 5000000,
+        flags: [],
+      },
+    ];
+
+    const idleHtml = renderWithTheme(<NetWorthChart points={points} />);
+    expect(idleHtml.includes('data-testid="networth-floating-tooltip"')).toBe(false);
+
+    const hoveredHtml = renderWithTheme(<NetWorthChart points={points} initialHoveredIndex={1} />);
+    assertSafeSvgMarkup(hoveredHtml);
+    expect(hoveredHtml.includes('data-testid="networth-floating-tooltip"')).toBe(true);
+    expect(hoveredHtml.includes("pointer-events-none")).toBe(true);
+    expect(hoveredHtml.includes("absolute")).toBe(true);
+    expect(hoveredHtml.includes("z-30")).toBe(true);
+    expect(hoveredHtml.includes("2026-02")).toBe(true);
+    expect(hoveredHtml.includes("现金类")).toBe(true);
+    expect(hoveredHtml.includes("负债")).toBe(true);
+    // Floating tooltip must live inside a relative wrapper alongside the SVG (never in-flow above it)
+    const relPlotIdx = hoveredHtml.indexOf('<div class="relative"><div role="status" aria-live="polite" data-testid="networth-floating-tooltip"');
+    expect(relPlotIdx >= 0).toBe(true);
   });
 });
 

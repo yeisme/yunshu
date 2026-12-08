@@ -4,6 +4,7 @@ import { buildCashFlowSankey, type SankeyNodeItem } from "@/lib/cashflow-sankey"
 import { money } from "@/lib/format";
 import {
   ChartEmptyState,
+  ChartFloatingTooltip,
   ChartTooltipCard,
   ChartTooltipRow,
   ChartUnitBar,
@@ -205,7 +206,7 @@ export function CashFlowSankeyChart({
     return t.series1Safe;
   };
 
-  const hoveredNode = hoverNodeName ? model.nodes.find((n) => n.name === hoverNodeName) ?? null : null;
+  const hoveredPosNode = hoverNodeName ? layout.nodes.find((n) => n.node.name === hoverNodeName) ?? null : null;
   const hoveredEdge = hoverEdgeKey
     ? layout.links.find((l) => `${l.source.node.name}->${l.target.node.name}` === hoverEdgeKey) ?? null
     : null;
@@ -231,42 +232,67 @@ export function CashFlowSankeyChart({
         }
       />
 
-      {hoveredEdge ? (
-        <ChartTooltipCard
-          title={`${hoveredEdge.source.node.name} → ${hoveredEdge.target.node.name}`}
-          value={money(hoveredEdge.valueMinor)}
-        />
-      ) : hoveredNode ? (
-        <ChartTooltipCard
-          title={hoveredNode.name}
-          value={money(hoveredNode.valueMinor)}
-          subtitle={hoveredNode.layer === "expense" ? "点击查看分类深度分析" : "点击查看流入流出明细"}
-        >
-          <ChartTooltipRow
-            label="层级"
-            value={
-              hoveredNode.layer === "income"
-                ? "收入来源"
-                : hoveredNode.layer === "account"
-                  ? "资金账户"
-                  : hoveredNode.layer === "reserve"
-                    ? "净差额平衡"
-                    : "支出分类"
-            }
-          />
-        </ChartTooltipCard>
-      ) : null}
+      <div className="relative">
+        {hoveredEdge ? (
+          <ChartFloatingTooltip
+            x={(hoveredEdge.source.x + layout.nodeWidth + hoveredEdge.target.x) / 2}
+            y={(hoveredEdge.sy + hoveredEdge.ty) / 2}
+            containerWidth={width}
+            containerHeight={height}
+            placement="auto"
+            estimatedWidth={228}
+            estimatedHeight={72}
+            data-testid="sankey-floating-tooltip"
+          >
+            <ChartTooltipCard
+              title={`${hoveredEdge.source.node.name} → ${hoveredEdge.target.node.name}`}
+              value={money(hoveredEdge.valueMinor)}
+            />
+          </ChartFloatingTooltip>
+        ) : hoveredPosNode ? (
+          <ChartFloatingTooltip
+            x={hoveredPosNode.x + layout.nodeWidth / 2}
+            y={hoveredPosNode.y + hoveredPosNode.h / 2}
+            containerWidth={width}
+            containerHeight={height}
+            placement="auto"
+            estimatedWidth={224}
+            estimatedHeight={104}
+            data-testid="sankey-floating-tooltip"
+          >
+            <ChartTooltipCard
+              title={hoveredPosNode.node.name}
+              value={money(hoveredPosNode.node.valueMinor)}
+              subtitle={hoveredPosNode.node.layer === "expense" ? "点击查看分类深度分析" : "点击查看流入流出明细"}
+            >
+              <ChartTooltipRow
+                label="层级"
+                color={layerColor(hoveredPosNode.node.layer)}
+                swatch="dot"
+                value={
+                  hoveredPosNode.node.layer === "income"
+                    ? "收入来源"
+                    : hoveredPosNode.node.layer === "account"
+                      ? "资金账户"
+                      : hoveredPosNode.node.layer === "reserve"
+                        ? "净差额平衡"
+                        : "支出分类"
+                }
+              />
+            </ChartTooltipCard>
+          </ChartFloatingTooltip>
+        ) : null}
 
-      <svg
-        role="img"
-        aria-label="资金流向桑基图，点击节点查看流入与流出构成"
-        viewBox={`0 0 ${width} ${height}`}
-        className="block h-auto w-full overflow-visible"
-        onMouseLeave={() => {
-          setHoverNodeName(null);
-          setHoverEdgeKey(null);
-        }}
-      >
+        <svg
+          role="img"
+          aria-label="资金流向桑基图，点击节点查看流入与流出构成"
+          viewBox={`0 0 ${width} ${height}`}
+          className="block h-auto w-full overflow-visible"
+          onMouseLeave={() => {
+            setHoverNodeName(null);
+            setHoverEdgeKey(null);
+          }}
+        >
         {/* 贝塞尔资金流带 */}
         {layout.links.map((link) => {
           const key = `${link.source.node.name}->${link.target.node.name}`;
@@ -339,7 +365,8 @@ export function CashFlowSankeyChart({
             </g>
           );
         })}
-      </svg>
+        </svg>
+      </div>
       {drill.sheetElement}
     </div>
   );

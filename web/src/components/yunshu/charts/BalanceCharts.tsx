@@ -239,54 +239,77 @@ export function AllocationCompare({
 
                 return (
                   <li key={item.currency}>
-                    <button
-                      type="button"
-                      onClick={() => currencyDrill.triggerAt(idx, buildCurrencyPayload(item))}
-                      data-testid={`currency-exposure-row-${item.currency}`}
-                      className="grid min-h-[44px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 rounded-lg border border-border/80 bg-card px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                    >
-                      <div className="flex min-w-0 flex-col gap-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-sm font-semibold text-foreground">{item.currency}</span>
-                          <span className="text-[11px] text-muted-foreground">
-                            {item.asset_count} 资产{item.liability_count > 0 ? ` · ${item.liability_count} 负债` : ""}
-                          </span>
-                          {item.fx_missing && (
-                            <Badge variant="outline" className="h-5 border-warning/50 px-1.5 text-[11px] text-warning">
-                              <TriangleAlert className="mr-0.5 size-3" aria-hidden="true" />
-                              缺汇率快照
-                            </Badge>
-                          )}
-                          {!item.fx_missing && item.fx_stale && (
-                            <Badge variant="outline" className="h-5 border-warning/50 px-1.5 text-[11px] text-warning">
-                              <TriangleAlert className="mr-0.5 size-3" aria-hidden="true" />
-                              汇率已过期
-                            </Badge>
-                          )}
-                        </div>
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                          <div
-                            className="h-full rounded-full transition-[width] duration-200"
-                            style={{
-                              width: `${barPct}%`,
-                              backgroundColor: item.fx_stale ? theme.warningSafe : theme.series3Safe,
-                            }}
+                    <ChartHoverTooltip
+                      content={
+                        <div className="flex min-w-44 flex-col gap-1">
+                          <ChartTooltipRow
+                            label={`原币资产 (${item.currency})`}
+                            value={money(item.original_assets_minor, item.currency)}
+                            color={item.fx_stale ? theme.warningSafe : theme.series3Safe}
+                            swatch="dot"
                           />
+                          <ChartTooltipRow
+                            label="折算人民币"
+                            value={item.fx_missing ? "待折算" : money(item.cny_assets_minor, "CNY", { whole: true })}
+                          />
+                          <ChartTooltipRow
+                            label="净敞口 (CNY)"
+                            value={money(item.cny_net_minor, "CNY", { whole: true, sign: true })}
+                            valueClassName={item.cny_net_minor >= 0 ? "text-positive" : "text-negative"}
+                          />
+                          <ChartTooltipRow label="汇率快照" value={rateText} />
                         </div>
-                        <span className="num text-[11px] text-muted-foreground">
-                          原币资产 {money(item.original_assets_minor, item.currency)} · {rateText}
-                        </span>
-                      </div>
+                      }
+                    >
+                      <button
+                        type="button"
+                        onClick={() => currencyDrill.triggerAt(idx, buildCurrencyPayload(item))}
+                        data-testid={`currency-exposure-row-${item.currency}`}
+                        className="grid min-h-[44px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 rounded-lg border border-border/80 bg-card px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                      >
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-sm font-semibold text-foreground">{item.currency}</span>
+                            <span className="text-[11px] text-muted-foreground">
+                              {item.asset_count} 资产{item.liability_count > 0 ? ` · ${item.liability_count} 负债` : ""}
+                            </span>
+                            {item.fx_missing && (
+                              <Badge variant="outline" className="h-5 border-warning/50 px-1.5 text-[11px] text-warning">
+                                <TriangleAlert className="mr-0.5 size-3" aria-hidden="true" />
+                                缺汇率快照
+                              </Badge>
+                            )}
+                            {!item.fx_missing && item.fx_stale && (
+                              <Badge variant="outline" className="h-5 border-warning/50 px-1.5 text-[11px] text-warning">
+                                <TriangleAlert className="mr-0.5 size-3" aria-hidden="true" />
+                                汇率已过期
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                            <div
+                              className="h-full rounded-full transition-[width] duration-200"
+                              style={{
+                                width: `${barPct}%`,
+                                backgroundColor: item.fx_stale ? theme.warningSafe : theme.series3Safe,
+                              }}
+                            />
+                          </div>
+                          <span className="num text-[11px] text-muted-foreground">
+                            原币资产 {money(item.original_assets_minor, item.currency)} · {rateText}
+                          </span>
+                        </div>
 
-                      <div className="flex shrink-0 flex-col items-end gap-0.5">
-                        <span className="num text-sm font-semibold text-foreground">
-                          {item.fx_missing ? "待折算" : money(item.cny_assets_minor, "CNY", { whole: true })}
-                        </span>
-                        <span className="num text-[11px] text-muted-foreground">
-                          {item.share_ratio != null ? `占比 ${percent(item.share_ratio, 1)}` : "未纳入合计"}
-                        </span>
-                      </div>
-                    </button>
+                        <div className="flex shrink-0 flex-col items-end gap-0.5">
+                          <span className="num text-sm font-semibold text-foreground">
+                            {item.fx_missing ? "待折算" : money(item.cny_assets_minor, "CNY", { whole: true })}
+                          </span>
+                          <span className="num text-[11px] text-muted-foreground">
+                            {item.share_ratio != null ? `占比 ${percent(item.share_ratio, 1)}` : "未纳入合计"}
+                          </span>
+                        </div>
+                      </button>
+                    </ChartHoverTooltip>
                   </li>
                 );
               })}

@@ -7,6 +7,9 @@ import { cn } from "@/lib/utils";
 import {
   ChartBarGradientDef,
   ChartEmptyState,
+  ChartFloatingTooltip,
+  ChartTooltipCard,
+  ChartTooltipRow,
   ChartUnitBar,
   computeNiceScale,
   formatChartMoneyAxis,
@@ -158,6 +161,7 @@ export function NetWorthBridgeChart({
   const [wrapRef, containerWidth] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
   const [touchedIdx, setTouchedIdx] = useState<number | null>(null);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   const steps = useMemo(() => (bridge ? buildWealthBridgeSteps(bridge) : []), [bridge]);
 
@@ -233,6 +237,11 @@ export function NetWorthBridgeChart({
   const yOf = (minor: number) => padTop + ((domMax - minor) / span) * plotHeight;
   const zeroY = yOf(0);
   const touchedStep = isMobile && touchedIdx != null ? steps[touchedIdx] ?? null : null;
+  const hoveredStep = !isMobile && hoveredIdx != null ? steps[hoveredIdx] ?? null : null;
+  const hoveredCx = hoveredIdx != null ? padLeft + slotW * hoveredIdx + slotW / 2 : 0;
+  const hoveredTopY = hoveredStep
+    ? Math.min(yOf(hoveredStep.startMinor), yOf(hoveredStep.endMinor))
+    : padTop;
 
   return (
     <div
@@ -285,12 +294,49 @@ export function NetWorthBridgeChart({
         />
       )}
 
-      <figure data-slot="chart" className="m-0 w-full overflow-hidden" aria-label="净值归因瀑布图">
+      <figure data-slot="chart" className="relative m-0 w-full" aria-label="净值归因瀑布图">
+        {hoveredStep && (
+          <ChartFloatingTooltip
+            x={hoveredCx}
+            y={hoveredTopY}
+            containerWidth={svgWidth}
+            containerHeight={svgHeight}
+            placement="top"
+            estimatedWidth={224}
+            estimatedHeight={112}
+            data-testid="net-worth-bridge-floating-tooltip"
+          >
+            <ChartTooltipCard
+              title={hoveredStep.label}
+              value={money(hoveredStep.impactMinor, "CNY", { whole: true, sign: !hoveredStep.isTotal })}
+              subtitle={hoveredStep.note}
+              icon={Scale}
+            >
+              {!hoveredStep.isTotal && (
+                <>
+                  <ChartTooltipRow
+                    label="变动前"
+                    value={money(hoveredStep.startMinor, "CNY", { whole: true })}
+                    color="var(--muted-foreground)"
+                    swatch="dot"
+                  />
+                  <ChartTooltipRow
+                    label="变动后"
+                    value={money(hoveredStep.endMinor, "CNY", { whole: true })}
+                    color={STEP_FILL_VAR[hoveredStep.tone]}
+                    swatch="dot"
+                  />
+                </>
+              )}
+            </ChartTooltipCard>
+          </ChartFloatingTooltip>
+        )}
         <svg
           width="100%"
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
           className="block overflow-visible"
           aria-hidden="true"
+          onMouseLeave={() => setHoveredIdx(null)}
         >
           <defs>
             {(Object.keys(STEP_FILL_VAR) as Array<WealthBridgeStep["tone"]>).map((tone) => (
@@ -344,14 +390,34 @@ export function NetWorthBridgeChart({
             const barH = Math.max(3, Math.abs(yStart - yEnd));
             const nextStep = steps[idx + 1];
             const nextCx = nextStep ? padLeft + slotW * (idx + 1) + slotW / 2 : null;
-            const isActive = idx === drill.activeIndex;
+            const isActive = idx === drill.activeIndex || idx === hoveredIdx;
             const valLabel = formatChartMoneyAxis(step.impactMinor);
             const labelText = !step.isTotal && step.impactMinor > 0 ? `+${valLabel}` : valLabel;
             const labelAbove = step.endMinor >= step.startMinor;
             const labelY = labelAbove ? topY - 6 : topY + barH + 13;
 
             return (
-              <g key={step.key}>
+              <g
+                key={step.key}
+                className="cursor-pointer"
+                onMouseEnter={() => setHoveredIdx(idx)}
+                onClick={() => {
+                  if (isMobile) {
+                    if (touchedIdx === idx) drill.triggerAt(idx);
+                    else setTouchedIdx(idx);
+                  } else {
+                    drill.triggerAt(idx);
+                  }
+                }}
+              >
+                <rect
+                  x={padLeft + slotW * idx}
+                  y={padTop}
+                  width={slotW}
+                  height={plotHeight}
+                  fill={idx === hoveredIdx ? "var(--muted)" : "transparent"}
+                  fillOpacity={idx === hoveredIdx ? 0.35 : 0}
+                />
                 {nextStep && nextCx != null && !nextStep.isTotal && (
                   <line
                     x1={cx + barW / 2}
@@ -384,15 +450,6 @@ export function NetWorthBridgeChart({
                   fillOpacity={step.isTotal ? 0.96 : 0.9}
                   stroke={isActive ? "var(--foreground)" : "none"}
                   strokeWidth={isActive ? 1.5 : 0}
-                  className="cursor-pointer"
-                  onClick={() => {
-                    if (isMobile) {
-                      if (touchedIdx === idx) drill.triggerAt(idx);
-                      else setTouchedIdx(idx);
-                    } else {
-                      drill.triggerAt(idx);
-                    }
-                  }}
                 />
                 <text
                   x={cx}

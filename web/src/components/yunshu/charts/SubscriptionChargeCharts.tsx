@@ -3,6 +3,9 @@ import { subscriptionChargeHistory, type PriceChange, type Subscription } from "
 import { addDays, daysBetween, mmdd, money, moneyLabel } from "@/lib/format";
 import {
   ChartEmptyState,
+  ChartFloatingTooltip,
+  ChartTooltipCard,
+  ChartTooltipRow,
   computeNiceScale,
   formatChartMoneyAxis,
   useAccessibleChartTheme,
@@ -10,7 +13,6 @@ import {
 } from "./shared";
 
 type ChargePoint = ReturnType<typeof subscriptionChargeHistory>["trend"][number];
-type CumulativePoint = ReturnType<typeof subscriptionChargeHistory>["cumulative"][number];
 
 function changeText(change: PriceChange, currency: string) {
   const direction = change.to_minor > change.from_minor ? "涨价" : "降价";
@@ -32,8 +34,8 @@ export function SubscriptionChargeCharts({
 }) {
   const theme = useAccessibleChartTheme();
   const [wrapRef, measuredW] = useContainerWidth<HTMLDivElement>();
-  const [activeCharge, setActiveCharge] = useState<ChargePoint | null>(null);
-  const [activeCum, setActiveCum] = useState<CumulativePoint | null>(null);
+  const [activeChargeIdx, setActiveChargeIdx] = useState<number | null>(null);
+  const [activeCumIdx, setActiveCumIdx] = useState<number | null>(null);
 
   const { from, trend, cumulative, confirmedTotal, confirmedCount } = useMemo(
     () => subscriptionChargeHistory(sub, asOf),
@@ -101,6 +103,9 @@ export function SubscriptionChargeCharts({
     })
     .join(" ");
 
+  const activeCharge = activeChargeIdx != null ? trend[activeChargeIdx] ?? null : null;
+  const activeCum = activeCumIdx != null ? elapsed[activeCumIdx] ?? null : null;
+
   return (
     <div ref={wrapRef} className="grid min-w-0 gap-4">
       <figure className="min-w-0 rounded-lg border border-border p-3">
@@ -122,88 +127,131 @@ export function SubscriptionChargeCharts({
           </div>
         ) : (
           <>
-            <svg
-              role="img"
-              aria-label="扣费金额趋势，按扣费顺序"
-              viewBox={`0 0 ${chartW} ${barH}`}
-              className="block h-auto w-full overflow-visible"
-              onMouseLeave={() => setActiveCharge(null)}
-            >
-              {barScale.ticks.map((tickVal, idx) => {
-                const y = barYAt(tickVal);
-                return (
-                  <g key={idx}>
-                    <line
-                      x1={barPadL}
-                      x2={chartW - barPadR}
-                      y1={Number(y.toFixed(1))}
-                      y2={Number(y.toFixed(1))}
-                      stroke={theme.grid}
-                    />
-                    <text
-                      x={barPadL - 6}
-                      y={Number((y + 3.5).toFixed(1))}
-                      textAnchor="end"
-                      fill={theme.muted}
-                      fontSize={11}
-                      className="num"
-                    >
-                      {tickMoney(Math.round(tickVal))}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {trend.map((point, idx) => {
-                const x = barPadL + idx * slotW + (slotW - barW) / 2;
-                const y = barYAt(point.amount_minor);
-                const h = Math.max(2, barPadT + barPlotH - y);
-                const isActive = activeCharge?.entry_id === point.entry_id;
-                const isDimmed = activeCharge != null && !isActive;
-                const up = point.change ? point.change.to_minor > point.change.from_minor : false;
-
-                return (
-                  <g
-                    key={point.entry_id}
-                    className="cursor-pointer"
-                    opacity={isDimmed ? 0.45 : 1}
-                    onMouseEnter={() => setActiveCharge(point)}
+            <div className="relative">
+              {activeCharge && activeChargeIdx != null && (
+                <ChartFloatingTooltip
+                  x={barPadL + activeChargeIdx * slotW + slotW / 2}
+                  y={barYAt(activeCharge.amount_minor)}
+                  containerWidth={chartW}
+                  containerHeight={barH}
+                  placement="top"
+                  estimatedWidth={206}
+                  estimatedHeight={92}
+                  data-testid="sub-charge-trend-tooltip"
+                >
+                  <ChartTooltipCard
+                    title={activeCharge.date}
+                    value={money(activeCharge.amount_minor, currency)}
+                    subtitle={chargeStatus(activeCharge)}
                   >
-                    <rect
-                      x={Number(x.toFixed(1))}
-                      y={Number(y.toFixed(1))}
-                      width={Number(barW.toFixed(1))}
-                      height={Number(h.toFixed(1))}
-                      rx={3}
-                      fill={point.status === "confirmed" ? theme.series1Safe : "transparent"}
-                      stroke={point.status === "pending" ? theme.warningSafe : undefined}
-                      strokeWidth={point.status === "pending" ? 1.5 : undefined}
-                    />
-                    {hasChange && point.change && (
-                      <path
-                        data-price-change={up ? "up" : "down"}
-                        aria-hidden="true"
-                        transform={`translate(${Number((x + barW / 2).toFixed(1))} ${Number((y - 8).toFixed(1))})`}
-                        d={up ? "M0 -4 L4 3 H-4 Z" : "M-4 -3 H4 L0 4 Z"}
-                        fill={up ? theme.negativeSafe : theme.positiveSafe}
+                    {activeCharge.change && (
+                      <ChartTooltipRow
+                        label={activeCharge.change.to_minor > activeCharge.change.from_minor ? "涨价" : "降价"}
+                        value={`${money(activeCharge.change.from_minor, currency)} → ${money(activeCharge.change.to_minor, currency)}`}
+                        color={
+                          activeCharge.change.to_minor > activeCharge.change.from_minor
+                            ? theme.negativeSafe
+                            : theme.positiveSafe
+                        }
+                        swatch="dot"
                       />
                     )}
-                    {(idx % barStep === 0 || idx === trend.length - 1) && (
+                  </ChartTooltipCard>
+                </ChartFloatingTooltip>
+              )}
+
+              <svg
+                role="img"
+                aria-label="扣费金额趋势，按扣费顺序"
+                viewBox={`0 0 ${chartW} ${barH}`}
+                className="block h-auto w-full overflow-visible"
+                onMouseLeave={() => setActiveChargeIdx(null)}
+              >
+                {barScale.ticks.map((tickVal, idx) => {
+                  const y = barYAt(tickVal);
+                  return (
+                    <g key={idx}>
+                      <line
+                        x1={barPadL}
+                        x2={chartW - barPadR}
+                        y1={Number(y.toFixed(1))}
+                        y2={Number(y.toFixed(1))}
+                        stroke={theme.grid}
+                      />
                       <text
-                        x={Number((x + barW / 2).toFixed(1))}
-                        y={barH - 6}
-                        textAnchor="middle"
+                        x={barPadL - 6}
+                        y={Number((y + 3.5).toFixed(1))}
+                        textAnchor="end"
                         fill={theme.muted}
                         fontSize={11}
                         className="num"
                       >
-                        {mmdd(point.date)}
+                        {tickMoney(Math.round(tickVal))}
                       </text>
-                    )}
-                  </g>
-                );
-              })}
-            </svg>
+                    </g>
+                  );
+                })}
+
+                {trend.map((point, idx) => {
+                  const slotX = barPadL + idx * slotW;
+                  const x = slotX + (slotW - barW) / 2;
+                  const y = barYAt(point.amount_minor);
+                  const h = Math.max(2, barPadT + barPlotH - y);
+                  const isActive = activeChargeIdx === idx;
+                  const isDimmed = activeChargeIdx != null && !isActive;
+                  const up = point.change ? point.change.to_minor > point.change.from_minor : false;
+
+                  return (
+                    <g
+                      key={point.entry_id}
+                      className="cursor-pointer"
+                      opacity={isDimmed ? 0.45 : 1}
+                      onMouseEnter={() => setActiveChargeIdx(idx)}
+                    >
+                      <rect
+                        x={Number(slotX.toFixed(1))}
+                        y={barPadT}
+                        width={Number(slotW.toFixed(1))}
+                        height={barPlotH}
+                        fill={isActive ? "var(--muted)" : "transparent"}
+                        fillOpacity={isActive ? 0.45 : 0}
+                      />
+                      <rect
+                        x={Number(x.toFixed(1))}
+                        y={Number(y.toFixed(1))}
+                        width={Number(barW.toFixed(1))}
+                        height={Number(h.toFixed(1))}
+                        rx={3}
+                        fill={point.status === "confirmed" ? theme.series1Safe : "transparent"}
+                        stroke={point.status === "pending" ? theme.warningSafe : undefined}
+                        strokeWidth={point.status === "pending" ? 1.5 : undefined}
+                      />
+                      {hasChange && point.change && (
+                        <path
+                          data-price-change={up ? "up" : "down"}
+                          aria-hidden="true"
+                          transform={`translate(${Number((x + barW / 2).toFixed(1))} ${Number((y - 8).toFixed(1))})`}
+                          d={up ? "M0 -4 L4 3 H-4 Z" : "M-4 -3 H4 L0 4 Z"}
+                          fill={up ? theme.negativeSafe : theme.positiveSafe}
+                        />
+                      )}
+                      {(idx % barStep === 0 || idx === trend.length - 1) && (
+                        <text
+                          x={Number((x + barW / 2).toFixed(1))}
+                          y={barH - 6}
+                          textAnchor="middle"
+                          fill={theme.muted}
+                          fontSize={11}
+                          className="num"
+                        >
+                          {mmdd(point.date)}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
 
             <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="扣费图例">
               <li className="flex items-center gap-1.5">
@@ -225,15 +273,7 @@ export function SubscriptionChargeCharts({
                 </li>
               )}
             </ul>
-            <div role="status" aria-live="polite" className="mt-1.5 flex min-h-6 flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>{activeCharge ? `${activeCharge.date} · ${chargeStatus(activeCharge)}` : "按扣费顺序排列，无记录日期不补值。"}</span>
-              {activeCharge && (
-                <span className="num font-medium text-foreground">
-                  {money(activeCharge.amount_minor, currency)}
-                  {activeCharge.change ? `（${changeText(activeCharge.change, currency)}）` : ""}
-                </span>
-              )}
-            </div>
+            <p className="mt-1.5 text-xs text-muted-foreground">按扣费顺序排列，无记录日期不补值。</p>
           </>
         )}
       </figure>
@@ -261,13 +301,32 @@ export function SubscriptionChargeCharts({
         {!firstConfirmed ? (
           <ChartEmptyState reason="还没有已确认扣费" />
         ) : elapsed.length > 1 ? (
-          <>
+          <div className="relative">
+            {activeCum && (
+              <ChartFloatingTooltip
+                x={cumXAt(activeCum.day)}
+                y={cumYAt(activeCum.total_minor)}
+                containerWidth={chartW}
+                containerHeight={cumH}
+                placement="auto"
+                estimatedWidth={196}
+                estimatedHeight={72}
+                data-testid="sub-charge-cum-tooltip"
+              >
+                <ChartTooltipCard
+                  title={`截至 ${activeCum.date}`}
+                  value={money(activeCum.total_minor, currency)}
+                  subtitle="累计已确认支出"
+                />
+              </ChartFloatingTooltip>
+            )}
+
             <svg
               role="img"
               aria-label="累计已确认扣费，按实际日期"
               viewBox={`0 0 ${chartW} ${cumH}`}
               className="block h-auto w-full overflow-visible"
-              onMouseLeave={() => setActiveCum(null)}
+              onMouseLeave={() => setActiveCumIdx(null)}
             >
               {cumScale.ticks.map((tickVal, idx) => {
                 const y = cumYAt(tickVal);
@@ -305,16 +364,25 @@ export function SubscriptionChargeCharts({
               {elapsed.map((pt, idx) => {
                 const x = cumXAt(pt.day);
                 const y = cumYAt(pt.total_minor);
+                const prevX = idx > 0 ? (cumXAt(elapsed[idx - 1]!.day) + x) / 2 : cumPadL;
+                const nextX = idx < elapsed.length - 1 ? (x + cumXAt(elapsed[idx + 1]!.day)) / 2 : chartW - cumPadR;
                 const isFirstOrLast = idx === 0 || idx === elapsed.length - 1;
                 const dateText = (elapsed.at(-1)?.day ?? 0) >= 365 ? addDays(firstConfirmed, pt.day).slice(2) : mmdd(pt.date);
-                const isHovered = activeCum?.date === pt.date;
+                const isHovered = activeCumIdx === idx;
 
                 return (
                   <g
                     key={`${pt.date}-${idx}`}
                     className="cursor-pointer"
-                    onMouseEnter={() => setActiveCum(pt)}
+                    onMouseEnter={() => setActiveCumIdx(idx)}
                   >
+                    <rect
+                      x={Number(prevX.toFixed(1))}
+                      y={cumPadT}
+                      width={Number(Math.max(8, nextX - prevX).toFixed(1))}
+                      height={cumPlotH}
+                      fill="transparent"
+                    />
                     {(elapsed.length <= 12 || isHovered) && (
                       <circle
                         cx={Number(x.toFixed(1))}
@@ -339,13 +407,7 @@ export function SubscriptionChargeCharts({
                 );
               })}
             </svg>
-            {activeCum && (
-              <div role="status" aria-live="polite" className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
-                <span className="num">截至 {activeCum.date} · 已确认</span>
-                <span className="num font-semibold text-foreground">{money(activeCum.total_minor, currency)}</span>
-              </div>
-            )}
-          </>
+          </div>
         ) : null}
       </figure>
     </div>

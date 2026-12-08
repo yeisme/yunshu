@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { cn } from "@/lib/utils";
+import { ChartFloatingTooltip } from "./shared";
 
 /**
  * Zero-Dependency Native SVG Chart Primitives (v2.2):
@@ -220,24 +221,26 @@ function ChartTooltipBar({
   value,
   subtitle,
   rows,
+  live = true,
   className,
 }: {
   title: ReactNode;
   value?: ReactNode;
   subtitle?: ReactNode;
   rows?: readonly TooltipRow[];
+  live?: boolean;
   className?: string;
 }) {
   return (
     <div
-      role="status"
-      aria-live="polite"
+      role={live ? "status" : undefined}
+      aria-live={live ? "polite" : undefined}
       className={cn(
-        "pointer-events-none rounded-lg border border-border bg-popover/95 px-2.5 py-1.5 text-xs text-popover-foreground shadow-sm",
+        "pointer-events-none min-w-[168px] max-w-[260px] rounded-xl border border-border/80 bg-popover/95 px-3 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-md",
         className,
       )}
     >
-      <div className="flex items-center justify-between gap-3 font-medium text-foreground">
+      <div className="flex items-center justify-between gap-3 font-medium whitespace-nowrap text-foreground">
         <span className="truncate">{title}</span>
         {value != null ? <span className="num shrink-0 font-semibold">{value}</span> : null}
       </div>
@@ -247,7 +250,7 @@ function ChartTooltipBar({
       {rows && rows.length > 0 ? (
         <div className="mt-1 flex flex-col gap-0.5 border-t border-border/70 pt-1">
           {rows.map((row, idx) => (
-            <div key={`${row.label}-${idx}`} className="flex items-center justify-between gap-3 text-[11px]">
+            <div key={`${row.label}-${idx}`} className="flex items-center justify-between gap-3 text-[11px] whitespace-nowrap">
               <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
                 {row.color ? (
                   <span
@@ -476,8 +479,17 @@ export function NativeAreaLineChart({
 
   return (
     <div ref={containerRef} className={cn("relative w-full", className)}>
-      {activeDatum ? (
-        <div className="mb-1.5 flex justify-end">
+      {activeDatum && activeIdx != null ? (
+        <ChartFloatingTooltip
+          x={geometry.xAt(activeIdx)}
+          y={activePrimary?.y ?? activeSecondary?.y ?? geometry.padTop + geometry.innerH / 2}
+          containerWidth={width}
+          containerHeight={height}
+          placement="auto"
+          estimatedWidth={210}
+          estimatedHeight={96}
+          data-testid="native-area-tooltip"
+        >
           <ChartTooltipBar
             title={activeDatum.label}
             value={
@@ -488,6 +500,7 @@ export function NativeAreaLineChart({
                 : undefined
             }
             subtitle={activeDatum.detail}
+            live={false}
             rows={
               activeDatum.secondaryValue != null
                 ? [
@@ -505,7 +518,7 @@ export function NativeAreaLineChart({
                 : undefined
             }
           />
-        </div>
+        </ChartFloatingTooltip>
       ) : null}
 
       <svg
@@ -700,6 +713,8 @@ export interface NativeBarChartProps {
   onBarClick?: (item: BarDatum, index: number) => void;
   ariaLabel?: string;
   emptyLabel?: string;
+  /** 仅用于测试/预设初始悬停柱索引，默认 null。 */
+  initialHoverIndex?: number | null;
   className?: string;
 }
 
@@ -717,10 +732,11 @@ export function NativeBarChart({
   onBarClick,
   ariaLabel = "柱状图",
   emptyLabel = "暂无柱状图数据",
+  initialHoverIndex = null,
   className,
 }: NativeBarChartProps) {
   const [containerRef, width] = useContainerWidth(560);
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(initialHoverIndex);
 
   const stats = useMemo(() => {
     if (data.length === 0) return null;
@@ -768,10 +784,19 @@ export function NativeBarChart({
     const barAreaW = Math.max(40, width - labelW - valueW - 12);
     const svgH = Math.max(height, padTop + padBottom + data.length * rowH);
 
+    const activeBarEndX =
+      activeDatum != null
+        ? labelW +
+          Math.max(
+            Math.abs(activeDatum.value) > 0 ? 3 : 0,
+            Math.min(1, Math.abs(activeDatum.value) / (stats.compressedCap || 1)) * barAreaW,
+          )
+        : labelW;
+
     return (
       <div ref={containerRef} className={cn("relative w-full", className)}>
-        <div className="mb-1.5 flex min-h-6 flex-wrap items-center justify-between gap-2">
-          {showPeakBadge && peakDatum ? (
+        {showPeakBadge && peakDatum ? (
+          <div className="mb-1.5 flex min-h-6 flex-wrap items-center justify-between gap-2">
             <span
               data-testid="bar-peak-badge"
               className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/70 px-2 py-0.5 text-[11px] font-medium text-foreground"
@@ -780,25 +805,37 @@ export function NativeBarChart({
               <span className="num text-primary">{formatValue(peakDatum.value)}</span>
               {stats.hasAxisBreak ? <span className="text-muted-foreground">· 断轴压缩</span> : null}
             </span>
-          ) : (
-            <span />
-          )}
-          {activeDatum ? (
-            <ChartTooltipBar
-              title={activeDatum.label}
-              value={formatValue(activeDatum.value)}
-              subtitle={activeDatum.subtitle}
-            />
-          ) : null}
-        </div>
+          </div>
+        ) : null}
 
-        <svg
-          role="img"
-          aria-label={ariaLabel}
-          viewBox={`0 0 ${width} ${svgH}`}
-          className="block h-auto w-full"
-          onMouseLeave={() => setHoverIdx(null)}
-        >
+        <div className="relative">
+          {activeDatum && hoverIdx != null ? (
+            <ChartFloatingTooltip
+              x={activeBarEndX}
+              y={padTop + hoverIdx * rowH + rowH / 2}
+              containerWidth={width}
+              containerHeight={svgH}
+              placement="auto"
+              estimatedWidth={196}
+              estimatedHeight={76}
+              data-testid="native-bar-tooltip"
+            >
+              <ChartTooltipBar
+                title={activeDatum.label}
+                value={formatValue(activeDatum.value)}
+                subtitle={activeDatum.subtitle}
+                live={false}
+              />
+            </ChartFloatingTooltip>
+          ) : null}
+
+          <svg
+            role="img"
+            aria-label={ariaLabel}
+            viewBox={`0 0 ${width} ${svgH}`}
+            className="block h-auto w-full"
+            onMouseLeave={() => setHoverIdx(null)}
+          >
           {data.map((item, idx) => {
             const y = padTop + idx * rowH;
             const absVal = Math.abs(item.value);
@@ -864,7 +901,8 @@ export function NativeBarChart({
               </g>
             );
           })}
-        </svg>
+          </svg>
+        </div>
       </div>
     );
   }
@@ -898,10 +936,17 @@ export function NativeBarChart({
   const slotW = innerW / data.length;
   const barW = Math.max(6, Math.min(36, slotW * 0.62));
 
+  const activeBarAnchorX =
+    hoverIdx != null ? padLeft + hoverIdx * slotW + slotW / 2 : padLeft;
+  const activeBarAnchorY =
+    activeDatum != null
+      ? Math.min(zeroY, yAt(Math.max(-effectiveCap, Math.min(effectiveCap, activeDatum.value))))
+      : zeroY;
+
   return (
     <div ref={containerRef} className={cn("relative w-full", className)}>
-      <div className="mb-1.5 flex min-h-6 flex-wrap items-center justify-between gap-2">
-        {showPeakBadge && peakDatum ? (
+      {showPeakBadge && peakDatum ? (
+        <div className="mb-1.5 flex min-h-6 flex-wrap items-center justify-between gap-2">
           <span
             data-testid="bar-peak-badge"
             className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/70 px-2 py-0.5 text-[11px] font-medium text-foreground"
@@ -910,25 +955,37 @@ export function NativeBarChart({
             <span className="num text-primary">{formatValue(peakDatum.value)}</span>
             {stats.hasAxisBreak ? <span className="text-muted-foreground">· 断轴压缩</span> : null}
           </span>
-        ) : (
-          <span />
-        )}
-        {activeDatum ? (
-          <ChartTooltipBar
-            title={activeDatum.label}
-            value={formatValue(activeDatum.value)}
-            subtitle={activeDatum.subtitle}
-          />
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
-      <svg
-        role="img"
-        aria-label={ariaLabel}
-        viewBox={`0 0 ${width} ${height}`}
-        className="block h-auto w-full overflow-visible"
-        onMouseLeave={() => setHoverIdx(null)}
-      >
+      <div className="relative">
+        {activeDatum && hoverIdx != null ? (
+          <ChartFloatingTooltip
+            x={activeBarAnchorX}
+            y={activeBarAnchorY}
+            containerWidth={width}
+            containerHeight={height}
+            placement="top"
+            estimatedWidth={190}
+            estimatedHeight={76}
+            data-testid="native-bar-tooltip"
+          >
+            <ChartTooltipBar
+              title={activeDatum.label}
+              value={formatValue(activeDatum.value)}
+              subtitle={activeDatum.subtitle}
+              live={false}
+            />
+          </ChartFloatingTooltip>
+        ) : null}
+
+        <svg
+          role="img"
+          aria-label={ariaLabel}
+          viewBox={`0 0 ${width} ${height}`}
+          className="block h-auto w-full overflow-visible"
+          onMouseLeave={() => setHoverIdx(null)}
+        >
         {/* 水平参考线 */}
         {yTicks.map((tick, idx) => {
           const y = yAt(tick);
@@ -979,6 +1036,14 @@ export function NativeBarChart({
               onClick={() => onBarClick?.(item, idx)}
             >
               <rect
+                x={safeCoord(padLeft + idx * slotW)}
+                y={padTop}
+                width={safeCoord(slotW)}
+                height={innerH}
+                fill={hoverIdx === idx ? "var(--muted)" : "transparent"}
+                fillOpacity={hoverIdx === idx ? 0.35 : 0}
+              />
+              <rect
                 x={safeCoord(x)}
                 y={safeCoord(barY)}
                 width={safeCoord(barW)}
@@ -1014,7 +1079,8 @@ export function NativeBarChart({
             </g>
           );
         })}
-      </svg>
+        </svg>
+      </div>
     </div>
   );
 }
@@ -1092,61 +1158,75 @@ export function NativeStackedBar({
     onToggleSegment?.(id, next);
   };
 
-  const hovered = visibleSegments.find((s) => s.id === hoverId) ?? null;
   const vbWidth = 400;
-  let cursorX = 0;
+  let runningX = 0;
+  const laidOutSegments = visibleSegments.map((seg, idx) => {
+    const w = total > 0 ? (seg.value / total) * vbWidth : 0;
+    const x = runningX;
+    runningX += w;
+    const xPct = total > 0 ? ((x + w / 2) / vbWidth) * 100 : 50;
+    return { seg, idx, x, w, xPct };
+  });
+  const hoveredLayout = laidOutSegments.find((item) => item.seg.id === hoverId) ?? null;
 
   return (
     <div className={cn("flex w-full flex-col gap-2", className)}>
-      {hovered ? (
-        <ChartTooltipBar
-          title={hovered.label}
-          value={`${formatValue(hovered.value)} (${total > 0 ? ((hovered.value / total) * 100).toFixed(1) : "0.0"}%)`}
-          subtitle={hovered.detail}
-        />
-      ) : null}
+      <div className="relative">
+        {hoveredLayout ? (
+          <ChartFloatingTooltip
+            xPct={hoveredLayout.xPct}
+            aboveContainer
+            edgePadding={0}
+            data-testid="native-stacked-bar-tooltip"
+          >
+            <ChartTooltipBar
+              title={hoveredLayout.seg.label}
+              value={`${formatValue(hoveredLayout.seg.value)} (${total > 0 ? ((hoveredLayout.seg.value / total) * 100).toFixed(1) : "0.0"}%)`}
+              subtitle={hoveredLayout.seg.detail}
+              live={false}
+            />
+          </ChartFloatingTooltip>
+        ) : null}
 
-      <svg
-        role="img"
-        aria-label={ariaLabel}
-        viewBox={`0 0 ${vbWidth} ${height}`}
-        preserveAspectRatio="none"
-        className="block w-full overflow-hidden rounded-full"
-        style={{ height }}
-        onMouseLeave={() => setHoverId(null)}
-      >
-        <defs>
-          <clipPath id={clipId}>
-            <rect x={0} y={0} width={vbWidth} height={height} rx={height / 2} />
-          </clipPath>
-        </defs>
-        <rect x={0} y={0} width={vbWidth} height={height} rx={height / 2} fill="var(--muted)" />
-        <g clipPath={`url(#${clipId})`}>
-          {visibleSegments.map((seg, idx) => {
-            const w = total > 0 ? (seg.value / total) * vbWidth : 0;
-            const x = cursorX;
-            cursorX += w;
-            const fill = seg.color ?? paletteAt(idx);
-            const isDimmed =
-              (hoverId != null && hoverId !== seg.id) ||
-              (selectedId != null && selectedId !== seg.id);
-            return (
-              <rect
-                key={seg.id}
-                x={safeCoord(x)}
-                y={0}
-                width={safeCoord(Math.max(0, w - (idx < visibleSegments.length - 1 ? 1.5 : 0)))}
-                height={height}
-                fill={fill}
-                opacity={isDimmed ? 0.45 : 1}
-                className="cursor-pointer"
-                onMouseEnter={() => setHoverId(seg.id)}
-                onClick={() => onSelectSegment?.(seg)}
-              />
-            );
-          })}
-        </g>
-      </svg>
+        <svg
+          role="img"
+          aria-label={ariaLabel}
+          viewBox={`0 0 ${vbWidth} ${height}`}
+          preserveAspectRatio="none"
+          className="block w-full overflow-hidden rounded-full"
+          style={{ height }}
+          onMouseLeave={() => setHoverId(null)}
+        >
+          <defs>
+            <clipPath id={clipId}>
+              <rect x={0} y={0} width={vbWidth} height={height} rx={height / 2} />
+            </clipPath>
+          </defs>
+          <rect x={0} y={0} width={vbWidth} height={height} rx={height / 2} fill="var(--muted)" />
+          <g clipPath={`url(#${clipId})`}>
+            {laidOutSegments.map(({ seg, idx, x, w }) => {
+              const fill = seg.color ?? paletteAt(idx);
+              const isDimmed =
+                (hoverId != null && hoverId !== seg.id) ||
+                (selectedId != null && selectedId !== seg.id);
+              return (
+                <rect
+                  key={seg.id}
+                  x={safeCoord(x)}
+                  y={0}
+                  width={safeCoord(Math.max(0, w - (idx < visibleSegments.length - 1 ? 1.5 : 0)))}
+                  height={height}
+                  fill={fill}
+                  opacity={isDimmed ? 0.45 : 1}
+                  className="cursor-pointer"
+                  onMouseEnter={() => setHoverId(seg.id)}
+                  onClick={() => onSelectSegment?.(seg)}
+                />
+              );
+            })}
+          </g>
+        </svg>
+      </div>
 
       {/* 可交互图例筛选条 */}
       <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="分段图例筛选">
@@ -1309,8 +1389,17 @@ export function NativeWaterfallChart({
 
   return (
     <div ref={containerRef} className={cn("relative w-full", className)}>
-      {activeBar ? (
-        <div className="mb-1.5 flex justify-end">
+      {activeBar && hoverIdx != null ? (
+        <ChartFloatingTooltip
+          x={padLeft + hoverIdx * slotW + slotW / 2}
+          y={Math.min(yAt(activeBar.start), yAt(activeBar.end))}
+          containerWidth={width}
+          containerHeight={height}
+          placement="top"
+          estimatedWidth={204}
+          estimatedHeight={80}
+          data-testid="native-waterfall-tooltip"
+        >
           <ChartTooltipBar
             title={activeBar.step.label}
             value={formatValue(activeBar.delta)}
@@ -1318,8 +1407,9 @@ export function NativeWaterfallChart({
               activeBar.step.detail ??
               `结余定位：${formatValue(activeBar.end)}`
             }
+            live={false}
           />
-        </div>
+        </ChartFloatingTooltip>
       ) : null}
 
       <svg
@@ -1393,6 +1483,14 @@ export function NativeWaterfallChart({
               onMouseEnter={() => setHoverIdx(idx)}
               onClick={() => onStepClick?.(bar.step, idx)}
             >
+              <rect
+                x={safeCoord(padLeft + idx * slotW)}
+                y={padTop}
+                width={safeCoord(slotW)}
+                height={innerH}
+                fill={hoverIdx === idx ? "var(--muted)" : "transparent"}
+                fillOpacity={hoverIdx === idx ? 0.35 : 0}
+              />
               <rect
                 x={safeCoord(x)}
                 y={safeCoord(topY)}
@@ -1712,30 +1810,48 @@ export function NativeDumbbellChart({
             预计延期
           </span>
         </div>
-        {activeRow ? (
-          <ChartTooltipBar
-            title={activeRow.item.label}
-            value={
-              activeRow.diffDays == null
-                ? "暂无法预测"
-                : activeRow.diffDays === 0
-                  ? "按期达成"
-                  : activeRow.diffDays < 0
-                    ? `提前 ${Math.abs(activeRow.diffDays)} 天`
-                    : `延期 ${activeRow.diffDays} 天`
-            }
-            subtitle={`截止 ${activeRow.item.deadlineDate} · 预测 ${activeRow.item.projectedDate ?? "未定"}`}
-          />
-        ) : null}
       </div>
 
-      <svg
-        role="img"
-        aria-label={ariaLabel}
-        viewBox={`0 0 ${width} ${svgH}`}
-        className="block h-auto w-full overflow-visible"
-        onMouseLeave={() => setHoverIdx(null)}
-      >
+      <div className="relative">
+        {activeRow && hoverIdx != null ? (
+          <ChartFloatingTooltip
+            x={
+              activeRow.projected != null
+                ? (xAt(activeRow.deadline) + xAt(activeRow.projected)) / 2
+                : xAt(activeRow.deadline)
+            }
+            y={padTop + hoverIdx * rowH + rowH / 2}
+            containerWidth={width}
+            containerHeight={svgH}
+            placement="top"
+            estimatedWidth={224}
+            estimatedHeight={82}
+            data-testid="native-dumbbell-tooltip"
+          >
+            <ChartTooltipBar
+              title={activeRow.item.label}
+              value={
+                activeRow.diffDays == null
+                  ? "暂无法预测"
+                  : activeRow.diffDays === 0
+                    ? "按期达成"
+                    : activeRow.diffDays < 0
+                      ? `提前 ${Math.abs(activeRow.diffDays)} 天`
+                      : `延期 ${activeRow.diffDays} 天`
+              }
+              subtitle={`截止 ${activeRow.item.deadlineDate} · 预测 ${activeRow.item.projectedDate ?? "未定"}`}
+              live={false}
+            />
+          </ChartFloatingTooltip>
+        ) : null}
+
+        <svg
+          role="img"
+          aria-label={ariaLabel}
+          viewBox={`0 0 ${width} ${svgH}`}
+          className="block h-auto w-full overflow-visible"
+          onMouseLeave={() => setHoverIdx(null)}
+        >
         {/* 竖向时间网格刻度 */}
         {[0, 0.5, 1].map((t, idx) => {
           const dayNum = Math.round(parsed.minDay + daySpan * t);
@@ -1849,7 +1965,8 @@ export function NativeDumbbellChart({
             </g>
           );
         })}
-      </svg>
+        </svg>
+      </div>
     </div>
   );
 }
@@ -2025,10 +2142,20 @@ export function NativeSparkline({
       </svg>
 
       {hovered && !decorative ? (
-        <span className="num text-[11px] font-medium text-foreground">
-          {labels?.[hovered.idx] ? `${labels[hovered.idx]} ` : ""}
-          {formatValue(hovered.value)}
-        </span>
+        <ChartFloatingTooltip
+          x={hovered.x}
+          containerWidth={width}
+          aboveContainer
+          edgePadding={0}
+          data-testid="native-sparkline-tooltip"
+        >
+          <ChartTooltipBar
+            title={labels?.[hovered.idx] ?? `第 ${hovered.idx + 1} 点`}
+            value={formatValue(hovered.value)}
+            live={false}
+            className="min-w-[116px] px-2 py-1"
+          />
+        </ChartFloatingTooltip>
       ) : null}
     </span>
   );
@@ -2156,45 +2283,58 @@ export function NativeCalendarHeatmap({
         <span className="font-medium text-foreground">
           {year}年{month}月收支热力
         </span>
-        {activeCell ? (
-          <ChartTooltipBar
-            title={activeCell.date}
-            value={
-              metric === "income"
-                ? `收入 ${formatValue(activeCell.record.incomeMinor ?? 0)}`
-                : `支出 ${formatValue(activeCell.record.expenseMinor ?? 0)}`
-            }
-            subtitle={
-              activeCell.record.label ??
-              `支出 ${formatValue(activeCell.record.expenseMinor ?? 0)} · 收入 ${formatValue(activeCell.record.incomeMinor ?? 0)} · ${activeCell.record.count ?? 0} 笔`
-            }
-          />
-        ) : (
-          <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
-            <span>低</span>
-            {[0, 0.25, 0.55, 0.9].map((lvl, idx) => {
-              const tone = heatmapFill(lvl, metric, metric === "income" ? 1 : -1);
-              return (
-                <span
-                  key={idx}
-                  aria-hidden="true"
-                  className="size-2.5 rounded-[3px]"
-                  style={{ backgroundColor: tone.fill, opacity: tone.opacity }}
-                />
-              );
-            })}
-            <span>高</span>
-          </span>
-        )}
+        <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+          <span>低</span>
+          {[0, 0.25, 0.55, 0.9].map((lvl, idx) => {
+            const tone = heatmapFill(lvl, metric, metric === "income" ? 1 : -1);
+            return (
+              <span
+                key={idx}
+                aria-hidden="true"
+                className="size-2.5 rounded-[3px]"
+                style={{ backgroundColor: tone.fill, opacity: tone.opacity }}
+              />
+            );
+          })}
+          <span>高</span>
+        </span>
       </div>
 
-      <svg
-        role="img"
-        aria-label={ariaLabel ?? `${year}年${month}月每日收支热力日历`}
-        viewBox={`0 0 ${vbWidth} ${vbHeight}`}
-        className="block h-auto w-full"
-        onMouseLeave={() => setHoverDate(null)}
-      >
+      <div className="relative">
+        {activeCell ? (
+          <ChartFloatingTooltip
+            x={activeCell.col * (cellW + gap) + cellW / 2}
+            y={headerH + activeCell.row * (cellH + gap)}
+            containerWidth={vbWidth}
+            containerHeight={vbHeight}
+            placement="top"
+            estimatedWidth={216}
+            estimatedHeight={82}
+            data-testid="native-calendar-heatmap-tooltip"
+          >
+            <ChartTooltipBar
+              title={activeCell.date}
+              value={
+                metric === "income"
+                  ? `收入 ${formatValue(activeCell.record.incomeMinor ?? 0)}`
+                  : `支出 ${formatValue(activeCell.record.expenseMinor ?? 0)}`
+              }
+              subtitle={
+                activeCell.record.label ??
+                `支出 ${formatValue(activeCell.record.expenseMinor ?? 0)} · 收入 ${formatValue(activeCell.record.incomeMinor ?? 0)} · ${activeCell.record.count ?? 0} 笔`
+              }
+              live={false}
+            />
+          </ChartFloatingTooltip>
+        ) : null}
+
+        <svg
+          role="img"
+          aria-label={ariaLabel ?? `${year}年${month}月每日收支热力日历`}
+          viewBox={`0 0 ${vbWidth} ${vbHeight}`}
+          className="block h-auto w-full"
+          onMouseLeave={() => setHoverDate(null)}
+        >
         {/* 中文星期表头 */}
         {WEEKDAY_HEADERS.map((wd, idx) => (
           <text
@@ -2285,7 +2425,8 @@ export function NativeCalendarHeatmap({
             </g>
           );
         })}
-      </svg>
+        </svg>
+      </div>
     </div>
   );
 }

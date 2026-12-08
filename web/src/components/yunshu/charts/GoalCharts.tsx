@@ -169,7 +169,11 @@ export function RequiredVsPace({
             <li key={g.goal_id}>
               <ChartHoverTooltip
                 content={
-                  <ChartTooltipCard title={g.name} value={g.feasibility.label}>
+                  <ChartTooltipCard
+                    title={g.name}
+                    value={g.feasibility.label}
+                    className="min-w-[180px] border-0 bg-transparent p-0 shadow-none backdrop-blur-none"
+                  >
                     <ChartTooltipRow
                       label="每月需存"
                       value={money(need, goalCur, { whole: true })}
@@ -513,7 +517,11 @@ export function DeadlineTimeline({
                           : `延后 ${Math.abs(diffDays)} 天（约 ${(g.late_months ?? 0).toFixed(1)} 月）`;
                     const goalCur = g.currency || "CNY";
                     return (
-                      <ChartTooltipCard title={g.name} value={g.feasibility.label}>
+                      <ChartTooltipCard
+                        title={g.name}
+                        value={g.feasibility.label}
+                        className="min-w-[180px] border-0 bg-transparent p-0 shadow-none backdrop-blur-none"
+                      >
                         <ChartTooltipRow label="资金到位死线" value={g.funds_needed_by} />
                         <ChartTooltipRow
                           label="预计达成日"
