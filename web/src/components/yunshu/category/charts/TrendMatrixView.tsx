@@ -16,7 +16,7 @@ const SPARK_H = 20;
 /** 近月偏离月均不足 ±10% 视为正常波动，不着色 */
 const DEVIATION_DEADBAND = 0.1;
 
-/** 模式 D：分类 × 月份演变矩阵（行内热力、缺口斜线、迷你趋势线与近月偏离）。 */
+/** 模式 D：分类 × 月份热力表（行内热力、缺口斜线、迷你趋势线与近月偏离）。 */
 export function TrendMatrixView({
   rootRef,
   suite,
@@ -104,7 +104,7 @@ export function TrendMatrixView({
         }
       />
 
-      {/* 窄屏：分类 × 月份是真二维热力（12 个月放不进 360px，转成列表就丢了矩阵语义）→ 设计过的横滑条：
+      {/* 窄屏：保留分类行和月份列，横向滚动查看 12 个月：
           首列「分类」吸附在左，月份格 / 月均 / 近月较均随手指滑动；表格取内容宽度（w-max）不压缩列 */}
       <div
         className="overflow-x-auto max-md:overscroll-x-contain max-md:[scrollbar-width:none]"

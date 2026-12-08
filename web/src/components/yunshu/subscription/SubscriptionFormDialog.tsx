@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { Clock, PenLine, Repeat, Sparkles } from "lucide-react";
+import { Clock, PenLine, Repeat } from "lucide-react";
 import type {
   SubscriptionSnapshot,
   SubscriptionWriteRequest,
@@ -585,7 +585,7 @@ export function SubscriptionFormDialog({
             {!isEdit && (
               <div className="flex flex-col gap-2" data-testid="sub-preset-strip">
                 <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                  <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
+                  <Repeat className="size-3.5 text-primary" aria-hidden="true" />
                   <span>常见服务快填</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">

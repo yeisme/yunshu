@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Calculator, CalendarClock, Repeat, Sparkles, Target } from "lucide-react";
+import { Calculator, CalendarClock, Repeat, Target } from "lucide-react";
 import type { LoanScheduleRequest } from "@/mygo";
 import { BalanceSheet, type Liability, type LoanScheduleResult } from "@/mygo";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -350,7 +350,7 @@ function LoanAmortizationPanel() {
               </span>
               {savedMonths > 0 ? (
                 <span className="num inline-flex items-center gap-1 text-[11px] font-medium text-positive">
-                  <Sparkles className="size-3 shrink-0" aria-hidden="true" />
+                  <CalendarClock className="size-3 shrink-0" aria-hidden="true" />
                   缩短 {savedMonths} 期
                 </span>
               ) : (

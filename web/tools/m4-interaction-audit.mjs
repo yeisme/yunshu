@@ -959,7 +959,13 @@ try {
           const clickedRestore = verifyReady ? await session.press('[data-testid^="restore-backup-"]') : false;
           const dialogReady = clickedRestore
             ? await session.waitFor(
-                `document.querySelector('[data-testid="restore-confirm-dialog"]') && document.querySelector('[data-testid="restore-confirm-submit"]')`,
+                // Radix mounts the dialog before it releases pointer events to its controls.
+                `(() => {
+                  const dialog = document.querySelector('[data-testid="restore-confirm-dialog"]');
+                  const ack = dialog?.querySelector('[data-testid="restore-ack-checkbox"]');
+                  return ack && dialog.querySelector('[data-testid="restore-confirm-submit"]') &&
+                    getComputedStyle(ack).pointerEvents !== "none";
+                })()`,
                 3000,
               )
             : false;

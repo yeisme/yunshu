@@ -7,6 +7,9 @@ import { AgentView, auditHash } from "../AgentView";
 import { ChartsView } from "../ChartsView";
 import { DownloadView, preferredDownload } from "../DownloadView";
 import { HomeView } from "../HomeView";
+import { PlanningView } from "../PlanningView";
+import { planningDays } from "../fixtures/planning";
+import { loanSchedule } from "../loanSchedule";
 import { PassesView } from "../PassesView";
 import { agentQueue } from "../fixtures/agentQueue";
 import { ledger, merchantTotals, netWorth } from "../fixtures/charts";
@@ -39,7 +42,17 @@ const views = [
       "networth-window-",
     ],
   ],
-  [AgentView, ["agent-workflow-platform-toggle", "agent-workflow-code-claude", "confirmed-count"]],
+  [PlanningView, ["ledger-calendar-view", "planning-day-detail", "提前还款试算", "loan-interest-saved"]],
+  [
+    AgentView,
+    [
+      "agent-workflow-platform-linux",
+      "agent-workflow-platform-macos",
+      "agent-workflow-platform-windows",
+      "agent-workflow-code-claude",
+      "confirmed-count",
+    ],
+  ],
   [DownloadView, ["yunshu-1.0.0.dmg", "linux-amd64", "windows-amd64-setup.exe", "SHA256SUMS.txt"]],
 ] as const;
 for (const [View, markers] of views) {
@@ -70,6 +83,41 @@ test("fixtures preserve rent spikes, same-day subscriptions and unknown prices",
   expect(subscriptions.filter((t) => t.dayOffset === 4)).toHaveLength(3);
   expect(subscriptions.find((t) => t.kind === "variable")?.amount_minor).toBeNull();
 });
+test("calendar summaries reconcile with the transactions, including empty and mixed days", () => {
+  expect(planningDays).toHaveLength(31);
+  expect(planningDays[3]!.transactions).toHaveLength(0);
+  expect(planningDays[4]!.summary.expense_minor).toBe(403680);
+  expect(planningDays[14]!.summary.income_minor).toBe(1620000);
+  for (const { transactions, summary } of planningDays) {
+    expect(transactions.length).toBe(summary.count);
+    expect(transactions.reduce((total, row) => total + row.minor, 0)).toBe(
+      summary.income_minor - summary.expense_minor,
+    );
+  }
+});
+
+// Golden results from app.PreviewLoanSchedule, 150 万元, 3.45%, 360 months,
+// with an extra 20 万元 after the 24th regular payment.
+for (const [method, mode, saved, months, followingPayment] of [
+  ["equal_installment", "reduce_payment", 11218277n, 360, 576476n],
+  ["equal_installment", "reduce_term", 27391045n, 290, 669387n],
+  ["equal_principal", "reduce_payment", 9688719n, 360, 702142n],
+  ["equal_principal", "reduce_term", 17968780n, 313, 761666n],
+] as const) {
+  test(`mortgage matches Go cents: ${method}, ${mode}`, () => {
+    const terms = { method, principal: 150000000n, annualBps: 345n, months: 360 };
+    const original = loanSchedule(terms);
+    const extra = { period: 24, amount: 20000000n, mode, original };
+    const adjusted = loanSchedule(terms, extra);
+    expect(adjusted.length).toBe(months);
+    expect(original.at(-1)!.cumulativeInterest - adjusted.at(-1)!.cumulativeInterest).toBe(saved);
+    expect(adjusted[24]!.principal + adjusted[24]!.interest).toBe(followingPayment);
+    expect(adjusted.reduce((sum, row) => sum + row.principal, 0n)).toBe(terms.principal);
+    expect(adjusted.at(-1)!.balance).toBe(0n);
+    expect(loanSchedule(terms, { ...extra, amount: 0n })).toEqual(original);
+    expect(loanSchedule(terms, { ...extra, period: 359, amount: original[358]!.balance })).toHaveLength(359);
+  });
+}
 test("audit digest binds the entry, decision and previous digest", async () => {
   const seed = "0".repeat(64);
   const first = agentQueue[0]!;

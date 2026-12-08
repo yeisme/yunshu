@@ -552,7 +552,7 @@ export function AgentsOverviewPanel({
             </Button>
           </div>
           <p className="text-[11px] text-muted-foreground">
-            所有 Agent 高敏写入默认先入草稿待人类复核
+            Agent 提交的敏感变更需人工核对。
           </p>
         </SpatialCard>
 
@@ -597,7 +597,7 @@ export function AgentsOverviewPanel({
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-foreground">近 14 日 Agent 写入与调用趋势</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              按北京时间（Asia/Shanghai）日历日统计外部 MCP / CLI 写入笔数与接口调用频次
+              按北京时间统计每日 MCP / CLI 写入笔数与调用次数。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
