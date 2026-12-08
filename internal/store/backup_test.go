@@ -56,7 +56,7 @@ func TestBackupManifestAndSHA256(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if disk.SchemaVersion != schemaVersion || !disk.CreatedAt.Equal(testAsOf) || disk.AppVersion == "" || len(disk.SHA256) != 64 || disk.Bytes <= 0 || disk.RowCounts["backup_parent"] != 1 || disk.RowCounts["backup_child"] != 1 || disk.RowCounts["ledger_entries"] != 1 || disk.AuditHeadHash != auditHead || !backupName.MatchString(disk.File) {
+	if disk.SchemaVersion != schemaVersion || !disk.CreatedAt.Equal(testAsOf) || disk.AppVersion != "1.0.0" || len(disk.SHA256) != 64 || disk.Bytes <= 0 || disk.RowCounts["backup_parent"] != 1 || disk.RowCounts["backup_child"] != 1 || disk.RowCounts["ledger_entries"] != 1 || disk.AuditHeadHash != auditHead || !backupName.MatchString(disk.File) {
 		t.Fatalf("manifest=%+v", disk)
 	}
 	t.Logf("BACKUP_MANIFEST_OK schema_version=%d bytes=%d sha256=%s parent_rows=%d child_rows=%d", disk.SchemaVersion, disk.Bytes, disk.SHA256, disk.RowCounts["backup_parent"], disk.RowCounts["backup_child"])

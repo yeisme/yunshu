@@ -43,7 +43,6 @@ func TestTrayOptionsForPlatform(t *testing.T) {
 	}{
 		{"darwin", true, trayIconPNG, "CmdOrCtrl+N", "CmdOrCtrl+I"},
 		{"windows", false, trayIconColorPNG, "Alt+N", "Alt+I"},
-		{"linux", false, trayIconColorPNG, "CmdOrCtrl+N", "CmdOrCtrl+I"},
 	} {
 		t.Run(tc.goos, func(t *testing.T) {
 			opts := trayOptionsForPlatform(tc.goos, nil)

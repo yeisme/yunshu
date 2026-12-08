@@ -17,8 +17,9 @@ fi
 case "$ARCH" in
   arm64|aarch64) ARCH="arm64" ;;
   x86_64|amd64) ARCH="amd64" ;;
+  universal) ;;
   *)
-    echo "不支持的 macOS 架构: $ARCH（仅支持 arm64 / amd64）" >&2
+    echo "不支持的 macOS 架构: $ARCH（仅支持 arm64 / amd64 / universal）" >&2
     exit 2
     ;;
 esac
@@ -31,8 +32,24 @@ stage=$(mktemp -d "$PWD/build/.macos-tools.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
 echo "构建 darwin/${ARCH}（CGO_ENABLED=${CGO_ENABLED}）"
-GOOS=darwin GOARCH="$ARCH" go -C ../cmd/yunshu build -o "$stage/yunshu" .
-GOOS=darwin GOARCH="$ARCH" go -C ../cmd/yunshu-mcp build -o "$stage/yunshu-mcp" .
+if [[ "$ARCH" == universal ]]; then
+  lipo_tool=$(command -v lipo || command -v llvm-lipo || xcrun --find lipo 2>/dev/null) || {
+    echo "Universal packaging requires lipo or llvm-lipo. Install Xcode Command Line Tools or LLVM." >&2
+    exit 1
+  }
+fi
+
+for tool in yunshu yunshu-mcp; do
+  if [[ "$ARCH" == universal ]]; then
+    for slice in arm64 amd64; do
+      GOOS=darwin GOARCH="$slice" go -C "../cmd/$tool" build -trimpath -o "$stage/$tool-$slice" .
+    done
+    "$lipo_tool" -create "$stage/$tool-arm64" "$stage/$tool-amd64" -output "$stage/$tool"
+    "$lipo_tool" "$stage/$tool" -verify_arch arm64 x86_64
+  else
+    GOOS=darwin GOARCH="$ARCH" go -C "../cmd/$tool" build -trimpath -o "$stage/$tool" .
+  fi
+done
 
 if [[ -x "node_modules/.bin/mygo" ]]; then
   node_modules/.bin/mygo build -platform "darwin/${ARCH}" "$@"
@@ -47,20 +64,10 @@ if [[ ! -d "$app_resources" ]]; then
   exit 1
 fi
 
-cp ../THIRD_PARTY_FONT_LICENSES.md "$app_resources/THIRD_PARTY_FONT_LICENSES.md"
+# Verify the signed bundle as packaged in the DMG.
+cmp resources/icons/AppIcon.icns "$app_resources/AppIcon.icns"
+cmp ../THIRD_PARTY_FONT_LICENSES.md "$app_resources/THIRD_PARTY_FONT_LICENSES.md"
 cp ../THIRD_PARTY_FONT_LICENSES.md "$out/THIRD_PARTY_FONT_LICENSES.md"
-
-if [[ ! -s "$app_resources/AppIcon.icns" ]]; then
-  cp resources/icons/AppIcon.icns "$app_resources/AppIcon.icns"
-fi
-if [[ ! -s "$app_resources/AppIcon.icns" ]]; then
-  echo "错误：$app_resources/AppIcon.icns 缺失或为空" >&2
-  exit 1
-fi
-if [[ ! -s "$app_resources/THIRD_PARTY_FONT_LICENSES.md" ]]; then
-  echo "错误：$app_resources/THIRD_PARTY_FONT_LICENSES.md 缺失或为空" >&2
-  exit 1
-fi
 
 sums_file="$out/SHA256SUMS-macos-${ARCH}.txt"
 rm -f "$sums_file"
@@ -80,5 +87,6 @@ echo "产物大小（字节）与 SHA-256："
     printf '%s\n' "$line" >> "SHA256SUMS-macos-${ARCH}.txt"
     printf '%12s  %s\n' "$bytes" "$line"
   done
+  shasum -a 256 -c "SHA256SUMS-macos-${ARCH}.txt"
 )
 echo "校验清单已写入：$sums_file"

@@ -9,20 +9,20 @@ import {
 } from "./AboutLicenseCard";
 
 describe("AboutLicenseCard", () => {
-  test("renders Yunshu v2.3.0 identity, platform badge, sovereignty highlights, backup trigger, and license button", () => {
-    expect(YUNSHU_COMMERCIAL_VERSION).toBe("2.3.0");
+  test("renders Yunshu v1.0.0 identity, platform badge, sovereignty highlights, backup trigger, and license button", () => {
+    expect(YUNSHU_COMMERCIAL_VERSION).toBe("1.0.0");
     const html = renderToStaticMarkup(
       <AboutLicenseCard onExportBackup={() => {}} />,
     );
     expect(html.includes('data-testid="about-license-card"')).toBe(true);
     expect(html.includes("关于云枢 Yunshu")).toBe(true);
-    expect(html.includes("v2.3.0")).toBe(true);
+    expect(html.includes("v1.0.0")).toBe(true);
     expect(html.includes(`v${YUNSHU_COMMERCIAL_VERSION}`)).toBe(true);
     expect(html.includes('data-testid="about-platform-badge"')).toBe(true);
-    expect(html.includes("macOS · Windows 离线桌面版")).toBe(true);
-    expect(html.includes("本机 SQLite 主权")).toBe(true);
-    expect(html.includes("纯整数分会计精度")).toBe(true);
-    expect(html.includes("5 套离线商用字体")).toBe(true);
+    expect(html.includes("macOS · Linux · Windows 本地桌面版")).toBe(true);
+    expect(html.includes("本机 SQLite 账本")).toBe(true);
+    expect(html.includes("整数金额")).toBe(true);
+    expect(html.includes("5 套离线字体")).toBe(true);
     expect(html.includes('data-testid="about-export-backup-btn"')).toBe(true);
     expect(html.includes('data-testid="about-open-licenses-btn"')).toBe(true);
     expect(html.includes("<h1")).toBe(false);

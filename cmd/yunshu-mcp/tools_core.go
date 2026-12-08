@@ -1396,7 +1396,7 @@ func coreTools() []registeredTool {
 			return toolResult{data: fxConfirmSnapshotData{res.FXDraftID, res.SnapshotID, projectFXSnapshot(res.Snapshot), confirmReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, res.TokenID, res.ConfirmedBy, res.BeforeHash, res.AfterHash, res.PrevEventHash, res.EventHash, res.OccurredAt}}, refs: []string{res.SnapshotID, res.FXDraftID, res.AuditID, res.TokenID}}, nil
 		}),
 
-		// --- Attachments & Remote Evidence URL (v2.2) ---
+		// --- Attachments & Remote Evidence URL ---
 		regTool(toolSpec{
 			name: toolAttachmentsList, ann: readAnnotations("List Entity Attachments (Read-Only)"), scope: "attachments.list", formula: "attachments-v1",
 			desc:   "Read-only list of attachment metadata linked to an entity (never exposes raw bytes). Includes remote URL evidence metadata. [permission_level=R; human_confirmation=false]",
