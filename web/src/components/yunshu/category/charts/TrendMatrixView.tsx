@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import { useCallback, useRef, useState, type MutableRefObject, type Ref } from "react";
 import {
   ratioToHeatLevel,
   type CategoryAnalyticsSuite,
@@ -7,9 +7,9 @@ import {
 import { money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
-import { ChartHoverTooltip, ChartTooltipRow, ChartUnitBar, GAP_PATTERN, GapLegendSwatch } from "@/components/yunshu/charts/shared";
+import { ChartTooltipRow, ChartUnitBar, GAP_PATTERN, GapLegendSwatch } from "@/components/yunshu/charts/shared";
 import { deltaTone, sparklineSegments } from "./chart-math";
-import { DELTA_TEXT_CLASS, heatCellStyle } from "./primitives";
+import { CategoryFloatingTooltip, DELTA_TEXT_CLASS, heatCellStyle } from "./primitives";
 
 const SPARK_W = 56;
 const SPARK_H = 20;
@@ -33,9 +33,60 @@ export function TrendMatrixView({
 }) {
   const { months, hasGapMonth } = suite.monthlyTrend;
   const matrixRows = suite.stability.items.slice(0, 8);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [hovered, setHovered] = useState<{
+    catId: string;
+    iconKey: string;
+    catName: string;
+    month: string;
+    covered: boolean;
+    amountMinor: number;
+    peakRatio: number;
+    x: number;
+    y: number;
+    containerWidth: number;
+    containerHeight: number;
+  } | null>(null);
+
+  const setMergedRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      wrapRef.current = el;
+      if (typeof rootRef === "function") {
+        rootRef(el);
+      } else if (rootRef && "current" in rootRef) {
+        (rootRef as MutableRefObject<HTMLDivElement | null>).current = el;
+      }
+    },
+    [rootRef],
+  );
+
+  const activateMatrixCell = (
+    el: HTMLElement,
+    info: {
+      catId: string;
+      iconKey: string;
+      catName: string;
+      month: string;
+      covered: boolean;
+      amountMinor: number;
+      peakRatio: number;
+    },
+  ) => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const wrapRect = wrap.getBoundingClientRect();
+    const cellRect = el.getBoundingClientRect();
+    setHovered({
+      ...info,
+      x: cellRect.left - wrapRect.left + cellRect.width / 2,
+      y: cellRect.top - wrapRect.top + cellRect.height / 2,
+      containerWidth: wrapRect.width || 560,
+      containerHeight: wrapRect.height || 260,
+    });
+  };
 
   return (
-    <div ref={rootRef} className="flex flex-col gap-2.5" data-testid="category-month-matrix">
+    <div ref={setMergedRef} className="relative flex flex-col gap-2.5" data-testid="category-month-matrix">
       <ChartUnitBar
         unit="元 / 月（每行按该类峰值着色）"
         right={
@@ -57,6 +108,7 @@ export function TrendMatrixView({
           首列「分类」吸附在左，月份格 / 月均 / 近月较均随手指滑动；表格取内容宽度（w-max）不压缩列 */}
       <div
         className="overflow-x-auto max-md:overscroll-x-contain max-md:[scrollbar-width:none]"
+        onScroll={() => setHovered(null)}
         {...(isMobile ? { "data-mobile-scroll": "trend-matrix" } : {})}
       >
         <table className="w-full border-collapse text-xs max-md:w-max max-md:whitespace-nowrap">
@@ -91,7 +143,7 @@ export function TrendMatrixView({
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-border/60">
+          <tbody className="divide-y divide-border/60" onMouseLeave={() => setHovered(null)}>
             {matrixRows.map((row) => {
               const rowMax = Math.max(100, row.maxMinor ?? 0);
               const devRatio =
@@ -126,7 +178,19 @@ export function TrendMatrixView({
                           <span
                             className="flex min-h-8 w-full items-center justify-center rounded border border-dashed border-warning/50 text-[11px] text-warning"
                             style={GAP_PATTERN.htmlStyle}
-                            title={`${pt.month} 来源未覆盖（不补 0）`}
+                            aria-label={`${row.name} ${pt.month}，来源未覆盖（不补 0）`}
+                            onMouseEnter={(e) =>
+                              activateMatrixCell(e.currentTarget, {
+                                catId: row.categoryId,
+                                iconKey: row.iconKey,
+                                catName: row.name,
+                                month: pt.month,
+                                covered: false,
+                                amountMinor: 0,
+                                peakRatio: 0,
+                              })
+                            }
+                            onMouseLeave={() => setHovered(null)}
                           >
                             —
                           </span>
@@ -138,37 +202,42 @@ export function TrendMatrixView({
                     const peakRatio = rowMax > 0 ? amt / rowMax : 0;
                     return (
                       <td key={pt.month} className="p-0.5 text-center">
-                        <ChartHoverTooltip
-                          content={
-                            <div className="flex min-w-40 flex-col gap-1">
-                              <ChartTooltipRow
-                                categoryId={row.categoryId}
-                                iconKey={row.iconKey}
-                                label={`${row.name} · ${pt.month}`}
-                                value={amt > 0 ? money(amt, suite.currency) : "无消费"}
-                              />
-                              {amt > 0 && (
-                                <ChartTooltipRow
-                                  label="占该类月峰"
-                                  value={percent(peakRatio, 0)}
-                                />
-                              )}
-                            </div>
+                        <button
+                          type="button"
+                          onMouseEnter={(e) =>
+                            activateMatrixCell(e.currentTarget, {
+                              catId: row.categoryId,
+                              iconKey: row.iconKey,
+                              catName: row.name,
+                              month: pt.month,
+                              covered: true,
+                              amountMinor: amt,
+                              peakRatio,
+                            })
                           }
+                          onMouseLeave={() => setHovered(null)}
+                          onFocus={(e) =>
+                            activateMatrixCell(e.currentTarget, {
+                              catId: row.categoryId,
+                              iconKey: row.iconKey,
+                              catName: row.name,
+                              month: pt.month,
+                              covered: true,
+                              amountMinor: amt,
+                              peakRatio,
+                            })
+                          }
+                          onBlur={() => setHovered(null)}
+                          onClick={() => monthObj && onSelectMonth?.(monthObj)}
+                          style={heatCellStyle(level)}
+                          aria-label={`${row.name} ${pt.month}，${amt > 0 ? money(amt, suite.currency) : "无消费"}`}
+                          className={cn(
+                            "num flex h-9 w-full items-center justify-center rounded px-1 text-[11px] font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-w-10",
+                            level >= 4 ? "text-primary-foreground" : amt > 0 ? "text-foreground" : "text-muted-foreground/60",
+                          )}
                         >
-                          <button
-                            type="button"
-                            onClick={() => monthObj && onSelectMonth?.(monthObj)}
-                            style={heatCellStyle(level)}
-                            aria-label={`${row.name} ${pt.month}，${amt > 0 ? money(amt, suite.currency) : "无消费"}`}
-                            className={cn(
-                              "num flex h-9 w-full items-center justify-center rounded px-1 text-[11px] font-medium transition-opacity hover:opacity-85 max-md:min-w-10",
-                              level >= 4 ? "text-primary-foreground" : amt > 0 ? "text-foreground" : "text-muted-foreground/60",
-                            )}
-                          >
-                            {amt > 0 ? moneyCompact(amt).replace(/^¥/, "") : "—"}
-                          </button>
-                        </ChartHoverTooltip>
+                          {amt > 0 ? moneyCompact(amt).replace(/^¥/, "") : "—"}
+                        </button>
                       </td>
                     );
                   })}
@@ -199,6 +268,28 @@ export function TrendMatrixView({
           </tbody>
         </table>
       </div>
+      {hovered && (
+        <CategoryFloatingTooltip
+          x={hovered.x}
+          y={hovered.y}
+          containerWidth={hovered.containerWidth}
+          containerHeight={hovered.containerHeight}
+          offsetX={16}
+          offsetY={22}
+          estimatedHeight={84}
+          categoryId={hovered.catId}
+          iconKey={hovered.iconKey}
+          title={`${hovered.catName} · ${hovered.month}`}
+          value={!hovered.covered ? "缺口（非 0）" : hovered.amountMinor > 0 ? money(hovered.amountMinor, suite.currency) : "无消费"}
+          testId="trend-matrix-floating-tooltip"
+        >
+          {!hovered.covered ? (
+            <p className="text-warning">该月无账单来源覆盖，不补 0</p>
+          ) : hovered.amountMinor > 0 ? (
+            <ChartTooltipRow label="占该类月峰" value={percent(hovered.peakRatio, 0)} />
+          ) : null}
+        </CategoryFloatingTooltip>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   UNCATEGORIZED_ID,
   type CategoryAnalyticsSuite,
@@ -8,9 +8,9 @@ import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { resolveCategoryTokens } from "@/lib/category-palette";
 import { money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { ChartEmptyState, ChartHoverTooltip, ChartTooltipRow, ChartUnitBar } from "@/components/yunshu/charts/shared";
+import { ChartEmptyState, ChartTooltipRow, ChartUnitBar } from "@/components/yunshu/charts/shared";
 import { deltaTone } from "./chart-math";
-import { DELTA_TEXT_CLASS } from "./primitives";
+import { CategoryFloatingTooltip, DELTA_TEXT_CLASS } from "./primitives";
 
 export type BarSortKey = "amount" | "delta" | "count" | "avg";
 
@@ -74,6 +74,45 @@ export function StructureBarsView({
     { key: "avg", label: "均价" },
   ];
 
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [hovered, setHovered] = useState<{
+    item: CategoryBreakdownItem;
+    isAccent: boolean;
+    deltaText: string;
+    x: number;
+    y: number;
+    offsetY: number;
+    containerWidth: number;
+    containerHeight: number;
+  } | null>(null);
+
+  const activateRowTooltip = (
+    el: HTMLElement,
+    item: CategoryBreakdownItem,
+    isAccent: boolean,
+    deltaText: string,
+    clientX?: number,
+  ) => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const wrapRect = wrap.getBoundingClientRect();
+    const rowRect = el.getBoundingClientRect();
+    const anchorX =
+      clientX != null && Number.isFinite(clientX)
+        ? Math.min(wrapRect.width - 12, Math.max(12, clientX - wrapRect.left))
+        : rowRect.left - wrapRect.left + rowRect.width * 0.55;
+    setHovered({
+      item,
+      isAccent,
+      deltaText,
+      x: anchorX,
+      y: rowRect.top - wrapRect.top + rowRect.height / 2,
+      offsetY: Math.round(rowRect.height / 2) + 6,
+      containerWidth: wrapRect.width || 560,
+      containerHeight: wrapRect.height || 260,
+    });
+  };
+
   if (ordered.length === 0) {
     return (
       <ChartEmptyState
@@ -85,7 +124,7 @@ export function StructureBarsView({
   }
 
   return (
-    <div className="flex flex-col gap-2.5" data-testid="category-bars-view">
+    <div ref={wrapRef} className="relative flex flex-col gap-2.5" data-testid="category-bars-view">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ChartUnitBar
           className="flex-1 max-md:basis-full"
@@ -126,7 +165,7 @@ export function StructureBarsView({
           </div>
         </div>
       </div>
-      <ul className="flex flex-col gap-1" aria-label="分类消费排行">
+      <ul className="flex flex-col gap-1" aria-label="分类消费排行" onMouseLeave={() => setHovered(null)}>
         {ordered.map((item) => {
           const barPct = Math.max(2, Math.min(100, (metricOf(item, sort) / maxMetric) * 100));
           const isUncat = item.categoryId === UNCATEGORIZED_ID;
@@ -144,94 +183,106 @@ export function StructureBarsView({
 
           return (
             <li key={item.categoryId}>
-              <ChartHoverTooltip
-                content={
-                  <div className="flex min-w-44 flex-col gap-1">
-                    <ChartTooltipRow
-                      categoryId={item.categoryId}
-                      iconKey={item.iconKey}
-                      label={item.name}
-                      value={money(item.amountMinor, suite.currency)}
-                      badge={isAccent ? "增量最高" : undefined}
-                    />
-                    <ChartTooltipRow
-                      label="占比 / 笔数"
-                      value={`${percent(item.share, 1)} · ${item.entryCount} 笔`}
-                    />
-                    {item.avgTicketMinor != null && (
-                      <ChartTooltipRow label="单笔均价" value={money(item.avgTicketMinor, suite.currency)} />
-                    )}
-                    {item.monthlyBudgetMinor != null && (
-                      <ChartTooltipRow label="月度参考预算" value={percent(item.budgetUsageRatio, 0)} />
-                    )}
-                    {item.deltaMinor != null && (
-                      <ChartTooltipRow label="较上期" value={deltaText} />
-                    )}
-                  </div>
-                }
+              <button
+                type="button"
+                data-testid={`category-bar-row-${item.categoryId}`}
+                onMouseEnter={(e) => activateRowTooltip(e.currentTarget, item, isAccent, deltaText, e.clientX)}
+                onMouseLeave={() => setHovered((cur) => (cur?.item.categoryId === item.categoryId ? null : cur))}
+                onFocus={(e) => activateRowTooltip(e.currentTarget, item, isAccent, deltaText)}
+                onBlur={() => setHovered((cur) => (cur?.item.categoryId === item.categoryId ? null : cur))}
+                onClick={() => onSelectCategory(item.categoryId)}
+                aria-label={`${item.name}，${money(item.amountMinor, suite.currency)}，占比 ${percent(item.share, 1)}，${item.entryCount} 笔，点击查看明细`}
+                className="grid min-h-11 w-full grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5"
               >
-                <button
-                  type="button"
-                  data-testid={`category-bar-row-${item.categoryId}`}
-                  onClick={() => onSelectCategory(item.categoryId)}
-                  aria-label={`${item.name}，${money(item.amountMinor, suite.currency)}，占比 ${percent(item.share, 1)}，${item.entryCount} 笔，点击查看明细`}
-                  className="grid min-h-11 w-full grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="sm" />
-                    <span className="flex min-w-0 flex-col">
-                      <span className="flex items-center gap-1.5">
-                        <span className={cn("truncate text-sm font-medium", isUncat ? "text-warning" : "text-foreground")}>
-                          {item.name}
+                <span className="flex min-w-0 items-center gap-2">
+                  <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="sm" />
+                  <span className="flex min-w-0 flex-col">
+                    <span className="flex items-center gap-1.5">
+                      <span className={cn("truncate text-sm font-medium", isUncat ? "text-warning" : "text-foreground")}>
+                        {item.name}
+                      </span>
+                      {isAccent && (
+                        <span className="hidden shrink-0 rounded border border-border bg-muted/60 px-1 py-0 text-[11px] leading-4 text-muted-foreground sm:inline">
+                          主项
                         </span>
-                        {isAccent && (
-                          <span className="hidden shrink-0 rounded border border-border bg-muted/60 px-1 py-0 text-[11px] leading-4 text-muted-foreground sm:inline">
-                            主项
-                          </span>
-                        )}
-                      </span>
-                      <span className="num text-[11px] text-muted-foreground">
-                        {item.entryCount} 笔
-                        {item.pendingCount > 0 ? ` · +${item.pendingCount} 待确认` : ""}
-                      </span>
-                    </span>
-                  </span>
-
-                  {/* 窄屏：数值（金额 / 较上期）留在第一行右侧，进度条挪到第二行整宽（order-3 + 跨两列），条形才读得出差距 */}
-                  <span className="flex flex-col gap-1 max-md:order-3 max-md:col-span-2">
-                    <span className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                      <span
-                        className="block h-full rounded-full transition-[width] duration-200"
-                        style={{ width: `${barPct}%`, backgroundColor: barColor }}
-                      />
-                    </span>
-                    <span className="num flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                      <span>
-                        占 {percent(item.share, 1)}
-                        {item.monthlyBudgetMinor != null && (
-                          <span className={cn("ml-1.5", budgetOver ? "font-medium text-negative" : budgetNear ? "text-warning" : "")}>
-                            · 本月限 {percent(item.budgetUsageRatio, 0)}
-                          </span>
-                        )}
-                      </span>
-                      {item.avgTicketMinor != null && (
-                        <span className="hidden sm:inline">均 {moneyCompact(item.avgTicketMinor)}/笔</span>
                       )}
                     </span>
-                  </span>
-
-                  <span className="flex min-w-24 flex-col items-end max-md:order-2">
-                    <span className="num text-sm font-medium text-foreground">{money(item.amountMinor, suite.currency)}</span>
-                    <span className={cn("num text-[11px]", DELTA_TEXT_CLASS[deltaTone(item.deltaMinor, suite.direction)])}>
-                      {deltaText}
+                    <span className="num text-[11px] text-muted-foreground">
+                      {item.entryCount} 笔
+                      {item.pendingCount > 0 ? ` · +${item.pendingCount} 待确认` : ""}
                     </span>
                   </span>
-                </button>
-              </ChartHoverTooltip>
+                </span>
+
+                {/* 窄屏：数值（金额 / 较上期）留在第一行右侧，进度条挪到第二行整宽（order-3 + 跨两列），条形才读得出差距 */}
+                <span className="flex flex-col gap-1 max-md:order-3 max-md:col-span-2">
+                  <span className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                    <span
+                      className="block h-full rounded-full transition-[width] duration-200"
+                      style={{ width: `${barPct}%`, backgroundColor: barColor }}
+                    />
+                  </span>
+                  <span className="num flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <span>
+                      占 {percent(item.share, 1)}
+                      {item.monthlyBudgetMinor != null && (
+                        <span className={cn("ml-1.5", budgetOver ? "font-medium text-negative" : budgetNear ? "text-warning" : "")}>
+                          · 本月限 {percent(item.budgetUsageRatio, 0)}
+                        </span>
+                      )}
+                    </span>
+                    {item.avgTicketMinor != null && (
+                      <span className="hidden sm:inline">均 {moneyCompact(item.avgTicketMinor)}/笔</span>
+                    )}
+                  </span>
+                </span>
+
+                <span className="flex min-w-24 flex-col items-end max-md:order-2">
+                  <span className="num text-sm font-medium text-foreground">{money(item.amountMinor, suite.currency)}</span>
+                  <span className={cn("num text-[11px]", DELTA_TEXT_CLASS[deltaTone(item.deltaMinor, suite.direction)])}>
+                    {deltaText}
+                  </span>
+                </span>
+              </button>
             </li>
           );
         })}
       </ul>
+      {hovered && (
+        <CategoryFloatingTooltip
+          x={hovered.x}
+          y={hovered.y}
+          containerWidth={hovered.containerWidth}
+          containerHeight={hovered.containerHeight}
+          offsetX={14}
+          offsetY={hovered.offsetY}
+          estimatedHeight={128}
+          categoryId={hovered.item.categoryId}
+          iconKey={hovered.item.iconKey}
+          title={hovered.item.name}
+          badge={hovered.isAccent ? "增量最高" : undefined}
+          value={money(hovered.item.amountMinor, suite.currency)}
+          testId="structure-bars-floating-tooltip"
+        >
+          <ChartTooltipRow
+            label="占比 / 笔数"
+            value={`${percent(hovered.item.share, 1)} · ${hovered.item.entryCount} 笔`}
+          />
+          {hovered.item.avgTicketMinor != null && (
+            <ChartTooltipRow label="单笔均价" value={money(hovered.item.avgTicketMinor, suite.currency)} />
+          )}
+          {hovered.item.monthlyBudgetMinor != null && (
+            <ChartTooltipRow label="月度参考预算" value={percent(hovered.item.budgetUsageRatio, 0)} />
+          )}
+          {hovered.item.deltaMinor != null && (
+            <ChartTooltipRow
+              label="较上期"
+              value={hovered.deltaText}
+              valueClassName={DELTA_TEXT_CLASS[deltaTone(hovered.item.deltaMinor, suite.direction)]}
+            />
+          )}
+        </CategoryFloatingTooltip>
+      )}
     </div>
   );
 }

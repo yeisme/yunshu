@@ -21,7 +21,7 @@ import {
   useInsideButton,
 } from "@/components/yunshu/charts/shared";
 import { layoutScatterLabels, roundedMedian, type ScatterLabelSlot } from "./chart-math";
-import { ChartTooltipCard, ChartTooltipRow, toggleChipClass } from "./primitives";
+import { CategoryFloatingTooltip, ChartTooltipRow, toggleChipClass } from "./primitives";
 
 type ScatterScaleMode = "log" | "linear";
 
@@ -281,15 +281,6 @@ export function CategoryQuadrantScatter({
         </div>
       )}
 
-      {hoveredPoint && (
-        <ChartTooltipCard title={hoveredPoint.name} value={money(hoveredPoint.totalMinor, suite.currency)}>
-          <ChartTooltipRow label="象限" value={hoveredPoint.quadrantLabel} color={pointColor(hoveredPoint)} swatch="dot" />
-          <ChartTooltipRow label="笔数" value={`${hoveredPoint.entryCount} 笔`} />
-          <ChartTooltipRow label="单笔均价" value={money(hoveredPoint.avgTicketMinor, suite.currency)} />
-          <ChartTooltipRow label="占比" value={percent(hoveredPoint.share, 1)} />
-        </ChartTooltipCard>
-      )}
-
       {/* 象限语义微标（4 角结构一目了然） */}
       <div className="relative">
         <div
@@ -405,8 +396,15 @@ export function CategoryQuadrantScatter({
                 className="cursor-pointer"
                 opacity={isDimmed ? 0.42 : 1}
                 onMouseEnter={() => setHoveredId(p.categoryId)}
+                onMouseLeave={() => setHoveredId((cur) => (cur === p.categoryId ? null : cur))}
                 onClick={() => onSelectCategory(p.categoryId)}
               >
+                <circle
+                  cx={Number(cx.toFixed(1))}
+                  cy={Number(cy.toFixed(1))}
+                  r={Number(Math.max(10, r + 3).toFixed(1))}
+                  fill="transparent"
+                />
                 <circle
                   cx={Number(cx.toFixed(1))}
                   cy={Number(cy.toFixed(1))}
@@ -432,6 +430,27 @@ export function CategoryQuadrantScatter({
             );
           })}
         </svg>
+        {hoveredPoint && (
+          <CategoryFloatingTooltip
+            x={xAt(hoveredPoint.entryCount)}
+            y={yAt(hoveredPoint.plotY)}
+            containerWidth={svgW}
+            containerHeight={PLOT.height}
+            offsetX={Math.round(radiusOf(hoveredPoint.totalYuan)) + 10}
+            offsetY={Math.round(radiusOf(hoveredPoint.totalYuan)) + 8}
+            estimatedHeight={128}
+            title={hoveredPoint.name}
+            value={money(hoveredPoint.totalMinor, suite.currency)}
+            categoryId={hoveredPoint.categoryId}
+            iconKey={hoveredPoint.iconKey}
+            testId="scatter-floating-tooltip"
+          >
+            <ChartTooltipRow label="象限" value={hoveredPoint.quadrantLabel} color={pointColor(hoveredPoint)} swatch="dot" />
+            <ChartTooltipRow label="笔数" value={`${hoveredPoint.entryCount} 笔`} />
+            <ChartTooltipRow label="单笔均价" value={money(hoveredPoint.avgTicketMinor, suite.currency)} />
+            <ChartTooltipRow label="占比" value={percent(hoveredPoint.share, 1)} />
+          </CategoryFloatingTooltip>
+        )}
       </div>
 
       {/* 四象限标签速览（点击气泡名也可下钻，兼顾键盘直达） */}

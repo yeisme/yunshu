@@ -15,7 +15,6 @@ import {
   ChartAreaGradientDef,
   ChartBarGradientDef,
   ChartEmptyState,
-  ChartTooltipCard,
   ChartTooltipRow,
   ChartUnitBar,
   computeNiceScale,
@@ -32,7 +31,7 @@ import {
   useInsideButton,
   useInteractiveSeries,
 } from "@/components/yunshu/charts/shared";
-import { toggleChipClass } from "./primitives";
+import { CategoryFloatingTooltip, toggleChipClass } from "./primitives";
 import { TrendMatrixView } from "./TrendMatrixView";
 
 /** 多月分类趋势：堆叠金额 / 100% 占比漂移 / 多类折线对比 / 月度热力矩阵 */
@@ -383,59 +382,6 @@ export function CategoryMonthlyTrendChart({
         />
       )}
 
-      {!isMobile && hoveredMonthIdx != null && chartData.rows[hoveredMonthIdx] && (
-        (() => {
-          const row = chartData.rows[hoveredMonthIdx]!;
-          const covered = Boolean(row.covered);
-          if (mode === "compare") {
-            return (
-              <ChartTooltipCard title={String(row.month)} value={covered ? "已确认" : "缺口"}>
-                {covered ? (
-                  compareIds.map((cid, i) => (
-                    <ChartTooltipRow
-                      key={cid}
-                      label={compareNames[cid]}
-                      value={money(Math.round(Number(row[cid] ?? 0) * 100), suite.currency)}
-                      color={compareColors[i % compareColors.length]}
-                      categoryId={cid}
-                      dimmed={activeHoveredCompareId != null && activeHoveredCompareId !== cid}
-                    />
-                  ))
-                ) : (
-                  <p className="text-warning">来源未覆盖，不补 0</p>
-                )}
-              </ChartTooltipCard>
-            );
-          }
-          return (
-            <ChartTooltipCard
-              title={String(row.month)}
-              value={covered ? money(row.totalMinor as number | null, suite.currency) : "缺口（非 0）"}
-            >
-              {covered ? (
-                visibleSeries.map((s) => {
-                  const val = Number(row[s.key] ?? 0);
-                  if (val <= 0) return null;
-                  return (
-                    <ChartTooltipRow
-                      key={s.key}
-                      label={s.label}
-                      value={mode === "share" ? `${val.toFixed(1)}%` : money(Math.round(val * 100), suite.currency)}
-                      color={s.color}
-                      categoryId={s.key === OTHER_BUCKET_KEY ? null : s.key}
-                      icon={s.key === OTHER_BUCKET_KEY ? Layers : undefined}
-                      dimmed={series.hoveredKey != null && series.hoveredKey !== s.key}
-                    />
-                  );
-                })
-              ) : (
-                <p className="text-warning">该月无账单来源覆盖，不补 0</p>
-              )}
-            </ChartTooltipCard>
-          );
-        })()
-      )}
-
       {mode === "compare" ? (
         (() => {
           const yMax = compareYScale.domain[1] || 100;
@@ -445,7 +391,6 @@ export function CategoryMonthlyTrendChart({
               : padL + (idx / (chartData.rows.length - 1)) * innerW;
           const yAt = (v: number) => padT + innerH - (v / yMax) * innerH;
           const baseY = padT + innerH;
-          const hitW = Math.max(12, innerW / Math.max(1, chartData.rows.length));
 
           const lineSeries = compareIds.map((cid, idx) => {
             const color = compareColors[idx % compareColors.length] ?? t.accentSafe;
@@ -463,14 +408,26 @@ export function CategoryMonthlyTrendChart({
             return { cid, color, idx, segs };
           });
 
+          const hoveredRow = !isMobile && hoveredMonthIdx != null ? chartData.rows[hoveredMonthIdx] ?? null : null;
+          const hoveredCovered = Boolean(hoveredRow?.covered);
+          const hoveredPeakYuan =
+            hoveredRow && hoveredCovered
+              ? activeHoveredCompareId
+                ? Number(hoveredRow[activeHoveredCompareId] ?? 0)
+                : compareIds.reduce((peak, cid) => Math.max(peak, Number(hoveredRow[cid] ?? 0)), 0)
+              : null;
+          const tooltipY =
+            hoveredPeakYuan != null ? yAt(Math.min(yMax, Math.max(0, hoveredPeakYuan))) : padT + innerH * 0.35;
+
           return (
-            <svg
-              role="img"
-              aria-label="多分类月度折线对比图"
-              viewBox={`0 0 ${plotW} ${plotH}`}
-              className="block h-auto w-full overflow-visible"
-              onMouseLeave={() => setHoveredMonthIdx(null)}
-            >
+            <div className="relative">
+              <svg
+                role="img"
+                aria-label="多分类月度折线对比图"
+                viewBox={`0 0 ${plotW} ${plotH}`}
+                className="block h-auto w-full overflow-visible"
+                onMouseLeave={() => setHoveredMonthIdx(null)}
+              >
               <defs>
                 <ChartAreaGradientDef
                   id={`${gradPrefix}-compare-area`}
@@ -578,8 +535,10 @@ export function CategoryMonthlyTrendChart({
               {chartData.rows.map((row, rIdx) => {
                 const cx = xAt(rIdx);
                 const showTick = rIdx % (xInterval + 1) === 0 || rIdx === chartData.rows.length - 1;
-                const rx = Math.max(padL, cx - hitW / 2);
-                const rw = Math.min(plotW - padR - rx, hitW);
+                const leftEdge = rIdx === 0 ? padL : (xAt(rIdx - 1) + cx) / 2;
+                const rightEdge = rIdx === chartData.rows.length - 1 ? plotW - padR : (cx + xAt(rIdx + 1)) / 2;
+                const rx = chartData.rows.length <= 1 ? padL : leftEdge;
+                const rw = chartData.rows.length <= 1 ? innerW : Math.max(4, rightEdge - leftEdge);
                 return (
                   <g key={String(row.month)}>
                     {showTick && (
@@ -597,7 +556,7 @@ export function CategoryMonthlyTrendChart({
                     <rect
                       x={Number(rx.toFixed(1))}
                       y={padT}
-                      width={Number(Math.max(4, rw).toFixed(1))}
+                      width={Number(rw.toFixed(1))}
                       height={innerH}
                       fill="transparent"
                       className="cursor-pointer"
@@ -610,7 +569,35 @@ export function CategoryMonthlyTrendChart({
                   </g>
                 );
               })}
-            </svg>
+              </svg>
+              {hoveredRow && hoveredMonthIdx != null && (
+                <CategoryFloatingTooltip
+                  x={xAt(hoveredMonthIdx)}
+                  y={tooltipY}
+                  containerWidth={plotW}
+                  containerHeight={plotH}
+                  estimatedHeight={118}
+                  title={String(hoveredRow.month)}
+                  value={hoveredCovered ? "已确认" : "缺口"}
+                  testId="trend-floating-tooltip"
+                >
+                  {hoveredCovered ? (
+                    compareIds.map((cid, i) => (
+                      <ChartTooltipRow
+                        key={cid}
+                        label={compareNames[cid]}
+                        value={money(Math.round(Number(hoveredRow[cid] ?? 0) * 100), suite.currency)}
+                        color={compareColors[i % compareColors.length]}
+                        categoryId={cid}
+                        dimmed={activeHoveredCompareId != null && activeHoveredCompareId !== cid}
+                      />
+                    ))
+                  ) : (
+                    <p className="text-warning">来源未覆盖，不补 0</p>
+                  )}
+                </CategoryFloatingTooltip>
+              )}
+            </div>
           );
         })()
       ) : (
@@ -621,15 +608,29 @@ export function CategoryMonthlyTrendChart({
           const baseY = padT + innerH;
           const slotW = innerW / Math.max(1, chartData.rows.length);
           const barW = Math.max(8, Math.min(28, slotW * 0.62));
+          const xAt = (idx: number) => padL + idx * slotW + slotW / 2;
+
+          const hoveredRow = !isMobile && hoveredMonthIdx != null ? chartData.rows[hoveredMonthIdx] ?? null : null;
+          const hoveredCovered = Boolean(hoveredRow?.covered);
+          const hoveredStackTotal =
+            hoveredRow && hoveredCovered
+              ? visibleSeries.reduce((sum, s) => sum + Math.max(0, Number(hoveredRow[s.key] ?? 0)), 0)
+              : null;
+          const tooltipY = hoveredRow
+            ? hoveredCovered
+              ? yAt(Math.min(yMax, hoveredStackTotal ?? 0))
+              : yAt(Number(hoveredRow.gap ?? 0))
+            : padT + innerH * 0.35;
 
           return (
-            <svg
-              role="img"
-              aria-label={mode === "share" ? "多月分类占比堆叠柱状图" : "多月分类金额堆叠柱状图"}
-              viewBox={`0 0 ${plotW} ${plotH}`}
-              className="block h-auto w-full overflow-visible"
-              onMouseLeave={() => setHoveredMonthIdx(null)}
-            >
+            <div className="relative">
+              <svg
+                role="img"
+                aria-label={mode === "share" ? "多月分类占比堆叠柱状图" : "多月分类金额堆叠柱状图"}
+                viewBox={`0 0 ${plotW} ${plotH}`}
+                className="block h-auto w-full overflow-visible"
+                onMouseLeave={() => setHoveredMonthIdx(null)}
+              >
               <defs>
                 <GapPatternDef id={`${gradPrefix}-hatch`} />
                 {seriesKeys.map((s) => (
@@ -763,7 +764,42 @@ export function CategoryMonthlyTrendChart({
                   </g>
                 );
               })}
-            </svg>
+              </svg>
+              {hoveredRow && hoveredMonthIdx != null && (
+                <CategoryFloatingTooltip
+                  x={xAt(hoveredMonthIdx)}
+                  y={tooltipY}
+                  containerWidth={plotW}
+                  containerHeight={plotH}
+                  offsetX={Math.round(barW / 2) + 10}
+                  offsetY={10}
+                  estimatedHeight={156}
+                  title={String(hoveredRow.month)}
+                  value={hoveredCovered ? money(hoveredRow.totalMinor as number | null, suite.currency) : "缺口（非 0）"}
+                  testId="trend-floating-tooltip"
+                >
+                  {hoveredCovered ? (
+                    visibleSeries.map((s) => {
+                      const val = Number(hoveredRow[s.key] ?? 0);
+                      if (val <= 0) return null;
+                      return (
+                        <ChartTooltipRow
+                          key={s.key}
+                          label={s.label}
+                          value={mode === "share" ? `${val.toFixed(1)}%` : money(Math.round(val * 100), suite.currency)}
+                          color={s.color}
+                          categoryId={s.key === OTHER_BUCKET_KEY ? null : s.key}
+                          icon={s.key === OTHER_BUCKET_KEY ? Layers : undefined}
+                          dimmed={series.hoveredKey != null && series.hoveredKey !== s.key}
+                        />
+                      );
+                    })
+                  ) : (
+                    <p className="text-warning">该月无账单来源覆盖，不补 0</p>
+                  )}
+                </CategoryFloatingTooltip>
+              )}
+            </div>
           );
         })()
       )}
