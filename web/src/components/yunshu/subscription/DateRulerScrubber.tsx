@@ -1,11 +1,34 @@
-import { useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import { DetentRuler } from "@/components/yunshu/motion";
 import { addDays, relDays } from "@/lib/format";
 import { nearestDetent } from "@/lib/motion/physics";
 import { readMotionMode } from "@/lib/motion/use-motion";
 import { usePrivacy } from "@/lib/privacy";
 import { ticketAmount, type TicketControlProps } from "./SubscriptionTicketDeck";
-import { clamp, dateLabel, useScrubGesture, type ScrubFrame } from "./scrub-channel";
+import { clamp, dateLabel, useScrubGesture, type ScrubChannel, type ScrubFrame } from "./scrub-channel";
+
+/** Animates the ruler & deck to a target day offset; optionally cycles same-day tickets when already on that day. */
+export function animateRulerDayJump(
+  channel: ScrubChannel,
+  tickets: readonly Pick<TicketControlProps["tickets"][number], "dayOffset">[],
+  targetDay: number,
+  onCommit: (index: number) => void,
+  allowCycle = false,
+) {
+  const sameDayIndices: number[] = [];
+  for (let i = 0; i < tickets.length; i += 1) {
+    if (tickets[i]!.dayOffset === targetDay) sameDayIndices.push(i);
+  }
+  if (sameDayIndices.length === 0) return;
+  const currentTarget = channel.target();
+  const currentPos = sameDayIndices.indexOf(currentTarget);
+  if (allowCycle && currentPos >= 0 && sameDayIndices.length > 1) {
+    const nextIdx = sameDayIndices[(currentPos + 1) % sameDayIndices.length]!;
+    channel.animateTo(nextIdx, { onComplete: onCommit });
+    return;
+  }
+  channel.animateTo(sameDayIndices[0]!, { onComplete: onCommit, byDay: true });
+}
 
 // Keep the primitive's eleven major tick slots mounted. Rebase their day coordinates when either surface scrubs.
 const slots = Array.from({ length: 11 }, (_, i) => i - 5);
@@ -124,22 +147,40 @@ export function DateRulerScrubber({
   if (!ticket) return null;
   const initialDay = ticket.dayOffset;
   const initialCenter = Math.floor(initialDay);
+  function jumpToDay(targetDay: number, allowCycle = false) {
+    animateRulerDayJump(channel, tickets, targetDay, onCommit, allowCycle);
+  }
+  function handleRulerClick(e: MouseEvent<HTMLDivElement>) {
+    if (gesture.suppressClick.current) return;
+    const ruler = host.current?.querySelector<HTMLElement>(".ys-ruler");
+    if (!ruler) return;
+    const rect = ruler.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const gapPx = rootFontSize * 2.25;
+    const currentDay = channel.get().day;
+    const clickedDay = currentDay + (e.clientX - (rect.left + rect.width / 2)) / gapPx;
+    const nearest = nearestDetent(clamp(clickedDay, 0, 30), channel.stops);
+    jumpToDay(nearest, false);
+  }
   function keyDown(e: KeyboardEvent) {
-    const day = channel.days[selected]!;
+    const current = channel.target();
+    const day = channel.days[current] ?? channel.days[selected]!;
     const targets: Record<string, number> = {
-      ArrowRight: selected + 1,
-      ArrowUp: selected + 1,
-      ArrowLeft: selected - 1,
-      ArrowDown: selected - 1,
+      ArrowRight: current + 1,
+      ArrowUp: current + 1,
+      ArrowLeft: current - 1,
+      ArrowDown: current - 1,
       Home: 0,
       End: tickets.length - 1,
     };
     let target = targets[e.key];
-    if (e.key === "PageUp" || e.key === "PageDown")
+    const isPage = e.key === "PageUp" || e.key === "PageDown";
+    if (isPage)
       target = channel.days.indexOf(nearestDetent(day + (e.key === "PageUp" ? 7 : -7), channel.stops));
     if (target == null) return;
     e.preventDefault();
-    gesture.settle(clamp(target, 0, tickets.length - 1));
+    channel.animateTo(clamp(target, 0, tickets.length - 1), { onComplete: onCommit, byDay: isPage });
   }
   return (
     <div
@@ -159,44 +200,55 @@ export function DateRulerScrubber({
       data-testid="subs-date-ruler"
       data-mobile-scroll="subs-date-ruler"
       className="touch-pan-y cursor-grab focus-visible:outline-ring [&_.ys-ruler-label]:font-medium"
+      onClick={handleRulerClick}
       onKeyDown={keyDown}
       {...gesture.events}
     >
-      <div inert aria-hidden="true" className="pointer-events-none">
-        {hasMultiDay && (
-          <div className="relative mb-0.5 h-4 overflow-clip" data-testid="subs-ruler-multi-strip">
-            <div
-              ref={badgeTrack}
-              className="absolute inset-y-0 left-1/2 will-change-transform"
-              style={{ transform: `translate3d(calc(${initialDay} * -2.25rem), 0, 0)` }}
-            >
-              {slots.map((offset) => {
-                const at = initialCenter + offset;
-                const count = dayCounts.get(at) ?? 0;
-                const visible = at >= 0 && at <= 30 && count >= 2;
-                const opacity = Math.max(0.28, 1 - Math.abs(at - initialDay) / 5.5);
-                return (
-                  <span
-                    key={offset}
-                    data-ruler-multi-slot={offset}
-                    data-day={at}
-                    data-count={count}
-                    data-testid={visible ? `subs-ruler-multi-badge-${at}` : undefined}
-                    hidden={!visible}
-                    style={{ left: `calc(${at} * 2.25rem)`, opacity } as CSSProperties}
-                    className="num absolute top-0 inline-flex h-4 -translate-x-1/2 items-center gap-0.5 rounded-full border border-primary/25 bg-primary/10 px-1.5 text-[11px] leading-none font-medium whitespace-nowrap text-primary"
-                  >
-                    <span className="inline-flex items-center gap-0.5" aria-hidden="true">
-                      <span className="size-1 rounded-full bg-primary" />
-                      <span className="size-1 rounded-full bg-primary/45" />
-                    </span>
-                    <span data-slot="ruler-multi-text">{visible ? `×${count}` : ""}</span>
+      {hasMultiDay && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none relative mb-0.5 h-4 overflow-clip"
+          data-testid="subs-ruler-multi-strip"
+        >
+          <div
+            ref={badgeTrack}
+            className="absolute inset-y-0 left-1/2 will-change-transform"
+            style={{ transform: `translate3d(calc(${initialDay} * -2.25rem), 0, 0)` }}
+          >
+            {slots.map((offset) => {
+              const at = initialCenter + offset;
+              const count = dayCounts.get(at) ?? 0;
+              const visible = at >= 0 && at <= 30 && count >= 2;
+              const opacity = Math.max(0.28, 1 - Math.abs(at - initialDay) / 5.5);
+              return (
+                <span
+                  key={offset}
+                  data-ruler-multi-slot={offset}
+                  data-day={at}
+                  data-count={count}
+                  data-testid={visible ? `subs-ruler-multi-badge-${at}` : undefined}
+                  hidden={!visible}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (gesture.suppressClick.current) return;
+                    const targetDay = Number(e.currentTarget.dataset.day);
+                    if (Number.isFinite(targetDay)) jumpToDay(targetDay, true);
+                  }}
+                  style={{ left: `calc(${at} * 2.25rem)`, opacity } as CSSProperties}
+                  className="num pointer-events-auto absolute top-0 inline-flex h-4 -translate-x-1/2 cursor-pointer items-center gap-0.5 rounded-full border border-primary/25 bg-primary/10 px-1.5 text-[11px] leading-none font-medium whitespace-nowrap text-primary transition-colors hover:bg-primary/20"
+                >
+                  <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                    <span className="size-1 rounded-full bg-primary" />
+                    <span className="size-1 rounded-full bg-primary/45" />
                   </span>
-                );
-              })}
-            </div>
+                  <span data-slot="ruler-multi-text">{visible ? `×${count}` : ""}</span>
+                </span>
+              );
+            })}
           </div>
-        )}
+        </div>
+      )}
+      <div inert aria-hidden="true" className="pointer-events-none">
         <DetentRuler
           surface="paper"
           value={0}
