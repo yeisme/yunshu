@@ -1,4 +1,4 @@
-name: macOS package
+name: Release Package (macOS & Windows)
 
 "on":
   workflow_dispatch:
@@ -8,12 +8,16 @@ name: macOS package
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  package:
+  package-macos:
     runs-on: macos-latest
-    timeout-minutes: 20
-    permissions:
-      contents: write
+    timeout-minutes: 25
+    env:
+      CGO_ENABLED: '0'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -21,30 +25,50 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: web/go.mod
-          cache: false
-      - uses: actions/setup-node@v7
+          cache: true
+          cache-dependency-path: &go-dependencies |
+            web/go.mod
+            web/go.sum
+            internal/go.mod
+            internal/go.sum
+            cmd/yunshu/go.mod
+            cmd/yunshu/go.sum
+            cmd/yunshu-mcp/go.mod
+            cmd/yunshu-mcp/go.sum
+      - &setup-node
+        uses: actions/setup-node@v7
         with:
           node-version: '26.13.1'
-      - uses: oven-sh/setup-bun@v2.2.0
+      - &setup-bun
+        uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version: '1.4.5'
       - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('web/bun.lock') }}
-      - name: Build the macOS application and disk image
-        working-directory: web
-        run: bun install --frozen-lockfile && bun run build -skip-notarize
-      - name: Verify and stage the app and DMG
+      - name: Build macOS desktop app, DMG, CLI, and MCP
         working-directory: web
         shell: bash
         run: |
+          bun install --frozen-lockfile
+          bash ./build-macos.sh
+      - name: Verify and stage macOS release artifacts
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
           shopt -s nullglob
-          build_dir="build/darwin-$(go env GOARCH)"
+          arch=$(go env GOARCH)
+          build_dir="build/darwin-${arch}"
           bundle="$build_dir/云枢.app"
           dmgs=("$build_dir"/*.dmg)
+
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")
           test -x "$bundle/Contents/MacOS/$executable"
+          test -f "$bundle/Contents/Resources/THIRD_PARTY_FONT_LICENSES.md"
+          test -x "$build_dir/yunshu"
+          test -x "$build_dir/yunshu-mcp"
           test "${#dmgs[@]}" -eq 1
           hdiutil verify "${dmgs[0]}"
 
@@ -52,12 +76,24 @@ jobs:
           mkdir -p "$artifact_dir"
           dmg_name=$(basename "${dmgs[0]}")
           zip_name="${dmg_name%.dmg}.app.zip"
+          cli_name="yunshu-darwin-${arch}"
+          mcp_name="yunshu-mcp-darwin-${arch}"
+
           ditto -c -k --keepParent "$bundle" "$artifact_dir/$zip_name"
           cp "${dmgs[0]}" "$artifact_dir/$dmg_name"
+          cp "$build_dir/yunshu" "$artifact_dir/$cli_name"
+          cp "$build_dir/yunshu-mcp" "$artifact_dir/$mcp_name"
+          cp ../THIRD_PARTY_FONT_LICENSES.md "$artifact_dir/THIRD_PARTY_FONT_LICENSES.md"
+
           (
             cd "$artifact_dir"
-            shasum -a 256 "$zip_name" "$dmg_name" > SHA256SUMS.txt
-            shasum -a 256 -c SHA256SUMS.txt
+            shasum -a 256 \
+              "$dmg_name" \
+              "$zip_name" \
+              "$cli_name" \
+              "$mcp_name" \
+              "THIRD_PARTY_FONT_LICENSES.md" > SHA256SUMS-macos.txt
+            shasum -a 256 -c SHA256SUMS-macos.txt
           )
       - uses: actions/upload-artifact@v7
         with:
@@ -65,12 +101,153 @@ jobs:
           path: ${{ runner.temp }}/yunshu-macos/
           if-no-files-found: error
           retention-days: 7
-      - name: Publish GitHub Release for version tag
-        if: startsWith(github.ref, 'refs/tags/v')
+
+  package-windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: web/go.mod
+          cache: true
+          cache-dependency-path: *go-dependencies
+      - *setup-node
+      - *setup-bun
+      - uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('web/bun.lock') }}
+      - name: Install NSIS (makensis) and UTF-8 packaging tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis zip perl locales
+          if ! locale -a | grep -qiE '^en_US\.utf-?8$'; then
+            sudo locale-gen en_US.UTF-8
+          fi
+          makensis -VERSION
+      - name: Cross-compile Windows desktop app, NSIS installer, CLI, and MCP
+        working-directory: web
+        shell: bash
+        run: |
+          bun install --frozen-lockfile
+          bash ./build-windows.sh amd64
+      - name: Verify and stage Windows release artifacts
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          build_dir="build/windows-amd64"
+          test -f "$build_dir/云枢.exe"
+          test -f "$build_dir/yunshu-cli.exe"
+          test -f "$build_dir/yunshu-mcp.exe"
+          test -f "$build_dir/THIRD_PARTY_FONT_LICENSES.md"
+
+          version=$(sed -n 's/^[[:space:]]*version:[[:space:]]*"\([^"]*\)".*/\1/p' mygo.config.ts | head -n 1)
+          test -n "$version"
+
+          artifact_dir="$RUNNER_TEMP/yunshu-windows"
+          mkdir -p "$artifact_dir"
+
+          staged_files=()
+
+          setups=("$build_dir"/*setup*.exe)
+          if [[ "${#setups[@]}" -ge 1 ]]; then
+            setup_name="yunshu-${version}-windows-amd64-setup.exe"
+            cp "${setups[0]}" "$artifact_dir/$setup_name"
+            staged_files+=("$setup_name")
+          fi
+
+          zip_name="yunshu-windows-amd64.zip"
+          if [[ -f "$build_dir/$zip_name" ]]; then
+            cp "$build_dir/$zip_name" "$artifact_dir/$zip_name"
+          else
+            bundle_stage=$(mktemp -d "$RUNNER_TEMP/win-portable.XXXXXX")
+            cp \
+              "$build_dir/云枢.exe" \
+              "$build_dir/yunshu-cli.exe" \
+              "$build_dir/yunshu-mcp.exe" \
+              "$build_dir/THIRD_PARTY_FONT_LICENSES.md" \
+              "$bundle_stage/"
+            (
+              cd "$bundle_stage"
+              zip -q -r "$artifact_dir/$zip_name" .
+            )
+            rm -rf "$bundle_stage"
+          fi
+          staged_files+=("$zip_name")
+
+          (
+            cd "$artifact_dir"
+            sha256sum "${staged_files[@]}" > SHA256SUMS-windows.txt
+            sha256sum -c SHA256SUMS-windows.txt
+          )
+      - uses: actions/upload-artifact@v7
+        with:
+          name: yunshu-windows
+          path: ${{ runner.temp }}/yunshu-windows/
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: [package-macos, package-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: yunshu-macos
+          path: ${{ runner.temp }}/release-in/macos
+      - uses: actions/download-artifact@v8
+        with:
+          name: yunshu-windows
+          path: ${{ runner.temp }}/release-in/windows
+      - name: Combine checksums and publish unified GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           shopt -s nullglob
-          test -f "$RUNNER_TEMP/yunshu-macos/SHA256SUMS.txt"
-          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/yunshu-macos"/* --generate-notes --verify-tag
+
+          in_mac="$RUNNER_TEMP/release-in/macos"
+          in_win="$RUNNER_TEMP/release-in/windows"
+          dist="$RUNNER_TEMP/release-dist"
+          mkdir -p "$dist"
+
+          test -f "$in_mac/SHA256SUMS-macos.txt"
+          test -f "$in_win/SHA256SUMS-windows.txt"
+
+          for f in "$in_mac"/* "$in_win"/*; do
+            [[ -f "$f" ]] || continue
+            base=$(basename "$f")
+            case "$base" in
+              SHA256SUMS-*.txt) continue ;;
+            esac
+            cp "$f" "$dist/$base"
+          done
+
+          {
+            cat "$in_mac/SHA256SUMS-macos.txt"
+            cat "$in_win/SHA256SUMS-windows.txt"
+          } | awk '!seen[$0]++' > "$dist/SHA256SUMS.txt"
+
+          (
+            cd "$dist"
+            sha256sum -c SHA256SUMS.txt
+          )
+
+          gh release create "$GITHUB_REF_NAME" "$dist"/* --generate-notes --verify-tag
