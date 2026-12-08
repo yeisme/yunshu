@@ -35,7 +35,6 @@ import {
 } from "@/lib/timeline-events";
 import {
   computeTaskStats,
-  seedDemoTimelineTasksIfEmpty,
   useTimelineTasks,
   type TaskSubjectKind,
 } from "@/lib/timeline-tasks";
@@ -137,13 +136,19 @@ const ROUTE_LABEL: Record<TimelineNavigateRoute, string> = {
   ledger: "前往账本",
 };
 
-export function PlanningTimelineView({
+export function PlanningTimelineView(props: PlanningTimelineViewProps) {
+  const tasksCtrl = useTimelineTasks(props.dataset ?? "real", props.asOfYmd, props.version);
+  return <PlanningTimelineContent {...props} tasksCtrl={tasksCtrl} />;
+}
+
+export function PlanningTimelineContent({
+  tasksCtrl,
   goals,
   asOfYmd,
-  dataset = "demo",
+  dataset = "real",
   version = 0,
   onVisibleBucketsChange,
-}: PlanningTimelineViewProps) {
+}: PlanningTimelineViewProps & { tasksCtrl: ReturnType<typeof useTimelineTasks> }) {
   const safeAsOf = /^\d{4}-\d{2}-\d{2}$/.test(asOfYmd) ? asOfYmd : "2026-12-10";
   const activeMonth = safeAsOf.slice(0, 7);
   // Completing the last task can move its whole checklist to a different bucket.
@@ -173,45 +178,12 @@ export function PlanningTimelineView({
   const budgetStatusState = useGo(() => Budgets.budgetStatus(activeMonth), [dataset, version, activeMonth]);
   const pendingState = useGo(() => Ledger.pendingQueue(), [dataset, version]);
 
-  const tasksCtrl = useTimelineTasks(dataset, safeAsOf, version);
+
 
   const subscriptions = subsState.data?.items ?? [];
   const budgets = budgetsState.data ?? [];
   const budgetStatus = budgetStatusState.data ?? null;
   const pendingQueue = pendingState.data ?? null;
-
-  useEffect(() => {
-    if (!tasksCtrl.isLocalMode) return;
-    if (subsState.loading) return;
-    seedDemoTimelineTasksIfEmpty(
-      dataset,
-      {
-        goalIds: goals.map((g) => ({
-          id: g.goal_id,
-          name: g.name,
-          targetDate: g.funds_needed_by || g.target_date,
-        })),
-        ventureIds: [],
-        subscriptionIds: subscriptions.map((s) => ({
-          id: s.subscription_id,
-          name: s.merchant_name,
-          renewalDate: s.next_renewal_at,
-        })),
-        budgetMonth: activeMonth,
-        hasPendingLedger: Boolean(pendingQueue && pendingQueue.count > 0),
-      },
-      safeAsOf,
-    );
-  }, [
-    tasksCtrl.isLocalMode,
-    dataset,
-    safeAsOf,
-    activeMonth,
-    goals,
-    subscriptions,
-    pendingQueue,
-    subsState.loading,
-  ]);
 
   // TimelineNode.progressPct is rounded for display and can reach 100 before the goal does.
   const achievedGoalIds = useMemo(
@@ -755,7 +727,7 @@ export function PlanningTimelineView({
               <span>新建独立里程碑</span>
             </h3>
             <span className="text-[11px] text-muted-foreground">
-              {tasksCtrl.isLocalMode ? "保存在本机演示进度" : "写入本地加密账本"}
+              写入本地账本
             </span>
           </div>
 

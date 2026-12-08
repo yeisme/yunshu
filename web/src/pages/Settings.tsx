@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   AlertTriangle, Archive, ArrowUpRight, Bot, ChevronDown, ChevronRight, Database,
   FileDown, Keyboard, Palette, RefreshCw, SlidersHorizontal, Tags, Wallet, type LucideIcon,
@@ -9,11 +9,11 @@ import { EMPTY_LEDGER_ROWS, readLedgerMatches, useLedgerRead } from "@/lib/ledge
 import { usePageAnchors } from "@/lib/page-anchors";
 import { useTheme, type FontFamilyChoice } from "@/lib/theme";
 import { deriveRules, ledgerFreshness, liabilityLinks, valuationFreshness, type FreshnessRow } from "@/lib/derive/settings";
-import { backupAgeLabel, backupModeOf, formatBackupTime, newestBackup } from "@/lib/backup";
+import { backupAgeLabel, formatBackupTime, newestBackup } from "@/lib/backup";
 import { mmdd, money, percent, timeHM } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
+
 import { AccountsSection } from "@/components/yunshu/account";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
@@ -47,7 +47,7 @@ const SETTINGS_CATEGORIES: readonly SettingsCategorySpec[] = [
   { id: "appearance", testIdSuffix: "general", label: "外观与字体", hint: "主题、强调色、离线商用字体与动效", icon: Palette, squircleClass: "bg-primary/14 text-primary" },
   { id: "keymap", testIdSuffix: "keymap", label: "布局与快捷键", hint: "宽屏工作区、检视器停靠与自定义快捷键", icon: Keyboard, squircleClass: "bg-[color-mix(in_oklab,var(--chart-2)_14%,transparent)] text-[var(--chart-2)]" },
   { id: "accounts", testIdSuffix: "accounts", label: "账户与汇率", hint: "资金账户、汇率快照与账单数据源健康度", icon: Wallet, squircleClass: "bg-positive/14 text-positive" },
-  { id: "data", testIdSuffix: "data", label: "数据与备份", hint: "演示模式、SQLite 快照备份与账本导出", icon: Archive, squircleClass: "bg-warning-bg text-warning" },
+  { id: "data", testIdSuffix: "data", label: "数据与备份", hint: "SQLite 快照备份与账本导出", icon: Archive, squircleClass: "bg-warning-bg text-warning" },
   { id: "advanced", testIdSuffix: "advanced", label: "规则与口径", hint: "归类规则、核算口径六条、确认历史与诊断", icon: SlidersHorizontal, squircleClass: "bg-muted text-foreground" },
 ];
 
@@ -80,53 +80,6 @@ function DetailList({ items }: { items: readonly { label: string; value: string;
   );
 }
 
-function DemoDatasetSetting({ switchRef }: { switchRef?: (node: HTMLButtonElement | null) => void }) {
-  const { info, setDataset } = useWorkspace();
-  const [switching, setSwitching] = useState(false);
-  const [error, setError] = useState(false);
-  if (info?.dataset !== "real" && info?.dataset !== "demo") return null;
-
-  const changeDataset = async (enabled: boolean) => {
-    setSwitching(true);
-    setError(false);
-    try {
-      await setDataset(enabled ? "demo" : "real");
-    } catch {
-      setError(true);
-    } finally {
-      setSwitching(false);
-    }
-  };
-
-  return (
-    <section aria-labelledby="demo-dataset-label" className="flex flex-col gap-1.5">
-      <label htmlFor="demo-dataset-switch" className="flex min-h-11 cursor-pointer items-center justify-between gap-4">
-        <span className="min-w-0">
-          <span id="demo-dataset-label" className="block text-sm font-semibold text-foreground">演示数据模式</span>
-          <span id="demo-dataset-description" className="mt-1 block text-xs leading-5 text-muted-foreground">
-            使用固定种子生成的样本预览功能，与本地真实账本隔离。关闭即返回真实账本。
-          </span>
-        </span>
-        <Switch
-          ref={switchRef}
-          id="demo-dataset-switch"
-          data-testid="settings-demo-switch"
-          aria-labelledby="demo-dataset-label"
-          aria-describedby="demo-dataset-description"
-          aria-disabled={switching}
-          checked={info.dataset === "demo"}
-          onCheckedChange={(enabled) => {
-            if (!switching) void changeDataset(enabled);
-          }}
-          className="shrink-0 data-[size=default]:h-6"
-        />
-      </label>
-      {switching && <p role="status" className="text-xs text-muted-foreground">正在切换数据集…</p>}
-      {error && <p role="alert" className="text-xs text-negative">无法切换数据集。请稍后重试。</p>}
-    </section>
-  );
-}
-
 function AgentsHubCalloutCard({ compact = false }: { compact?: boolean }) {
   return (
     <SpatialCard
@@ -141,7 +94,7 @@ function AgentsHubCalloutCard({ compact = false }: { compact?: boolean }) {
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-foreground">Agent 与连接中心</h2>
           <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-            MCP / CLI 加密密钥保险箱、14 日写入监控、待人类审阅队列与飞书 + DeepSeek 工作流已升级至独立旗舰页面。
+            管理 MCP / CLI 密钥，查看近 14 天的写入记录、待审草稿和飞书接入配置。
           </p>
         </div>
       </div>
@@ -170,40 +123,23 @@ export interface SettingsPageProps {
 export default function SettingsPage({ onOpenLedgerForAccount }: SettingsPageProps = {}) {
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>("appearance");
   const { info } = useWorkspace();
-  const restoreSwitchFocus = useRef(false);
-  const switchRef = useCallback((node: HTMLButtonElement | null) => {
-    if (node && restoreSwitchFocus.current) node.focus({ preventScroll: true });
-  }, []);
-
   return (
-    <div
-      onFocus={(e) => {
-        restoreSwitchFocus.current = e.target.id === "demo-dataset-switch";
-      }}
-      onBlur={(e) => {
-        if (e.relatedTarget) restoreSwitchFocus.current = false;
-      }}
-    >
       <SettingsContent
         key={info?.dataset}
         activeCategory={activeCategory}
         setActiveCategory={setActiveCategory}
-        switchRef={switchRef}
         onOpenLedgerForAccount={onOpenLedgerForAccount}
       />
-    </div>
   );
 }
 
 function SettingsContent({
   activeCategory,
   setActiveCategory,
-  switchRef,
   onOpenLedgerForAccount,
 }: {
   activeCategory: SettingsCategory;
   setActiveCategory: (next: SettingsCategory) => void;
-  switchRef: (node: HTMLButtonElement | null) => void;
   onOpenLedgerForAccount?: (accountId: string, accountName: string) => void;
 }) {
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
@@ -234,7 +170,7 @@ function SettingsContent({
       return pages.flat();
     },
   );
-  const sheet = useGo(() => (info?.dataset === "demo" ? BalanceSheet.snapshot() : Promise.resolve(null)), [version]);
+  const sheet = useGo(() => BalanceSheet.snapshot(), [version]);
   const backups = useGo(() => Store.listBackups(), [info?.dataset, version]);
 
   usePageAnchors([], `settings-${activeCategory}`);
@@ -244,7 +180,7 @@ function SettingsContent({
     if (!backups.data) return "—";
     const latest = newestBackup(backups.data);
     if (!latest) return "暂无备份";
-    const age = backupModeOf(info?.dataset) === "demo" ? "演示" : backupAgeLabel(latest.created_at, new Date());
+    const age = backupAgeLabel(latest.created_at, new Date());
     return age ? `${formatBackupTime(latest.created_at)} · ${age}` : formatBackupTime(latest.created_at);
   }, [backups.data, backups.error, info?.dataset]);
 
@@ -290,7 +226,6 @@ function SettingsContent({
   if (today.loading && !today.data) {
     return (
       <div className="flex flex-col gap-4" aria-busy="true">
-        {activeCategory === "data" && <DemoDatasetSetting switchRef={switchRef} />}
         <Skeleton className="h-14 w-full rounded-2xl" />
         <div className="flex flex-col gap-4 lg:flex-row">
           <Skeleton className="h-64 w-full rounded-2xl lg:w-56" />
@@ -302,9 +237,6 @@ function SettingsContent({
   if (today.error || !today.data) {
     return (
       <div className="flex flex-col gap-4">
-        <SpatialCard padding="default">
-          <DemoDatasetSetting switchRef={switchRef} />
-        </SpatialCard>
         <LoadError error={today.error} onRetry={refresh} />
       </div>
     );
@@ -648,9 +580,6 @@ function SettingsContent({
 
           {activeCategory === "data" && (
             <div role="tabpanel" id="settings-panel-data" aria-labelledby="settings-tab-data" data-testid="settings-panel-data" className="flex flex-col gap-4">
-              <SpatialCard padding="default">
-                <DemoDatasetSetting switchRef={switchRef} />
-              </SpatialCard>
               <SpatialCard padding="default" data-testid="settings-data-backup">
                 <div id="settings-backup" className={INNER_CARD_RESET}>
                   <BackupSection

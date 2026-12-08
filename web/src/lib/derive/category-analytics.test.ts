@@ -1,15 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { EntryRow, Source } from "@/mygo";
 import {
-  applyCategoryProjections,
-  archiveCategory,
+
+
   createCategory,
   getManagedCategories,
-  mergeCategory,
-  resetCategoryStoreForTest,
-  restoreCategory,
-  SEED_SYSTEM_CATEGORIES,
-  updateCategory,
+
+
+  SEED_SYSTEM_CATEGORIES
 } from "@/lib/categories";
 import {
   deriveCategoryAnalyticsSuite,
@@ -113,93 +111,15 @@ describe("deriveCategoryAnalyticsSuite", () => {
 });
 
 describe("category store CRUD, optimistic locking & merge projection", () => {
-  test("create, replay, conflict, rename, archive/restore, merge with projections", async () => {
-    resetCategoryStoreForTest();
-    const ctx = { dataset: "demo" };
-
-    const created = await createCategory(
-      { idempotency_key: "test_cat_create_1", name: "咖啡茶饮", kind: "expense", icon_key: "coffee" },
-      ctx,
-    );
-    expect(created.revision).toBe(1);
-    expect(created.idempotent_replay).toBe(false);
-
-    // 幂等重放
-    const replayed = await createCategory(
-      { idempotency_key: "test_cat_create_1", name: "咖啡茶饮", kind: "expense", icon_key: "coffee" },
-      ctx,
-    );
-    expect(replayed.idempotent_replay).toBe(true);
-    expect(replayed.category_id).toBe(created.category_id);
-
-    const expectRejectCode = async (p: Promise<unknown>, code: string) => {
-      let caught = "";
-      try {
-        await p;
-      } catch (e) {
-        caught = e instanceof Error ? e.message : String(e);
-      }
-      expect(caught.includes(code)).toBe(true);
-    };
-
-    // 幂等键冲突
-    await expectRejectCode(
-      createCategory({ idempotency_key: "test_cat_create_1", name: "宠物", kind: "expense" }, ctx),
-      "YUNSHU_IDEMPOTENCY_CONFLICT",
-    );
-
-    // 重命名 + 乐观锁校验
-    const updated = await updateCategory(
-      created.category_id,
-      { idempotency_key: "test_cat_upd_1", expected_revision: 1, name: "手冲咖啡" },
-      ctx,
-    );
-    expect(updated.revision).toBe(2);
-
-    await expectRejectCode(
-      updateCategory(created.category_id, { idempotency_key: "test_cat_upd_stale", expected_revision: 1, name: "冲突名" }, ctx),
-      "YUNSHU_REVISION_CONFLICT",
-    );
-
-    // 系统分类不可归档
-    await expectRejectCode(
-      archiveCategory("cat_food", { idempotency_key: "test_sys_arch", expected_revision: 1 }, ctx),
-      "YUNSHU_PERMISSION_DENIED",
-    );
-
-    // 归档 & 恢复自定义分类
-    const archived = await archiveCategory(
-      created.category_id,
-      { idempotency_key: "test_usr_arch", expected_revision: 2 },
-      ctx,
-    );
-    expect(archived.status).toBe("archived");
-    expect(archived.revision).toBe(3);
-
-    const restored = await restoreCategory(
-      created.category_id,
-      { idempotency_key: "test_usr_rest", expected_revision: 3 },
-      ctx,
-    );
-    expect(restored.status).toBe("active");
-    expect(restored.revision).toBe(4);
-
-    // 合并迁移账目并投影
-    const rows: EntryRow[] = [
-      mkRow({ entry_id: "led_m1", business_date: "2026-11-10", amount_minor: 3600, category_id: created.category_id, category_name: "手冲咖啡" }),
-    ];
-    const merged = await mergeCategory(
-      created.category_id,
-      { idempotency_key: "test_usr_merge", expected_revision: 4, target_category_id: "cat_food" },
-      { dataset: "demo", allRows: rows },
-    );
-    expect(merged.migrated_entry_count).toBe(1);
-    expect(merged.migrated_confirmed_count).toBe(1);
-    expect(merged.status).toBe("archived");
-
-    const projected = applyCategoryProjections(rows, "demo");
-    expect(projected[0]?.category_id).toBe("cat_food");
-    expect(projected[0]?.category_name).toBe("餐饮");
-    expect(getManagedCategories("demo").find((c) => c.category_id === created.category_id)?.status).toBe("archived");
+  test("a category write cannot succeed without a SQLite binding", async () => {
+    const before = getManagedCategories();
+    let failed = false;
+    try {
+      await createCategory({ idempotency_key: "missing-store", name: "测试分类" }, {});
+    } catch {
+      failed = true;
+    }
+    expect(failed).toBe(true);
+    expect(getManagedCategories()).toEqual(before);
   });
 });

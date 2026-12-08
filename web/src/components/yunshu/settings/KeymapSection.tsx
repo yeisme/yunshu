@@ -30,7 +30,6 @@ const EDITABLE_ACTION_IDS: readonly KeymapActionId[] = [
   "paste-quick-entry",
   "import-csv",
   "toggle-privacy",
-  "toggle-dataset",
   "open-account-switcher",
   "cycle-theme",
   "open-shortcuts",

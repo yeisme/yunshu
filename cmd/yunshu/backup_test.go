@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"yunshu/internal/testfixture"
 
 	"yunshu/internal/backup"
 	"yunshu/internal/cli"
-	"yunshu/internal/ledger"
 	"yunshu/internal/store"
 )
 
@@ -36,7 +36,7 @@ func TestCLIBackupRestoreLiveOpenStoreAndPreRestoreDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer desktopStore.Close()
-	if err := desktopStore.Seed(ledger.HistoricalSample().SeedData()); err != nil {
+	if err := desktopStore.Seed(testfixture.HistoricalSample().SeedData()); err != nil {
 		t.Fatal(err)
 	}
 	initialCount, err := desktopStore.CountEntries()
@@ -146,7 +146,7 @@ func TestCLIBackupRestoreRejectsWrongMnemonicAndTamperedChunk(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if err := st.Seed(ledger.HistoricalSample().SeedData()); err != nil {
+	if err := st.Seed(testfixture.HistoricalSample().SeedData()); err != nil {
 		t.Fatal(err)
 	}
 	initialCount, err := st.CountEntries()

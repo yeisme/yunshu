@@ -98,7 +98,6 @@ func TestExportDiagnosticsBundle(t *testing.T) {
 		AsOf:    testAsOf.Format(time.RFC3339),
 		Datasets: []model.DatasetInfo{
 			{Key: DatasetReal, EntryCount: 2},
-			{Key: DatasetDemo, EntryCount: 477},
 		},
 	}
 
@@ -116,13 +115,12 @@ func TestExportDiagnosticsBundle(t *testing.T) {
 		t.Fatalf("bundle status/logs = %+v / %v", bundle.Status, bundle.Logs)
 	}
 
-	// The demo entry count follows the active dataset, and a missing store
 	// leaves the chain empty instead of failing the export.
-	rt.workspace.Dataset = DatasetDemo
+	rt.workspace.Dataset = DatasetReal
 	rt.setStore(nil, nil)
 	bundle, err = svc.ExportDiagnostics()
-	if err != nil || bundle.EntryCount != 477 || bundle.AuditChain != (app.AuditChainReport{}) {
-		t.Fatalf("demo bundle = %+v, %v", bundle, err)
+	if err != nil || bundle.EntryCount != 2 || bundle.AuditChain != (app.AuditChainReport{}) {
+		t.Fatalf("offline bundle = %+v, %v", bundle, err)
 	}
 
 	rt.wsErr = errors.New("workspace unavailable")

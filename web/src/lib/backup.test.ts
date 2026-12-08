@@ -1,11 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   BACKUP_STALE_DAYS,
-  DEMO_READ_ONLY_NOTICE,
   backupAgeDays,
   backupAgeLabel,
   backupKindLabel,
-  backupModeOf,
   backupProtection,
   formatBackupSize,
   formatBackupTime,
@@ -300,22 +298,8 @@ describe("newestBackup", () => {
 describe("backup mode and protection verdict", () => {
   const now = "2026-11-28T20:00:00+08:00";
 
-  test("only the real ledger allows writes", () => {
-    expect(backupModeOf("real")).toBe("real");
-    expect(backupModeOf("demo")).toBe("demo");
-    expect(backupModeOf("visual")).toBe("demo");
-    expect(backupModeOf(undefined)).toBe("demo");
-  });
-
-  test("demo mode always communicates the read-only notice verbatim", () => {
-    expect(DEMO_READ_ONLY_NOTICE).toBe("当前为演示数据模式（只读）— 切换至真实账本后可执行本地快照写入与恢复");
-    const verdict = backupProtection([{ created_at: "2026-11-28T09:30:00+08:00" }], "demo", now);
-    expect([verdict.tone, verdict.title]).toEqual(["info", DEMO_READ_ONLY_NOTICE]);
-    expect(backupProtection([], "demo", now).detail).toBe("演示数据集不包含本地快照；立即备份与恢复写入已停用。");
-  });
-
   test("real ledger without snapshots is a warning", () => {
-    expect(backupProtection([], "real", now)).toEqual({
+    expect(backupProtection([], now)).toEqual({
       tone: "warning",
       title: "还没有本地快照",
       detail: "立即备份一次，为当前账本建立第一个恢复点。",
@@ -325,19 +309,18 @@ describe("backup mode and protection verdict", () => {
   test("a recent snapshot reads as protected", () => {
     const verdict = backupProtection(
       [{ created_at: "2026-11-20T14:15:00+08:00" }, { created_at: "2026-11-28T09:30:00+08:00" }],
-      "real",
       now,
     );
     expect(verdict).toEqual({ tone: "positive", title: "已有本地恢复点", detail: "最近一次 11-28 09:30（今天） · 共 2 份快照" });
   });
 
   test("a snapshot older than the stale threshold nudges a backup", () => {
-    const verdict = backupProtection([{ created_at: "2026-11-20T14:15:00+08:00" }], "real", now);
+    const verdict = backupProtection([{ created_at: "2026-11-20T14:15:00+08:00" }], now);
     expect([verdict.tone, verdict.title]).toEqual(["warning", "最近一次快照已是 8 天前"]);
     expect(BACKUP_STALE_DAYS).toBe(7);
   });
 
   test("exactly at the threshold is still protected", () => {
-    expect(backupProtection([{ created_at: "2026-11-21T08:00:00+08:00" }], "real", now).tone).toBe("positive");
+    expect(backupProtection([{ created_at: "2026-11-21T08:00:00+08:00" }], now).tone).toBe("positive");
   });
 });

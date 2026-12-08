@@ -67,10 +67,10 @@ import {
   UnifiedAccountWizard,
   VALUATION_SOURCE_LABEL,
   deriveWealthBridgeFallback,
-  isRealBalanceDataset,
+
   type SpatialAccountBalanceItem,
   type TransferKind,
-  type UnifiedAccountKind,
+  type UnifiedAccountKind
 } from "@/components/yunshu/balance";
 import { SpatialEmptyState } from "@/components/yunshu/spatial";
 
@@ -233,7 +233,6 @@ function LiabilityRow({ l, onOpen }: { l: Liability; onOpen: () => void }) {
 export default function AssetsLiabilitiesPage() {
   const { info, version } = useWorkspace();
   const dataset = info?.dataset;
-  const realMode = isRealBalanceDataset(dataset);
   const [balanceTick, setBalanceTick] = useState(0);
   const sheetBundle = useGo(async () => {
     const [snap, balances] = await Promise.all([
@@ -291,12 +290,16 @@ export default function AssetsLiabilitiesPage() {
     const onOpenCreate = () => {
       setWizardState({ open: true, kind: "cash_account", presetId: null });
     };
+    if (sessionStorage.getItem("yunshu.openAccountWizard") === "1") {
+      sessionStorage.removeItem("yunshu.openAccountWizard");
+      onOpenCreate();
+    }
     window.addEventListener(EVENT_OPEN_CREATE_ASSET, onOpenCreate);
     return () => window.removeEventListener(EVENT_OPEN_CREATE_ASSET, onOpenCreate);
   }, []);
 
   const hasBalanceContent = Boolean(
-    sheet.data && !(realMode && sheet.data.assets.length === 0 && sheet.data.liabilities.length === 0),
+    sheet.data && !(sheet.data.assets.length === 0 && sheet.data.liabilities.length === 0),
   );
   const balanceAnchors = useMemo<readonly PageAnchorItem[]>(() => {
     if (!hasBalanceContent) return [];
@@ -517,7 +520,7 @@ export default function AssetsLiabilitiesPage() {
     });
   };
 
-  const isEmptyRealBook = realMode && s.assets.length === 0 && s.liabilities.length === 0;
+  const isEmptyRealBook = s.assets.length === 0 && s.liabilities.length === 0;
 
   return (
     <div className="grid gap-4" data-testid="balance-page">
@@ -537,8 +540,8 @@ export default function AssetsLiabilitiesPage() {
       {isEmptyRealBook ? (
         <SpatialEmptyState
           icon={Landmark}
-          title="开始建立你的账户与净值全景"
-          description="账户与资产已合一——点选常用账户模板即可 10 秒建卡，消费与转账会自动联动实时余额。"
+          title="添加第一个账户"
+          description="选择账户类型，填入余额。之后的消费与转账会更新账户余额。"
           data-testid="balance-empty-real-state"
           presets={
             <div className="flex flex-wrap items-center justify-center gap-2">

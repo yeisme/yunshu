@@ -142,6 +142,13 @@ jobs:
           cache: true
           cache-dependency-path: *go-dependencies
       - *setup-node
+      - name: Check packaging scripts and workflows
+        shell: bash
+        run: |
+          for script in web/build-macos.sh web/build-linux.sh web/build-windows.sh; do
+            bash -n "$script"
+          done
+          ruby -ryaml -e 'ARGV.each { |file| YAML.parse_file(file) }' .github/workflows/ci.yml .github/workflows/package.yml
       - name: Run contract checks
         shell: bash
         run: ./tools/gate/run.sh --only contracts

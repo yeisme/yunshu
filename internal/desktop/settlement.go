@@ -10,9 +10,6 @@ import (
 
 // RecordEntrySettlement records or supersedes a per-entry settlement in the real dataset.
 func (s *Service) RecordEntrySettlement(entryID string, req app.EntrySettlementWriteRequest) (app.EntrySettlementWriteResult, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return app.EntrySettlementWriteResult{}, app.NewError(app.CodePermissionDenied, false, "演示数据模式为只读，请切换到真实数据后再登记逐笔结算")
-	}
 	clock := s.rt.Clock()()
 	if strings.TrimSpace(req.Entrypoint) == "" {
 		req.Entrypoint = "desktop"
@@ -31,8 +28,5 @@ func (s *Service) RecordEntrySettlement(entryID string, req app.EntrySettlementW
 
 // ListEntrySettlements lists active and superseded settlements for one entry.
 func (s *Service) ListEntrySettlements(entryID string) ([]model.EntrySettlement, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return []model.EntrySettlement{}, nil
-	}
 	return Query(s, (*app.App).ListEntrySettlements, entryID)
 }

@@ -85,14 +85,8 @@ func (s *Service) ShockRunway(in ShockInput) (ShockResult, error) {
 }
 
 func (s *Service) ShockRunwayEnvelope(in ShockInput) model.Envelope[ShockResult] {
-	at, err := time.Parse(time.RFC3339, s.plan.AsOf)
-	if err != nil {
-		at = time.Now()
-	}
-	scope := "plan; dataset=demo; currency=CNY"
-	if s.live || s.shockLiveUnavailable {
-		scope = "plan; dataset=real; currency=CNY"
-	}
+	at := s.liveErrorTime()
+	const scope = "plan; dataset=real; currency=CNY"
 	result, err := s.ShockRunway(in)
 	if err != nil {
 		env := ledger.ReadError[ShockResult](at, scope, shockFormula, err)
@@ -111,9 +105,9 @@ func (s *Service) ShockRunwayEnvelope(in ShockInput) model.Envelope[ShockResult]
 }
 
 // ForLiveShock returns an empty real-data projection until a trusted planning
-// snapshot is available. Never mix a user's real dataset with demo assets.
+// snapshot is available.
 func ForLiveShock(asOf time.Time) *Service {
-	return &Service{plan: planFixture{AsOf: asOf.In(model.Shanghai).Format(time.RFC3339)}, shockLiveUnavailable: true}
+	return &Service{plan: planSnapshot{AsOf: asOf.In(model.Shanghai).Format(time.RFC3339)}}
 }
 
 // NewLiveShock constructs a live planning Service for real-dataset ShockRunway
@@ -125,10 +119,8 @@ func NewLiveShock(asOf time.Time, data LiveShockInput) *Service {
 	copied.DeferrableGoals = append([]string{}, data.DeferrableGoals...)
 	copied.Warnings = append([]string{}, data.Warnings...)
 	return &Service{
-		live:                 true,
-		plan:                 planFixture{AsOf: asOf.In(model.Shanghai).Format(time.RFC3339)},
-		shockLive:            &copied,
-		shockLiveUnavailable: false,
+		plan:      planSnapshot{AsOf: asOf.In(model.Shanghai).Format(time.RFC3339)},
+		shockLive: &copied,
 	}
 }
 

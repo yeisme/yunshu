@@ -6,31 +6,10 @@ import (
 	"yunshu/internal/app"
 )
 
-func TestDesktopFastQueriesDemoAndReal(t *testing.T) {
+func TestDesktopFastQueries(t *testing.T) {
 	st := openTestStore(t)
-	svc, rt, _ := newTestService(t, st)
+	svc, _, _ := newTestService(t, st)
 
-	// 1. Demo mode runs over the isolated in-memory seeded demo SQLite DB.
-	rt.setDataset(DatasetDemo)
-	demoSearch, err := svc.SearchFast(app.FastSearchRequest{Limit: 10})
-	if err != nil || demoSearch.TotalCount == 0 || len(demoSearch.Rows) == 0 {
-		t.Fatalf("demo SearchFast = %+v err=%v", demoSearch, err)
-	}
-	demoCal, err := svc.CalendarMonth("")
-	if err != nil || demoCal.Month == "" {
-		t.Fatalf("demo CalendarMonth = %+v err=%v", demoCal, err)
-	}
-	demoCat, err := svc.CategoriesMonthlySummaryFast("")
-	if err != nil || demoCat.Month == "" {
-		t.Fatalf("demo CategoriesMonthlySummaryFast = %+v err=%v", demoCat, err)
-	}
-	demoSub, err := svc.SubscriptionsForecastFast("")
-	if err != nil || demoSub.AsOf == "" {
-		t.Fatalf("demo SubscriptionsForecastFast = %+v err=%v", demoSub, err)
-	}
-
-	// 2. Real mode reads live SQLite mutations immediately via FTS5 triggers.
-	rt.setDataset(DatasetReal)
 	merchant := "腾讯云对象存储"
 	created, err := Command(svc, (*app.App).RecordEntry, app.WriteRequest{
 		IdempotencyKey: "desk-fast-1",

@@ -183,13 +183,13 @@
 
 /* ===== 全局字体预设切换（由 html[data-font] 控制） ===== */
 
-html[data-font="source-sans"] {
+[data-font="source-sans"] {
   --font-sans: "Inter", "Yunshu Noto Sans SC", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-heading: var(--font-sans);
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
-html[data-font="lxgw-wenkai"] {
+[data-font="lxgw-wenkai"] {
   --font-sans: "Inter", "Yunshu WenKai", "LXGW WenKai", "霞鹜文楷", "Kaiti SC", "STKaiti", "PingFang SC", "Microsoft YaHei", serif;
   --font-heading: var(--font-sans);
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;

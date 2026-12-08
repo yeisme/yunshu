@@ -126,7 +126,6 @@ export function buildMarkdownReport({
   includePending,
   categories,
   sources,
-  dataset,
 }: {
   rows: EntryRow[];
   range: { from: string; to: string };
@@ -172,7 +171,7 @@ export function buildMarkdownReport({
     `# 云枢账本导出报告（${range.from} 至 ${range.to}）`,
     "",
     `- **数据截至**：${asOf.slice(0, 10)} ${timeHM(asOf)}（北京时间）`,
-    `- **数据集**：${dataset === "real" ? "真实本地账本" : "演示数据（非真实个人账本）"}`,
+    `- **数据集**：本地账本`,
     `- **统计口径**：${includePending ? "含已确认与待确认账目（待确认不计入正式支出合计）" : "仅含已确认账目（待确认、不计入及未来日期不导出）"}`,
     `- **导出记录数**：共 ${rows.length} 笔（已确认 ${confirmed.length} 笔${includePending ? `，待确认 ${pending.length} 笔` : ""}）`,
     "",

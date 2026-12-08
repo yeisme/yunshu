@@ -44,7 +44,7 @@ func TestSpecCLICommandTreeMatchesCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read agent spec: %v", err)
 	}
-	// v2.2 retired groups removed from CLI: conflicts, render, serve, settlement, sync.
+	// Retired groups absent from the CLI: conflicts, render, serve, settlement, sync.
 	retired := map[string]bool{"conflicts": true, "render": true, "serve": true, "settlement": true, "sync": true}
 	var specGroups []string
 	for _, g := range commandGroups(string(raw)) {

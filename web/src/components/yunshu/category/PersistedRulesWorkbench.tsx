@@ -17,14 +17,12 @@ import {
   type ClassificationRuleSnapshot,
   type ClassificationRuleWriteRequest,
 } from "@/mygo";
-import { isPreview } from "@/lib/go-rpc";
+
 import type { ManagedCategory } from "@/lib/categories";
 import { mmdd, money } from "@/lib/format";
 import {
   buildRuleIdempotencyKey,
-  DEMO_READONLY_RULE_HINT,
   formatRuleApplySummary,
-  isReadOnlyDemoRulesMode,
   matcherTypeLabel,
   sortClassificationRules,
   summarizeRuleConflicts,
@@ -42,7 +40,7 @@ import { cn } from "@/lib/utils";
 let persistedRulesBusVersion = 0;
 const persistedRulesBusListeners = new Set<() => void>();
 
-/** 跨页面通知已持久化归类规则列表刷新（如从账本页保存永久规则后同步工作台）。 */
+/** 跨页面通知已持久化归类规则列表刷新（如从账本页保存永久规则后刷新分类规则）。 */
 export function notifyPersistedRulesChanged() {
   persistedRulesBusVersion += 1;
   for (const listener of persistedRulesBusListeners) listener();
@@ -77,7 +75,7 @@ interface InlineFeedback {
 }
 
 /**
- * 已持久化归类规则工作台（对接 SQLite 规则引擎 Rules.* API）：
+ * 已保存的分类规则（对接 SQLite 规则引擎 Rules.* API）：
  * - 列表展示匹配类型、优先级、confirmed_count 命中次数、启用状态与版本号
  * - 支持新建、编辑、启用/停用、以及「先预览再应用到待确认/未归类」
  * - 无嵌套按钮、无嵌套卡片，遵循发丝线列表与紧凑触控规范
@@ -116,7 +114,6 @@ export function PersistedRulesWorkbench({
   const [feedback, setFeedback] = useState<InlineFeedback | null>(null);
 
   const lastCreateSignalRef = useRef(createSignal);
-  const readOnlyDemo = isReadOnlyDemoRulesMode(dataset, isPreview());
 
   const categoryNameMap = useMemo(
     () => new Map(categories.map((c) => [c.category_id, c.name])),
@@ -159,11 +156,7 @@ export function PersistedRulesWorkbench({
 
   const handleToggleRule = async (rule: ClassificationRuleSnapshot) => {
     if (busyRuleId) return;
-    if (readOnlyDemo) {
-      setFeedback({ tone: "error", text: DEMO_READONLY_RULE_HINT });
-      onActionError?.(DEMO_READONLY_RULE_HINT);
-      return;
-    }
+
     setBusyRuleId(rule.rule_id);
     setFeedback(null);
     try {
@@ -176,7 +169,7 @@ export function PersistedRulesWorkbench({
         }),
         expected_revision: rule.revision,
         enabled: nextEnabled,
-        reason: nextEnabled ? "规则工作台重新启用规则" : "规则工作台停用规则",
+        reason: nextEnabled ? "重新启用分类规则" : "停用分类规则",
       };
       const res = await Rules.updateRule(rule.rule_id, req);
       const msg = `${nextEnabled ? "已启用" : "已停用"}规则「${res.rule.matcher_value}」（第 ${res.revision} 版 · 审计 ${res.audit_id}）`;
@@ -219,11 +212,7 @@ export function PersistedRulesWorkbench({
 
   const handleConfirmApply = async (rule: ClassificationRuleSnapshot) => {
     if (applyingRuleId) return;
-    if (readOnlyDemo) {
-      setFeedback({ tone: "error", text: DEMO_READONLY_RULE_HINT });
-      onActionError?.(DEMO_READONLY_RULE_HINT);
-      return;
-    }
+
     setApplyingRuleId(rule.rule_id);
     setFeedback(null);
     try {
@@ -233,7 +222,7 @@ export function PersistedRulesWorkbench({
           expected_revision: rule.revision,
         }),
         expected_revision: rule.revision,
-        reason: `工作台预览后应用规则「${rule.matcher_value}」`,
+        reason: `预览后应用分类规则「${rule.matcher_value}」`,
       });
       const summary = formatRuleApplySummary(res, rule.matcher_value);
       setFeedback({ tone: "success", text: summary });
@@ -282,16 +271,7 @@ export function PersistedRulesWorkbench({
         </div>
       )}
 
-      {readOnlyDemo && (
-        <div
-          role="status"
-          data-testid="rules-demo-readonly-banner"
-          className="flex items-center gap-2 rounded-lg border border-warning/40 bg-warning-bg px-3 py-2 text-xs text-warning"
-        >
-          <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
-          <span>{DEMO_READONLY_RULE_HINT}</span>
-        </div>
-      )}
+
 
       {feedback && (
         <div
@@ -441,7 +421,7 @@ export function PersistedRulesWorkbench({
                       size="xs"
                       variant="ghost"
                       className="max-md:h-9"
-                      disabled={readOnlyDemo || busyRuleId != null || isApplying}
+                      disabled={busyRuleId != null || isApplying}
                       data-testid={`rule-toggle-btn-${r.rule_id}`}
                       onClick={() => void handleToggleRule(r)}
                     >
@@ -492,7 +472,7 @@ export function PersistedRulesWorkbench({
                               size="xs"
                               variant="default"
                               className="max-md:h-9"
-                              disabled={readOnlyDemo || isApplying}
+                              disabled={isApplying}
                               data-testid={`rule-apply-confirm-btn-${r.rule_id}`}
                               onClick={() => void handleConfirmApply(r)}
                             >

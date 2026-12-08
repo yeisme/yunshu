@@ -5,127 +5,66 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   AgentWorkflowTemplatesCard,
   buildAgentWorkflowTemplates,
-  DEFAULT_AGENT_DB_PATH,
-  DEFAULT_AGENT_DB_PATH_MACOS,
-  DEFAULT_AGENT_DB_PATH_WINDOWS,
-  DEFAULT_MCP_BINARY_PATH,
-  DEFAULT_MCP_BINARY_PATH_MACOS,
-  DEFAULT_MCP_BINARY_PATH_WINDOWS,
   detectAgentTemplatePlatform,
 } from "./AgentWorkflowTemplatesCard";
 
 describe("AgentWorkflowTemplatesCard", () => {
-  test("detects macOS and Windows platforms accurately for auto-defaulting", () => {
-    expect(detectAgentTemplatePlatform("MacIntel", "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)")).toBe("macos");
-    expect(detectAgentTemplatePlatform("Win32", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe("windows");
-    expect(detectAgentTemplatePlatform("Linux x86_64", "Mozilla/5.0 (X11; Linux x86_64)")).toBe("macos");
+  test("detects all three platforms with macOS precedence and a stable fallback", () => {
+    expect(detectAgentTemplatePlatform("Darwin", "Linux")).toBe("macos");
+    expect(detectAgentTemplatePlatform("MacIntel", "")).toBe("macos");
+    expect(detectAgentTemplatePlatform("Win32", "Linux")).toBe("windows");
+    expect(detectAgentTemplatePlatform("", "X11; Linux aarch64")).toBe("linux");
+    expect(detectAgentTemplatePlatform("", "")).toBe("macos");
+    expect(detectAgentTemplatePlatform("unknown", "unknown")).toBe("macos");
   });
 
-  test("builds all 4 macOS workflows with valid Claude JSON, Codex CLI, Feishu+DeepSeek, and CLI+SQLite snippets", () => {
-    const templates = buildAgentWorkflowTemplates({ platform: "macos" });
-    expect(templates.map((t) => t.id)).toEqual(["claude", "codex", "feishu-deepseek", "cli-sqlite"]);
-    expect(DEFAULT_MCP_BINARY_PATH).toBe(DEFAULT_MCP_BINARY_PATH_MACOS);
-    expect(DEFAULT_AGENT_DB_PATH).toBe(DEFAULT_AGENT_DB_PATH_MACOS);
-    expect(DEFAULT_MCP_BINARY_PATH_MACOS).toBe("/Applications/云枢.app/Contents/MacOS/yunshu-mcp");
-    expect(DEFAULT_AGENT_DB_PATH_MACOS).toBe("~/Library/Application Support/Yunshu/yunshu.db");
-
-    const claude = templates[0]!;
-    const parsed = JSON.parse(claude.snippet) as {
-      mcpServers: { yunshu: { command: string; args: string[]; env: Record<string, string> } };
-    };
-    expect(parsed.mcpServers.yunshu.command).toBe(DEFAULT_MCP_BINARY_PATH_MACOS);
-    expect(parsed.mcpServers.yunshu.args).toEqual(["--db", DEFAULT_AGENT_DB_PATH_MACOS]);
-    expect(typeof parsed.mcpServers.yunshu.env.YUNSHU_AGENT_KEY).toBe("string");
-
-    const codex = templates[1]!;
-    expect(codex.snippet.includes("codex mcp add yunshu")).toBe(true);
-    expect(codex.snippet.includes("~/.local/bin/yunshu-mcp")).toBe(true);
-    expect(codex.snippet.includes("[mcp_servers.yunshu]")).toBe(true);
-
-    const feishu = templates[2]!;
-    expect(feishu.snippet.includes("export YUNSHU_AGENT_KEY=")).toBe(true);
-    expect(feishu.snippet.includes("飞书")).toBe(true);
-    expect(feishu.snippet.includes("DeepSeek")).toBe(true);
-    expect(feishu.snippet.includes("dsh")).toBe(true);
-    expect(feishu.snippet.includes("ledger attach")).toBe(true);
-    expect(feishu.snippet.includes("attach_evidence_url")).toBe(true);
-
-    const cliSqlite = templates[3]!;
-    expect(cliSqlite.snippet.includes("ledger add")).toBe(true);
-    expect(cliSqlite.snippet.includes("ledger attach")).toBe(true);
-    expect(cliSqlite.snippet.includes("sqlite3 -readonly")).toBe(true);
-    expect(cliSqlite.snippet.includes("amount_minor")).toBe(true);
-
-    // Must never embed personal usernames or home directories
-    for (const tpl of templates) {
-      expect(tpl.snippet.includes("/Users/")).toBe(false);
-      expect(/C:\\Users\\/i.test(tpl.snippet)).toBe(false);
-    }
-  });
-
-  test("builds all 4 Windows workflows with valid Claude JSON, PowerShell env/CLI, and zero personal paths", () => {
-    const templates = buildAgentWorkflowTemplates({ platform: "windows" });
-    expect(templates.map((t) => t.id)).toEqual(["claude", "codex", "feishu-deepseek", "cli-sqlite"]);
-    expect(DEFAULT_MCP_BINARY_PATH_WINDOWS).toBe("C:\\Program Files\\Yunshu\\yunshu-mcp.exe");
-    expect(DEFAULT_AGENT_DB_PATH_WINDOWS).toBe("%APPDATA%\\Yunshu\\yunshu.db");
-
-    const claude = templates[0]!;
-    const parsed = JSON.parse(claude.snippet) as {
-      mcpServers: { yunshu: { command: string; args: string[]; env: Record<string, string> } };
-    };
-    expect(parsed.mcpServers.yunshu.command).toBe(DEFAULT_MCP_BINARY_PATH_WINDOWS);
-    expect(parsed.mcpServers.yunshu.args).toEqual(["--db", DEFAULT_AGENT_DB_PATH_WINDOWS]);
-    expect(typeof parsed.mcpServers.yunshu.env.YUNSHU_AGENT_KEY).toBe("string");
-
-    const codex = templates[1]!;
-    expect(codex.snippet.includes("codex mcp add yunshu")).toBe(true);
-    expect(codex.snippet.includes("yunshu-mcp.exe")).toBe(true);
-    expect(codex.snippet.includes("[mcp_servers.yunshu]")).toBe(true);
-    expect(codex.snippet.includes("%APPDATA%")).toBe(true);
-
-    const feishu = templates[2]!;
-    expect(feishu.snippet.includes("$env:YUNSHU_AGENT_KEY")).toBe(true);
-    expect(feishu.snippet.includes("yunshu-cli.exe ledger add")).toBe(true);
-    expect(feishu.snippet.includes("yunshu-cli.exe ledger attach")).toBe(true);
-    expect(feishu.snippet.includes("attach_evidence_url")).toBe(true);
-    expect(feishu.snippet.includes("export YUNSHU_AGENT_KEY=")).toBe(false);
-
-    const cliSqlite = templates[3]!;
-    expect(cliSqlite.snippet.includes("yunshu-cli.exe ledger add")).toBe(true);
-    expect(cliSqlite.snippet.includes("yunshu-cli.exe ledger attach")).toBe(true);
-    expect(cliSqlite.snippet.includes("sqlite3.exe -readonly")).toBe(true);
-    expect(cliSqlite.snippet.includes("amount_minor")).toBe(true);
-
-    for (const tpl of templates) {
-      expect(tpl.snippet.includes("/Users/")).toBe(false);
-      expect(/C:\\Users\\/i.test(tpl.snippet)).toBe(false);
-    }
-  });
-
-  test("substitutes custom dbPath and mcpBinaryPath cleanly on both platforms", () => {
-    const customMac = buildAgentWorkflowTemplates({
-      platform: "macos",
-      dbPath: "/opt/finance/book.db",
-      mcpBinaryPath: "/usr/local/bin/yunshu-mcp",
+  for (const [platform, db, executable] of [
+    ["macos", "~/Library/Application Support/Yunshu/yunshu.db", "/usr/local/bin/yunshu-mcp"],
+    ["linux", "~/.config/Yunshu/yunshu.db", "~/.local/bin/yunshu-mcp"],
+    ["windows", "%APPDATA%\\Yunshu\\yunshu.db", "C:\\Program Files\\Yunshu\\yunshu-mcp.exe"],
+  ] as const) {
+    test(`${platform} templates use local paths, valid JSON and the correct CLI syntax`, () => {
+      const templates = buildAgentWorkflowTemplates({ platform });
+      expect(templates.map(t => t.id)).toEqual(["claude", "codex", "feishu-deepseek", "cli-sqlite"]);
+      const [claude, codex, feishu, sqlite] = templates;
+      const server = JSON.parse(claude!.snippet).mcpServers.yunshu;
+      expect(server.env.YUNSHU_AGENT_KEY.includes("ys_mcp_")).toBe(true);
+      expect(server.args.slice(-2)).toEqual(["--token-env", "YUNSHU_AGENT_KEY"]);
+      expect(claude!.subtitle.includes(db)).toBe(true);
+      if (platform === "linux") {
+        expect(server.command).toBe("/bin/sh");
+        expect(server.args.slice(0, 3)).toEqual(["-c", 'exec ~/.local/bin/yunshu-mcp "$@"', "yunshu-mcp"]);
+        expect(sqlite!.snippet.includes("sqlite3 -readonly ~/.config/Yunshu/yunshu.db")).toBe(true);
+      } else {
+        expect(server.command).toBe(executable);
+      }
+      expect(codex!.snippet.includes("codex mcp add yunshu")).toBe(true);
+      expect(codex!.snippet.includes(executable)).toBe(true);
+      expect(codex!.snippet.includes("[mcp_servers.yunshu]")).toBe(true);
+      const cli = platform === "windows" ? "yunshu-cli.exe" : "yunshu";
+      expect(feishu!.snippet.includes(platform === "windows" ? "$env:YUNSHU_AGENT_KEY" : "export YUNSHU_AGENT_KEY=")).toBe(true);
+      expect(feishu!.snippet.includes(cli + " ledger add")).toBe(true);
+      expect(feishu!.snippet.includes("--amount 38.50")).toBe(true);
+      expect(feishu!.snippet.includes("--dry-run")).toBe(true);
+      expect(sqlite!.snippet.includes(cli + " ledger attach")).toBe(true);
+      expect(sqlite!.snippet.includes("amount_minor")).toBe(true);
+      for (const tpl of templates) {
+        expect(tpl.platform).toBe(platform);
+        expect(/\/Users\/|\/home\/[^/]+\/|C:\\+Users\\+/i.test(tpl.snippet)).toBe(false);
+      }
     });
-    expect(customMac[0]!.snippet.includes("/opt/finance/book.db")).toBe(true);
-    expect(customMac[0]!.snippet.includes("/usr/local/bin/yunshu-mcp")).toBe(true);
-    expect(customMac[3]!.snippet.includes("/opt/finance/book.db")).toBe(true);
 
-    const customWin = buildAgentWorkflowTemplates({
-      platform: "windows",
-      dbPath: "D:\\Finance\\book.db",
-      mcpBinaryPath: "D:\\Tools\\yunshu-mcp.exe",
+    test(`${platform} keeps explicit binary and database paths as separate arguments`, () => {
+      const db = platform === "windows" ? "D:\\My Books\\book.db" : "/opt/My Books/book.db";
+      const command = platform === "windows" ? "D:\\My Tools\\yunshu-mcp.exe" : "/opt/My Tools/yunshu-mcp";
+      const [claude] = buildAgentWorkflowTemplates({ platform, dbPath: db, mcpBinaryPath: command });
+      const server = JSON.parse(claude!.snippet).mcpServers.yunshu;
+      expect(server.command).toBe(command);
+      expect(server.args).toEqual(["--token-env", "YUNSHU_AGENT_KEY", "--db", db]);
     });
-    const parsedWin = JSON.parse(customWin[0]!.snippet) as {
-      mcpServers: { yunshu: { command: string; args: string[] } };
-    };
-    expect(parsedWin.mcpServers.yunshu.command).toBe("D:\\Tools\\yunshu-mcp.exe");
-    expect(parsedWin.mcpServers.yunshu.args).toEqual(["--db", "D:\\Finance\\book.db"]);
-    expect(customWin[3]!.snippet.includes("D:\\Finance\\book.db")).toBe(true);
-  });
+  }
 
-  test("renders macOS & Windows platform toggle, active workflow panel, and obeys strict audit contracts", () => {
+  test("renders macOS, Linux & Windows platform toggle, active workflow panel, and obeys strict audit contracts", () => {
     const macHtml = renderToStaticMarkup(
       <AgentWorkflowTemplatesCard defaultWorkflow="feishu-deepseek" defaultPlatform="macos" />,
     );
@@ -143,6 +82,11 @@ describe("AgentWorkflowTemplatesCard", () => {
     expect(macHtml.includes("飞书 + DeepSeek")).toBe(true);
     expect(macHtml.includes("<h1")).toBe(false);
     expect(macHtml.includes('data-slot="card"')).toBe(false);
+
+    const linuxHtml = renderToStaticMarkup(<AgentWorkflowTemplatesCard defaultPlatform="linux" />);
+    expect(linuxHtml.includes('data-testid="agent-workflow-platform-linux"')).toBe(true);
+    expect(linuxHtml.includes('data-platform="linux"')).toBe(true);
+    expect(linuxHtml.includes("~/.local/bin/yunshu-mcp")).toBe(true);
 
     const winClaudeHtml = renderToStaticMarkup(
       <AgentWorkflowTemplatesCard defaultWorkflow="claude" defaultPlatform="windows" />,

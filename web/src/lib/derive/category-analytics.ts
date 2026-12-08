@@ -75,7 +75,7 @@ export interface WeekdayHeatmapCell {
   count: number;
   /** 占该分类在当前区间总额的比例 */
   rowRatio: number;
-  /** 占全矩阵单格最大金额的比例（用于全局金额视角密度阶梯） */
+  /** 占全表单格最大金额的比例（用于全局金额视角密度阶梯） */
   heatLevel: 0 | 1 | 2 | 3 | 4;
   /** 占该分类自身最高星期单格的比例（用于行内分布视角密度阶梯，消除房租等大类压扁效应） */
   rowHeatLevel: 0 | 1 | 2 | 3 | 4;
@@ -695,7 +695,7 @@ export function deriveCategoryAnalyticsSuite(params: {
   const totalDeltaRatio =
     prevTotalMinor != null && prevTotalMinor > 0 ? (totalConfirmedMinor - prevTotalMinor) / prevTotalMinor : null;
 
-  // ---- 多月趋势矩阵（严格识别来源缺口月，缺口月为 null，不补 0） ----
+  // ---- 月度热力表（严格识别来源缺口月，缺口月为 null，不补 0） ----
   const trendMonthKeys = listMonthsBack(asOf, bounds.trendMonths);
   const allActiveCategoryIds = activeWithSpend
     .filter((x) => x.categoryId !== UNCATEGORIZED_ID)
@@ -847,7 +847,7 @@ export function deriveCategoryAnalyticsSuite(params: {
       };
     });
 
-  // ---- 分类 × 星期消费热力矩阵（Top 8 活跃分类） ----
+  // ---- 分类 × 星期消费热力表（Top 8 活跃分类） ----
   const heatmapCats = activeWithSpend.slice(0, 8);
   const weekdayTotals = [0, 0, 0, 0, 0, 0, 0];
   let maxCellMinor = 0;

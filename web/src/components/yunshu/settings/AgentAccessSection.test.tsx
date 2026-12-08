@@ -120,7 +120,7 @@ describe("AgentAccessSection rendering states & helpers", () => {
       />,
     );
     expect(readOnlyHtml.includes("agent-vault-readonly-notice")).toBe(true);
-    expect(readOnlyHtml.includes("演示数据只读模式")).toBe(true);
+    expect(readOnlyHtml.includes("密钥保险箱当前只读")).toBe(true);
   });
 
   test("formats channel labels, key status badges, and audit action names", () => {

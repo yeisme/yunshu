@@ -129,11 +129,8 @@ func isAllowedBackupDir(candidate, defaultDir string) bool {
 }
 
 // ListBackups lists verified snapshots in the managed backup and pre-restore
-// directories, newest first. The demo dataset and in-memory stores have none.
+// directories, newest first. In-memory stores have none.
 func (s *Service) ListBackups() ([]StoreBackupRecord, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return []StoreBackupRecord{}, nil
-	}
 	st, err := s.rt.Store()
 	if err != nil || st == nil {
 		return nil, errStoreNotReady()
@@ -156,9 +153,6 @@ func (s *Service) ListBackups() ([]StoreBackupRecord, error) {
 // Backup creates a consistent SQLite snapshot in the store's managed backup
 // directory. A non-empty dir must name that directory.
 func (s *Service) Backup(dir string) (StoreBackupRecord, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return StoreBackupRecord{}, errDemoReadOnly("备份")
-	}
 	st, err := s.rt.Store()
 	if err != nil || st == nil {
 		return StoreBackupRecord{}, errStoreNotReady()
@@ -214,7 +208,7 @@ func (s *Service) Backup(dir string) (StoreBackupRecord, error) {
 
 // Verify performs standalone SHA-256, SQLite integrity_check, and
 // foreign_key_check verification against an allowed snapshot file. It is
-// read-only, so it also runs in the demo dataset.
+// read-only.
 func (s *Service) Verify(backupPath string) (StoreVerifyResult, error) {
 	st, err := s.rt.Store()
 	if err != nil || st == nil {
@@ -266,9 +260,6 @@ func (s *Service) Verify(backupPath string) (StoreVerifyResult, error) {
 // Restore validates an allowed backup snapshot, writes a pre-restore
 // checkpoint, and atomically replaces the live database contents.
 func (s *Service) Restore(backupPath string) (StoreRestoreResult, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return StoreRestoreResult{}, errDemoReadOnly("恢复")
-	}
 	st, err := s.rt.Store()
 	if err != nil || st == nil {
 		return StoreRestoreResult{}, errStoreNotReady()

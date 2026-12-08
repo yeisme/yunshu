@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"yunshu/internal/testfixture"
 
 	"yunshu/internal/ledger"
 	"yunshu/internal/model"
@@ -15,10 +16,27 @@ import (
 
 func loadDemoPlanningService(t *testing.T) *Service {
 	t.Helper()
-	svc := DefaultDemo()
-	if svc.err != nil {
-		t.Fatalf("DefaultDemo: %v", svc.err)
+	var plan struct {
+		planSnapshot
+		Health []HealthPoint
 	}
+	if err := json.Unmarshal(testfixture.PlanJSON(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	seed := testfixture.Ledger().SeedData()
+	var data LiveShockInput
+	for _, point := range plan.Health {
+		if point.Key == "now" {
+			m := point.Metrics
+			data = LiveShockInput{LiquidMinor: m.LiquidMinor, IncomeMinor: m.IncomeMinor, OutflowMinor: m.OutflowMinor, DebtServiceMinor: m.DebtServiceMinor, Entries: seed.Entries, Sources: seed.Sources, Warnings: []string{"测试基线"}}
+		}
+	}
+	for _, g := range plan.Goals {
+		if g.DateFlexibility != "fixed" && g.MaxDelayMonths > 0 {
+			data.DeferrableGoals = append(data.DeferrableGoals, g.Name)
+		}
+	}
+	svc := &Service{plan: plan.planSnapshot, shockLive: &data}
 	return svc
 }
 
@@ -359,7 +377,7 @@ func TestShockInputValidationAndEnvelope(t *testing.T) {
 	}
 
 	envOK := svc.ShockRunwayEnvelope(ShockInput{IncomeStopMonths: 3, OneOffMinor: 1000000, FixedCostPct: 10})
-	if envOK.State != model.StatePartial || envOK.Data == nil || envOK.Formula != "plan-shock-v1" || envOK.DataScope != "plan; dataset=demo; currency=CNY" {
+	if envOK.State != model.StatePartial || envOK.Data == nil || envOK.Formula != "plan-shock-v1" || envOK.DataScope != "plan; dataset=real; currency=CNY" {
 		t.Fatalf("valid envelope=%+v", envOK)
 	}
 	if len(envOK.Refs) == 0 || envOK.RequestID == "" {
@@ -379,7 +397,7 @@ func TestShockLiveDatasetNeverMixesDemo(t *testing.T) {
 	if res.State != model.StateEmpty || res.LiquidMinor != 0 || res.RunwayMonthsJSON != nil || res.DepletionDate != nil {
 		t.Fatalf("live shock must return empty without demo numbers: %+v", res)
 	}
-	if !strings.Contains(res.UnavailableCause, "不会用演示数据代替") {
+	if !strings.Contains(res.UnavailableCause, "尚无可用") {
 		t.Fatalf("unexpected live unavailable cause: %q", res.UnavailableCause)
 	}
 	env := live.ShockRunwayEnvelope(ShockInput{IncomeStopMonths: 6})

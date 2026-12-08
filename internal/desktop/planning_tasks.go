@@ -7,9 +7,6 @@ import (
 )
 
 func (s *Service) ListTasks(q app.ListPlanningTasksQuery) ([]app.PlanningTask, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return []app.PlanningTask{}, nil
-	}
 	a, err := s.ReadApp()
 	if err != nil {
 		return []app.PlanningTask{}, err

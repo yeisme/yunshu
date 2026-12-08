@@ -8,7 +8,7 @@ import (
 
 // SearchFast executes single-roundtrip O(log N) FTS5 + SQL filtered search across the active dataset.
 func (s *Service) SearchFast(req app.FastSearchRequest) (app.FastSearchResult, error) {
-	a, err := s.ledgerPageApp()
+	a, err := s.ReadApp()
 	if err != nil {
 		return app.FastSearchResult{}, err
 	}
@@ -17,7 +17,7 @@ func (s *Service) SearchFast(req app.FastSearchRequest) (app.FastSearchResult, e
 
 // CalendarMonth aggregates one calendar month's daily confirmed totals and counts via SQL GROUP BY.
 func (s *Service) CalendarMonth(month string) (app.CalendarMonthSummary, error) {
-	a, err := s.ledgerPageApp()
+	a, err := s.ReadApp()
 	if err != nil {
 		return app.CalendarMonthSummary{}, err
 	}
@@ -26,7 +26,7 @@ func (s *Service) CalendarMonth(month string) (app.CalendarMonthSummary, error) 
 
 // CategoriesMonthlySummaryFast aggregates one month's per-category totals via SQL GROUP BY.
 func (s *Service) CategoriesMonthlySummaryFast(month string) (app.CategoryMonthlyFastSummary, error) {
-	a, err := s.ledgerPageApp()
+	a, err := s.ReadApp()
 	if err != nil {
 		return app.CategoryMonthlyFastSummary{}, err
 	}
@@ -35,7 +35,7 @@ func (s *Service) CategoriesMonthlySummaryFast(month string) (app.CategoryMonthl
 
 // SubscriptionsForecastFast computes subscription run-rate and 7/30/90-day renewal commitments.
 func (s *Service) SubscriptionsForecastFast(asOf string) (app.SubscriptionForecastSummary, error) {
-	a, err := s.ledgerPageApp()
+	a, err := s.ReadApp()
 	if err != nil {
 		return app.SubscriptionForecastSummary{}, err
 	}

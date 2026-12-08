@@ -1,6 +1,6 @@
 import { useRef, useState, type ChangeEvent, type DragEvent } from "react";
-import { FileSpreadsheet, FileUp, Upload } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { FileUp, Upload } from "lucide-react";
+
 import { cn } from "@/lib/utils";
 import { MAX_CSV_BYTES } from "@/lib/import-preview";
 import { useIsMobile } from "@/lib/use-mobile";
@@ -8,11 +8,10 @@ import { useIsMobile } from "@/lib/use-mobile";
 export interface ImportStepFileProps {
   busy: boolean;
   onSelectFile: (file: File | null) => void | Promise<void>;
-  onUseSampleCsv: () => void;
 }
 
 /** Step 1：选文件（拖放区 + 点击 + 键盘 Enter/Space 打开文件选择） */
-export function ImportStepFile({ busy, onSelectFile, onUseSampleCsv }: ImportStepFileProps) {
+export function ImportStepFile({ busy, onSelectFile }: ImportStepFileProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   // 手机没有「拖放 / 回车」：文案只说点按；拖放区缩矮、按钮 40px
@@ -117,18 +116,7 @@ export function ImportStepFile({ busy, onSelectFile, onUseSampleCsv }: ImportSte
             必需列：交易日期、金额、商户；导入的账会先进入待确认队列，不会直接计入合计。
           </span>
         </div>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="max-md:h-10 max-md:w-full"
-          disabled={busy}
-          data-testid="import-use-sample-btn"
-          onClick={onUseSampleCsv}
-        >
-          <FileSpreadsheet className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-          载入示例账单 CSV
-        </Button>
+
       </div>
     </div>
   );

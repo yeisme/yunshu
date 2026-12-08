@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Sparkles, TrendingUp } from "lucide-react";
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, Activity, TrendingUp } from "lucide-react";
 import type { CashflowMonthlyCenter } from "@/mygo";
 import { SpatialCard } from "@/components/yunshu/spatial";
 import { money, percent } from "@/lib/format";
@@ -150,7 +150,7 @@ export function CashflowCenterCard({
                 key={a.category_id}
                 className="num inline-flex items-center gap-1 rounded-full border border-warning/35 bg-warning-bg px-2.5 py-0.5 text-warning"
               >
-                <Sparkles className="size-3" aria-hidden="true" />
+                <Activity className="size-3" aria-hidden="true" />
                 {catLabel} {money(a.current_minor, cur)}
                 {devRatio != null ? `（较均值 ${percent(devRatio, 0, true)}）` : ""}
               </span>

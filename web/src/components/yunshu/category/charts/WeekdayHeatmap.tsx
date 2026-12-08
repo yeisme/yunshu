@@ -21,7 +21,7 @@ type HeatmapNormMode = "row" | "global";
 const cellAmount = (minor: number, isMobile: boolean) =>
   isMobile ? phoneCellAmount(minor) : moneyCompact(minor).replace(/^¥/, "");
 
-/** 分类 × 星期消费热力矩阵：默认按行内分布着色，可切到全矩阵金额对比。 */
+/** 分类 × 星期消费热力表：默认按行内分布着色，可切到全表金额对比。 */
 export function CategoryWeekdayHeatmap({
   suite,
   onSelectCell,
@@ -93,7 +93,7 @@ export function CategoryWeekdayHeatmap({
             <span className="num">
               {normMode === "row"
                 ? "每行按自身峰值着色 · 识别周内习惯"
-                : "按全矩阵峰值着色 · 对比绝对金额"}
+                : "按全局峰值着色 · 对比绝对金额"}
             </span>
           }
         />
@@ -258,7 +258,7 @@ export function CategoryWeekdayHeatmap({
   );
 }
 
-/** 单元格下钻流水列表（供热力矩阵点按格使用） */
+/** 单元格下钻流水列表（点选热力表单元格时显示） */
 export function WeekdayCellDrillList({
   row,
   cell,

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"yunshu/internal/testfixture"
 
 	"yunshu/internal/ledger"
 	"yunshu/internal/model"
@@ -25,36 +26,43 @@ func TestContractVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	demo := ledger.Demo().Today()
+	demo := testfixture.Ledger().Today()
 	empty, err := ledger.NewSnapshot(testAsOf, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	trend := (envelopeLedger{}).MonthlyTrend()
-	useDataset(t, "demo")
-	sheet, err := (BalanceSheet{}).Snapshot()
+	var sheet planning.BalanceSheetScreen
+	var input struct {
+		planning.GoalsScreen
+		AsOf string `json:"as_of"`
+	}
+	if err := json.Unmarshal(testfixture.PlanJSON(), &sheet); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(testfixture.PlanJSON(), &input); err != nil {
+		t.Fatal(err)
+	}
+	plan := planning.NewLive(input.AsOf, input.Profile, input.Goals, input.Achieved, sheet.Assets, input.DataNote)
+	goalTrip, err := plan.Simulate("goal_trip", 200000, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	goalTrip, err := (Planner{}).Simulate("goal_trip", 200000, 0)
+	goalHouse, err := plan.Simulate("goal_house", 900000, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	goalHouse, err := (Planner{}).Simulate("goal_house", 900000, 0)
+	goalCar, err := plan.Simulate("goal_car", 150000, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	goalCar, err := (Planner{}).Simulate("goal_car", 150000, 0)
+	zeroPace, err := plan.Simulate("goal_trip", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	zeroPace, err := (Planner{}).Simulate("goal_trip", 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, negativePaceErr := (Planner{}).Simulate("goal_trip", -1, 0)
-	goals := (envelopePlanner{}).Goals()
-	balance := (envelopeBalanceSheet{}).Snapshot()
+	_, negativePaceErr := plan.Simulate("goal_trip", -1, 0)
+	goals := plan.GoalsEnvelope()
+	balance := planning.BalanceSheetEnvelope(sheet)
 	useDataset(t, "real")
 	staleAsset := false
 	for _, asset := range balance.Data.Assets {
@@ -118,7 +126,7 @@ func TestContractVectors(t *testing.T) {
 		"V061": real.Data.Budget.State == "unavailable",
 		"V064": len(real.Meta.SourceRefs) == 3,
 		"V065": (envelopeLedger{}).Today().Formula == "agg-v1",
-		"V066": goals.Data != nil && goals.Data.AssumptionSetID == "asm_v10_demo" && len(goals.Data.Goals) == 3,
+		"V066": goals.Data != nil && goals.Data.AssumptionSetID == "asm_real_sqlite" && len(goals.Data.Goals) == 3,
 		"V067": goals.Formula == "plan-v1",
 		"V071": zeroPace.Never && zeroPace.ProjectedDate == nil,
 		"V072": negativePaceErr != nil,
@@ -191,13 +199,6 @@ func allQueriesHaveEnvelopeMetadata(t *testing.T) bool {
 	}
 	results := []any{l.Today(), l.MonthSpend(), l.Compare(), l.DailyExpense(), l.WeeklyExpense(), l.MonthlyTrend(), l.CategoryBreakdown(), l.PendingQueue(), l.Entries("", "", "all", 10),
 		realGoals, (envelopeBalanceSheet{}).Snapshot(), (envelopeWorkspace{}).Info()}
-	useDataset(t, "demo")
-	defer useDataset(t, "real")
-	demoGoals := p.Goals()
-	if demoGoals.DataScope != "plan; dataset=demo" {
-		return false
-	}
-	results = append(results, demoGoals, p.Simulate("goal_house", 900000, 0))
 	seen := map[string]bool{}
 	for _, result := range results {
 		raw, err := json.Marshal(result)

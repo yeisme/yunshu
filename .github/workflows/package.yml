@@ -1,4 +1,4 @@
-name: Release Package (macOS & Windows)
+name: Release Package (macOS, Linux & Windows)
 
 "on":
   workflow_dispatch:
@@ -52,20 +52,22 @@ jobs:
         shell: bash
         run: |
           bun install --frozen-lockfile
-          bash ./build-macos.sh
+          bash ./build-macos.sh universal
       - name: Verify and stage macOS release artifacts
         working-directory: web
         shell: bash
         run: |
           set -euo pipefail
           shopt -s nullglob
-          arch=$(go env GOARCH)
-          build_dir="build/darwin-${arch}"
+          arch=universal
+          build_dir="build/darwin-universal"
           bundle="$build_dir/云枢.app"
           dmgs=("$build_dir"/*.dmg)
 
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")
-          test -x "$bundle/Contents/MacOS/$executable"
+          for bin in "$bundle/Contents/MacOS/$executable" "$build_dir/yunshu" "$build_dir/yunshu-mcp"; do
+            lipo "$bin" -verify_arch arm64 x86_64
+          done
           test -f "$bundle/Contents/Resources/THIRD_PARTY_FONT_LICENSES.md"
           test -x "$build_dir/yunshu"
           test -x "$build_dir/yunshu-mcp"
@@ -102,6 +104,50 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  package-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CGO_ENABLED: '0'
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: web/go.mod
+          cache: true
+          cache-dependency-path: *go-dependencies
+      - *setup-node
+      - *setup-bun
+      - name: Build and stage Linux packages and tools
+        working-directory: web
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          bash ./build-linux.sh "$ARCH"
+          cd "build/linux-$ARCH"
+          sha256sum -c "SHA256SUMS-linux-$ARCH.txt"
+          dist="$RUNNER_TEMP/yunshu-linux-$ARCH"
+          mkdir -p "$dist"
+          cp -- *.tar.gz *.deb *.rpm "yunshu-linux-$ARCH" "yunshu-mcp-linux-$ARCH" "$dist/"
+          cp PKGBUILD "$dist/PKGBUILD-$ARCH"
+          cd "$dist"
+          sha256sum -- *.tar.gz *.deb *.rpm "PKGBUILD-$ARCH" "yunshu-linux-$ARCH" "yunshu-mcp-linux-$ARCH" > "SHA256SUMS-linux-$ARCH.txt"
+          sha256sum -c "SHA256SUMS-linux-$ARCH.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: yunshu-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/yunshu-linux-${{ matrix.arch }}/
+          if-no-files-found: error
+          retention-days: 7
+
   package-windows:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -127,7 +173,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends nsis zip perl locales
+          sudo apt-get install -y --no-install-recommends nsis python3 perl locales
           if ! locale -a | grep -qiE '^en_US\.utf-?8$'; then
             sudo locale-gen en_US.UTF-8
           fi
@@ -156,37 +202,22 @@ jobs:
           artifact_dir="$RUNNER_TEMP/yunshu-windows"
           mkdir -p "$artifact_dir"
 
-          staged_files=()
-
           setups=("$build_dir"/*setup*.exe)
-          if [[ "${#setups[@]}" -ge 1 ]]; then
-            setup_name="yunshu-${version}-windows-amd64-setup.exe"
-            cp "${setups[0]}" "$artifact_dir/$setup_name"
-            staged_files+=("$setup_name")
-          fi
-
+          test "${#setups[@]}" -eq 1
+          setup_name="yunshu-${version}-windows-amd64-setup.exe"
           zip_name="yunshu-windows-amd64.zip"
-          if [[ -f "$build_dir/$zip_name" ]]; then
-            cp "$build_dir/$zip_name" "$artifact_dir/$zip_name"
-          else
-            bundle_stage=$(mktemp -d "$RUNNER_TEMP/win-portable.XXXXXX")
-            cp \
-              "$build_dir/云枢.exe" \
-              "$build_dir/yunshu-cli.exe" \
-              "$build_dir/yunshu-mcp.exe" \
-              "$build_dir/THIRD_PARTY_FONT_LICENSES.md" \
-              "$bundle_stage/"
-            (
-              cd "$bundle_stage"
-              zip -q -r "$artifact_dir/$zip_name" .
-            )
-            rm -rf "$bundle_stage"
-          fi
-          staged_files+=("$zip_name")
-
+          cp "${setups[0]}" "$artifact_dir/$setup_name"
+          python3 - "$build_dir/$zip_name" <<'PYZIP'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              expected = {"云枢.exe", "yunshu-cli.exe", "yunshu-mcp.exe", "THIRD_PARTY_FONT_LICENSES.md"}
+              if set(archive.namelist()) != expected or archive.testzip() is not None:
+                  sys.exit("Invalid Windows portable archive")
+          PYZIP
+          cp "$build_dir/$zip_name" "$artifact_dir/"
           (
             cd "$artifact_dir"
-            sha256sum "${staged_files[@]}" > SHA256SUMS-windows.txt
+            sha256sum "$setup_name" "$zip_name" > SHA256SUMS-windows.txt
             sha256sum -c SHA256SUMS-windows.txt
           )
       - uses: actions/upload-artifact@v7
@@ -197,7 +228,7 @@ jobs:
           retention-days: 7
 
   release:
-    needs: [package-macos, package-windows]
+    needs: [package-macos, package-linux, package-windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -209,12 +240,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: yunshu-macos
-          path: ${{ runner.temp }}/release-in/macos
-      - uses: actions/download-artifact@v8
-        with:
-          name: yunshu-windows
-          path: ${{ runner.temp }}/release-in/windows
+          pattern: yunshu-*
+          path: ${{ runner.temp }}/release-in
       - name: Combine checksums and publish unified GitHub Release
         shell: bash
         env:
@@ -223,31 +250,22 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
 
-          in_mac="$RUNNER_TEMP/release-in/macos"
-          in_win="$RUNNER_TEMP/release-in/windows"
           dist="$RUNNER_TEMP/release-dist"
           mkdir -p "$dist"
-
-          test -f "$in_mac/SHA256SUMS-macos.txt"
-          test -f "$in_win/SHA256SUMS-windows.txt"
-
-          for f in "$in_mac"/* "$in_win"/*; do
-            [[ -f "$f" ]] || continue
-            base=$(basename "$f")
-            case "$base" in
-              SHA256SUMS-*.txt) continue ;;
-            esac
-            cp "$f" "$dist/$base"
+          for platform in macos linux-amd64 linux-arm64 windows; do
+            src="$RUNNER_TEMP/release-in/yunshu-$platform"
+            (cd "$src" && sha256sum -c "SHA256SUMS-$platform.txt")
+            for file in "$src"/*; do
+              name=${file##*/}
+              if [[ -e "$dist/$name" ]]; then
+                echo "::error::Duplicate release filename: $name"
+                exit 1
+              fi
+              cp "$file" "$dist/$name"
+            done
           done
+          cd "$dist"
+          cat SHA256SUMS-*.txt > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
 
-          {
-            cat "$in_mac/SHA256SUMS-macos.txt"
-            cat "$in_win/SHA256SUMS-windows.txt"
-          } | awk '!seen[$0]++' > "$dist/SHA256SUMS.txt"
-
-          (
-            cd "$dist"
-            sha256sum -c SHA256SUMS.txt
-          )
-
-          gh release create "$GITHUB_REF_NAME" "$dist"/* --generate-notes --verify-tag
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "$dist"/* --generate-notes --verify-tag

@@ -20,7 +20,7 @@ import {
   Plus,
   RotateCcw,
   SlidersHorizontal,
-  Sparkles,
+  Compass,
   Target,
   Timer,
   TrendingUp,
@@ -614,7 +614,6 @@ function GoalCard({
   const [open, setOpen] = useState(false);
   const monthlyLoan = g.loan_plan.reduce((s, l) => s + l.payment_minor, 0);
   const vision = useGoalVision(dataset, g.goal_id);
-  const isReal = dataset === "real";
 
   const targetMinorForCurve = hasTargetAmount
     ? (g.target_amount_minor ?? p.need_minor)
@@ -832,7 +831,7 @@ function GoalCard({
           </div>
           <div className="flex flex-col gap-1 text-xs sm:flex-row sm:items-center sm:justify-between" aria-live="polite">
             <span className="text-muted-foreground">
-              {g.pace.source === "observed" ? (isReal ? "真实流水分配" : "近 3 个月实际") : "你的计划"}{" "}
+              {g.pace.source === "observed" ? "真实流水分配" : "你的计划"}{" "}
               {money(safeBaselinePace, goalCurrency, { whole: true })}/月
             </span>
             {sim && (
@@ -966,7 +965,7 @@ function GoalFloatingStage({
 
           return (
             <div
-              key={`${dataset ?? "demo"}:stage:${g.goal_id}`}
+              key={`${dataset ?? "real"}:stage:${g.goal_id}`}
               data-active={isActive ? "true" : "false"}
               data-peek={isPeek ? "true" : "false"}
               data-testid={isActive ? "goals-stage-active" : `goals-stage-peek-${g.goal_id}`}
@@ -1203,7 +1202,6 @@ export default function GoalsPage() {
       window.removeEventListener("yunshu:open-create-timeline-task", onOpenCreateTimelineTask);
   }, []);
 
-  const isReal = info?.dataset === "real";
 
   const persistedById = useMemo(
     () => new Map(persisted.items.map((g) => [g.goal_id, g])),
@@ -1226,44 +1224,17 @@ export default function GoalsPage() {
     return out;
   }, [plannerGoals, persistedById, persisted.items]);
 
-  const effectiveGoals = useMemo<Goal[]>(() => {
-    return plannerGoals.map((g) => {
-      if (isReal) return g;
-      const ov = persistedById.get(g.goal_id);
-      if (!ov) return g;
-      return {
-        ...g,
-        name: ov.name,
-        short_name: ov.name,
-        target_date: ov.target_date,
-        funds_needed_by: ov.funds_needed_by,
-        priority_rank: ov.priority_rank,
-        target_amount_minor: ov.target_amount_minor,
-        progress:
-          ov.target_amount_minor != null && ov.target_amount_minor !== g.progress.need_minor
-            ? {
-                ...g.progress,
-                need_minor: ov.target_amount_minor,
-                remain_minor: Math.max(0, ov.target_amount_minor - g.progress.total_minor),
-                pct: ov.target_amount_minor > 0 ? Math.min(1, g.progress.total_minor / ov.target_amount_minor) : 0,
-              }
-            : g.progress,
-        status: ov.status,
-      };
-    });
-  }, [plannerGoals, isReal, persistedById]);
+  const effectiveGoals = plannerGoals;
 
   const hasGoalAnchorsData = Boolean(
-    goals.data && !(isReal && goals.data.goals.length === 0 && goals.data.achieved.length === 0),
+    goals.data && !(goals.data.goals.length === 0 && goals.data.achieved.length === 0),
   );
   const hasActivePlannerGoals = useMemo(
     () =>
       (goals.data?.goals ?? []).some((g) => {
-        if (isReal) return !isGoalArchivedStatus(g.status || "active");
-        const ov = persistedById.get(g.goal_id);
-        return !ov || !isGoalArchivedStatus(ov.status);
+        return !isGoalArchivedStatus(g.status || "active");
       }),
-    [goals.data?.goals, isReal, persistedById],
+    [goals.data?.goals],
   );
   const hasArchivedGoals = useMemo(
     () => allSnapshots.some((g) => isGoalArchivedStatus(g.status)),
@@ -1286,7 +1257,7 @@ export default function GoalsPage() {
   const timelineAnchors = useMemo<readonly PageAnchorItem[]>(() => {
     if (visibleTimelineBuckets.length === 0) return [];
     const visibleSet = new Set(visibleTimelineBuckets);
-    const list: PageAnchorItem[] = [{ id: "timeline-dashboard", label: "概览", icon: Sparkles }];
+    const list: PageAnchorItem[] = [{ id: "timeline-dashboard", label: "概览", icon: Compass }];
     const bucketIcons: Record<TimelineBucketId, typeof AlertTriangle> = {
       overdue: AlertTriangle,
       today_week: Timer,
@@ -1322,12 +1293,11 @@ export default function GoalsPage() {
 
   const s = goals.data;
   const asOf = s?.meta.as_of.slice(0, 10) ?? info?.as_of?.slice(0, 10) ?? todayShanghaiYmd();
-  const isRealEmpty = Boolean(s && isReal && s.goals.length === 0 && s.achieved.length === 0);
-  const isInsufficientBaseline = Boolean(s && isReal && s.profile.baseline_source === "insufficient_data");
+  const isRealEmpty = Boolean(s && s.goals.length === 0 && s.achieved.length === 0);
+  const isInsufficientBaseline = Boolean(s && s.profile.baseline_source === "insufficient_data");
   const sourcePill = baselineSourceMeta(s?.profile.baseline_source);
 
   // 真实模式下 Planner.goals() 已直接返回 SQLite 中的全量目标与进度计算结果；
-  // 演示模式继续保留本地会话态编辑覆盖，保证预览交互完整。
   const activePlannerGoals = useMemo(
     () =>
       effectiveGoals
@@ -1368,7 +1338,7 @@ export default function GoalsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border max-md:border-b-0 max-md:gap-0">
         <div
           role="tablist"
-          aria-label="目标工作台分区"
+          aria-label="目标分区"
           data-testid="goals-tablist"
           className="-mb-px flex items-center gap-1 max-md:mb-0 max-md:w-full max-md:border-b max-md:border-border"
         >
@@ -1402,7 +1372,7 @@ export default function GoalsPage() {
           })}
         </div>
 
-        {activeTab === "planner" && s && isReal && !isRealEmpty && (
+        {activeTab === "planner" && s && !isRealEmpty && (
           <div className="flex items-center gap-2 pb-1.5 max-md:pt-2">
             <Button
               type="button"
@@ -1512,7 +1482,7 @@ export default function GoalsPage() {
                     <div className="flex flex-col gap-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm text-muted-foreground">每月可支配结余（用于奔赴各项生活目标）</span>
-                        {isReal && (
+                        {(
                           <span
                             data-testid="goals-baseline-source-pill"
                             className={cn("inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium", sourcePill.cls)}
@@ -1543,7 +1513,7 @@ export default function GoalsPage() {
                           <span className="num text-3xl leading-tight font-semibold tracking-tight" data-testid="goals-surplus-value">
                             {money(s.profile.surplus_minor)}
                           </span>
-                          {isReal && (
+                          {(
                             <Button
                               type="button"
                               size="xs"

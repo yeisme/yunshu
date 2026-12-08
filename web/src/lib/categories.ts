@@ -1,7 +1,3 @@
-// 统一分类状态源（Single Source of Truth）：
-// - 真实 MyGo 环境优先调用后端 Category.*（直连 internal/app，含 idempotency_key、expected_revision 与审计链）
-// - 浏览器预览模式（isPreview()）或后端未绑定 Category.* 时，提供完全对齐 internal/app 契约的会话态镜像，
-//   同步维护 revision、幂等重放/冲突、审计链记录，并在合并分类时联动 entry-service 迁移历史账目。
 import { useSyncExternalStore } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -14,6 +10,7 @@ import {
   BookOpen,
   Briefcase,
   BriefcaseBusiness,
+  Brush,
   Building2,
   Bus,
   Camera,
@@ -65,7 +62,6 @@ import {
   Smartphone,
   Sofa,
   Soup,
-  Sparkles,
   Stethoscope,
   Store,
   Tag,
@@ -84,8 +80,8 @@ import {
   Wrench,
   Zap,
 } from "lucide-react";
-import type { EntryRow } from "@/mygo";
-import { money } from "@/lib/format";
+import { Audit, Category, type AuditEntry, type CategorySnapshot, type CategoryWriteResult, type EntryRow } from "@/mygo";
+
 import { ICONS } from "@/lib/icons";
 
 export type CategoryKind = "expense" | "income" | "transfer";
@@ -280,7 +276,7 @@ export const CATEGORY_ICON_CHOICES: readonly CategoryIconChoice[] = [
   { key: "droplets", label: "水费电费", icon: Droplets, group: "life" },
   { key: "keyround", label: "物业门禁", icon: KeyRound, group: "life" },
   { key: "package", label: "快递物流", icon: Package, group: "food_shop" },
-  { key: "sparkles", label: "美容护理", icon: Sparkles, group: "food_shop" },
+  { key: "sparkles", label: "美容护理", icon: Brush, group: "food_shop" },
   { key: "umbrella", label: "商业保险", icon: Umbrella, group: "finance" },
   { key: "handheart", label: "人情往来", icon: HandHeart, group: "life" },
   { key: "chartline", label: "投资理财", icon: ChartLine, group: "finance" },
@@ -352,49 +348,21 @@ export function resolveCategoryIcon(
 }
 
 // ---------------------------------------------------------------------------
-// 内部会话态存储（按 dataset 隔离 demo / real，防止串数）
+// SQLite 分类目录缓存
 // ---------------------------------------------------------------------------
 
-type DatasetKey = "demo" | "real";
-
-interface MyGoRuntimeShape {
-  preview?: boolean;
-  call?: (method: string, ...args: unknown[]) => Promise<unknown>;
+function emptyCatalogue() {
+  return { categories: [...SEED_SYSTEM_CATEGORIES], auditLog: [] as CategoryAuditLogItem[] };
 }
 
-interface CategoryBucket {
-  categories: ManagedCategory[];
-  /** 已合并迁移的账目映射（entry_id -> { category_id, revision_bump }），供前端视图即时同步 */
-  entryReassignments: Record<string, { category_id: string; category_name: string }>;
-  auditLog: CategoryAuditLogItem[];
-  idempotency: Record<string, { fingerprint: string; receipt: unknown }>;
-  seq: number;
-  lastEventHash: string;
-  backendSynced: boolean;
-  backendBound: boolean | null;
-}
+let bucket = emptyCatalogue();
+let refreshGeneration = 0;
 
-function makeSeedCategories(): ManagedCategory[] {
-  return SEED_SYSTEM_CATEGORIES.map((c) => ({ ...c }));
+export function resetCategoryCatalogue() {
+  refreshGeneration++;
+  bucket = emptyCatalogue();
+  emitChange();
 }
-
-function makeEmptyBucket(): CategoryBucket {
-  return {
-    categories: makeSeedCategories(),
-    entryReassignments: {},
-    auditLog: [],
-    idempotency: {},
-    seq: 0,
-    lastEventHash: "",
-    backendSynced: false,
-    backendBound: null,
-  };
-}
-
-const buckets: Record<DatasetKey, CategoryBucket> = {
-  demo: makeEmptyBucket(),
-  real: makeEmptyBucket(),
-};
 
 let storeVersion = 0;
 const listeners = new Set<() => void>();
@@ -411,25 +379,6 @@ function subscribe(listener: () => void) {
 
 function getVersion() {
   return storeVersion;
-}
-
-function toDatasetKey(dataset?: string): DatasetKey {
-  return dataset === "real" ? "real" : "demo";
-}
-
-function hashStr(input: string): string {
-  let h1 = 0xdeadbeef ^ input.length;
-  let h2 = 0x41c6ce57 ^ input.length;
-  for (let i = 0; i < input.length; i++) {
-    const ch = input.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  const a = (h1 >>> 0).toString(16).padStart(8, "0");
-  const b = (h2 >>> 0).toString(16).padStart(8, "0");
-  return `sha256:${a}${b}${a}${b}`;
 }
 
 export function generateCategoryIdempotencyKey(
@@ -457,75 +406,77 @@ function sortCategories(list: readonly ManagedCategory[]): ManagedCategory[] {
   });
 }
 
-function getRuntime(): MyGoRuntimeShape | undefined {
-  return (globalThis as { mygo?: MyGoRuntimeShape }).mygo;
+function managedCategory(c: CategorySnapshot): ManagedCategory {
+  const group = c.details?.group_tag;
+  return {
+    category_id: c.category_id,
+    name: c.name,
+    kind: c.kind === "income" || c.kind === "transfer" ? c.kind : "expense",
+    is_system: c.is_system,
+    sort_order: c.sort_order,
+    status: c.status === "archived" ? "archived" : "active",
+    revision: c.revision,
+    monthly_budget_minor: c.details?.monthly_budget_minor ?? null,
+    group_tag: group && Object.hasOwn(CATEGORY_GROUP_LABEL, group) ? group as CategoryGroupTag : null,
+    note: c.details?.note ?? "",
+    icon_key: c.details?.icon_key || DEFAULT_ICON_KEY_BY_ID[c.category_id] || "tag",
+  };
 }
 
-/** 尝试在真实 MyGo 环境下探测并同步后端 Category.List（如尚未暴露绑定则静默回退至会话态契约） */
-export async function syncCategoriesFromBackend(dataset?: string): Promise<boolean> {
-  const key = toDatasetKey(dataset);
-  const bucket = buckets[key];
-  const rt = getRuntime();
-  if (!rt?.call) {
-    bucket.backendBound = false;
-    return false;
-  }
-  try {
-    const res = (await rt.call("Category.List", { include_archived: true })) as
-      | { items?: Partial<ManagedCategory>[] }
-      | Partial<ManagedCategory>[]
-      | null;
-    const rawItems = Array.isArray(res) ? res : Array.isArray(res?.items) ? res.items : null;
-    if (!rawItems) {
-      bucket.backendBound = false;
-      return false;
-    }
-    bucket.categories = sortCategories(
-      rawItems
-        .filter((c): c is Partial<ManagedCategory> & { category_id: string; name: string } =>
-          Boolean(c?.category_id && c?.name),
-        )
-        .map((c, idx) => ({
-          category_id: c.category_id,
-          name: c.name,
-          kind: (c.kind === "income" || c.kind === "transfer" ? c.kind : "expense") as CategoryKind,
-          is_system: Boolean(c.is_system),
-          sort_order: typeof c.sort_order === "number" ? c.sort_order : idx + 1,
-          status: c.status === "archived" ? "archived" : "active",
-          revision: typeof c.revision === "number" && c.revision > 0 ? c.revision : 1,
-          icon_key: c.icon_key || DEFAULT_ICON_KEY_BY_ID[c.category_id] || "tag",
-        })),
-    );
-    bucket.backendBound = true;
-    bucket.backendSynced = true;
-    emitChange();
-    return true;
-  } catch {
-    bucket.backendBound = false;
-    return false;
-  }
+function categoryReceipt(result: CategoryWriteResult): CategoryWriteReceipt {
+  const category = managedCategory(result.category);
+  return { ...result, category, status: category.status };
+}
+
+function categoryHistory(events: AuditEntry[], categories: ManagedCategory[]): CategoryAuditLogItem[] {
+  const names = new Map(categories.map(c => [c.category_id, c.name]));
+  const actions: CategoryAuditLogItem["action"][] = [
+    "category.create", "category.update", "category.archive", "category.restore", "category.merge", "category.reorder",
+  ];
+  return events.flatMap(event => {
+    const action = actions.find(value => value === event.action);
+    const [id, target] = event.resource_refs ?? [];
+    if (!action || !id) return [];
+    const name = names.get(id) ?? id;
+    return [{
+      audit_id: event.audit_id,
+      action,
+      category_id: id,
+      category_name: name,
+      target_category_id: target,
+      target_category_name: target ? names.get(target) ?? target : undefined,
+      revision: (event.expected_revision ?? 0) + 1,
+      summary: name,
+      occurred_at: event.occurred_at,
+      event_hash: event.event_hash,
+    }];
+  });
+}
+
+export async function syncCategoriesFromBackend(): Promise<void> {
+  const generation = ++refreshGeneration;
+  const [catalogue, audit] = await Promise.allSettled([
+    Category.list({ include_archived: true }),
+    Audit.listEvents({ action_prefix: "category.", limit: 100 }),
+  ]);
+  if (generation !== refreshGeneration) return;
+  if (catalogue.status === "fulfilled") bucket.categories = sortCategories((catalogue.value.items ?? []).map(managedCategory));
+  if (audit.status === "fulfilled") bucket.auditLog = categoryHistory(audit.value.items ?? [], bucket.categories);
+  emitChange();
 }
 
 // ---------------------------------------------------------------------------
 // React Hooks & 同步读取 API
 // ---------------------------------------------------------------------------
 
-let activeDatasetHint: DatasetKey = "demo";
-
-export function setCategoryDatasetHint(dataset?: string) {
-  activeDatasetHint = toDatasetKey(dataset);
-}
-
 /** 同步读取当前最新分类列表（供非 Hook 工具函数如 entry-analytics 使用） */
-export function getManagedCategories(dataset?: string): ManagedCategory[] {
-  const key = dataset ? toDatasetKey(dataset) : activeDatasetHint;
-  return sortCategories(buckets[key].categories);
+export function getManagedCategories(_dataset?: string): ManagedCategory[] {
+  return sortCategories(bucket.categories);
 }
 
-export function getManagedCategoryById(categoryId: string | null | undefined, dataset?: string): ManagedCategory | undefined {
+export function getManagedCategoryById(categoryId: string | null | undefined, _dataset?: string): ManagedCategory | undefined {
   if (!categoryId) return undefined;
-  const key = dataset ? toDatasetKey(dataset) : activeDatasetHint;
-  return buckets[key].categories.find((c) => c.category_id === categoryId);
+  return bucket.categories.find((c) => c.category_id === categoryId);
 }
 
 export function resolveManagedCategoryName(categoryId: string | null | undefined, dataset?: string): string {
@@ -534,25 +485,20 @@ export function resolveManagedCategoryName(categoryId: string | null | undefined
 }
 
 /** 订阅当前数据集下的全部托管分类（自动响应新建/重命名/归档/恢复/合并/排序） */
-export function useCategories(dataset?: string): {
+export function useCategories(_dataset?: string): {
   categories: ManagedCategory[];
   activeCategories: ManagedCategory[];
   archivedCategories: ManagedCategory[];
   auditLog: CategoryAuditLogItem[];
-  backendBound: boolean;
   version: number;
 } {
   const version = useSyncExternalStore(subscribe, getVersion, getVersion);
-  const key = toDatasetKey(dataset);
-  activeDatasetHint = key;
-  const bucket = buckets[key];
   const categories = sortCategories(bucket.categories);
   return {
     categories,
     activeCategories: categories.filter((c) => c.status === "active"),
     archivedCategories: categories.filter((c) => c.status === "archived"),
     auditLog: bucket.auditLog,
-    backendBound: bucket.backendBound === true,
     version,
   };
 }
@@ -560,24 +506,15 @@ export function useCategories(dataset?: string): {
 /**
  * 将托管分类的最新重命名与合并迁移投影到账目行上，保证图表、账本、今日与侧边栏始终保持一致。
  */
-export function applyCategoryProjections(rows: EntryRow[], dataset?: string): EntryRow[] {
-  const key = toDatasetKey(dataset);
-  const bucket = buckets[key];
+export function applyCategoryProjections(rows: EntryRow[], _dataset?: string): EntryRow[] {
   const byId = new Map(bucket.categories.map((c) => [c.category_id, c]));
-  const hasReassignments = Object.keys(bucket.entryReassignments).length > 0;
-
   let changed = false;
-  const next = rows.map((row) => {
-    const reassigned = hasReassignments ? bucket.entryReassignments[row.entry_id] : undefined;
-    const targetCatId = reassigned ? reassigned.category_id : row.category_id;
-    const cat = targetCatId ? byId.get(targetCatId) : undefined;
-    const resolvedName = targetCatId ? (cat?.name ?? reassigned?.category_name ?? row.category_name) : "未归类";
-
-    if (targetCatId !== row.category_id || resolvedName !== row.category_name) {
+  const next = rows.map(row => {
+    const resolvedName = row.category_id ? byId.get(row.category_id)?.name ?? row.category_name : "未归类";
+    if (resolvedName !== row.category_name) {
       changed = true;
       return {
         ...row,
-        category_id: targetCatId,
         category_name: resolvedName,
       };
     }
@@ -597,29 +534,6 @@ export function useCategoryProjectedRows(rows: EntryRow[], dataset?: string): En
 // 写操作实现（严格遵守 idempotency_key + expected_revision + 审计链）
 // ---------------------------------------------------------------------------
 
-function appendLocalAudit(
-  bucket: CategoryBucket,
-  item: Omit<CategoryAuditLogItem, "audit_id" | "occurred_at" | "event_hash">,
-  nowIso: string,
-): { auditId: string; eventHash: string } {
-  bucket.seq += 1;
-  const auditId = `aud_cat_${bucket.seq.toString().padStart(4, "0")}`;
-  const eventHash = hashStr(
-    `${auditId}|${bucket.lastEventHash}|${item.action}|${item.category_id}|${item.revision}|${nowIso}`,
-  );
-  bucket.lastEventHash = eventHash;
-  bucket.auditLog = [
-    {
-      ...item,
-      audit_id: auditId,
-      occurred_at: nowIso,
-      event_hash: eventHash,
-    },
-    ...bucket.auditLog,
-  ].slice(0, 40);
-  return { auditId, eventHash };
-}
-
 function assertIdempotencyKey(raw: string): string {
   const key = (raw || "").trim();
   if (!key || key !== raw || key.length > 200) {
@@ -637,9 +551,15 @@ function validateCategoryName(raw: string | undefined): string {
   return name;
 }
 
+function categoryDetails(input: CategoryWriteInput) {
+  const { icon_key, group_tag, monthly_budget_minor, note } = input;
+  if ([icon_key, group_tag, monthly_budget_minor, note].every(value => value === undefined)) return undefined;
+  return { icon_key, group_tag: group_tag ?? undefined, monthly_budget_minor: monthly_budget_minor ?? undefined, note };
+}
+
 export async function createCategory(
   input: CategoryWriteInput,
-  ctx: { dataset?: string },
+  _ctx: { dataset?: string },
 ): Promise<CategoryWriteReceipt> {
   const key = assertIdempotencyKey(input.idempotency_key);
   const name = validateCategoryName(input.name);
@@ -648,400 +568,82 @@ export async function createCategory(
     throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的分类方向 ${String(kind)}`);
   }
 
-  const dsKey = toDatasetKey(ctx.dataset);
-  const bucket = buckets[dsKey];
-  const rt = getRuntime();
-  if (bucket.backendBound && rt?.call && !rt.preview) {
-    const res = (await rt.call("Category.Create", {
-      idempotency_key: key,
-      name,
-      kind,
-      sort_order: input.sort_order,
-      reason: input.reason,
-    })) as CategoryWriteReceipt;
-    await syncCategoriesFromBackend(ctx.dataset);
-    return res;
-  }
-
-  const fp = hashStr(
-    JSON.stringify({
-      op: "create",
-      name: name.toLowerCase(),
-      kind,
-      sort_order: input.sort_order ?? null,
-      icon_key: input.icon_key ?? "tag",
-      monthly_budget_minor: input.monthly_budget_minor ?? null,
-      group_tag: input.group_tag ?? null,
-      note: (input.note ?? "").trim(),
-    }),
-  );
-  const hit = bucket.idempotency[`create:${key}`];
-  if (hit) {
-    if (hit.fingerprint !== fp) {
-      throw new Error("YUNSHU_IDEMPOTENCY_CONFLICT: 相同 idempotency_key 已被用于另一笔不同请求");
-    }
-    return { ...(hit.receipt as CategoryWriteReceipt), idempotent_replay: true };
-  }
-
-  if (bucket.categories.some((c) => c.name.trim().toLowerCase() === name.toLowerCase())) {
-    throw new Error(`YUNSHU_DUPLICATE: 已存在同名分类「${name}」`);
-  }
-
-  let budgetMinor: number | null = null;
-  if (input.monthly_budget_minor != null) {
-    if (!Number.isInteger(input.monthly_budget_minor) || input.monthly_budget_minor <= 0) {
-      throw new Error("YUNSHU_INVALID_ARGUMENT: 月度参考上限必须为大于 0 的整数分");
-    }
-    budgetMinor = input.monthly_budget_minor;
-  }
-
-  const maxSort = bucket.categories
-    .filter((c) => c.kind === kind)
-    .reduce((m, c) => Math.max(m, c.sort_order), 0);
-  const sortOrder = input.sort_order != null && input.sort_order >= 0 ? Math.trunc(input.sort_order) : maxSort + 1;
-  const noteTrimmed = (input.note ?? "").trim();
-
-  const nowIso = new Date().toISOString();
-  const catId = `cat_usr_${Date.now().toString(36)}_${(bucket.seq + 1).toString(36)}`;
-  const created: ManagedCategory = {
-    category_id: catId,
+  const result = await Category.create({
+    idempotency_key: key,
     name,
+    details: categoryDetails(input),
     kind,
-    is_system: false,
-    sort_order: sortOrder,
-    status: "active",
-    revision: 1,
-    icon_key: input.icon_key && ICON_BY_KEY.has(input.icon_key) ? input.icon_key : kind === "income" ? "salary" : "tag",
-    monthly_budget_minor: budgetMinor,
-    group_tag: input.group_tag ?? (kind === "income" ? "income" : null),
-    note: noteTrimmed || undefined,
-    updated_at: nowIso,
-  };
-
-  bucket.categories = sortCategories([...bucket.categories, created]);
-  const { auditId, eventHash } = appendLocalAudit(
-    bucket,
-    {
-      action: "category.create",
-      category_id: catId,
-      category_name: name,
-      revision: 1,
-      summary: `新建${CATEGORY_KIND_LABEL[kind]}分类「${name}」（排序 #${sortOrder}${budgetMinor != null ? ` · 月度上限 ${money(budgetMinor)}` : ""}）`,
-    },
-    nowIso,
-  );
-
-  const receipt: CategoryWriteReceipt = {
-    category_id: catId,
-    status: "active",
-    revision: 1,
-    audit_id: auditId,
-    event_hash: eventHash,
-    occurred_at: nowIso,
-    idempotent_replay: false,
-    category: created,
-    migrated_entry_count: 0,
-    migrated_confirmed_count: 0,
-  };
-  bucket.idempotency[`create:${key}`] = { fingerprint: fp, receipt };
-  emitChange();
-  return receipt;
+    sort_order: input.sort_order,
+    reason: input.reason,
+  });
+  await syncCategoriesFromBackend();
+  return categoryReceipt(result);
 }
 
 export async function updateCategory(
   categoryId: string,
   input: CategoryWriteInput,
-  ctx: { dataset?: string },
+  _ctx: { dataset?: string },
 ): Promise<CategoryWriteReceipt> {
   const key = assertIdempotencyKey(input.idempotency_key);
   if (!input.expected_revision || input.expected_revision <= 0) {
     throw new Error("YUNSHU_INVALID_ARGUMENT: 更新分类必须提供正整数 expected_revision");
   }
 
-  const dsKey = toDatasetKey(ctx.dataset);
-  const bucket = buckets[dsKey];
-  const rt = getRuntime();
-  if (bucket.backendBound && rt?.call && !rt.preview) {
-    const res = (await rt.call("Category.Update", categoryId, {
-      idempotency_key: key,
-      expected_revision: input.expected_revision,
-      name: input.name,
-      sort_order: input.sort_order,
-      reason: input.reason,
-    })) as CategoryWriteReceipt;
-    await syncCategoriesFromBackend(ctx.dataset);
-    return res;
-  }
-
-  const fp = hashStr(
-    JSON.stringify({
-      op: "update",
-      categoryId,
-      expected_revision: input.expected_revision,
-      name: input.name ?? null,
-      sort_order: input.sort_order ?? null,
-      icon_key: input.icon_key ?? null,
-      monthly_budget_minor: input.monthly_budget_minor === undefined ? "__omit__" : input.monthly_budget_minor,
-      group_tag: input.group_tag === undefined ? "__omit__" : input.group_tag,
-      note: input.note === undefined ? "__omit__" : input.note.trim(),
-    }),
-  );
-  const hit = bucket.idempotency[`update:${key}`];
-  if (hit) {
-    if (hit.fingerprint !== fp) {
-      throw new Error("YUNSHU_IDEMPOTENCY_CONFLICT: 相同 idempotency_key 已被用于另一笔不同请求");
-    }
-    return { ...(hit.receipt as CategoryWriteReceipt), idempotent_replay: true };
-  }
-
-  const idx = bucket.categories.findIndex((c) => c.category_id === categoryId);
-  const before = idx >= 0 ? bucket.categories[idx] : undefined;
-  if (!before) {
-    throw new Error(`YUNSHU_NOT_FOUND: 找不到分类 ${categoryId}`);
-  }
-  if (before.revision !== input.expected_revision) {
-    throw new Error(`YUNSHU_REVISION_CONFLICT: 版本冲突：期望 revision=${input.expected_revision}，当前 revision=${before.revision}`);
-  }
-
-  const nextName = input.name !== undefined ? validateCategoryName(input.name) : before.name;
-  const nextSort = input.sort_order !== undefined ? Math.trunc(input.sort_order) : before.sort_order;
-  if (nextSort < 0) {
-    throw new Error("YUNSHU_INVALID_ARGUMENT: sort_order 不能为负数");
-  }
-  const nextIcon = input.icon_key && ICON_BY_KEY.has(input.icon_key) ? input.icon_key : before.icon_key;
-
-  let nextBudget: number | null = before.monthly_budget_minor ?? null;
-  if (input.monthly_budget_minor !== undefined) {
-    if (input.monthly_budget_minor === null) {
-      nextBudget = null;
-    } else if (!Number.isInteger(input.monthly_budget_minor) || input.monthly_budget_minor <= 0) {
-      throw new Error("YUNSHU_INVALID_ARGUMENT: 月度参考上限必须为大于 0 的整数分");
-    } else {
-      nextBudget = input.monthly_budget_minor;
-    }
-  }
-  const nextGroup: CategoryGroupTag | null =
-    input.group_tag !== undefined ? input.group_tag : (before.group_tag ?? null);
-  const nextNote: string | undefined =
-    input.note !== undefined ? (input.note.trim() || undefined) : before.note;
-
-  if (
-    nextName === before.name &&
-    nextSort === before.sort_order &&
-    nextIcon === before.icon_key &&
-    nextBudget === (before.monthly_budget_minor ?? null) &&
-    nextGroup === (before.group_tag ?? null) &&
-    nextNote === before.note
-  ) {
-    throw new Error("YUNSHU_INVALID_ARGUMENT: 尚未修改任何分类属性");
-  }
-  if (
-    nextName.toLowerCase() !== before.name.toLowerCase() &&
-    bucket.categories.some((c) => c.category_id !== categoryId && c.name.trim().toLowerCase() === nextName.toLowerCase())
-  ) {
-    throw new Error(`YUNSHU_DUPLICATE: 已存在同名分类「${nextName}」`);
-  }
-
-  const nowIso = new Date().toISOString();
-  const after: ManagedCategory = {
-    ...before,
-    name: nextName,
-    sort_order: nextSort,
-    icon_key: nextIcon,
-    monthly_budget_minor: nextBudget,
-    group_tag: nextGroup,
-    note: nextNote,
-    revision: before.revision + 1,
-    updated_at: nowIso,
-  };
-
-  bucket.categories = sortCategories(bucket.categories.map((c) => (c.category_id === categoryId ? after : c)));
-  const changes: string[] = [];
-  if (nextName !== before.name) changes.push(`改名「${before.name}」→「${nextName}」`);
-  if (nextSort !== before.sort_order) changes.push(`排序 #${before.sort_order} → #${nextSort}`);
-  if (nextIcon !== before.icon_key) changes.push("更新图标");
-  if (nextBudget !== (before.monthly_budget_minor ?? null)) {
-    changes.push(nextBudget != null ? `月度上限 ${money(nextBudget)}` : "清除月度上限");
-  }
-  if (nextGroup !== (before.group_tag ?? null)) {
-    changes.push(`分组→${nextGroup ? CATEGORY_GROUP_LABEL[nextGroup] : "未分组"}`);
-  }
-  if (nextNote !== before.note) changes.push("更新备注");
-
-  const { auditId, eventHash } = appendLocalAudit(
-    bucket,
-    {
-      action: "category.update",
-      category_id: categoryId,
-      category_name: after.name,
-      revision: after.revision,
-      summary: changes.join(" · "),
-    },
-    nowIso,
-  );
-
-  const receipt: CategoryWriteReceipt = {
-    category_id: categoryId,
-    status: after.status,
-    revision: after.revision,
-    audit_id: auditId,
-    event_hash: eventHash,
-    occurred_at: nowIso,
-    idempotent_replay: false,
-    category: after,
-    migrated_entry_count: 0,
-    migrated_confirmed_count: 0,
-  };
-  bucket.idempotency[`update:${key}`] = { fingerprint: fp, receipt };
-  emitChange();
-  return receipt;
+  const result = await Category.update(categoryId, {
+    idempotency_key: key,
+    expected_revision: input.expected_revision,
+    name: input.name,
+    details: categoryDetails(input),
+    sort_order: input.sort_order,
+    reason: input.reason,
+  });
+  await syncCategoriesFromBackend();
+  return categoryReceipt(result);
 }
 
 export async function archiveCategory(
   categoryId: string,
   input: CategoryWriteInput,
-  ctx: { dataset?: string },
+  _ctx: { dataset?: string },
 ): Promise<CategoryWriteReceipt> {
   const key = assertIdempotencyKey(input.idempotency_key);
   if (!input.expected_revision || input.expected_revision <= 0) {
     throw new Error("YUNSHU_INVALID_ARGUMENT: 归档分类必须提供正整数 expected_revision");
   }
 
-  const dsKey = toDatasetKey(ctx.dataset);
-  const bucket = buckets[dsKey];
-  const rt = getRuntime();
-  if (bucket.backendBound && rt?.call && !rt.preview) {
-    const res = (await rt.call("Category.Archive", categoryId, {
-      idempotency_key: key,
-      expected_revision: input.expected_revision,
-      reason: input.reason,
-    })) as CategoryWriteReceipt;
-    await syncCategoriesFromBackend(ctx.dataset);
-    return res;
-  }
-
-  const fp = hashStr(JSON.stringify({ op: "archive", categoryId, expected_revision: input.expected_revision }));
-  const hit = bucket.idempotency[`archive:${key}`];
-  if (hit) {
-    if (hit.fingerprint !== fp) throw new Error("YUNSHU_IDEMPOTENCY_CONFLICT: 相同 idempotency_key 已被用于另一笔不同请求");
-    return { ...(hit.receipt as CategoryWriteReceipt), idempotent_replay: true };
-  }
-
-  const before = bucket.categories.find((c) => c.category_id === categoryId);
-  if (!before) throw new Error(`YUNSHU_NOT_FOUND: 找不到分类 ${categoryId}`);
-  if (before.is_system) throw new Error("YUNSHU_PERMISSION_DENIED: 系统内置分类不可归档，仅支持改名、调整排序或合并迁移");
-  if (before.revision !== input.expected_revision) {
-    throw new Error(`YUNSHU_REVISION_CONFLICT: 版本冲突：期望 revision=${input.expected_revision}，当前 revision=${before.revision}`);
-  }
-  if (before.status === "archived") throw new Error("YUNSHU_INVALID_ARGUMENT: 该分类已处于归档状态");
-
-  const nowIso = new Date().toISOString();
-  const after: ManagedCategory = { ...before, status: "archived", revision: before.revision + 1, updated_at: nowIso };
-  bucket.categories = sortCategories(bucket.categories.map((c) => (c.category_id === categoryId ? after : c)));
-
-  const { auditId, eventHash } = appendLocalAudit(
-    bucket,
-    {
-      action: "category.archive",
-      category_id: categoryId,
-      category_name: after.name,
-      revision: after.revision,
-      summary: `归档自定义分类「${after.name}」（历史账目保留记录，不物理删除）`,
-    },
-    nowIso,
-  );
-
-  const receipt: CategoryWriteReceipt = {
-    category_id: categoryId,
-    status: "archived",
-    revision: after.revision,
-    audit_id: auditId,
-    event_hash: eventHash,
-    occurred_at: nowIso,
-    idempotent_replay: false,
-    category: after,
-    migrated_entry_count: 0,
-    migrated_confirmed_count: 0,
-  };
-  bucket.idempotency[`archive:${key}`] = { fingerprint: fp, receipt };
-  emitChange();
-  return receipt;
+  const result = await Category.archive(categoryId, {
+    idempotency_key: key,
+    expected_revision: input.expected_revision,
+    reason: input.reason,
+  });
+  await syncCategoriesFromBackend();
+  return categoryReceipt(result);
 }
 
 export async function restoreCategory(
   categoryId: string,
   input: CategoryWriteInput,
-  ctx: { dataset?: string },
+  _ctx: { dataset?: string },
 ): Promise<CategoryWriteReceipt> {
   const key = assertIdempotencyKey(input.idempotency_key);
   if (!input.expected_revision || input.expected_revision <= 0) {
     throw new Error("YUNSHU_INVALID_ARGUMENT: 恢复分类必须提供正整数 expected_revision");
   }
 
-  const dsKey = toDatasetKey(ctx.dataset);
-  const bucket = buckets[dsKey];
-  const rt = getRuntime();
-  if (bucket.backendBound && rt?.call && !rt.preview) {
-    const res = (await rt.call("Category.Restore", categoryId, {
-      idempotency_key: key,
-      expected_revision: input.expected_revision,
-      reason: input.reason,
-    })) as CategoryWriteReceipt;
-    await syncCategoriesFromBackend(ctx.dataset);
-    return res;
-  }
-
-  const fp = hashStr(JSON.stringify({ op: "restore", categoryId, expected_revision: input.expected_revision }));
-  const hit = bucket.idempotency[`restore:${key}`];
-  if (hit) {
-    if (hit.fingerprint !== fp) throw new Error("YUNSHU_IDEMPOTENCY_CONFLICT: 相同 idempotency_key 已被用于另一笔不同请求");
-    return { ...(hit.receipt as CategoryWriteReceipt), idempotent_replay: true };
-  }
-
-  const before = bucket.categories.find((c) => c.category_id === categoryId);
-  if (!before) throw new Error(`YUNSHU_NOT_FOUND: 找不到分类 ${categoryId}`);
-  if (before.revision !== input.expected_revision) {
-    throw new Error(`YUNSHU_REVISION_CONFLICT: 版本冲突：期望 revision=${input.expected_revision}，当前 revision=${before.revision}`);
-  }
-  if (before.status === "active") throw new Error("YUNSHU_INVALID_ARGUMENT: 该分类已处于启用状态");
-
-  const nowIso = new Date().toISOString();
-  const after: ManagedCategory = { ...before, status: "active", revision: before.revision + 1, updated_at: nowIso };
-  bucket.categories = sortCategories(bucket.categories.map((c) => (c.category_id === categoryId ? after : c)));
-
-  const { auditId, eventHash } = appendLocalAudit(
-    bucket,
-    {
-      action: "category.restore",
-      category_id: categoryId,
-      category_name: after.name,
-      revision: after.revision,
-      summary: `重新启用分类「${after.name}」`,
-    },
-    nowIso,
-  );
-
-  const receipt: CategoryWriteReceipt = {
-    category_id: categoryId,
-    status: "active",
-    revision: after.revision,
-    audit_id: auditId,
-    event_hash: eventHash,
-    occurred_at: nowIso,
-    idempotent_replay: false,
-    category: after,
-    migrated_entry_count: 0,
-    migrated_confirmed_count: 0,
-  };
-  bucket.idempotency[`restore:${key}`] = { fingerprint: fp, receipt };
-  emitChange();
-  return receipt;
+  const result = await Category.restore(categoryId, {
+    idempotency_key: key,
+    expected_revision: input.expected_revision,
+    reason: input.reason,
+  });
+  await syncCategoriesFromBackend();
+  return categoryReceipt(result);
 }
 
 export async function mergeCategory(
   sourceCategoryId: string,
   input: CategoryWriteInput,
-  ctx: { dataset?: string; allRows: EntryRow[] },
+  _ctx: { dataset?: string; allRows: EntryRow[] },
 ): Promise<CategoryWriteReceipt> {
   const key = assertIdempotencyKey(input.idempotency_key);
   if (!input.expected_revision || input.expected_revision <= 0) {
@@ -1052,188 +654,37 @@ export async function mergeCategory(
     throw new Error("YUNSHU_INVALID_ARGUMENT: 请选择与源分类不同的目标分类");
   }
 
-  const dsKey = toDatasetKey(ctx.dataset);
-  const bucket = buckets[dsKey];
-  const rt = getRuntime();
-  if (bucket.backendBound && rt?.call && !rt.preview) {
-    const res = (await rt.call("Category.Merge", sourceCategoryId, {
-      idempotency_key: key,
-      expected_revision: input.expected_revision,
-      target_category_id: targetId,
-      reason: input.reason,
-    })) as CategoryWriteReceipt;
-    await syncCategoriesFromBackend(ctx.dataset);
-    return res;
-  }
-
-  const fp = hashStr(JSON.stringify({ op: "merge", sourceCategoryId, targetId, expected_revision: input.expected_revision }));
-  const hit = bucket.idempotency[`merge:${key}`];
-  if (hit) {
-    if (hit.fingerprint !== fp) throw new Error("YUNSHU_IDEMPOTENCY_CONFLICT: 相同 idempotency_key 已被用于另一笔不同请求");
-    return { ...(hit.receipt as CategoryWriteReceipt), idempotent_replay: true };
-  }
-
-  const source = bucket.categories.find((c) => c.category_id === sourceCategoryId);
-  const target = bucket.categories.find((c) => c.category_id === targetId);
-  if (!source) throw new Error(`YUNSHU_NOT_FOUND: 找不到源分类 ${sourceCategoryId}`);
-  if (!target) throw new Error(`YUNSHU_NOT_FOUND: 找不到目标分类 ${targetId}`);
-  if (target.status !== "active") throw new Error("YUNSHU_INVALID_ARGUMENT: 目标分类未启用，无法迁入");
-  if (source.kind !== target.kind) {
-    throw new Error(`YUNSHU_INVALID_ARGUMENT: 仅支持同方向分类合并（${CATEGORY_KIND_LABEL[source.kind]} ≠ ${CATEGORY_KIND_LABEL[target.kind]}）`);
-  }
-  if (source.revision !== input.expected_revision) {
-    throw new Error(`YUNSHU_REVISION_CONFLICT: 版本冲突：期望 revision=${input.expected_revision}，当前 revision=${source.revision}`);
-  }
-
-  const projectedRows = applyCategoryProjections(ctx.allRows, ctx.dataset);
-  const affected = projectedRows.filter(
-    (r) => r.status !== "voided" && r.category_id === sourceCategoryId,
-  );
-  const confirmedCount = affected.filter((r) => r.status === "confirmed").length;
-
-  for (const row of affected) {
-    bucket.entryReassignments[row.entry_id] = {
-      category_id: target.category_id,
-      category_name: target.name,
-    };
-  }
-
-  const nowIso = new Date().toISOString();
-  const nextStatus: CategoryStatus = !source.is_system ? "archived" : source.status;
-  const afterSource: ManagedCategory = {
-    ...source,
-    status: nextStatus,
-    revision: source.revision + 1,
-    updated_at: nowIso,
-  };
-  bucket.categories = sortCategories(bucket.categories.map((c) => (c.category_id === sourceCategoryId ? afterSource : c)));
-
-  const { auditId, eventHash } = appendLocalAudit(
-    bucket,
-    {
-      action: "category.merge",
-      category_id: sourceCategoryId,
-      category_name: source.name,
-      target_category_id: target.category_id,
-      target_category_name: target.name,
-      revision: afterSource.revision,
-      migrated_count: affected.length,
-      migrated_confirmed_count: confirmedCount,
-      summary: `将「${source.name}」的 ${affected.length} 笔账目（含 ${confirmedCount} 笔已确认）迁移至「${target.name}」${!source.is_system ? "并归档源分类" : ""}`,
-    },
-    nowIso,
-  );
-
-  const receipt: CategoryWriteReceipt = {
-    category_id: sourceCategoryId,
-    status: nextStatus,
-    revision: afterSource.revision,
-    audit_id: auditId,
-    event_hash: eventHash,
-    occurred_at: nowIso,
-    idempotent_replay: false,
-    category: afterSource,
-    migrated_entry_count: affected.length,
-    migrated_confirmed_count: confirmedCount,
-  };
-  bucket.idempotency[`merge:${key}`] = { fingerprint: fp, receipt };
-  emitChange();
-  return receipt;
+  const result = await Category.merge(sourceCategoryId, {
+    idempotency_key: key,
+    expected_revision: input.expected_revision,
+    target_category_id: targetId,
+    reason: input.reason,
+  });
+  await syncCategoriesFromBackend();
+  return categoryReceipt(result);
 }
 
 export async function swapCategoryOrder(
   firstId: string,
   secondId: string,
-  ctx: { dataset?: string },
+  _ctx: { dataset?: string },
 ): Promise<CategoryWriteReceipt[]> {
-  const dsKey = toDatasetKey(ctx.dataset);
-  const bucket = buckets[dsKey];
   const first = bucket.categories.find((c) => c.category_id === firstId);
   const second = bucket.categories.find((c) => c.category_id === secondId);
   if (!first || !second) throw new Error("YUNSHU_NOT_FOUND: 找不到待排序分类");
   if (first.kind !== second.kind) throw new Error("YUNSHU_INVALID_ARGUMENT: 仅支持同方向分类调整顺序");
 
   const key = generateCategoryIdempotencyKey("reorder");
-  const rt = getRuntime();
   const nextFirstOrder = second.sort_order;
   const nextSecondOrder = first.sort_order === second.sort_order ? second.sort_order + 1 : first.sort_order;
 
-  if (bucket.backendBound && rt?.call && !rt.preview) {
-    const res = (await rt.call("Category.Reorder", {
-      idempotency_key: key,
-      items: [
-        { category_id: first.category_id, expected_revision: first.revision, sort_order: nextFirstOrder },
-        { category_id: second.category_id, expected_revision: second.revision, sort_order: nextSecondOrder },
-      ],
-    })) as CategoryWriteReceipt[];
-    await syncCategoriesFromBackend(ctx.dataset);
-    return res;
-  }
-
-  const nowIso = new Date().toISOString();
-  const nextFirst: ManagedCategory = {
-    ...first,
-    sort_order: nextFirstOrder,
-    revision: first.revision + 1,
-    updated_at: nowIso,
-  };
-  const nextSecond: ManagedCategory = {
-    ...second,
-    sort_order: nextSecondOrder,
-    revision: second.revision + 1,
-    updated_at: nowIso,
-  };
-
-  bucket.categories = sortCategories(
-    bucket.categories.map((c) =>
-      c.category_id === first.category_id ? nextFirst : c.category_id === second.category_id ? nextSecond : c,
-    ),
-  );
-
-  const { auditId, eventHash } = appendLocalAudit(
-    bucket,
-    {
-      action: "category.reorder",
-      category_id: first.category_id,
-      category_name: first.name,
-      revision: nextFirst.revision,
-      summary: `调整分类排序：「${first.name}」(#${first.sort_order}→#${nextFirstOrder}) 与「${second.name}」互换`,
-    },
-    nowIso,
-  );
-
-  emitChange();
-  return [
-    {
-      category_id: nextFirst.category_id,
-      status: nextFirst.status,
-      revision: nextFirst.revision,
-      audit_id: auditId,
-      event_hash: eventHash,
-      occurred_at: nowIso,
-      idempotent_replay: false,
-      category: nextFirst,
-      migrated_entry_count: 0,
-      migrated_confirmed_count: 0,
-    },
-    {
-      category_id: nextSecond.category_id,
-      status: nextSecond.status,
-      revision: nextSecond.revision,
-      audit_id: auditId,
-      event_hash: eventHash,
-      occurred_at: nowIso,
-      idempotent_replay: false,
-      category: nextSecond,
-      migrated_entry_count: 0,
-      migrated_confirmed_count: 0,
-    },
-  ];
-}
-
-/** 仅供单测重置浏览器会话态 */
-export function resetCategoryStoreForTest() {
-  buckets.demo = makeEmptyBucket();
-  buckets.real = makeEmptyBucket();
-  emitChange();
+  const result = await Category.reorder({
+    idempotency_key: key,
+    items: [
+      { category_id: first.category_id, expected_revision: first.revision, sort_order: nextFirstOrder },
+      { category_id: second.category_id, expected_revision: second.revision, sort_order: nextSecondOrder },
+    ],
+  });
+  await syncCategoriesFromBackend();
+  return result.map(categoryReceipt);
 }

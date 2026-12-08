@@ -7,9 +7,6 @@ import (
 )
 
 func (s *Service) ListBudgets() ([]app.BudgetItem, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return []app.BudgetItem{}, nil
-	}
 	a, err := s.ReadApp()
 	if err != nil {
 		return []app.BudgetItem{}, err
@@ -34,9 +31,6 @@ func (s *Service) DisableBudget(budgetID string) error {
 }
 
 func (s *Service) BudgetStatus(month string) (app.BudgetStatusReport, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return app.NewBudgetStatusReport(month, s.now())
-	}
 	a, err := s.ReadApp()
 	if err != nil {
 		return app.BudgetStatusReport{Categories: []app.BudgetProgress{}}, err

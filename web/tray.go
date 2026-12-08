@@ -317,9 +317,12 @@ func trayOptionsForPlatform(goos string, win *mygo.Window) mygo.TrayOptions {
 }
 
 func trayOptionsForPlatformWithWindow(goos string, getWindow func() *mygo.Window) mygo.TrayOptions {
-	modifier := "CmdOrCtrl"
-	if goos == "windows" {
-		modifier = "Alt"
+	modifier, privacyModifier := "Ctrl", "Ctrl"
+	switch goos {
+	case "darwin":
+		modifier, privacyModifier = "CmdOrCtrl", "CmdOrCtrl"
+	case "windows":
+		modifier, privacyModifier = "Alt", "CmdOrCtrl"
 	}
 
 	menu := mygo.NewMenu([]*mygo.MenuItem{
@@ -376,7 +379,7 @@ func trayOptionsForPlatformWithWindow(goos string, getWindow func() *mygo.Window
 		{
 			ID:          "tray.privacy",
 			Label:       "切换隐私遮罩",
-			Accelerator: "CmdOrCtrl+Shift+P",
+			Accelerator: privacyModifier + "+Shift+P",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				if getWindow == nil {
 					return

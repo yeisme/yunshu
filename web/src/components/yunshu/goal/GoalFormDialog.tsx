@@ -82,7 +82,6 @@ export interface GoalVisionPersistDeps {
 /**
  * 持久化目标愿景封面与宣言：
  * - 真实账本（dataset === "real"）必须 await SQLite 仓库同步，失败向上抛出以便表单提示用户；
- * - 演示模式仅写入本地 localStorage 镜像。
  */
 export async function persistGoalVision(
   dataset: string | null | undefined,

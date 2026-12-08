@@ -21,7 +21,7 @@ import { SpatialCard } from "@/components/yunshu/spatial";
 import { YunshuMark } from "@/components/yunshu/YunshuMark";
 import { cn } from "@/lib/utils";
 
-export const YUNSHU_COMMERCIAL_VERSION = "2.3.0";
+export const YUNSHU_COMMERCIAL_VERSION = "1.0.0";
 
 export interface BundledFontLicenseEntry {
   readonly id: "inter" | "jetbrains-mono" | "noto-sans-sc" | "lxgw-wenkai" | "noto-serif-sc";
@@ -89,20 +89,20 @@ const SOVEREIGNTY_HIGHLIGHTS = [
   {
     id: "sqlite",
     icon: Database,
-    title: "本机 SQLite 主权",
-    detail: "单文件 WAL 存储 + FTS5 索引，零云端锁定",
+    title: "本机 SQLite 账本",
+    detail: "账目保存在本机，可用 FTS5 搜索",
   },
   {
     id: "integer",
     icon: Scale,
-    title: "纯整数分会计精度",
-    detail: "最小货币单位入库，杜绝浮点舍入偏差",
+    title: "整数金额",
+    detail: "按最小货币单位存储，如人民币分",
   },
   {
     id: "fonts",
     icon: Type,
-    title: "5 套离线商用字体",
-    detail: "100% SIL OFL 1.1 合规分发，零 CDN 请求",
+    title: "5 套离线字体",
+    detail: "字体随应用安装，离线可用",
   },
 ] as const;
 
@@ -195,11 +195,11 @@ export function AboutLicenseCard({
                 data-testid="about-platform-badge"
                 className="inline-flex items-center rounded-full border border-border-hairline bg-muted/45 px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
               >
-                macOS · Windows 离线桌面版
+                macOS · Linux · Windows 本地桌面版
               </span>
             </div>
             <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-              本地优先 · Agent 驱动的个人财富与复式账本工作台（SQLite 单文件离线运行）
+              在本机记录收支、核对账目和管理订阅。
             </p>
           </div>
         </div>
@@ -258,7 +258,7 @@ export function AboutLicenseCard({
               商用开源字体授权清单（SIL OFL 1.1）
             </DialogTitle>
             <DialogDescription className="text-xs">
-              云枢 Yunshu v{version} 离线内置的 5 套商用安全字体家族与著作权声明，零外部网络请求。
+              云枢 Yunshu v{version} 随附字体的版本、作者与许可证。
             </DialogDescription>
           </DialogHeader>
 

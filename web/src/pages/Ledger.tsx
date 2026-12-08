@@ -38,7 +38,7 @@ import {
 import { invalidateQueryCache, useWorkspace } from "@/lib/go";
 import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import { addDays, money, mmdd } from "@/lib/format";
-import { buildRuleIdempotencyKey, DEMO_READONLY_RULE_HINT, isReadOnlyDemoRulesMode } from "@/lib/rules";
+import { buildRuleIdempotencyKey } from "@/lib/rules";
 import { useIsMobile } from "@/lib/use-mobile";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { deriveAccountAnalytics } from "@/lib/derive/account-analytics";
@@ -757,10 +757,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
 
   const saveMerchantPermanentRule = async () => {
     if (!merchantRuleOffer || ruleBusy != null) return;
-    if (isReadOnlyDemoRulesMode(info?.dataset, false)) {
-      announceResult({ tone: "error", text: DEMO_READONLY_RULE_HINT });
-      return;
-    }
+
     const offer = merchantRuleOffer;
     setRuleBusy("persist");
     try {
@@ -1782,7 +1779,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
               账户消费与趋势分析
             </SheetTitle>
             <SheetDescription className="text-xs">
-              按人民币结算口径统计各账户已确认支出占比与近 6 个月趋势，点击任意账户立即筛选账本流水
+              按人民币统计已确认支出。选择账户可查看近 6 个月的走势和流水。
             </SheetDescription>
           </SheetHeader>
           <div className="flex-1 overflow-y-auto p-4">
@@ -2221,7 +2218,7 @@ function PendingQueue({
           <span className="num">
             {isMobile
               ? `仅显示前 ${PENDING_PREVIEW_COUNT} 笔，其余 ${totalCount - PENDING_PREVIEW_COUNT} 笔已折叠。`
-              : `当前仅显示前 ${PENDING_PREVIEW_COUNT} 笔摘要，其余 ${totalCount - PENDING_PREVIEW_COUNT} 笔已折叠以保留首屏图表视野。`}
+              : `当前仅显示前 ${PENDING_PREVIEW_COUNT} 笔摘要，其余 ${totalCount - PENDING_PREVIEW_COUNT} 笔已折叠。`}
           </span>
         </div>
       )}

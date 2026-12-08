@@ -34,7 +34,7 @@ export interface SubscriptionBookDialogProps {
 }
 
 /**
- * M2 订阅一键「记为已扣」闭环弹窗（对齐 spec/CONTRACT-V2.md §2.2 Subscriptions.BookCharge）
+ * M2 订阅一键「记为已扣」确认弹窗（对齐 spec/CONTRACT-V2.md §2.2 Subscriptions.BookCharge）
  * - 自动生成已确认 expense 流水、联动扣减所选账户余额、推进下次扣费日期，并以 (subscription_id, billing_cycle_key) 幂等防重复扣款。
  */
 export function SubscriptionBookDialog({

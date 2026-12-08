@@ -14,7 +14,7 @@ import {
   ImagePlus,
   Images,
   RotateCcw,
-  Sparkles,
+  Bookmark,
   Trash2,
   Upload,
   X,
@@ -29,23 +29,19 @@ import {
   GOAL_VISION_MOTTO_MAX,
   GOAL_VISION_PRESETS,
   GoalVisionError,
-  addInspirationPhoto,
   addRealGoalGalleryPhoto,
   clearRealGoalCoverPhoto,
   compressImageToDataUrl,
   extractImageFile,
   fitWithin,
-  loadGoalVision,
   readCachedRealGoalVision,
   rehydrateRealGoalVision,
-  removeInspirationPhoto,
   removeRealGoalGalleryPhoto,
   resolveGoalCover,
   saveRealGoalCoverPhoto,
   subscribeGoalVision,
   suggestGoalVisionPreset,
   syncRealGoalMemoFields,
-  updateGoalVision,
   type GoalVision,
   type GoalVisionPhoto,
   type GoalVisionPresetId,
@@ -129,23 +125,22 @@ import { cn } from "@/lib/utils";
 /* ─────────────────────────── React Hook ─────────────────────────── */
 
 export function useGoalVision(dataset: string | null | undefined, goalId: string): GoalVision {
-  const isReal = dataset === "real";
   const [vision, setVision] = useState<GoalVision>(() =>
-    isReal ? readCachedRealGoalVision(goalId) : loadGoalVision(dataset, goalId),
+    readCachedRealGoalVision(goalId),
   );
 
   useEffect(() => {
-    setVision(isReal ? readCachedRealGoalVision(goalId) : loadGoalVision(dataset, goalId));
+    setVision(readCachedRealGoalVision(goalId));
     const unsub = subscribeGoalVision((ds, id) => {
       if (ds === (dataset || "default") && id === goalId) {
-        setVision(isReal ? readCachedRealGoalVision(goalId) : loadGoalVision(dataset, goalId));
+        setVision(readCachedRealGoalVision(goalId));
       }
     });
-    if (isReal && goalId) {
+    if (goalId) {
       void rehydrateRealGoalVision(goalId);
     }
     return unsub;
-  }, [dataset, goalId, isReal]);
+  }, [dataset, goalId]);
 
   return vision;
 }
@@ -217,7 +212,6 @@ export function GoalVisionCover({ dataset, goalId, goalName, category }: GoalVis
       <GoalVisionDialog
         open={dialogOpen}
         onClose={() => setDialogOpen(false)}
-        dataset={dataset}
         goalId={goalId}
         goalName={goalName}
         category={category}
@@ -232,7 +226,6 @@ export function GoalVisionCover({ dataset, goalId, goalName, category }: GoalVis
 interface GoalVisionDialogProps {
   open: boolean;
   onClose: () => void;
-  dataset: string | null | undefined;
   goalId: string;
   goalName: string;
   category?: string | null;
@@ -242,7 +235,6 @@ interface GoalVisionDialogProps {
 function GoalVisionDialog({
   open,
   onClose,
-  dataset,
   goalId,
   goalName,
   category,
@@ -282,70 +274,50 @@ function GoalVisionDialog({
   );
   const gallery = vision.gallery ?? [];
 
-  const isReal = dataset === "real";
-
   const commitMotto = useCallback(
     async (nextMotto: string) => {
       const cleaned = nextMotto.replace(/\s+/g, " ").trim();
       if (cleaned === (vision.motto ?? "")) return;
       try {
-        if (isReal) {
-          setBusy(true);
-          await syncRealGoalMemoFields(goalId, { motto: cleaned || null });
-          await rehydrateRealGoalVision(goalId);
-        } else {
-          updateGoalVision(dataset, goalId, { motto: cleaned || undefined });
-        }
+        setBusy(true);
+        await syncRealGoalMemoFields(goalId, { motto: cleaned || null });
+        await rehydrateRealGoalVision(goalId);
         setErrorMsg(null);
         setMottoSavedHint(true);
       } catch (err) {
         setErrorMsg(formatVisionError(err));
       } finally {
-        if (isReal) setBusy(false);
+        setBusy(false);
       }
     },
-    [dataset, goalId, isReal, vision.motto],
+    [goalId, vision.motto],
   );
 
   const handleSelectPreset = async (presetId: GoalVisionPresetId) => {
     try {
       setErrorMsg(null);
-      if (isReal) {
-        setBusy(true);
-        await clearRealGoalCoverPhoto(goalId);
-        await syncRealGoalMemoFields(goalId, { coverPresetId: presetId });
-        await rehydrateRealGoalVision(goalId);
-      } else {
-        updateGoalVision(dataset, goalId, {
-          coverPresetId: presetId,
-          customCoverDataUrl: undefined,
-        });
-      }
+      setBusy(true);
+      await clearRealGoalCoverPhoto(goalId);
+      await syncRealGoalMemoFields(goalId, { coverPresetId: presetId });
+      await rehydrateRealGoalVision(goalId);
     } catch (err) {
       setErrorMsg(formatVisionError(err));
     } finally {
-      if (isReal) setBusy(false);
+      setBusy(false);
     }
   };
 
   const handleResetToSuggested = async () => {
     try {
       setErrorMsg(null);
-      if (isReal) {
-        setBusy(true);
-        await clearRealGoalCoverPhoto(goalId);
-        await syncRealGoalMemoFields(goalId, { coverPresetId: null });
-        await rehydrateRealGoalVision(goalId);
-      } else {
-        updateGoalVision(dataset, goalId, {
-          coverPresetId: undefined,
-          customCoverDataUrl: undefined,
-        });
-      }
+      setBusy(true);
+      await clearRealGoalCoverPhoto(goalId);
+      await syncRealGoalMemoFields(goalId, { coverPresetId: null });
+      await rehydrateRealGoalVision(goalId);
     } catch (err) {
       setErrorMsg(formatVisionError(err));
     } finally {
-      if (isReal) setBusy(false);
+      setBusy(false);
     }
   };
 
@@ -362,7 +334,7 @@ function GoalVisionDialog({
             quality: 0.82,
           });
         } catch (decodeErr) {
-          if (heicMime && isReal && file.size > 0 && file.size <= 20 * 1024 * 1024) {
+          if (heicMime && file.size > 0 && file.size <= 20 * 1024 * 1024) {
             const base64 = await fileToBase64(file);
             if (target === "cover") {
               const created = await Attachments.attach({
@@ -403,23 +375,10 @@ function GoalVisionDialog({
           }
           throw decodeErr;
         }
-        if (isReal) {
-          if (target === "cover") {
-            await saveRealGoalCoverPhoto(goalId, dataUrl);
-          } else {
-            await addRealGoalGalleryPhoto(goalId, {
-              dataUrl,
-              note: galleryNote.trim() || undefined,
-            });
-            setGalleryNote("");
-          }
-        } else if (target === "cover") {
-          updateGoalVision(dataset, goalId, {
-            customCoverDataUrl: dataUrl,
-            coverPresetId: undefined,
-          });
+        if (target === "cover") {
+          await saveRealGoalCoverPhoto(goalId, dataUrl);
         } else {
-          addInspirationPhoto(dataset, goalId, {
+          await addRealGoalGalleryPhoto(goalId, {
             dataUrl,
             note: galleryNote.trim() || undefined,
           });
@@ -431,7 +390,7 @@ function GoalVisionDialog({
         setBusy(false);
       }
     },
-    [dataset, goalId, galleryNote, isReal],
+    [goalId, galleryNote],
   );
 
   const handlePaste = (e: ClipboardEvent<HTMLDivElement>) => {
@@ -458,37 +417,26 @@ function GoalVisionDialog({
   const handleUseGalleryAsCover = async (photo: GoalVisionPhoto) => {
     try {
       setErrorMsg(null);
-      if (isReal) {
-        setBusy(true);
-        await saveRealGoalCoverPhoto(goalId, photo.dataUrl);
-      } else {
-        updateGoalVision(dataset, goalId, {
-          customCoverDataUrl: photo.dataUrl,
-          coverPresetId: undefined,
-        });
-      }
+      setBusy(true);
+      await saveRealGoalCoverPhoto(goalId, photo.dataUrl);
       setLightboxPhoto(null);
     } catch (err) {
       setErrorMsg(formatVisionError(err));
     } finally {
-      if (isReal) setBusy(false);
+      setBusy(false);
     }
   };
 
   const handleRemovePhoto = async (photoId: string) => {
     try {
       setErrorMsg(null);
-      if (isReal) {
-        setBusy(true);
-        await removeRealGoalGalleryPhoto(goalId, photoId);
-      } else {
-        removeInspirationPhoto(dataset, goalId, photoId);
-      }
+      setBusy(true);
+      await removeRealGoalGalleryPhoto(goalId, photoId);
       if (lightboxPhoto?.id === photoId) setLightboxPhoto(null);
     } catch (err) {
       setErrorMsg(formatVisionError(err));
     } finally {
-      if (isReal) setBusy(false);
+      setBusy(false);
     }
   };
 
@@ -740,7 +688,7 @@ function GoalVisionDialog({
             <section className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                  <Sparkles className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                  <Bookmark className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                   精选场景画面
                 </h3>
                 <span className="text-[11px] text-muted-foreground">离线矢量 · 高清适配</span>

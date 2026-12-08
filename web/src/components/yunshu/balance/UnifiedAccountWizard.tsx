@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Building2, CreditCard, Landmark, Sparkles, TrendingUp, Wallet } from "lucide-react";
+import { Building2, CreditCard, Landmark, SlidersHorizontal, TrendingUp, Wallet } from "lucide-react";
 import { Accounts, BalanceSheet } from "@/mygo";
 import { SUPPORTED_FX_CURRENCIES } from "@/lib/fx";
 import { isPreview } from "@/lib/go-rpc";
@@ -393,9 +393,7 @@ export function UnifiedAccountWizard({
         });
       } else {
         // M1 兼容路径：先创建账户并自动关联资产/负债，零概念割裂
-        let createdAccountId = "";
-        try {
-          const acctRes = await Accounts.createAccount({
+        const acctRes = await Accounts.createAccount({
             idempotency_key: `${idempotencyKeyRef.current}:acct`,
             name: trimmedName,
             account_type: accountType,
@@ -403,10 +401,7 @@ export function UnifiedAccountWizard({
             currency,
             last4: cleanLast4,
           });
-          createdAccountId = acctRes.account_id;
-        } catch {
-          // 演示模式或同名账户时继续写资产/负债投影
-        }
+        const createdAccountId = acctRes.account_id;
 
         if (kind === "credit_debt") {
           const debtMinor = parsedAmount.minor ?? 0;
@@ -513,7 +508,7 @@ export function UnifiedAccountWizard({
           {/* 快捷本土模板 */}
           <div className="flex flex-col gap-1.5">
             <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-              <Sparkles className="size-3 text-primary" aria-hidden="true" />
+              <SlidersHorizontal className="size-3 text-primary" aria-hidden="true" />
               常用快捷预设
             </span>
             <div className="flex flex-wrap gap-1.5">

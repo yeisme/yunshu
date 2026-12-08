@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Sparkles, TrendingUp } from "lucide-react";
+import { TrendingUp } from "lucide-react";
 import { Investments } from "@/mygo";
 import { AccountSelect, useAccounts } from "@/components/yunshu/account";
 import { Button } from "@/components/ui/button";
@@ -166,7 +166,7 @@ export function InstrumentCreateDialog({
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <span className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
-              <Sparkles className="size-3 text-primary" aria-hidden="true" />
+              <TrendingUp className="size-3 text-primary" aria-hidden="true" />
               常用标的快选
             </span>
             <div className="flex flex-wrap gap-1.5">

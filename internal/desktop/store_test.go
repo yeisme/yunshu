@@ -13,22 +13,11 @@ import (
 	"yunshu/internal/store"
 )
 
-func TestStoreLifecycleIsolatesDemoAndUsesInjectedClock(t *testing.T) {
+func TestStoreLifecycleUsesInjectedClock(t *testing.T) {
 	st := openTestStore(t)
 	svc, rt, mgr := newTestService(t, st)
 	backupDir := store.DefaultBackupDir(st.Path())
 
-	// Demo is read-only: an empty non-nil listing, and no backup or restore.
-	rt.setDataset(DatasetDemo)
-	if list, err := svc.ListBackups(); err != nil || list == nil || len(list) != 0 {
-		t.Fatalf("demo ListBackups = %#v, %v", list, err)
-	}
-	_, err := svc.Backup("")
-	requireAppError(t, err, app.CodePermissionDenied, false, "演示数据模式为只读，请切换到真实数据后再执行备份")
-	_, err = svc.Restore(filepath.Join(backupDir, "yunshu-v6-20261121T150000.db"))
-	requireAppError(t, err, app.CodePermissionDenied, false, "演示数据模式为只读，请切换到真实数据后再执行恢复")
-
-	rt.setDataset(DatasetReal)
 	if list, err := svc.ListBackups(); err != nil || list == nil || len(list) != 0 {
 		t.Fatalf("initial ListBackups = %#v, %v", list, err)
 	}
@@ -65,12 +54,6 @@ func TestStoreLifecycleIsolatesDemoAndUsesInjectedClock(t *testing.T) {
 	if ver.CheckedAt != checkedAt.Format(time.RFC3339) {
 		t.Fatalf("CheckedAt = %q, want injected clock %q", ver.CheckedAt, checkedAt.Format(time.RFC3339))
 	}
-	// Verification is read-only, so it is allowed in the demo dataset too.
-	rt.setDataset(DatasetDemo)
-	if _, err := svc.Verify(first.Path); err != nil {
-		t.Fatalf("demo Verify: %v", err)
-	}
-	rt.setDataset(DatasetReal)
 
 	recordEntry(t, svc, "lifecycle-2", 6000)
 	if n, err := st.CountEntries(); err != nil || n != 2 {

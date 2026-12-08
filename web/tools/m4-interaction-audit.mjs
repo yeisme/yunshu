@@ -696,10 +696,18 @@ try {
           );
           const openedBtn = await session.press('[data-testid="ledger-open-import-btn"]');
           const step1 = await session.waitFor(
-            `document.querySelector('[data-testid="import-wizard-dialog"]') && document.querySelector('[data-testid="import-use-sample-btn"]')`,
+            `document.querySelector('[data-testid="import-wizard-dialog"]') && document.querySelector('[data-testid="import-file-input"]')`,
             3000,
           );
-          const clickedSample = await session.press('[data-testid="import-use-sample-btn"]');
+          const selectedFile = await session.evaluate(`(() => {
+            const input = document.querySelector('[data-testid="import-file-input"]');
+            if (!input) return false;
+            const transfer = new DataTransfer();
+            transfer.items.add(new File(["交易日期,金额,商户\\n2026-11-28,37.90,审计测试商户"], "audit.csv", { type: "text/csv" }));
+            input.files = transfer.files;
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+            return input.files.length === 1;
+          })()`);
           const step2 = await session.waitFor(
             `document.querySelector('[data-testid="import-step-2"]') && document.querySelector('[data-testid="import-generate-preview-btn"]') && !document.querySelector('[data-testid="import-generate-preview-btn"]').disabled`,
             4000,
@@ -717,7 +725,7 @@ try {
             4000,
           );
           const step3Info = await session.evaluate(`(() => {
-            const imp = document.querySelector('[data-testid="preview-count-importable"]')?.textContent || "";
+            const imp = document.querySelector('[data-testid="preview-count-importable"] .num')?.textContent || "";
             const fail = document.querySelector('[data-testid="preview-count-failures"]')?.textContent || "";
             const dup = document.querySelector('[data-testid="preview-count-duplicates"]')?.textContent || "";
             const notice = Boolean(document.querySelector('[data-testid="import-pending-notice"]'));
@@ -731,7 +739,7 @@ try {
             ready &&
             openedBtn &&
             step1 &&
-            clickedSample &&
+            selectedFile &&
             step2 &&
             step2Info.hasDate &&
             step2Info.hasAmount &&
@@ -739,6 +747,7 @@ try {
             !step2Info.hasErr &&
             clickedPreview &&
             step3 &&
+            Number.parseInt(step3Info.imp, 10) === 1 &&
             step3Info.notice &&
             closed;
 
@@ -950,7 +959,13 @@ try {
           const clickedRestore = verifyReady ? await session.press('[data-testid^="restore-backup-"]') : false;
           const dialogReady = clickedRestore
             ? await session.waitFor(
-                `document.querySelector('[data-testid="restore-confirm-dialog"]') && document.querySelector('[data-testid="restore-confirm-submit"]')`,
+                // Radix mounts the dialog before it releases pointer events to its controls.
+                `(() => {
+                  const dialog = document.querySelector('[data-testid="restore-confirm-dialog"]');
+                  const ack = dialog?.querySelector('[data-testid="restore-ack-checkbox"]');
+                  return ack && dialog.querySelector('[data-testid="restore-confirm-submit"]') &&
+                    getComputedStyle(ack).pointerEvents !== "none";
+                })()`,
                 3000,
               )
             : false;
@@ -973,6 +988,10 @@ try {
               })()`)
             : { hasFileMeta: false, hasSchemaSha: false, hasRowCounts: false, rowTables: 0, restoreDisabled: false, ackDisabled: false };
 
+          const acknowledged = dialogReady && await session.press('[data-testid="restore-ack-checkbox"]');
+          const canRestore = acknowledged && await session.waitFor(
+            `document.querySelector('[data-testid="restore-confirm-submit"]')?.disabled === false`, 2000,
+          );
           await session.dispatchKey({ key: "Escape", code: "Escape", vk: 27 });
           const escClosed = await session.waitFor(`!document.querySelector('[data-testid="restore-confirm-dialog"]')`, 2500);
 
@@ -981,9 +1000,9 @@ try {
             clickedDataTab &&
             backupReady &&
             statusInfo.noLegacyFallback &&
-            statusInfo.mode === "demo" &&
-            statusInfo.hasDemoReadOnly &&
-            statusInfo.nowDisabled &&
+            statusInfo.mode === "real" &&
+            !statusInfo.hasDemoReadOnly &&
+            !statusInfo.nowDisabled &&
             statusInfo.listCount > 0 &&
             clickedVerify &&
             verifyReady &&
@@ -997,7 +1016,8 @@ try {
             restoreInfo.hasSchemaSha &&
             restoreInfo.hasRowCounts &&
             restoreInfo.restoreDisabled &&
-            restoreInfo.ackDisabled &&
+            !restoreInfo.ackDisabled &&
+            canRestore &&
             escClosed;
 
           recordAt(

@@ -41,7 +41,6 @@ export const MATCHER_TYPE_OPTIONS: readonly MatcherTypeOption[] = [
   },
 ] as const;
 
-export const DEMO_READONLY_RULE_HINT = "演示模式下规则只读，切换至真实账本可持久化写入";
 
 const MAX_MATCHER_VALUE_LEN = 200;
 const MAX_PRIORITY = 999_999;
@@ -301,11 +300,6 @@ export function buildRuleIdempotencyKey(
   const safeNonce = (rawNonce || "0000").slice(0, 48);
   const candidate = `ui_rule_${action}_${digest}_${safeNonce}`;
   return candidate.slice(0, 200);
-}
-
-/** 非浏览器预览模式下的 demo 数据集为只读模式，不可持久化写规则。 */
-export function isReadOnlyDemoRulesMode(dataset: string | undefined, previewMode: boolean): boolean {
-  return !previewMode && dataset === "demo";
 }
 
 export function formatRuleApplySummary(res: ClassificationRuleApplyResult, ruleLabel?: string): string {

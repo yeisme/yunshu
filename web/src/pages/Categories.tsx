@@ -20,7 +20,6 @@ import { Categories, Ledger, type EntryRow, type WriteResult } from "@/mygo";
 import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import {
-  syncCategoriesFromBackend,
   useCategories,
   type CategoryKind,
   type CategoryQuickPreset,
@@ -100,10 +99,10 @@ interface FeedbackState {
 }
 
 /**
- * 分类分析与分类管理工作台：
+ * 分类分析与管理：
  * - 统一承载多维分类图表分析（结构 3 视图 / 帕累托 / 多月趋势 3 模式 / 星期热力 / 频次-均价象限）
  * - 完整分类生命周期管理（新建 / 编辑 / 排序 / 归档与恢复 / 合并迁移 + 审计轨迹）
- * - 未归类快速清理与商户规则闭环
+ * - 未归类账目与商户规则
  */
 export default function CategoriesPage({
   controlledTab,
@@ -247,10 +246,6 @@ export default function CategoriesPage({
     async () => (await Ledger.queryEntriesPage({ page_size: 200, as_of: cutoff })).rows,
   );
 
-  useEffect(() => {
-    void syncCategoriesFromBackend(info?.dataset);
-  }, [info?.dataset, version]);
-
   const { categories, auditLog } = useCategories(info?.dataset);
 
   const rawRows = rowsRes.data;
@@ -393,7 +388,7 @@ export default function CategoriesPage({
         {!embeddedInHub && (
         <div
           role="tablist"
-          aria-label="分类工作台分区"
+          aria-label="分类分区"
           data-testid="categories-tablist"
           className="-mb-px flex items-center gap-1 max-md:mb-0 max-md:w-full max-md:border-b max-md:border-border"
         >
@@ -737,7 +732,7 @@ export default function CategoriesPage({
               anchorId="cat-trend"
               title="近几个月分类变化"
               icon={BarChart3}
-              description="查看各月金额堆叠、占比变化、多类走势与月度矩阵，未覆盖月份留白不补 0"
+              description="按月查看金额、占比和分类走势。缺少账单的月份留白。"
               action={
                 <ToggleGroup
                   type="single"
@@ -757,7 +752,7 @@ export default function CategoriesPage({
                     多类折线
                   </ToggleGroupItem>
                   <ToggleGroupItem value="matrix" className="px-2 text-xs max-md:h-9" data-testid="trend-mode-matrix">
-                    月度矩阵
+                    月度热力表
                   </ToggleGroupItem>
                 </ToggleGroup>
               }
@@ -771,7 +766,7 @@ export default function CategoriesPage({
             </Section>
           </div>
 
-          {/* 第三排双图（1:1）：星期热力矩阵 + 频次×均价四象限散点 */}
+          {/* 第三排双图（1:1）：星期热力图 + 频次×均价四象限散点 */}
           <div className="grid gap-4 xl:grid-cols-2">
             <Section
               anchorId="cat-heatmap"

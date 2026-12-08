@@ -13,55 +13,6 @@ import (
 	"yunshu/internal/model"
 )
 
-func TestDesktopAgentAuthDemoMode(t *testing.T) {
-	restore := agentauth.SetKDFParamsForTest(1024, 1, 1)
-	t.Cleanup(restore)
-	t.Setenv("YUNSHU_AGENT_VAULT_DIR", t.TempDir())
-
-	st := openTestStore(t)
-	svc, rt, _ := newTestService(t, st)
-	rt.setDataset(DatasetDemo)
-
-	status, err := svc.AgentAuthStatus()
-	if err != nil {
-		t.Fatalf("AgentAuthStatus demo: %v", err)
-	}
-	if !status.ReadOnly || status.VaultInitialized || !status.IndexValid {
-		t.Fatalf("unexpected demo status: %+v", status)
-	}
-
-	if _, err := svc.InitializeAgentVault(InitializeAgentVaultRequest{Passphrase: "demo-passphrase-123"}); err == nil {
-		t.Fatal("expected demo InitializeAgentVault error")
-	} else {
-		requireAppError(t, err, model.CodePermissionDenied, false, "")
-	}
-	if _, err := svc.UpdateAgentPolicy(UpdateAgentPolicyRequest{Passphrase: "demo-passphrase-123"}); err == nil {
-		t.Fatal("expected demo UpdateAgentPolicy error")
-	} else {
-		requireAppError(t, err, model.CodePermissionDenied, false, "")
-	}
-	if _, err := svc.CreateAgentKey(CreateAgentKeyRequest{Passphrase: "demo-passphrase-123", Name: "x"}); err == nil {
-		t.Fatal("expected demo CreateAgentKey error")
-	} else {
-		requireAppError(t, err, model.CodePermissionDenied, false, "")
-	}
-	if _, err := svc.SetAgentKeyEnabled(SetAgentKeyEnabledRequest{Passphrase: "demo-passphrase-123", KeyID: "agk_1"}); err == nil {
-		t.Fatal("expected demo SetAgentKeyEnabled error")
-	} else {
-		requireAppError(t, err, model.CodePermissionDenied, false, "")
-	}
-	if _, err := svc.RotateAgentKey(RotateAgentKeyRequest{Passphrase: "demo-passphrase-123", KeyID: "agk_1"}); err == nil {
-		t.Fatal("expected demo RotateAgentKey error")
-	} else {
-		requireAppError(t, err, model.CodePermissionDenied, false, "")
-	}
-	if _, err := svc.RevokeAgentKey(RevokeAgentKeyRequest{Passphrase: "demo-passphrase-123", KeyID: "agk_1"}); err == nil {
-		t.Fatal("expected demo RevokeAgentKey error")
-	} else {
-		requireAppError(t, err, model.CodePermissionDenied, false, "")
-	}
-}
-
 func TestDesktopAgentAuthLifecycleAndAuditEvents(t *testing.T) {
 	restore := agentauth.SetKDFParamsForTest(1024, 1, 1)
 	t.Cleanup(restore)
@@ -192,7 +143,7 @@ func TestDesktopAgentAuthLifecycleAndAuditEvents(t *testing.T) {
 }
 
 func TestDesktopPendingAgentConfirmations(t *testing.T) {
-	svc, rt, _ := newTestService(t, openTestStore(t))
+	svc, _, _ := newTestService(t, openTestStore(t))
 	a, err := svc.WriteApp()
 	if err != nil {
 		t.Fatal(err)
@@ -206,14 +157,7 @@ func TestDesktopPendingAgentConfirmations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt.setDataset(DatasetDemo)
 	items, err := svc.ListPendingAgentConfirmations()
-	if err != nil || items == nil || len(items) != 0 {
-		t.Fatalf("demo items=%v err=%v", items, err)
-	}
-	requireAppError(t, svc.RejectPendingAgentConfirmation(token.TokenID, "demo"), model.CodePermissionDenied, false, "")
-	rt.setDataset(DatasetReal)
-	items, err = svc.ListPendingAgentConfirmations()
 	if err != nil || len(items) != 1 || items[0].TokenID != token.TokenID {
 		t.Fatalf("real items=%v err=%v", items, err)
 	}
@@ -236,24 +180,6 @@ func TestDesktopGetUsageStatsAggregationAndClamping(t *testing.T) {
 	now := testAsOf // 2026-11-21T15:00:00+08:00
 	rt.setClock(now)
 
-	// 1. Demo mode returns zeroed series with requested clamped length without touching real vault.
-	rt.setDataset(DatasetDemo)
-	demoDefault, err := svc.GetUsageStats(0)
-	if err != nil {
-		t.Fatalf("demo GetUsageStats(0): %v", err)
-	}
-	if len(demoDefault.DailySeries) != 14 || len(demoDefault.ByKey) != 0 || len(demoDefault.RecentActivity) != 0 {
-		t.Fatalf("unexpected demo default stats: %+v", demoDefault)
-	}
-	if demoHigh, err := svc.GetUsageStats(999); err != nil || len(demoHigh.DailySeries) != 90 {
-		t.Fatalf("demo GetUsageStats(999) len=%d err=%v", len(demoHigh.DailySeries), err)
-	}
-	if demoLow, err := svc.GetUsageStats(-5); err != nil || len(demoLow.DailySeries) != 1 {
-		t.Fatalf("demo GetUsageStats(-5) len=%d err=%v", len(demoLow.DailySeries), err)
-	}
-
-	// 2. Real mode: initialize vault and create 3 keys (1 active, 1 paused, 1 revoked).
-	rt.setDataset(DatasetReal)
 	pass := "usage-stats-passphrase-2026!"
 	if _, err := svc.InitializeAgentVault(InitializeAgentVaultRequest{
 		Passphrase:    pass,

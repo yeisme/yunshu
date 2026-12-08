@@ -4,12 +4,12 @@ import {
   Cloud,
   CloudOff,
   Database,
-  FlaskConical,
+
   Keyboard,
   Landmark,
   LogOut,
   Palette,
-  WifiOff,
+  WifiOff
 } from "lucide-react";
 import { Popover } from "radix-ui";
 import { Button } from "@/components/ui/button";
@@ -60,8 +60,6 @@ export interface WorkspaceAccountMenuProps {
 
 /**
  * 侧栏底部工作区与身份切换器：
- * - 展示当前数据集胶囊（真实账本 / 演示沙盒）、云同步身份与数据新鲜度
- * - 支持一键切换真实/演示数据、查看/登出云同步账号、指定默认支付账户、直达账户管理/外观/快捷键
  */
 export function WorkspaceAccountMenu({
   open: controlledOpen,
@@ -72,7 +70,7 @@ export function WorkspaceAccountMenu({
   compact = false,
   "data-testid": testId,
 }: WorkspaceAccountMenuProps) {
-  const { info, version, setDataset, refresh } = useWorkspace();
+  const { info, version, refresh } = useWorkspace();
   const { session: authSession, logout } = useAuth();
   const { items: accounts } = useAccounts(info?.dataset, version);
 
@@ -83,7 +81,6 @@ export function WorkspaceAccountMenu({
     onOpenChange?.(next);
   };
 
-  const [switching, setSwitching] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [defaultAccountId, setDefaultAccountId] = useState<string>(() => readDefaultAccountId());
   const [keymapMode, setKeymapMode] = useState<KeymapMode>(() => readKeymapMode());
@@ -112,7 +109,6 @@ export function WorkspaceAccountMenu({
     };
   }, []);
 
-  const isDemo = info?.dataset === "demo";
   const preview = isPreview();
   const [managing, setManaging] = useState(false);
   const [profileBusy, setProfileBusy] = useState(false);
@@ -164,16 +160,6 @@ export function WorkspaceAccountMenu({
         ? "同步离线"
         : "本地模式";
 
-  const handleSwitchDataset = async (target: "real" | "demo") => {
-    if (switching || info?.dataset === target) return;
-    setSwitching(true);
-    try {
-      await setDataset(target);
-    } finally {
-      setSwitching(false);
-    }
-  };
-
   const handleLogout = async () => {
     if (loggingOut) return;
     setLoggingOut(true);
@@ -191,7 +177,7 @@ export function WorkspaceAccountMenu({
           ref={triggerRef}
           type="button"
           data-testid={testId ?? "sidebar-runtime-status"}
-          aria-label={`工作区与账户切换：${isDemo ? "演示沙盒" : "真实账本"} · ${syncLabel}${activeSharingLabel ? " · " + activeSharingLabel : ""}`}
+          aria-label={`工作区与账户切换：本地账本 · ${syncLabel}${activeSharingLabel ? " · " + activeSharingLabel : ""}`}
           className={cn(
             "ys-btn-tactile flex h-10 w-full flex-col justify-center gap-1 rounded-lg border border-border bg-card px-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring",
             compact && "max-md:min-h-12",
@@ -201,17 +187,11 @@ export function WorkspaceAccountMenu({
             <span
               className={cn(
                 "inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] leading-none font-medium",
-                isDemo
-                  ? "border-warning/35 bg-warning-bg text-warning"
-                  : "border-positive/30 bg-positive-bg text-positive",
+                "border-positive/30 bg-positive-bg text-positive",
               )}
             >
-              {isDemo ? (
-                <FlaskConical className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              ) : (
-                <Database className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              )}
-              <span>{isDemo ? "演示沙盒" : "真实账本"}</span>
+              <Database className="size-3 shrink-0" aria-hidden="true" />
+              <span>本地账本</span>
             </span>
             <span className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
               {authSession.status === "authenticated" ? (
@@ -260,53 +240,6 @@ export function WorkspaceAccountMenu({
           className="ys-spatial-sheet z-[65] max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl bg-popover p-3.5 text-popover-foreground"
         >
           <div className="flex flex-col gap-3">
-            {/* 1. 数据集一键切换 */}
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-muted-foreground">当前账本工作区</span>
-                <kbd
-                  aria-hidden="true"
-                  className="num rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px] leading-none text-muted-foreground"
-                >
-                  ⌘⇧D
-                </kbd>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="切换数据集">
-                <button
-                  type="button"
-                  disabled={switching}
-                  aria-pressed={!isDemo}
-                  data-testid="workspace-switch-real"
-                  onClick={() => void handleSwitchDataset("real")}
-                  className={cn(
-                    "ys-btn-tactile flex min-h-9 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                    !isDemo
-                      ? "border-primary/60 bg-primary/10 font-medium text-foreground"
-                      : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
-                  )}
-                >
-                  <Database className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <span>真实账本</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={switching}
-                  aria-pressed={isDemo}
-                  data-testid="workspace-switch-demo"
-                  onClick={() => void handleSwitchDataset("demo")}
-                  className={cn(
-                    "ys-btn-tactile flex min-h-9 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                    isDemo
-                      ? "border-warning/50 bg-warning-bg font-medium text-foreground"
-                      : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
-                  )}
-                >
-                  <FlaskConical className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <span>演示数据</span>
-                </button>
-              </div>
-            </div>
-
             <section className="grid min-w-0 gap-1.5 border-t border-border pt-2.5" aria-label="本地账本档案">
               <div className="flex items-baseline justify-between gap-2 text-xs">
                 <span className="shrink-0 font-medium text-muted-foreground">本地账本档案</span>

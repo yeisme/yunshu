@@ -7,7 +7,7 @@
 // around one Service method or one of the Query, Command and CommandOn
 // helpers here. A shell describes its state through Runtime: the active
 // dataset, its injected clock, its SQLite store and a workspace summary.
-// Service owns the rest: the demo read-only guard, store-availability errors,
+// Service handles store-availability errors,
 // app.App construction, backup orchestration, the sync client cache, audit
 // queries and diagnostics.
 //
@@ -20,24 +20,20 @@ import (
 	"context"
 	"time"
 
+	"yunshu/internal/agentauth"
 	"yunshu/internal/app"
 	"yunshu/internal/model"
 	"yunshu/internal/obs"
 	"yunshu/internal/store"
 )
 
-// Workspace dataset keys reported by Runtime.Dataset.
-const (
-	DatasetDemo = "demo"
-	DatasetReal = "real"
-)
+// DatasetReal identifies the local SQLite workspace.
+const DatasetReal = "real"
 
 // Runtime is the state a desktop shell provides to Service. Implementations
 // must be safe for concurrent use: mygo runs every bound call on its own
 // goroutine.
 type Runtime interface {
-	// Dataset reports the active workspace dataset, DatasetDemo or DatasetReal.
-	Dataset() string
 	// Clock returns the shell's injected clock, which must not be nil.
 	// Service never reads the wall clock itself (spec/time-and-timezone.md).
 	Clock() func() time.Time
@@ -51,7 +47,7 @@ type Runtime interface {
 // WorkspaceStatus is the part of a shell's Workspace.Info that shared
 // bindings read.
 type WorkspaceStatus struct {
-	// Dataset is the active dataset key, DatasetDemo or DatasetReal.
+	// Dataset is the active dataset key, DatasetReal.
 	Dataset string
 	// AsOf is the RFC 3339 as-of instant of the active dataset.
 	AsOf string
@@ -62,9 +58,10 @@ type WorkspaceStatus struct {
 // Service implements the bindings both shells expose. It is safe for
 // concurrent use. Create one with New; the zero value is not usable.
 type Service struct {
-	rt        Runtime
-	logs      func() *obs.Manager
-	clientLog clientLogLimiter
+	rt            Runtime
+	agentVaultDir func() (string, error)
+	logs          func() *obs.Manager
+	clientLog     clientLogLimiter
 }
 
 // Option configures a Service.
@@ -82,12 +79,17 @@ func WithLogs(logs func() *obs.Manager) Option {
 	}
 }
 
+// WithAgentVaultDir binds vault operations to a shell-owned directory.
+func WithAgentVaultDir(resolve func() (string, error)) Option {
+	return func(s *Service) { s.agentVaultDir = resolve }
+}
+
 // New returns a Service backed by rt.
 func New(rt Runtime, opts ...Option) *Service {
 	if rt == nil {
 		panic("desktop: New requires a Runtime")
 	}
-	s := &Service{rt: rt, logs: obs.Default}
+	s := &Service{rt: rt, agentVaultDir: func() (string, error) { return agentauth.ResolveVaultDir("") }, logs: obs.Default}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(s)
@@ -112,12 +114,6 @@ func errStoreNotReady() error {
 	return app.NewError(model.CodeStorageUnavailable, true, storeNotReadyMessage)
 }
 
-// errDemoReadOnly rejects an operation in the demo dataset. action completes
-// the sentence, for example "写操作" or "同步".
-func errDemoReadOnly(action string) error {
-	return app.NewError(model.CodePermissionDenied, false, "演示数据模式为只读，请切换到真实数据后再执行"+action)
-}
-
 func (s *Service) now() time.Time { return s.rt.Clock()() }
 
 func (s *Service) newApp(st *store.Store) *app.App {
@@ -125,7 +121,6 @@ func (s *Service) newApp(st *store.Store) *app.App {
 }
 
 // ReadApp returns an app.App for read-only queries of persisted entities.
-// It works in either dataset: demo mode only isolates writes.
 func (s *Service) ReadApp() (*app.App, error) {
 	st, err := s.rt.Store()
 	if err != nil {
@@ -137,12 +132,8 @@ func (s *Service) ReadApp() (*app.App, error) {
 	return s.newApp(st), nil
 }
 
-// WriteApp returns an app.App for audited writes. The demo dataset is
-// read-only, so demo and real data stay isolated.
+// WriteApp returns an app.App for audited writes.
 func (s *Service) WriteApp() (*app.App, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return nil, errDemoReadOnly("写操作")
-	}
 	st, err := s.rt.Store()
 	if err != nil || st == nil {
 		return nil, errStoreNotReady()
@@ -161,7 +152,7 @@ func Query[A, R any](s *Service, method func(*app.App, context.Context, A) (R, e
 }
 
 // Command runs an app.App write method such as (*app.App).RecordEntry with
-// arg. It fails with YUNSHU_PERMISSION_DENIED in the demo dataset.
+// arg.
 func Command[A, R any](s *Service, method func(*app.App, context.Context, A) (R, error), arg A) (R, error) {
 	a, err := s.WriteApp()
 	if err != nil {

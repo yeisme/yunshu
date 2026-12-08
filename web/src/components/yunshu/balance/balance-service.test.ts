@@ -289,11 +289,11 @@ describe("balance-service", () => {
     expect(isRealBalanceDataset("real")).toBe(true);
     expect(isRealBalanceDataset("demo")).toBe(false);
     expect(canMutateBalanceDataset("demo", false)).toBe(false);
-    expect(canMutateBalanceDataset("demo", true)).toBe(true);
+    expect(canMutateBalanceDataset(undefined, true)).toBe(false);
     expect(canMutateBalanceDataset("real", false)).toBe(true);
 
     expect(getBalanceWriteNotice("real", false)).toBe(null);
     expect(getBalanceWriteNotice("demo", false)?.readOnly).toBe(true);
-    expect(getBalanceWriteNotice("demo", true)?.readOnly).toBe(false);
+    expect(getBalanceWriteNotice(undefined, true)?.readOnly).toBe(true);
   });
 });
