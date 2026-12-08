@@ -10,6 +10,8 @@
     "build:macos": "bash ./build-macos.sh",
     "build:windows": "bash ./build-windows.sh",
     "generate": "mygo generate",
+    "dev:pages": "PAGES_BASE=/ vite --config vite.showcase.config.ts --port 5174",
+    "build:pages": "vite build --config vite.showcase.config.ts",
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
