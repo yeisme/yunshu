@@ -4,6 +4,7 @@ import { AnimatedAmount } from "@/components/yunshu/motion";
 import { resolveBrandCardRecipe, type BrandCardRecipe } from "@/lib/brand-cards";
 import type { DeckTicket } from "@/lib/derive/subscription-deck";
 import { currencyExponent, formatCurrencyAmount } from "@/lib/fx";
+import { money } from "@/lib/format";
 import {
   FAN_MOBILE,
   FAN_STAGE_DESKTOP,
@@ -14,8 +15,64 @@ import {
 } from "@/lib/motion/physics";
 import { useMotionMode } from "@/lib/motion/use-motion";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
+import { cn } from "@/lib/utils";
 import { billingPeriodLabel } from "./subscription-service";
 import { clamp, dateLabel, useScrubGesture, type ScrubChannel, type ScrubFrame } from "./scrub-channel";
+
+export type DeckTicketFace = DeckTicket & { previous_amount_minor?: number | null };
+
+const ANNUAL_MULTIPLIER: Partial<Record<DeckTicket["billing_period"], number>> = {
+  weekly: 52,
+  monthly: 12,
+  quarterly: 4,
+  half_yearly: 2,
+};
+
+export function cadenceShortLabel(period: DeckTicket["billing_period"]): string {
+  switch (period) {
+    case "weekly":
+      return "周付";
+    case "monthly":
+      return "月付";
+    case "quarterly":
+      return "季付";
+    case "half_yearly":
+      return "半年付";
+    case "yearly":
+      return "年付";
+    default:
+      return "";
+  }
+}
+
+function compactStubAmount(minor: number, currency: string): string {
+  if (!Number.isSafeInteger(minor)) return "—";
+  if (currency === "CNY" && minor % 100 === 0) {
+    return money(minor, "CNY", { whole: true });
+  }
+  return formatCurrencyAmount(minor, currency);
+}
+
+export function stubMicroLabel(ticket: DeckTicketFace, masked: boolean): string {
+  if (masked) return "";
+  const amount = ticket.amount_minor;
+  if (amount == null || !Number.isSafeInteger(amount)) return "";
+  if (ticket.price_up) {
+    const prev = ticket.previous_amount_minor;
+    if (prev != null && Number.isSafeInteger(prev) && prev !== amount) {
+      return `原 ${compactStubAmount(prev, ticket.currency)} → ${compactStubAmount(amount, ticket.currency)}`;
+    }
+  }
+  const mult = ANNUAL_MULTIPLIER[ticket.billing_period];
+  if (mult != null) {
+    const annualBig = BigInt(amount) * BigInt(mult);
+    if (annualBig <= BigInt(Number.MAX_SAFE_INTEGER) && annualBig >= BigInt(Number.MIN_SAFE_INTEGER)) {
+      const annualText = `年化 ${compactStubAmount(Number(annualBig), ticket.currency)}`;
+      return ticket.price_up ? `新价 · ${annualText}` : annualText;
+    }
+  }
+  return ticket.price_up ? "涨价首期生效" : "";
+}
 
 export function ticketAmount(ticket: Pick<DeckTicket, "amount_minor" | "currency">, masked: boolean) {
   return masked
@@ -101,7 +158,7 @@ function Face({
   sameDayIndex,
   sameDayTotal,
 }: {
-  ticket: DeckTicket;
+  ticket: DeckTicketFace;
   center: boolean;
   masked: boolean;
   sameDayIndex: number;
@@ -109,13 +166,17 @@ function Face({
 }) {
   const recipe = resolveBrandCardRecipe(ticket.merchant_name);
   const { theme } = recipe;
+  const cadenceText = cadenceShortLabel(ticket.billing_period);
+  const microText = stubMicroLabel(ticket, masked);
 
-  const surfaceStyle: CSSProperties = {
+  const surfaceStyle = {
     backgroundImage: theme.bgGradient,
     backgroundColor: theme.surfaceColor,
     color: theme.inkColor,
     boxShadow: `inset 0 1px 0 ${theme.borderColor}, inset 0 0 0 1px ${theme.borderColor}`,
-  };
+    "--ticket-rim": theme.borderColor,
+    "--ticket-brand-color": theme.surfaceColor,
+  } as CSSProperties;
 
   const pillStyle: CSSProperties = {
     backgroundColor: theme.pillBg,
@@ -128,11 +189,23 @@ function Face({
       data-slot="brand-ticket-face"
       data-brand-card={theme.brandKey ?? "fallback"}
       data-light-card={theme.isLightCard ? "true" : "false"}
-      className="ys-ticket ys-ticket-vertical relative grid grid-rows-[61%_1fr] overflow-hidden text-center"
+      className={cn(
+        "ys-ticket ys-ticket-vertical ys-ticket-pass relative grid grid-rows-[61%_1fr] overflow-hidden text-center",
+        center && "ys-ticket-pass-center motion-safe:hover:-translate-y-1 transition-transform duration-200",
+      )}
       style={surfaceStyle}
     >
       <MonochromeGlyph recipe={recipe} kind="watermark" />
       {center && <span className="ys-ticket-specular" aria-hidden="true" />}
+      <span
+        data-field="cadence"
+        data-testid={center && cadenceText ? "subs-ticket-cadence-pill" : undefined}
+        hidden={!cadenceText}
+        className="absolute top-2.5 left-2.5 z-2 inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium backdrop-blur-xs"
+        style={pillStyle}
+      >
+        {cadenceText}
+      </span>
       <span
         data-field="same-day"
         data-testid={center && sameDayTotal > 1 ? "subs-ticket-same-day-pill" : undefined}
@@ -166,12 +239,8 @@ function Face({
           {dateLabel(ticket.date)}
         </span>
       </span>
-      <span className="relative z-1 flex min-w-0 flex-col items-center justify-center gap-1.5 px-4 pt-3 pb-3.5">
-        <span
-          className="absolute inset-x-4 top-0 border-t border-dashed"
-          style={{ borderColor: theme.borderColor }}
-          aria-hidden="true"
-        />
+      <span className="relative z-1 flex min-w-0 flex-col items-center justify-center gap-1 px-4 pt-2.5 pb-3">
+        <span data-slot="ticket-tear-line" className="ys-ticket-perf" aria-hidden="true" />
         <span
           data-field="amount"
           className="num max-w-full truncate text-xl leading-none font-semibold tracking-tight"
@@ -195,12 +264,33 @@ function Face({
           <span>{kindLabel(ticket)}</span>
         </span>
         <span
-          data-field="foreign"
-          hidden={ticket.currency === "CNY"}
-          className="text-[11px]"
+          data-field="stub-micro-row"
+          hidden={!microText && ticket.currency === "CNY"}
+          className="num flex max-w-full items-center justify-center gap-1 text-[11px] leading-tight"
           style={{ color: theme.mutedInkColor }}
         >
-          外币 · 不折算
+          <span
+            data-field="stub-micro"
+            data-testid={center && microText ? "subs-ticket-stub-micro" : undefined}
+            hidden={!microText}
+            className="truncate"
+          >
+            {microText}
+          </span>
+          <span
+            data-field="stub-sep"
+            hidden={!microText || ticket.currency === "CNY"}
+            aria-hidden="true"
+          >
+            ·
+          </span>
+          <span
+            data-field="foreign"
+            hidden={ticket.currency === "CNY"}
+            className="shrink-0"
+          >
+            {microText ? "不折算" : "外币 · 不折算"}
+          </span>
         </span>
       </span>
     </span>
@@ -236,18 +326,22 @@ function updateMonochromeSvg(host: Element | null, recipe: BrandCardRecipe, size
 
 function paintPreview(
   el: HTMLElement,
-  t: DeckTicket,
+  t: DeckTicketFace,
   masked: boolean,
   sameDay: { index: number; total: number },
 ) {
   const recipe = resolveBrandCardRecipe(t.merchant_name);
   const { theme } = recipe;
+  const cadenceText = cadenceShortLabel(t.billing_period);
+  const microText = stubMicroLabel(t, masked);
   const face = el.querySelector<HTMLElement>('[data-slot="brand-ticket-face"]');
   if (face) {
     face.style.backgroundImage = theme.bgGradient;
     face.style.backgroundColor = theme.surfaceColor;
     face.style.color = theme.inkColor;
     face.style.boxShadow = `inset 0 1px 0 ${theme.borderColor}, inset 0 0 0 1px ${theme.borderColor}`;
+    face.style.setProperty("--ticket-rim", theme.borderColor);
+    face.style.setProperty("--ticket-brand-color", theme.surfaceColor);
     face.dataset.brandCard = theme.brandKey ?? "fallback";
     face.dataset.lightCard = theme.isLightCard ? "true" : "false";
   }
@@ -286,6 +380,14 @@ function paintPreview(
     kind.style.color = theme.inkColor;
     kind.style.boxShadow = `inset 0 0 0 1px ${theme.borderColor}`;
   }
+  const cadenceNode = el.querySelector<HTMLElement>('[data-field="cadence"]');
+  if (cadenceNode) {
+    cadenceNode.toggleAttribute("hidden", !cadenceText);
+    cadenceNode.textContent = cadenceText;
+    cadenceNode.style.backgroundColor = theme.pillBg;
+    cadenceNode.style.color = theme.inkColor;
+    cadenceNode.style.boxShadow = `inset 0 0 0 1px ${theme.borderColor}`;
+  }
   const sameDayNode = el.querySelector<HTMLElement>('[data-field="same-day"]');
   if (sameDayNode) {
     sameDayNode.toggleAttribute("hidden", sameDay.total <= 1);
@@ -294,16 +396,31 @@ function paintPreview(
     sameDayNode.style.color = theme.inkColor;
     sameDayNode.style.boxShadow = `inset 0 0 0 1px ${theme.borderColor}`;
   }
+  const microRow = el.querySelector<HTMLElement>('[data-field="stub-micro-row"]');
+  if (microRow) {
+    microRow.toggleAttribute("hidden", !microText && t.currency === "CNY");
+    microRow.style.color = theme.mutedInkColor;
+  }
+  const microNode = el.querySelector<HTMLElement>('[data-field="stub-micro"]');
+  if (microNode) {
+    microNode.toggleAttribute("hidden", !microText);
+    microNode.textContent = microText;
+  }
+  const sepNode = el.querySelector<HTMLElement>('[data-field="stub-sep"]');
+  if (sepNode) {
+    sepNode.toggleAttribute("hidden", !microText || t.currency === "CNY");
+  }
   const foreign = el.querySelector<HTMLElement>('[data-field="foreign"]');
   if (foreign) {
     foreign.toggleAttribute("hidden", t.currency === "CNY");
-    foreign.style.color = theme.mutedInkColor;
+    foreign.textContent = microText ? "不折算" : "外币 · 不折算";
   }
   el.style.setProperty("--card-hue", String(theme.brandHue));
+  el.style.setProperty("--ticket-brand-color", theme.surfaceColor);
 }
 
 export interface TicketControlProps {
-  tickets: readonly DeckTicket[];
+  tickets: readonly DeckTicketFace[];
   selected: number;
   channel: ScrubChannel;
   onCommit: (index: number) => void;
@@ -353,7 +470,7 @@ export function SubscriptionTicketDeck({
     function paint({ index, settled }: ScrubFrame) {
       const reach = settled ? 3 : 3.4;
       for (const [i, node] of previews)
-        if (Math.abs(i - index) > reach || settled) {
+        if (Math.abs(i - index) > reach || (settled && originals.has(i))) {
           node.remove();
           previews.delete(i);
         }
@@ -368,9 +485,12 @@ export function SubscriptionTicketDeck({
           const face = root.querySelector(".ys-ticket");
           if (!face) continue;
           node = document.createElement("div");
-          node.className = "ys-deck-card ys-ticket-shadow pointer-events-none";
+          node.className = "ys-deck-card ys-ticket-card ys-ticket-shadow pointer-events-none";
           node.setAttribute("aria-hidden", "true");
-          node.appendChild(face.cloneNode(true));
+          const clone = face.cloneNode(true) as HTMLElement;
+          clone.querySelector(".ys-ticket-specular")?.remove();
+          clone.classList.remove("ys-ticket-pass-center", "motion-safe:hover:-translate-y-1");
+          node.appendChild(clone);
           const ticket = tickets[i]!;
           paintPreview(node, ticket, masked, sameDayMeta.get(ticket.key) ?? { index: 1, total: 1 });
           root.appendChild(node);
@@ -383,6 +503,7 @@ export function SubscriptionTicketDeck({
         node.style.zIndex = String(pose.z);
         node.style.filter = pose.blurPx > 0 ? `blur(${pose.blurPx}px)` : "";
         node.dataset.offset = String(Math.round(offset));
+        node.dataset.side = offset < -0.25 ? "left" : offset > 0.25 ? "right" : "center";
         node.dataset.peek = Math.abs(offset) >= 0.5 && Math.abs(offset) <= 2.6 ? "true" : "false";
       }
     }
@@ -417,18 +538,19 @@ export function SubscriptionTicketDeck({
   }, [tickets, selected, channel, mode, masked, sameDayMeta]);
 
   function keyDown(e: KeyboardEvent) {
-    const index = { ArrowLeft: selected - 1, ArrowRight: selected + 1, Home: 0, End: tickets.length - 1 }[e.key];
+    const current = channel.target();
+    const index = { ArrowLeft: current - 1, ArrowRight: current + 1, Home: 0, End: tickets.length - 1 }[e.key];
     if (index == null) return;
     e.preventDefault();
     const target = clamp(index, 0, tickets.length - 1);
     focusAfter.current = target !== selected;
-    gesture.settle(target);
+    channel.animateTo(target, { onComplete: onCommit });
   }
 
   return (
     <div
       ref={stage}
-      className="ys-deck touch-pan-y overflow-clip [&_[data-alert]]:bg-negative-bg [&_[data-alert]]:text-negative"
+      className="ys-deck ys-ticket-stage touch-pan-y overflow-clip [&_[data-alert]]:bg-negative-bg [&_[data-alert]]:text-negative"
       data-testid="subs-ticket-deck"
       {...gesture.events}
     >
@@ -440,9 +562,13 @@ export function SubscriptionTicketDeck({
           const pose = fanStagePose3D(f, FAN_STAGE_DESKTOP);
           const brandTheme = resolveBrandCardRecipe(t.merchant_name).theme;
           const props = {
-            className: "ys-deck-card ys-ticket-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+            className: cn(
+              "ys-deck-card ys-ticket-card ys-ticket-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+              center && "ys-ticket-card-center",
+            ),
             "data-offset": f,
             "data-index": i,
+            "data-side": f < 0 ? "left" : f > 0 ? "right" : "center",
             "data-peek": Math.abs(f) >= 1 && Math.abs(f) <= 2 ? "true" : "false",
             style: {
               transform: fanStageCssTransform3D(f, FAN_STAGE_DESKTOP),
@@ -450,6 +576,7 @@ export function SubscriptionTicketDeck({
               zIndex: pose.z,
               filter: pose.blurPx > 0 ? `blur(${pose.blurPx}px)` : undefined,
               "--card-hue": brandTheme.brandHue,
+              "--ticket-brand-color": brandTheme.surfaceColor,
             } as CSSProperties,
           };
           const meta = sameDayMeta.get(t.key) ?? { index: 1, total: 1 };
@@ -482,7 +609,7 @@ export function SubscriptionTicketDeck({
               {...props}
               aria-hidden="true"
               onClick={() => {
-                if (!gesture.suppressClick.current) gesture.settle(i);
+                if (!gesture.suppressClick.current) channel.animateTo(i, { onComplete: onCommit });
               }}
             >
               {face}
@@ -499,7 +626,8 @@ export function SubscriptionTicketDeck({
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              if (selected > 0) gesture.settle(selected - 1);
+              const target = clamp(channel.target() - 1, 0, tickets.length - 1);
+              if (target !== channel.target() || selected > 0) channel.animateTo(target, { onComplete: onCommit });
             }}
             aria-label="上一张订阅卡"
             className="ys-deck-nav-btn left-2 sm:left-3"
@@ -513,7 +641,10 @@ export function SubscriptionTicketDeck({
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              if (selected < tickets.length - 1) gesture.settle(selected + 1);
+              const target = clamp(channel.target() + 1, 0, tickets.length - 1);
+              if (target !== channel.target() || selected < tickets.length - 1) {
+                channel.animateTo(target, { onComplete: onCommit });
+              }
             }}
             aria-label="下一张订阅卡"
             className="ys-deck-nav-btn right-2 sm:right-3"

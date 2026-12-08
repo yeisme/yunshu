@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatedAmount } from "@/components/yunshu/motion";
-import { resolveBrandCardTheme } from "@/lib/brand-cards";
+import { resolveBrandCardTheme, type BrandCardTheme } from "@/lib/brand-cards";
 import type { CoverageResult, DeckTicket, MonthSplit } from "@/lib/derive/subscription-deck";
 import { currencyExponent, formatCurrencyAmount } from "@/lib/fx";
 import { money, relDays } from "@/lib/format";
@@ -8,8 +8,8 @@ import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { cn } from "@/lib/utils";
 import { AccountCoverageStrip } from "./AccountCoverageStrip";
 import { DateRulerScrubber } from "./DateRulerScrubber";
-import { SubscriptionTicketDeck, ticketAmount } from "./SubscriptionTicketDeck";
-import { clamp, createScrubChannel, dateLabel } from "./scrub-channel";
+import { SubscriptionTicketDeck, ticketAmount, type DeckTicketFace } from "./SubscriptionTicketDeck";
+import { clamp, createScrubChannel, dateLabel, type ScrubChannel } from "./scrub-channel";
 
 /** 纯整数分聚合同一天的预计扣费总额；绝不跨币种相加。 */
 export function formatSameDaySummary(sameDay: readonly DeckTicket[], masked: boolean): string {
@@ -50,6 +50,129 @@ function sameDayChipAmount(ticket: Pick<DeckTicket, "amount_minor" | "currency">
   return formatCurrencyAmount(ticket.amount_minor, ticket.currency);
 }
 
+export function SameDayTicketChips({
+  date,
+  entries,
+  selected,
+  themes,
+  masked,
+  channel,
+  onCommit,
+}: {
+  date: string;
+  entries: readonly { ticket: DeckTicketFace; deckIndex: number }[];
+  selected: number;
+  themes: readonly BrandCardTheme[];
+  masked: boolean;
+  channel: ScrubChannel;
+  onCommit: (index: number) => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={`${dateLabel(date)} 同日订阅切换`}
+      data-testid="subs-same-day-switcher"
+      className="flex flex-wrap items-center gap-1.5"
+    >
+      {entries.map(({ ticket: item, deckIndex }) => {
+        const isActive = deckIndex === selected;
+        const itemTheme = themes[deckIndex];
+        return (
+          <button
+            key={item.key}
+            type="button"
+            aria-pressed={isActive}
+            data-testid={`subs-same-day-chip-${item.subscription_id}`}
+            onClick={() => {
+              channel.animateTo(deckIndex, { onComplete: onCommit });
+            }}
+            className={cn(
+              "inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-9",
+              isActive
+                ? "border-primary/45 bg-primary/12 font-medium text-foreground shadow-2xs"
+                : "border-border-hairline bg-muted/45 text-muted-foreground hover:bg-muted/80 hover:text-foreground",
+            )}
+          >
+            <span
+              aria-hidden="true"
+              className="size-1.5 shrink-0 rounded-full"
+              style={{ backgroundColor: itemTheme?.surfaceColor ?? "var(--primary)" }}
+            />
+            <span className="max-w-36 truncate">{item.merchant_name}</span>
+            <span className="num shrink-0 text-[11px] text-muted-foreground">
+              {sameDayChipAmount(item, masked)}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function DeckPaginationDots({
+  tickets,
+  selected,
+  activeTheme,
+  themes,
+  masked,
+  channel,
+  onCommit,
+}: {
+  tickets: readonly DeckTicketFace[];
+  selected: number;
+  activeTheme: BrandCardTheme | null;
+  themes: readonly BrandCardTheme[];
+  masked: boolean;
+  channel: ScrubChannel;
+  onCommit: (index: number) => void;
+}) {
+  return (
+    <div
+      className="flex flex-wrap items-center justify-center gap-0.5"
+      role="tablist"
+      aria-label="切换订阅票根"
+      data-testid="subs-deck-dots"
+    >
+      {tickets.map((t, idx) => {
+        const active = idx === selected;
+        const amount = ticketAmount(t, masked);
+        const dotTitle = `${t.merchant_name} · ${dateLabel(t.date)} · ${amount}`;
+        const dotTheme = themes[idx];
+        return (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            title={dotTitle}
+            aria-label={`切换到第 ${idx + 1} 张：${dotTitle}`}
+            onClick={() => {
+              channel.animateTo(idx, { onComplete: onCommit });
+            }}
+            className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-full px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-8 max-md:min-w-6"
+          >
+            <span
+              aria-hidden="true"
+              data-dot-active={active ? "true" : undefined}
+              className={cn(
+                "block h-1.5 rounded-full transition-all duration-300",
+                active
+                  ? "w-6 ring-1 ring-foreground/15"
+                  : "w-1.5 bg-foreground/35 hover:bg-foreground/60",
+              )}
+              style={
+                active
+                  ? { backgroundColor: activeTheme?.surfaceColor ?? dotTheme?.surfaceColor ?? "var(--primary)" }
+                  : undefined
+              }
+            />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function SubscriptionTicketHero({
   asOf,
   tickets,
@@ -60,7 +183,7 @@ export function SubscriptionTicketHero({
   onOpen,
 }: {
   asOf: string;
-  tickets: readonly DeckTicket[];
+  tickets: readonly DeckTicketFace[];
   excludedUnknownCycle: number;
   month: MonthSplit;
   coverage: CoverageResult;
@@ -94,6 +217,8 @@ export function SubscriptionTicketHero({
     [sameDayTickets, masked],
   );
 
+  useLayoutEffect(() => () => channel.stop(), [channel]);
+
   useLayoutEffect(() => {
     const unsubscribe = channel.subscribe(({ index }) => {
       if (!themes.length || !glowStopRef.current) return;
@@ -104,7 +229,9 @@ export function SubscriptionTicketHero({
         glowMidStopRef.current?.setAttribute("stop-color", t.surfaceColor);
       }
     });
-    channel.index(selected, true);
+    if (channel.get().settled) {
+      channel.index(selected, true);
+    }
     return () => {
       unsubscribe();
     };
@@ -182,9 +309,7 @@ export function SubscriptionTicketHero({
                   type="button"
                   className="min-h-8 cursor-pointer rounded-lg border border-border-hairline bg-card/85 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => {
-                    channel.stop();
-                    channel.index(0, true);
-                    commit(0);
+                    channel.animateTo(0, { onComplete: commit });
                   }}
                 >
                   回到最近
@@ -193,82 +318,27 @@ export function SubscriptionTicketHero({
             </div>
           </div>
           {sameDayTickets.length > 1 && (
-            <div
-              role="group"
-              aria-label={`${dateLabel(ticket.date)} 同日订阅切换`}
-              data-testid="subs-same-day-switcher"
-              className="flex flex-wrap items-center gap-1.5"
-            >
-              {sameDayTickets.map(({ ticket: item, deckIndex }) => {
-                const isActive = deckIndex === selected;
-                const itemTheme = themes[deckIndex];
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    aria-pressed={isActive}
-                    data-testid={`subs-same-day-chip-${item.subscription_id}`}
-                    onClick={() => {
-                      channel.stop();
-                      channel.index(deckIndex, true);
-                      commit(deckIndex);
-                    }}
-                    className={cn(
-                      "inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-9",
-                      isActive
-                        ? "border-primary/45 bg-primary/12 font-medium text-foreground shadow-2xs"
-                        : "border-border-hairline bg-muted/45 text-muted-foreground hover:bg-muted/80 hover:text-foreground",
-                    )}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: itemTheme?.surfaceColor ?? "var(--primary)" }}
-                    />
-                    <span className="max-w-36 truncate">{item.merchant_name}</span>
-                    <span className="num shrink-0 text-[11px] text-muted-foreground">
-                      {sameDayChipAmount(item, masked)}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            <SameDayTicketChips
+              date={ticket.date}
+              entries={sameDayTickets}
+              selected={selected}
+              themes={themes}
+              masked={masked}
+              channel={channel}
+              onCommit={commit}
+            />
           )}
           <SubscriptionTicketDeck {...control} onOpen={onOpen} />
           {tickets.length > 1 && tickets.length <= 16 && (
-            <div
-              className="flex flex-wrap items-center justify-center gap-0.5"
-              role="tablist"
-              aria-label="切换订阅票根"
-              data-testid="subs-deck-dots"
-            >
-              {tickets.map((t, idx) => {
-                const active = idx === selected;
-                return (
-                  <button
-                    key={t.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    aria-label={`切换到第 ${idx + 1} 张：${t.merchant_name}`}
-                    onClick={() => {
-                      channel.stop();
-                      channel.index(idx, true);
-                      commit(idx);
-                    }}
-                    className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-full px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-8 max-md:min-w-6"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "block h-1.5 rounded-full transition-all",
-                        active ? "w-5 bg-primary" : "w-1.5 bg-foreground/35 hover:bg-foreground/60",
-                      )}
-                    />
-                  </button>
-                );
-              })}
-            </div>
+            <DeckPaginationDots
+              tickets={tickets}
+              selected={selected}
+              activeTheme={activeTheme}
+              themes={themes}
+              masked={masked}
+              channel={channel}
+              onCommit={commit}
+            />
           )}
           <DateRulerScrubber {...control} asOf={asOf} />
         </>

@@ -24,42 +24,174 @@ export interface ScrubFrame {
   day: number;
   settled: boolean;
 }
+export interface AnimateToOptions {
+  onComplete?: (index: number) => void;
+  byDay?: boolean;
+  velocity?: number;
+}
 export function createScrubChannel(days: readonly number[]) {
   const stops = [...new Set(days)];
   let frame: ScrubFrame = { index: 0, day: days[0] ?? 0, settled: true };
   const listeners = new Set<(frame: ScrubFrame) => void>();
   let cancel: (() => void) | undefined;
+  let activeVelocity = 0;
+  let activeTarget: number | null = null;
   function publish(index: number, day: number, settled: boolean) {
     frame = { index, day, settled };
     for (const paint of listeners) paint(frame);
+  }
+  function stop() {
+    cancel?.();
+    cancel = undefined;
+    activeVelocity = 0;
+    activeTarget = null;
+  }
+  function claim(cleanup: () => void) {
+    cancel?.();
+    cancel = cleanup;
+  }
+  function release(cleanup: () => void) {
+    if (cancel === cleanup) cancel = undefined;
+  }
+  function index(pos: number, settled = false) {
+    if (settled) {
+      activeVelocity = 0;
+      activeTarget = null;
+    }
+    publish(pos, indexToDay(pos, days), settled);
+  }
+  function day(pos: number) {
+    publish(dayToIndex(pos, days), pos, false);
+  }
+  function animateTo(targetIndex: number, opts?: AnimateToOptions) {
+    if (days.length === 0) {
+      stop();
+      return;
+    }
+    const target = clamp(Math.round(targetIndex), 0, days.length - 1);
+    const prevVelocity = activeVelocity;
+    const targetDay = days[target] ?? 0;
+    const useDayAxis = Boolean(opts?.byDay) && Math.abs(targetDay - frame.day) > 0.0015;
+    const from = useDayAxis ? frame.day : frame.index;
+    const to = useDayAxis ? targetDay : target;
+
+    const finishImmediate = () => {
+      stop();
+      publish(target, targetDay, true);
+      opts?.onComplete?.(target);
+    };
+
+    const mode = readMotionMode();
+    const canRaf = typeof requestAnimationFrame === "function" && typeof cancelAnimationFrame === "function";
+    const initialVelocity =
+      opts?.velocity !== undefined
+        ? opts.velocity
+        : Math.sign(to - from) === Math.sign(prevVelocity)
+          ? clamp(prevVelocity, -24, 24)
+          : clamp(prevVelocity * 0.35, -8, 8);
+
+    if (
+      mode === "reduced" ||
+      !canRaf ||
+      (isSpringAtRest(from, initialVelocity, to) && Math.abs(frame.index - target) < 0.0015)
+    ) {
+      finishImmediate();
+      return;
+    }
+
+    let cancelled = false;
+    let rafId = 0;
+    const cleanup = () => {
+      if (cancelled) return;
+      cancelled = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = 0;
+      activeTarget = null;
+    };
+
+    claim(cleanup);
+    activeTarget = target;
+    frame = { index: frame.index, day: frame.day, settled: false };
+
+    const cardsSpan = Math.max(Math.abs(target - frame.index), useDayAxis ? Math.abs(to - from) / 4 : 0);
+    // Adaptive duration: ~280ms for 1-card hop, ~360-520ms for multi-card jumps (3-15 cards).
+    const duration =
+      mode === "subtle"
+        ? clamp(Math.round(220 + Math.sqrt(Math.max(0, cardsSpan - 1)) * 42), 220, 360)
+        : clamp(Math.round(280 + Math.sqrt(Math.max(0, cardsSpan - 1)) * 64), 280, 520);
+    // Match spring settling time ln(500) / (zeta * omega) to adaptive duration for zero end-pop.
+    const zeta = useDayAxis ? SPRINGS.glide.zeta : cardsSpan > 1.5 ? 0.84 : 0.78;
+    const omega = Math.log(500) / (zeta * (duration / 1000));
+    const springCfg = { zeta, omega };
+
+    let started: number | null = null;
+    let previous = 0;
+    let pos = from;
+    let vel = initialVelocity;
+
+    const finish = () => {
+      if (cancelled) return;
+      cancelled = true;
+      rafId = 0;
+      activeVelocity = 0;
+      activeTarget = null;
+      release(cleanup);
+      publish(target, targetDay, true);
+      opts?.onComplete?.(target);
+    };
+
+    function tick(now: number) {
+      if (cancelled) return;
+      if (started === null) {
+        started = now - 16;
+        previous = started;
+      }
+      const elapsed = Math.max(0, now - started);
+      const t = elapsed / duration;
+      if (t >= 1) {
+        finish();
+        return;
+      }
+      const dt = Math.max(1 / 240, Math.min(0.05, (now - previous) / 1000));
+      previous = now;
+      if (mode === "subtle") {
+        const nextPos = from + (to - from) * easeOutQuart(clamp(t, 0, 1));
+        vel = (nextPos - pos) / dt;
+        pos = nextPos;
+      } else {
+        [pos, vel] = advanceSpring(pos, vel, to, springCfg, dt);
+        if (isSpringAtRest(pos, vel, to)) {
+          finish();
+          return;
+        }
+      }
+      activeVelocity = vel;
+      if (useDayAxis) publish(dayToIndex(pos, days), pos, false);
+      else publish(pos, indexToDay(pos, days), false);
+      if (!cancelled) {
+        rafId = requestAnimationFrame(tick);
+      }
+    }
+
+    rafId = requestAnimationFrame(tick);
   }
   return {
     days,
     stops,
     get: () => frame,
+    target: () => activeTarget ?? clamp(Math.round(frame.index), 0, Math.max(0, days.length - 1)),
     subscribe(paint: (frame: ScrubFrame) => void) {
       listeners.add(paint);
       return () => {
         listeners.delete(paint);
       };
     },
-    stop() {
-      cancel?.();
-      cancel = undefined;
-    },
-    claim(cleanup: () => void) {
-      cancel?.();
-      cancel = cleanup;
-    },
-    release(cleanup: () => void) {
-      if (cancel === cleanup) cancel = undefined;
-    },
-    index(index: number, settled = false) {
-      publish(index, indexToDay(index, days), settled);
-    },
-    day(day: number) {
-      publish(dayToIndex(day, days), day, false);
-    },
+    stop,
+    claim,
+    release,
+    index,
+    day,
+    animateTo,
   };
 }
 export type ScrubChannel = ReturnType<typeof createScrubChannel>;
@@ -85,12 +217,10 @@ export function useScrubGesture(
   gap: () => number,
 ) {
   const drag = useRef<Drag | null>(null);
-  const raf = useRef(0);
   const suppressClick = useRef(false);
   const ruler = axis === "day";
   const max = ruler ? 30 : channel.days.length - 1;
   const owner = useRef(() => {
-    cancelAnimationFrame(raf.current);
     const d = drag.current;
     drag.current = null;
     if (d) {
@@ -105,40 +235,16 @@ export function useScrubGesture(
     },
     [channel, owner, selected],
   );
+  useLayoutEffect(
+    () => () => {
+      channel.stop();
+    },
+    [channel],
+  );
   function settle(target: number, velocity = 0, byDay = false) {
-    channel.claim(owner);
-    const frame = channel.get();
-    const from = byDay ? frame.day : frame.index;
-    const to = byDay ? channel.days[target]! : target;
-    const finish = () => {
-      channel.index(target, true);
-      channel.release(owner);
-      onCommit(target);
-    };
-    const mode = readMotionMode();
-    if (mode === "reduced" || isSpringAtRest(from, velocity, to)) return finish();
-    const started = performance.now();
-    let previous = started;
-    let pos = from;
-    const duration = mode === "subtle" ? 260 : byDay ? 380 : 460;
-    function animate(now: number) {
-      const t = (now - started) / duration;
-      if (t >= 1) return finish();
-      if (mode === "subtle") pos = from + (to - from) * easeOutQuart(t);
-      else
-        [pos, velocity] = advanceSpring(
-          pos,
-          velocity,
-          to,
-          byDay ? SPRINGS.glide : SPRINGS.snap,
-          (now - previous) / 1000,
-        );
-      previous = now;
-      if (byDay) channel.day(pos);
-      else channel.index(pos);
-      raf.current = requestAnimationFrame(animate);
-    }
-    raf.current = requestAnimationFrame(animate);
+    owner();
+    channel.release(owner);
+    channel.animateTo(target, { onComplete: onCommit, byDay, velocity });
   }
   function down(e: PointerEvent<HTMLElement>) {
     if (e.button !== 0 || !e.isPrimary) return;
