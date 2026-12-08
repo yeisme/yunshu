@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from "react";
 import { ChevronLeft, ChevronRight, OctagonAlert } from "lucide-react";
 import { AnimatedAmount } from "@/components/yunshu/motion";
 import { resolveBrandCardRecipe, type BrandCardRecipe } from "@/lib/brand-cards";
@@ -94,7 +94,19 @@ function MonochromeGlyph({
   );
 }
 
-function Face({ ticket, center, masked }: { ticket: DeckTicket; center: boolean; masked: boolean }) {
+function Face({
+  ticket,
+  center,
+  masked,
+  sameDayIndex,
+  sameDayTotal,
+}: {
+  ticket: DeckTicket;
+  center: boolean;
+  masked: boolean;
+  sameDayIndex: number;
+  sameDayTotal: number;
+}) {
   const recipe = resolveBrandCardRecipe(ticket.merchant_name);
   const { theme } = recipe;
 
@@ -121,6 +133,15 @@ function Face({ ticket, center, masked }: { ticket: DeckTicket; center: boolean;
     >
       <MonochromeGlyph recipe={recipe} kind="watermark" />
       {center && <span className="ys-ticket-specular" aria-hidden="true" />}
+      <span
+        data-field="same-day"
+        data-testid={center && sameDayTotal > 1 ? "subs-ticket-same-day-pill" : undefined}
+        hidden={sameDayTotal <= 1}
+        className="num absolute top-2.5 right-2.5 z-2 inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium backdrop-blur-xs"
+        style={pillStyle}
+      >
+        {sameDayTotal > 1 ? `同日 ${sameDayIndex}/${sameDayTotal}` : ""}
+      </span>
       <span className="relative z-1 flex min-w-0 flex-col items-center justify-center gap-1.5 px-5 pt-4 pb-3">
         <MonochromeGlyph recipe={recipe} kind="hero" />
         <span
@@ -213,7 +234,12 @@ function updateMonochromeSvg(host: Element | null, recipe: BrandCardRecipe, size
   }
 }
 
-function paintPreview(el: HTMLElement, t: DeckTicket, masked: boolean) {
+function paintPreview(
+  el: HTMLElement,
+  t: DeckTicket,
+  masked: boolean,
+  sameDay: { index: number; total: number },
+) {
   const recipe = resolveBrandCardRecipe(t.merchant_name);
   const { theme } = recipe;
   const face = el.querySelector<HTMLElement>('[data-slot="brand-ticket-face"]');
@@ -260,6 +286,14 @@ function paintPreview(el: HTMLElement, t: DeckTicket, masked: boolean) {
     kind.style.color = theme.inkColor;
     kind.style.boxShadow = `inset 0 0 0 1px ${theme.borderColor}`;
   }
+  const sameDayNode = el.querySelector<HTMLElement>('[data-field="same-day"]');
+  if (sameDayNode) {
+    sameDayNode.toggleAttribute("hidden", sameDay.total <= 1);
+    sameDayNode.textContent = sameDay.total > 1 ? `同日 ${sameDay.index}/${sameDay.total}` : "";
+    sameDayNode.style.backgroundColor = theme.pillBg;
+    sameDayNode.style.color = theme.inkColor;
+    sameDayNode.style.boxShadow = `inset 0 0 0 1px ${theme.borderColor}`;
+  }
   const foreign = el.querySelector<HTMLElement>('[data-field="foreign"]');
   if (foreign) {
     foreign.toggleAttribute("hidden", t.currency === "CNY");
@@ -289,6 +323,21 @@ export function SubscriptionTicketDeck({
   const { masked } = usePrivacy();
   const mode = useMotionMode();
   const gesture = useScrubGesture(channel, "index", selected, onCommit, () => step.current);
+  const sameDayMeta = useMemo(() => {
+    const byDate = new Map<string, DeckTicket[]>();
+    for (const t of tickets) {
+      const group = byDate.get(t.date);
+      if (group) group.push(t);
+      else byDate.set(t.date, [t]);
+    }
+    const meta = new Map<string, { index: number; total: number }>();
+    for (const group of byDate.values()) {
+      group.forEach((t, idx) => {
+        meta.set(t.key, { index: idx + 1, total: group.length });
+      });
+    }
+    return meta;
+  }, [tickets]);
   const start = Math.max(0, selected - 3);
   const mounted = tickets.slice(start, selected + 4);
 
@@ -323,7 +372,7 @@ export function SubscriptionTicketDeck({
           node.setAttribute("aria-hidden", "true");
           node.appendChild(face.cloneNode(true));
           const ticket = tickets[i]!;
-          paintPreview(node, ticket, masked);
+          paintPreview(node, ticket, masked, sameDayMeta.get(ticket.key) ?? { index: 1, total: 1 });
           root.appendChild(node);
           previews.set(i, node);
         }
@@ -365,7 +414,7 @@ export function SubscriptionTicketDeck({
       observer.disconnect();
       for (const node of previews.values()) node.remove();
     };
-  }, [tickets, selected, channel, mode, masked]);
+  }, [tickets, selected, channel, mode, masked, sameDayMeta]);
 
   function keyDown(e: KeyboardEvent) {
     const index = { ArrowLeft: selected - 1, ArrowRight: selected + 1, Home: 0, End: tickets.length - 1 }[e.key];
@@ -403,7 +452,16 @@ export function SubscriptionTicketDeck({
               "--card-hue": brandTheme.brandHue,
             } as CSSProperties,
           };
-          const face = <Face ticket={t} center={center} masked={masked} />;
+          const meta = sameDayMeta.get(t.key) ?? { index: 1, total: 1 };
+          const face = (
+            <Face
+              ticket={t}
+              center={center}
+              masked={masked}
+              sameDayIndex={meta.index}
+              sameDayTotal={meta.total}
+            />
+          );
           return center ? (
             <button
               key={`center-${t.key}`}

@@ -44,6 +44,15 @@ describe("brands registry & recognition", () => {
     expect(recognizeBrand("南方航空").brand?.key).toBe("csair");
     expect(recognizeBrand("Google One").brand?.key).toBe("google-one");
     expect(recognizeBrand("Cloudflare Workers").brand?.key).toBe("cloudflare");
+    expect(recognizeBrand("Cloudflare Pro").brand?.key).toBe("cloudflare");
+    expect(recognizeBrand("中国联通").brand?.key).toBe("china-unicom");
+    expect(recognizeBrand("中国电信").brand?.key).toBe("china-telecom");
+    expect(recognizeBrand("RackNerd VPS（洛杉矶）").brand?.key).toBe("racknerd");
+    expect(recognizeBrand("搬瓦工 VPS（CN2 GIA）").brand?.key).toBe("bandwagonhost");
+    expect(recognizeBrand("VPS 云主机").brand?.key).toBe("vps-cloud");
+    expect(recognizeBrand("Vultr VPS").brand?.key).toBe("vultr");
+    expect(recognizeBrand("华为云").brand?.key).toBe("huawei-cloud");
+    expect(recognizeBrand("华为商城").brand?.key).toBe("huawei");
     expect(recognizeBrand("未登记的街边小店").brand).toBe(null);
   });
 

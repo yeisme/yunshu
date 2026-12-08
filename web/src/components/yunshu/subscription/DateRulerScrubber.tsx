@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from "react";
 import { DetentRuler } from "@/components/yunshu/motion";
 import { addDays, relDays } from "@/lib/format";
 import { nearestDetent } from "@/lib/motion/physics";
@@ -19,6 +19,7 @@ export function DateRulerScrubber({
   onCommit,
 }: TicketControlProps & { asOf: string }) {
   const host = useRef<HTMLDivElement>(null);
+  const badgeTrack = useRef<HTMLDivElement>(null);
   const { masked } = usePrivacy();
   const gesture = useScrubGesture(
     channel,
@@ -27,6 +28,19 @@ export function DateRulerScrubber({
     onCommit,
     () => parseFloat(getComputedStyle(document.documentElement).fontSize) * 2.25,
   );
+  const dayCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const item of tickets) {
+      counts.set(item.dayOffset, (counts.get(item.dayOffset) ?? 0) + 1);
+    }
+    return counts;
+  }, [tickets]);
+  const hasMultiDay = useMemo(() => {
+    for (const count of dayCounts.values()) {
+      if (count >= 2) return true;
+    }
+    return false;
+  }, [dayCounts]);
   const ticket = tickets[selected];
   useLayoutEffect(() => {
     const ruler = host.current?.querySelector<HTMLElement>(".ys-ruler");
@@ -35,6 +49,13 @@ export function DateRulerScrubber({
       el,
       offset: Number(el.style.getPropertyValue("--i")),
     }));
+    const badgeNodes = badgeTrack.current
+      ? Array.from(badgeTrack.current.querySelectorAll<HTMLElement>("[data-ruler-multi-slot]"), (el) => ({
+          el,
+          offset: Number(el.dataset.rulerMultiSlot),
+          text: el.querySelector<HTMLElement>('[data-slot="ruler-multi-text"]'),
+        }))
+      : [];
     const needle = ruler.querySelector<HTMLElement>(".ys-ruler-needle")!;
     let center: number | undefined,
       lastStop: number | undefined,
@@ -42,6 +63,9 @@ export function DateRulerScrubber({
     function paint({ day, settled }: ScrubFrame) {
       const next = Math.floor(day);
       ruler!.style.setProperty("--pos", String(day));
+      if (badgeTrack.current) {
+        badgeTrack.current.style.transform = `translate3d(calc(${day} * -2.25rem), 0, 0)`;
+      }
       if (next !== center) {
         center = next;
         for (const { el, offset } of nodes) {
@@ -55,6 +79,24 @@ export function DateRulerScrubber({
             el.dataset.kind = at === 0 ? "today" : "event";
           }
         }
+        for (const { el, offset, text } of badgeNodes) {
+          const at = next + offset;
+          const count = dayCounts.get(at) ?? 0;
+          const visible = at >= 0 && at <= 30 && count >= 2;
+          el.hidden = !visible;
+          el.style.left = `calc(${at} * 2.25rem)`;
+          el.dataset.day = String(at);
+          el.dataset.count = String(count);
+          if (visible) el.dataset.testid = `subs-ruler-multi-badge-${at}`;
+          else delete el.dataset.testid;
+          if (text) text.textContent = visible ? `×${count}` : "";
+        }
+      }
+      for (const { el } of badgeNodes) {
+        if (el.hidden) continue;
+        const at = Number(el.dataset.day ?? "0");
+        const dist = Math.abs(at - day);
+        el.style.opacity = String(Math.max(0.28, 1 - dist / 5.5));
       }
       const nearest = nearestDetent(day, channel.stops);
       const stop = Math.abs(day - nearest) < 0.32 ? nearest : undefined;
@@ -78,8 +120,10 @@ export function DateRulerScrubber({
       // Restore fixed slot coordinates before a data refresh subscribes a new channel.
       for (const { el, offset } of nodes) el.style.setProperty("--i", String(offset));
     };
-  }, [channel, asOf]);
+  }, [channel, asOf, dayCounts]);
   if (!ticket) return null;
+  const initialDay = ticket.dayOffset;
+  const initialCenter = Math.floor(initialDay);
   function keyDown(e: KeyboardEvent) {
     const day = channel.days[selected]!;
     const targets: Record<string, number> = {
@@ -119,6 +163,40 @@ export function DateRulerScrubber({
       {...gesture.events}
     >
       <div inert aria-hidden="true" className="pointer-events-none">
+        {hasMultiDay && (
+          <div className="relative mb-0.5 h-4 overflow-clip" data-testid="subs-ruler-multi-strip">
+            <div
+              ref={badgeTrack}
+              className="absolute inset-y-0 left-1/2 will-change-transform"
+              style={{ transform: `translate3d(calc(${initialDay} * -2.25rem), 0, 0)` }}
+            >
+              {slots.map((offset) => {
+                const at = initialCenter + offset;
+                const count = dayCounts.get(at) ?? 0;
+                const visible = at >= 0 && at <= 30 && count >= 2;
+                const opacity = Math.max(0.28, 1 - Math.abs(at - initialDay) / 5.5);
+                return (
+                  <span
+                    key={offset}
+                    data-ruler-multi-slot={offset}
+                    data-day={at}
+                    data-count={count}
+                    data-testid={visible ? `subs-ruler-multi-badge-${at}` : undefined}
+                    hidden={!visible}
+                    style={{ left: `calc(${at} * 2.25rem)`, opacity } as CSSProperties}
+                    className="num absolute top-0 inline-flex h-4 -translate-x-1/2 items-center gap-0.5 rounded-full border border-primary/25 bg-primary/10 px-1.5 text-[11px] leading-none font-medium whitespace-nowrap text-primary"
+                  >
+                    <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                      <span className="size-1 rounded-full bg-primary" />
+                      <span className="size-1 rounded-full bg-primary/45" />
+                    </span>
+                    <span data-slot="ruler-multi-text">{visible ? `×${count}` : ""}</span>
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <DetentRuler
           surface="paper"
           value={0}

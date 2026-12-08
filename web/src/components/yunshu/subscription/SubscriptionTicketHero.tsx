@@ -2,14 +2,53 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatedAmount } from "@/components/yunshu/motion";
 import { resolveBrandCardTheme } from "@/lib/brand-cards";
 import type { CoverageResult, DeckTicket, MonthSplit } from "@/lib/derive/subscription-deck";
-import { currencyExponent } from "@/lib/fx";
-import { relDays } from "@/lib/format";
-import { usePrivacy } from "@/lib/privacy";
+import { currencyExponent, formatCurrencyAmount } from "@/lib/fx";
+import { money, relDays } from "@/lib/format";
+import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { cn } from "@/lib/utils";
 import { AccountCoverageStrip } from "./AccountCoverageStrip";
 import { DateRulerScrubber } from "./DateRulerScrubber";
 import { SubscriptionTicketDeck, ticketAmount } from "./SubscriptionTicketDeck";
 import { clamp, createScrubChannel, dateLabel } from "./scrub-channel";
+
+/** 纯整数分聚合同一天的预计扣费总额；绝不跨币种相加。 */
+export function formatSameDaySummary(sameDay: readonly DeckTicket[], masked: boolean): string {
+  const count = sameDay.length;
+  if (count <= 1) return "";
+  if (masked) return `当日 ${count} 项 · 合计 ${PRIVACY_MASK_TEXT}`;
+
+  const totals = new Map<string, number>();
+  let variableCount = 0;
+  for (const item of sameDay) {
+    if (item.amount_minor == null || !Number.isSafeInteger(item.amount_minor)) {
+      variableCount += 1;
+      continue;
+    }
+    totals.set(item.currency, (totals.get(item.currency) ?? 0) + item.amount_minor);
+  }
+  if (totals.size === 0) {
+    return `当日 ${count} 项 · 金额不定`;
+  }
+  const currencies = [...totals.keys()].sort((a, b) => (a === "CNY" ? -1 : b === "CNY" ? 1 : a.localeCompare(b)));
+  const parts = currencies.map((cur) => formatCurrencyAmount(totals.get(cur)!, cur));
+  const amountText =
+    currencies.length === 1
+      ? `合计 ${parts[0]}`
+      : currencies[0] === "CNY"
+        ? `合计 ${parts.join(" + ")}（含外币不折算）`
+        : `合计 ${parts.join(" + ")}（多币种不折算）`;
+  const varSuffix = variableCount > 0 ? ` · 另 ${variableCount} 项不定额` : "";
+  return `当日 ${count} 项 · ${amountText}${varSuffix}`;
+}
+
+function sameDayChipAmount(ticket: Pick<DeckTicket, "amount_minor" | "currency">, masked: boolean): string {
+  if (masked) return PRIVACY_MASK_TEXT;
+  if (ticket.amount_minor == null || !Number.isSafeInteger(ticket.amount_minor)) return "不定额";
+  if (ticket.currency === "CNY" && ticket.amount_minor % 100 === 0) {
+    return money(ticket.amount_minor, "CNY", { whole: true });
+  }
+  return formatCurrencyAmount(ticket.amount_minor, ticket.currency);
+}
 
 export function SubscriptionTicketHero({
   asOf,
@@ -41,6 +80,19 @@ export function SubscriptionTicketHero({
   const themes = useMemo(() => tickets.map((t) => resolveBrandCardTheme(t.merchant_name)), [tickets]);
   const activeTheme = themes[selected] ?? null;
   const { masked } = usePrivacy();
+  const sameDayTickets = useMemo(() => {
+    if (!ticket) return [];
+    const entries: { ticket: DeckTicket; deckIndex: number }[] = [];
+    for (let i = 0; i < tickets.length; i += 1) {
+      const item = tickets[i]!;
+      if (item.date === ticket.date) entries.push({ ticket: item, deckIndex: i });
+    }
+    return entries;
+  }, [tickets, ticket]);
+  const sameDaySummary = useMemo(
+    () => formatSameDaySummary(sameDayTickets.map((entry) => entry.ticket), masked),
+    [sameDayTickets, masked],
+  );
 
   useLayoutEffect(() => {
     const unsubscribe = channel.subscribe(({ index }) => {
@@ -101,14 +153,22 @@ export function SubscriptionTicketHero({
       <h2 className="sr-only">订阅票根 · 未来 30 天预计扣费</h2>
       {ticket ? (
         <>
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex flex-col gap-0.5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex min-w-0 flex-col gap-0.5">
               <p className="num text-xl leading-tight font-semibold tracking-tight text-foreground">
                 {relDays(ticket.dayOffset)}
               </p>
               <p className="text-xs text-muted-foreground">{dateLabel(ticket.date)}</p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {sameDayTickets.length > 1 && sameDaySummary && (
+                <span
+                  data-testid="subs-same-day-summary"
+                  className="num inline-flex min-h-7 max-w-full items-center rounded-full border border-primary/25 bg-primary/10 px-2.5 text-[11px] font-medium text-primary"
+                >
+                  {sameDaySummary}
+                </span>
+              )}
               {tickets.length > 1 && (
                 <span
                   data-testid="subs-deck-counter"
@@ -132,8 +192,50 @@ export function SubscriptionTicketHero({
               )}
             </div>
           </div>
+          {sameDayTickets.length > 1 && (
+            <div
+              role="group"
+              aria-label={`${dateLabel(ticket.date)} 同日订阅切换`}
+              data-testid="subs-same-day-switcher"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {sameDayTickets.map(({ ticket: item, deckIndex }) => {
+                const isActive = deckIndex === selected;
+                const itemTheme = themes[deckIndex];
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    aria-pressed={isActive}
+                    data-testid={`subs-same-day-chip-${item.subscription_id}`}
+                    onClick={() => {
+                      channel.stop();
+                      channel.index(deckIndex, true);
+                      commit(deckIndex);
+                    }}
+                    className={cn(
+                      "inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-9",
+                      isActive
+                        ? "border-primary/45 bg-primary/12 font-medium text-foreground shadow-2xs"
+                        : "border-border-hairline bg-muted/45 text-muted-foreground hover:bg-muted/80 hover:text-foreground",
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: itemTheme?.surfaceColor ?? "var(--primary)" }}
+                    />
+                    <span className="max-w-36 truncate">{item.merchant_name}</span>
+                    <span className="num shrink-0 text-[11px] text-muted-foreground">
+                      {sameDayChipAmount(item, masked)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <SubscriptionTicketDeck {...control} onOpen={onOpen} />
-          {tickets.length > 1 && tickets.length <= 12 && (
+          {tickets.length > 1 && tickets.length <= 16 && (
             <div
               className="flex flex-wrap items-center justify-center gap-0.5"
               role="tablist"

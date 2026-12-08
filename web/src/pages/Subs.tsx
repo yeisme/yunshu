@@ -6,7 +6,7 @@ import {
   CalendarRange,
   ChartGantt,
   ChevronDown,
-  ChevronUp,
+  ChevronRight,
   CircleCheck,
   CircleHelp,
   Ellipsis,
@@ -116,6 +116,30 @@ const PERIOD_DAYS: Partial<Record<BillingPeriod, number>> = {
   half_yearly: 182,
   yearly: 365,
 };
+
+const CADENCE_SHORT: Record<BillingPeriod, string> = {
+  weekly: "周付",
+  monthly: "月付",
+  quarterly: "季付",
+  half_yearly: "半年付",
+  yearly: "年付",
+  irregular: "不规律",
+  unknown: "周期未知",
+};
+
+const CADENCE_UNIT: Partial<Record<BillingPeriod, string>> = {
+  weekly: "周",
+  monthly: "月",
+  quarterly: "季",
+  half_yearly: "半年",
+  yearly: "年",
+};
+
+function compactAmount(minor: number | null, currency: string): string {
+  if (minor == null || !Number.isSafeInteger(minor)) return "—";
+  if (currency === "CNY" && minor % 100 === 0) return money(minor, "CNY", { whole: true });
+  return formatCurrencyAmount(minor, currency);
+}
 
 function normalizeBillingPeriod(p: string): BillingPeriod {
   if (["weekly", "monthly", "quarterly", "half_yearly", "yearly", "irregular", "unknown"].includes(p)) {
@@ -555,7 +579,6 @@ export default function SubsPage() {
   const [sortBy, setSortBy] = useState<SubSortBy>("next_renewal");
   const [viewMode, setViewMode] = useState<"gantt" | "calendar">("gantt");
   const [selected, setSelected] = useState<string | null>(null);
-  const [remindersExpanded, setRemindersExpanded] = useState(false);
   const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
@@ -645,6 +668,19 @@ export default function SubsPage() {
     }
     return linked;
   }, [snapshotById, accounts.items]);
+  const decisionAccountNames = useMemo(() => {
+    const resolved = new Map<string, string>();
+    for (const sub of mergedSubs) {
+      const explicit = accountNames.get(sub.subscription_id);
+      if (explicit) {
+        resolved.set(sub.subscription_id, explicit);
+        continue;
+      }
+      const observed = sub.last_account_name?.trim();
+      if (observed) resolved.set(sub.subscription_id, observed);
+    }
+    return resolved;
+  }, [mergedSubs, accountNames]);
 
   const openEdit = (sub: Subscription) => {
     const snap = toSnapshotFromSub(sub, snapshotById.get(sub.subscription_id));
@@ -878,19 +914,36 @@ export default function SubsPage() {
     });
   };
 
-  const reminderPriority = (f: Subscription["forecasts"][number]) =>
+  const sameDayForecastCounts = new Map<string, number>();
+  for (const sub of ofKind) {
+    for (const forecast of sub.forecasts) {
+      sameDayForecastCounts.set(forecast.date, (sameDayForecastCounts.get(forecast.date) ?? 0) + 1);
+    }
+  }
+  const reminderPriority = (f: Subscription["forecasts"][number], sameDayCount: number) =>
     f.kind === "after_cancel" ? 0
     : f.kind === "trial_convert" ? 1
-    : f.kind === "manual" ? 2
-    : f.price_up ? 3
-    : f.kind === "variable" ? 4
-    : 5;
+    : f.price_up ? 2
+    : f.kind === "manual" ? 3
+    : sameDayCount >= 2 ? 4
+    : f.kind === "variable" ? 5
+    : 6;
   const reminders = ofKind
-    .flatMap((s) => s.forecasts.map((f) => ({ s, f })))
-    .filter(({ f }) => f.kind !== "renewal" || f.price_up || daysBetween(asOf, f.date) <= 7)
-    .sort((a, b) => reminderPriority(a.f) - reminderPriority(b.f) || a.f.date.localeCompare(b.f.date))
-    .slice(0, 6);
-  const visibleReminders = remindersExpanded ? reminders : reminders.slice(0, 3);
+    .flatMap((s) => s.forecasts.map((f) => ({ s, f, sameDayCount: sameDayForecastCounts.get(f.date) ?? 1 })))
+    .filter(({ f, sameDayCount }) => {
+      const d = daysBetween(asOf, f.date);
+      return f.kind !== "renewal" || f.price_up || d <= 7 || (sameDayCount >= 2 && d <= 14);
+    })
+    .sort(
+      (a, b) =>
+        reminderPriority(a.f, a.sameDayCount) - reminderPriority(b.f, b.sameDayCount) ||
+        a.f.date.localeCompare(b.f.date) ||
+        (b.f.amount_minor ?? 0) - (a.f.amount_minor ?? 0) ||
+        a.s.merchant_name.localeCompare(b.s.merchant_name, "zh-CN"),
+    );
+  const urgentDecisionCount = reminders.filter(
+    ({ f }) => f.kind === "after_cancel" || f.kind === "trial_convert" || f.price_up || f.kind === "manual",
+  ).length;
 
   const effectiveDue30dMinor =
     fcSubs.predicted_minor > 0 ? fcSubs.predicted_minor : (fastForecast.data?.due_in_30d_minor ?? 0);
@@ -1001,34 +1054,16 @@ export default function SubsPage() {
             icon={BellRing}
             contentClassName="flex flex-col gap-2"
             action={
-              reminders.length > 3 ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-expanded={remindersExpanded}
-                  aria-controls="subs-reminders-list"
-                  onClick={() => setRemindersExpanded((v) => !v)}
-                >
-                  {remindersExpanded ? (
-                    <>
-                      <ChevronUp className="size-3.5" aria-hidden="true" />
-                      收起
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown className="size-3.5" aria-hidden="true" />
-                      全部 {reminders.length} 项
-                    </>
-                  )}
-                </Button>
-              ) : (
-                <span className="num text-xs text-muted-foreground">{reminders.length} 项</span>
-              )
+              <span className="flex flex-wrap items-center justify-end gap-1.5">
+                {urgentDecisionCount > 0 && (
+                  <span className="num inline-flex items-center rounded-full bg-[var(--state-warning-bg)] px-2 py-0.5 text-[11px] font-medium text-warning">
+                    {urgentDecisionCount} 项待处理
+                  </span>
+                )}
+                <span className="num text-xs text-muted-foreground">共 {reminders.length} 项</span>
+              </span>
             }
           >
-            <div className="sr-only" aria-live="polite" aria-atomic="true">
-              {remindersExpanded ? `已展开全部 ${reminders.length} 项待决定订阅` : `当前显示置顶 ${visibleReminders.length} 项待决定订阅`}
-            </div>
             {reminders.length === 0 ? (
               <EmptyState
                 variant="zero"
@@ -1037,42 +1072,159 @@ export default function SubsPage() {
                 description="近期没有试用转正、手动续费或涨价需要处理。"
               />
             ) : (
-              <ul id="subs-reminders-list" className="flex flex-col divide-y divide-border/80">
-                {visibleReminders.map(({ s, f }) => {
+              <ul
+                id="subs-reminders-list"
+                data-testid="subs-decisions-feed"
+                className="flex max-h-[340px] flex-col divide-y divide-border/80 overflow-y-auto overscroll-contain pr-1 lg:max-h-[380px] xl:max-h-[420px]"
+              >
+                {reminders.map(({ s, f, sameDayCount }) => {
                   const d = daysBetween(asOf, f.date);
-                  const what =
-                    f.kind === "trial_convert" ? `${mmdd(s.trial_until ?? "")} 前可退 · 转正 ${formatCurrencyAmount(f.amount_minor, s.currency)}/月`
-                    : f.kind === "manual" ? `手动续 ${formatCurrencyAmount(f.amount_minor, s.currency)}`
-                    : f.kind === "after_cancel" ? `已退仍扣 ${formatCurrencyAmount(f.amount_minor, s.currency)}`
-                    : f.kind === "variable" ? "固定账单 · 金额不定"
-                    : f.price_up ? `涨价首期 ${formatCurrencyAmount(f.amount_minor, s.currency)}（原 ${formatCurrencyAmount(s.price_minor, s.currency)}）`
-                    : `自动续费 ${f.amount_minor == null ? "—" : formatCurrencyAmount(f.amount_minor, s.currency)}`;
+                  const cadenceShort = CADENCE_SHORT[s.billing_period];
+                  const cadenceUnit = CADENCE_UNIT[s.billing_period];
+                  const perYear = PER_YEAR[s.billing_period];
+                  const linkedAccount = decisionAccountNames.get(s.subscription_id) ?? null;
+
+                  const kindBadge =
+                    f.kind === "after_cancel"
+                      ? { label: "已退订仍扣", cls: "bg-negative-bg text-negative" }
+                      : f.kind === "trial_convert"
+                        ? { label: "试用将转正", cls: "bg-info-bg text-info-text" }
+                        : f.price_up
+                          ? { label: "涨价预警", cls: "bg-negative-bg text-negative" }
+                          : f.kind === "manual"
+                            ? { label: "需手动续费", cls: "bg-[var(--state-warning-bg)] text-warning" }
+                            : sameDayCount >= 2
+                              ? { label: "同日合扣", cls: "bg-primary/10 text-primary" }
+                              : f.kind === "variable"
+                                ? { label: "变额账单", cls: "bg-muted text-muted-foreground" }
+                                : { label: "即将续费", cls: "bg-muted text-muted-foreground" };
+
+                  const upChange = f.price_up
+                    ? s.price_changes.find((p) => p.to_minor > p.from_minor && p.date === f.date) ??
+                      s.price_changes.filter((p) => p.to_minor > p.from_minor).at(-1)
+                    : undefined;
+                  const annualizedMinor =
+                    s.annualized_minor != null && Number.isSafeInteger(s.annualized_minor)
+                      ? s.annualized_minor
+                      : perYear != null && f.amount_minor != null && Number.isSafeInteger(f.amount_minor)
+                        ? f.amount_minor * perYear
+                        : null;
+
+                  const impactLine = (() => {
+                    if (f.kind === "after_cancel") {
+                      return `退订后仍预计扣 ${compactAmount(f.amount_minor, s.currency)} · 建议核查代扣`;
+                    }
+                    if (f.kind === "trial_convert") {
+                      const base = `${mmdd(s.trial_until ?? "")} 前可退 · 转正 ${compactAmount(f.amount_minor, s.currency)}${cadenceUnit ? `/${cadenceUnit}` : ""}`;
+                      return annualizedMinor != null
+                        ? `${base} · 年化 ${compactAmount(annualizedMinor, s.currency)}`
+                        : base;
+                    }
+                    if (f.price_up && upChange) {
+                      const yearlyDelta =
+                        perYear != null ? (upChange.to_minor - upChange.from_minor) * perYear : null;
+                      const base = `原 ${compactAmount(upChange.from_minor, s.currency)} → ${compactAmount(upChange.to_minor, s.currency)}`;
+                      return yearlyDelta != null && Number.isSafeInteger(yearlyDelta)
+                        ? `${base} · 年多 ${compactAmount(yearlyDelta, s.currency)}`
+                        : base;
+                    }
+                    if (f.kind === "manual") {
+                      const base = `到期手动续 ${compactAmount(f.amount_minor, s.currency)}`;
+                      const parts = [base];
+                      if (annualizedMinor != null) parts.push(`年化 ${compactAmount(annualizedMinor, s.currency)}`);
+                      if (sameDayCount >= 2) parts.push(`当日共 ${sameDayCount} 项`);
+                      return parts.join(" · ");
+                    }
+                    if (f.kind === "variable") {
+                      return s.variable
+                        ? `金额不定（近几期 ${compactAmount(s.variable.min, s.currency)}–${compactAmount(s.variable.max, s.currency)}）`
+                        : "固定账单 · 金额不定";
+                    }
+                    const parts = [`扣费 ${compactAmount(f.amount_minor, s.currency)}`];
+                    if (annualizedMinor != null) parts.push(`年化 ${compactAmount(annualizedMinor, s.currency)}`);
+                    if (sameDayCount >= 2) parts.push(`当日共 ${sameDayCount} 项`);
+                    return parts.join(" · ");
+                  })();
+
+                  const subtitleText = s.plan_name
+                    ? s.plan_name.includes(cadenceShort)
+                      ? s.plan_name
+                      : `${s.plan_name} · ${cadenceShort}`
+                    : cadenceShort;
+
+                  const urgencyCls =
+                    f.kind === "after_cancel"
+                      ? "bg-negative-bg text-negative"
+                      : d <= 3 || f.kind === "trial_convert" || f.price_up
+                        ? "bg-[var(--state-warning-bg)] text-warning"
+                        : "bg-muted text-muted-foreground";
+
                   return (
                     <li key={`${s.subscription_id}-${f.date}`} className="first:pt-0 last:pb-0">
                       <button
                         type="button"
+                        data-testid={`subs-decision-row-${s.subscription_id}-${f.date}`}
                         onClick={() => openSubDrill(s)}
-                        className="today-entry-row flex min-h-10 w-full items-center gap-2 px-1.5 py-1 text-left"
+                        className="today-entry-row group flex min-h-14 w-full cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                       >
-                        <EntityAvatar
-                          entityType="subscription"
-                          entityId={s.subscription_id}
-                          fallbackQuery={s.merchant_name}
-                          categoryId={s.category_id}
-                          size="sm"
-                          decorative
-                        />
-                        <div className="flex min-w-0 flex-1 flex-col">
-                          <span className="flex items-center gap-1.5 text-xs font-medium leading-4">
-                            <span className="num truncate">{s.merchant_name} · {mmdd(f.date)}</span>
+                        <span className="mt-0.5 shrink-0">
+                          <EntityAvatar
+                            entityType="subscription"
+                            entityId={s.subscription_id}
+                            fallbackQuery={s.merchant_name}
+                            categoryId={s.category_id}
+                            size="sm"
+                            decorative
+                          />
+                        </span>
+                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="max-w-full truncate text-sm leading-tight font-medium text-foreground">
+                              {s.merchant_name}
+                            </span>
+                            <span
+                              className={cn(
+                                "inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[11px] leading-none font-medium whitespace-nowrap",
+                                kindBadge.cls,
+                              )}
+                            >
+                              {kindBadge.label}
+                            </span>
                           </span>
-                          <span className="num truncate text-xs leading-4 text-muted-foreground">
-                            {what}
+                          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-4 text-muted-foreground">
+                            <span className="truncate">{subtitleText}</span>
+                            <span
+                              className={cn(
+                                "inline-flex shrink-0 items-center rounded border px-1.5 py-0 text-[11px] leading-4 whitespace-nowrap",
+                                linkedAccount
+                                  ? "border-border-hairline bg-muted/50 text-foreground/80"
+                                  : "border-dashed border-border-hairline text-muted-foreground",
+                              )}
+                            >
+                              {linkedAccount ?? "未关联扣款账户"}
+                            </span>
+                          </span>
+                          <span className="num text-xs leading-4 text-muted-foreground">
+                            {impactLine}
                           </span>
                         </div>
-                        <span className={cn("num shrink-0 rounded-full px-2 py-0.5 text-xs font-medium", d <= 3 ? "bg-[var(--state-warning-bg)] text-warning" : "bg-muted text-muted-foreground")}>
-                          {relDays(d)}
-                        </span>
+                        <div className="flex shrink-0 flex-col items-end gap-1 pt-0.5">
+                          <span className="inline-flex items-center gap-0.5 text-xs font-medium text-foreground">
+                            <span className="num">{mmdd(f.date)}</span>
+                            <ChevronRight
+                              className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
+                              aria-hidden="true"
+                            />
+                          </span>
+                          <span
+                            className={cn(
+                              "num inline-flex items-center rounded-full px-2 py-0.5 text-[11px] leading-none font-medium whitespace-nowrap",
+                              urgencyCls,
+                            )}
+                          >
+                            {relDays(d)}
+                          </span>
+                        </div>
                       </button>
                     </li>
                   );

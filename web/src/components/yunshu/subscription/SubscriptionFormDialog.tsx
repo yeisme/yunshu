@@ -110,6 +110,8 @@ interface SubscriptionPreset {
 const SUBSCRIPTION_PRESETS: readonly SubscriptionPreset[] = [
   { merchant: "iCloud+", plan: "200GB 储蓄空间", price: "21", currency: "CNY", period: "monthly", badge: "¥21/月" },
   { merchant: "Apple Music", plan: "个人方案", price: "11", currency: "CNY", period: "monthly", badge: "¥11/月" },
+  { merchant: "中国联通", plan: "5G 畅爽套餐", price: "59", currency: "CNY", period: "monthly", badge: "¥59/月" },
+  { merchant: "VPS 云主机", plan: "海外 VPS 年付", price: "138", currency: "CNY", period: "yearly", badge: "¥138/年" },
   { merchant: "ChatGPT Plus", plan: "Plus", price: "20", currency: "USD", period: "monthly", badge: "$20/月" },
   { merchant: "Claude Pro", plan: "Pro", price: "20", currency: "USD", period: "monthly", badge: "$20/月" },
   { merchant: "B站大会员", plan: "年度大会员", price: "168", currency: "CNY", period: "yearly", badge: "¥168/年" },
