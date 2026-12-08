@@ -6,7 +6,7 @@
 
 **Local-First, Agent-Native Personal Wealth Workbench**
 
-[简体中文](README.md) · **English** · [Product Overview](docs/PRODUCT_OVERVIEW.md) · [Changelog](CHANGELOG.md)
+[简体中文](README.md) · **English** · [Live Showcase (GitHub Pages)](https://yeisme.github.io/yunshu/) · [Product Overview](docs/PRODUCT_OVERVIEW.md) · [Changelog](CHANGELOG.md)
 
 [![Release v2.3.0](https://img.shields.io/badge/Release-v2.3.0-2563EB?style=flat-square)](https://github.com/yeisme/yunshu/releases)
 [![CI](https://github.com/yeisme/yunshu/actions/workflows/ci.yml/badge.svg)](https://github.com/yeisme/yunshu/actions/workflows/ci.yml)
