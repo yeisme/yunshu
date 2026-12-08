@@ -23,8 +23,11 @@ import (
 //	BalanceSheet 资产负债：估值、负债、净值曲线、四个健康指标（plan-v10 §6）
 //	Workspace    持久化真实账本 / 演示数据
 //	Importer     CSV 预览与一次决定式提交
+const desktopAppVersion = "2.3.0"
+
 func main() {
 	mygo.App.SetName(store.AppName)
+	mygo.App.SetVersion(desktopAppVersion)
 	// Binding generation must not open or mutate a user's database.
 	if os.Getenv("MYGO_GENERATE") == "" {
 		desktop.InitLogging()
@@ -112,15 +115,137 @@ func main() {
 	mygo.Bind(Diagnostics{})
 	mygo.BindAs("Store", StoreService{})
 
+	if os.Getenv("MYGO_GENERATE") == "" && os.Getenv("YUNSHU_ALLOW_MULTI_INSTANCE") != "1" {
+		if !mygo.App.RequestSingleInstanceLock() {
+			return
+		}
+	}
+
+	var mainWin *mygo.Window
+	openWindow := func(initialRoute string) *mygo.Window {
+		opts := windowOptionsForPlatform(runtime.GOOS)
+		if initialRoute != "" {
+			opts.URL = "/#/" + initialRoute
+		}
+		win := mygo.NewWindow(opts)
+		if runtime.GOOS == "windows" && !mygo.App.IsPackaged() {
+			_ = win.SetIcon(trayIconColorPNG)
+		}
+		return win
+	}
+	ensureMainWindow := func() *mygo.Window {
+		if mainWin == nil || mainWin.IsDestroyed() {
+			mainWin = openWindow("")
+		}
+		if mainWin.IsMinimized() {
+			mainWin.Restore()
+		}
+		mainWin.Show()
+		mainWin.Focus()
+		mygo.App.Focus()
+		return mainWin
+	}
+
+	if runtime.GOOS == "darwin" {
+		// macOS HIG: closing the last window keeps 云枢 alive in Dock & menu bar;
+		// clicking the Dock icon or tray menu immediately restores or reopens it.
+		mygo.App.OnWindowAllClosed(func() {})
+		mygo.App.Dock.SetMenu(dockMenuForPlatform(ensureMainWindow))
+	}
+	mygo.App.OnActivate(func(hasVisibleWindows bool) {
+		if !hasVisibleWindows || mainWin == nil || mainWin.IsDestroyed() || mainWin.IsMinimized() || !mainWin.IsVisible() {
+			ensureMainWindow()
+			return
+		}
+		mainWin.Focus()
+		mygo.App.Focus()
+	})
+	mygo.App.OnSecondInstance(func(args []string, _ string) {
+		applyLaunchArgsToWindow(ensureMainWindow, args)
+	})
+
 	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(windowOptionsForPlatform(runtime.GOOS))
-		if _, err := setupTray(win); err != nil {
+		initialRoute, initialQuick := resolveLaunchRoute(os.Args[1:])
+		mainWin = openWindow(initialRoute)
+		if runtime.GOOS == "windows" {
+			if err := mygo.App.JumpList.SetTasks(windowsJumpListTasks()); err != nil {
+				obs.Default().Logger("shell").Warn("jumplist_init_failed", slog.String("error", err.Error()))
+			}
+		}
+		if initialQuick {
+			mainWin.OnReadyToShow(func() {
+				openLedgerActionInWindow(ensureMainWindow, "yunshu.openCreate", "yunshu:open-quick-entry")
+			})
+		}
+		if _, err := setupTray(ensureMainWindow); err != nil {
 			obs.Default().Logger("tray").Warn("tray_init_failed", slog.String("error", err.Error()))
 		}
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func windowsJumpListTasks() []mygo.JumpListTask {
+	return []mygo.JumpListTask{
+		{
+			Title:       "快速记账",
+			Description: "打开云枢并立即记录一笔账目",
+			Args:        []string{"--quick-entry"},
+		},
+		{
+			Title:       "周期与目标",
+			Description: "查看周期订阅与储蓄目标",
+			Args:        []string{"--open-route=recurring"},
+		},
+		{
+			Title:       "Agent 与连接",
+			Description: "管理本地 MCP / CLI 密钥与待审队列",
+			Args:        []string{"--open-route=agents"},
+		},
+	}
+}
+
+func allowedShellRoute(slug string) string {
+	switch strings.ToLower(strings.TrimSpace(slug)) {
+	case "overview", "ledger", "recurring", "planning", "accounts", "agents", "settings":
+		return strings.ToLower(strings.TrimSpace(slug))
+	default:
+		return ""
+	}
+}
+
+func resolveLaunchRoute(args []string) (route string, quickEntry bool) {
+	for i := 0; i < len(args); i++ {
+		arg := strings.TrimSpace(args[i])
+		switch {
+		case arg == "--quick-entry":
+			return "ledger", true
+		case strings.HasPrefix(arg, "--open-route="):
+			if r := allowedShellRoute(strings.TrimPrefix(arg, "--open-route=")); r != "" {
+				route = r
+			}
+		case arg == "--open-route" && i+1 < len(args):
+			i++
+			if r := allowedShellRoute(args[i]); r != "" {
+				route = r
+			}
+		}
+	}
+	return route, false
+}
+
+func applyLaunchArgsToWindow(getWindow func() *mygo.Window, args []string) {
+	route, quickEntry := resolveLaunchRoute(args)
+	if quickEntry {
+		openLedgerActionInWindow(getWindow, "yunshu.openCreate", "yunshu:open-quick-entry")
+		return
+	}
+	if route != "" {
+		dispatchScriptToWindow(getWindow, "window.location.hash='#/"+route+"';")
+		return
+	}
+	bringWindowToFront(getWindow)
 }
 
 func windowOptionsForPlatform(goos string) mygo.WindowOptions {
