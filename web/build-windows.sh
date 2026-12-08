@@ -47,9 +47,8 @@ make_zip_archive() {
   local src_dir="$1"
   local zip_dest="$2"
   rm -f "$zip_dest"
-  if command -v zip >/dev/null 2>&1; then
-    (cd "$src_dir" && zip -q -r "$zip_dest" .)
-  elif command -v python3 >/dev/null 2>&1; then
+  # Set the ZIP UTF-8 flag for 云枢.exe so Windows extracts the original name.
+  if command -v python3 >/dev/null 2>&1; then
     python3 - "$src_dir" "$zip_dest" <<'PY'
 import os, sys, zipfile
 src, dst = sys.argv[1], sys.argv[2]
@@ -69,7 +68,7 @@ PY
     fi
     powershell.exe -NoProfile -Command "Compress-Archive -Path '${ps_src}\\*' -DestinationPath '${ps_dst}' -Force"
   else
-    echo "错误：未找到 zip / python3 / powershell.exe，无法打包 $zip_dest" >&2
+    echo "错误：打包 $zip_dest 需要 python3 或 powershell.exe。" >&2
     exit 1
   fi
 }
@@ -85,8 +84,8 @@ if ! command -v makensis >/dev/null 2>&1; then
 fi
 
 echo "构建 windows/${ARCH}（CGO_ENABLED=${CGO_ENABLED}，LANG=${LANG}）"
-GOOS=windows GOARCH="$ARCH" go -C ../cmd/yunshu build -o "$stage/yunshu-cli.exe" .
-GOOS=windows GOARCH="$ARCH" go -C ../cmd/yunshu-mcp build -o "$stage/yunshu-mcp.exe" .
+GOOS=windows GOARCH="$ARCH" go -C ../cmd/yunshu build -trimpath -o "$stage/yunshu-cli.exe" .
+GOOS=windows GOARCH="$ARCH" go -C ../cmd/yunshu-mcp build -trimpath -o "$stage/yunshu-mcp.exe" .
 
 # mygo 成功后会替换整个目标目录，再把 CLI/MCP 与离线字体开源许可证放到桌面程序旁。
 if [[ -x "node_modules/.bin/mygo" ]]; then

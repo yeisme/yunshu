@@ -2,11 +2,10 @@ import { defineConfig } from "mygo-cli";
 
 export default defineConfig({
   name: "云枢",
-  // 安装包文件名（dmg / exe / deb / 更新包）必须是 ASCII。不写的话 mygo 会把“云枢”转成拼音 yun-shu，
-  // 得到 yun-shu-0.2.0-arm64.dmg；写死 yunshu，与 bundle id、Go 模块名一致。
+  // Keep release filenames and the Linux desktop entry in ASCII.
   slug: "yunshu",
   identifier: "app.yunshu.desktop",
-  version: "2.3.0",
+  version: "1.0.0",
   copyright: "2026 叶树根",
   // mygo dev 加载 devUrl；mygo build 跑 buildCommand 并把 frontendDist 嵌进应用。
   devUrl: "http://localhost:5173",
@@ -17,9 +16,15 @@ export default defineConfig({
   out: "build",
   // mygo 用此 PNG 生成 Windows EXE 的图标资源和 NSIS 安装器的 ICO。
   icon: "resources/icon.png",
-  // 打包离线字体第三方开源许可证声明至 macOS .app/Contents/Resources/ 与 Windows 发行目录。
+  // 打包离线字体第三方开源许可证声明至各平台的应用资源目录。
   resources: ["../THIRD_PARTY_FONT_LICENSES.md"],
   resourcesExclude: ["icon-dev.png", "icons"],
+  license: "MIT",
+  linux: {
+    formats: ["deb", "rpm", "pkgbuild"],
+    comment: "Personal ledger, subscriptions and budgets stored locally in SQLite",
+    categories: ["Office", "Finance"],
+  },
   windows: {
     displayName: "云枢",
     installDirName: "Yunshu",

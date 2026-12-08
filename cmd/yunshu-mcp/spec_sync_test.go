@@ -29,7 +29,7 @@ func TestSpecToolCatalogMatchesCode(t *testing.T) {
 	if len(want) != 62 {
 		t.Fatalf("v1.3 spec count %d", len(want))
 	}
-	// v2.2 retires render, sync conflicts, reimbursement, and quick.parse tools and adds attach_evidence_url.
+	// The catalog excludes retired tools and includes attach_evidence_url.
 	for _, retired := range []string{
 		"yunshu.conflicts.list", "yunshu.conflicts.accept",
 		"yunshu.reimbursement.list", "yunshu.reimbursement.draft_settlement", "yunshu.reimbursement.confirm_settlement",
