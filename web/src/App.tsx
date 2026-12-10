@@ -93,6 +93,7 @@ import type { MobileQuickEntryPrefill } from "@/components/yunshu/mobile/MobileQ
 const GlobalSearchPalette = lazy(() => import("@/components/yunshu/search/GlobalSearchPalette").then(m => ({ default: m.GlobalSearchPalette })));
 const ShortcutHelpDialog = lazy(() => import("@/components/yunshu/ShortcutHelpDialog").then(m => ({ default: m.ShortcutHelpDialog })));
 const MobileQuickEntrySheet = lazy(() => import("@/components/yunshu/mobile/MobileQuickEntrySheet").then(m => ({ default: m.MobileQuickEntrySheet })));
+const PwaAuthGate = lazy(() => import("@/components/yunshu/sync/PwaAuthGate").then(m => ({ default: m.PwaAuthGate })));
 
 const TodayPage = lazy(() => import("@/pages/Today"));
 const AssetsPage = lazy(() => import("@/pages/AssetsLiabilities"));
@@ -1530,6 +1531,7 @@ export default function App() {
         </div>
       </MobileMoreDrawer>
       <Suspense fallback={null}>
+        {runtimeKind === "web" && <PwaAuthGate />}
         {searchMounted && scopeKey && <GlobalSearchPalette key={scopeKey} open={searchOpen}
           onOpenChange={setSearchOpen} onNavigate={path => { location.hash = path; }} />}
         {shortcutHelpOpen && <ShortcutHelpDialog open onOpenChange={setShortcutHelpOpen}
