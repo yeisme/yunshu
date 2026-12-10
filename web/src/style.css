@@ -513,6 +513,21 @@ html[data-density="compact"] {
   padding-top: max(1rem, env(safe-area-inset-top), calc(var(--mygo-titlebar-inset-top, 0px) + 12px), var(--mygo-titlebar-height, 0px));
 }
 
+/* macOS 原生窗口缩窄至移动断点 (<768px) 时左侧边栏隐藏，顶栏自动避让左上角红绿灯安全区；浏览器 / iOS / Android 不受影响 */
+@media (max-width: 767px) {
+  html[data-platform="macos"][data-runtime="native"] .yunshu-topbar {
+    padding-left: max(5.5rem, calc(var(--mygo-titlebar-inset-left, 0px) + 5rem), env(safe-area-inset-left, 0px));
+  }
+}
+
+.ys-scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.ys-scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 /* Wave 14A: 滚动感知毛玻璃顶栏 + 顶部 2px 阅读进度发丝线 */
 .ys-topbar-scrolled {
   background-color: color-mix(in oklab, var(--background) 82%, transparent);
@@ -2164,8 +2179,12 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
 
 /* 窄屏液态胶囊坞：[data-testid="mobile-tabbar"] 是全宽贴底透明容器（满足 mobile-audit fixedBottom），胶囊在内悬浮 */
 @media (max-width: 767px) {
+  html {
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+  }
   :root {
-    --mobile-tabbar-h: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+    --mobile-tabbar-h: calc(4.75rem + env(safe-area-inset-bottom, 0px));
   }
   .ys-dock {
     position: fixed;
@@ -2180,6 +2199,20 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
       calc(0.5rem + env(safe-area-inset-bottom, 0px))
       max(0.75rem, env(safe-area-inset-left, 0px));
     pointer-events: none;
+  }
+  /* 柔和底衬渐隐，防止底层卡片文字在半透明胶囊边缘生硬截断 */
+  .ys-dock::before {
+    content: "";
+    position: absolute;
+    inset: -1.75rem 0 0 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(
+      to top,
+      color-mix(in oklab, var(--background) 92%, transparent) 0%,
+      color-mix(in oklab, var(--background) 68%, transparent) 52%,
+      transparent 100%
+    );
   }
   .ys-dock > * { pointer-events: auto; }
 }
