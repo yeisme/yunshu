@@ -1,0 +1,28 @@
+services:
+  yunshud:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: yunshud
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      YUNSHU_DATA_DIR: /data
+      YUNSHU_LISTEN: ":8787"
+      # Keep false for zero-knowledge VPS blind E2EE relay mode.
+      # Set true only on trusted private hosts with YUNSHU_LEDGER_DB attached.
+      YUNSHU_ENABLE_WEB: "false"
+      # YUNSHU_PUBLIC_URL: "https://sync.example.com"
+      # YUNSHU_PASSWORD_FILE: "/run/secrets/yunshu_vault_password"
+    volumes:
+      - yunshu_data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/v1/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  yunshu_data:
