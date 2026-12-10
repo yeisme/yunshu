@@ -88,6 +88,7 @@ import { isNativeMyGo } from "@/lib/go-rpc";
 import { cn } from "@/lib/utils";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
 import { MobileInstallPromptCard } from "@/components/yunshu/mobile/InstallGuideSheet";
+import { MobilePullToRefresh } from "@/components/yunshu/mobile/MobilePullToRefresh";
 import type { MobileQuickEntryPrefill } from "@/components/yunshu/mobile/MobileQuickEntrySheet";
 
 const GlobalSearchPalette = lazy(() => import("@/components/yunshu/search/GlobalSearchPalette").then(m => ({ default: m.GlobalSearchPalette })));
@@ -1186,6 +1187,7 @@ export default function App() {
     <TopbarSubnavProvider>
     <div className="yunshu-shell flex min-h-svh bg-background" data-platform={devicePlatform} data-runtime={runtimeKind}>
       <ThemeStatusLive themeShortcutLabel={themeShortcutLabel} />
+      <MobilePullToRefresh />
       {/* 只在键盘聚焦时显示的「跳到正文」链接：阻止默认 hash 跳转以免覆盖路由，直接将焦点移至 #main */}
       <a
         href="#main"
