@@ -18,13 +18,20 @@ package desktop
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"sync"
 	"time"
 
 	"yunshu/internal/agentauth"
 	"yunshu/internal/app"
+	"yunshu/internal/mobilebridge"
 	"yunshu/internal/model"
 	"yunshu/internal/obs"
 	"yunshu/internal/store"
+	"yunshu/internal/syncclient"
+	"yunshu/internal/synchub"
+	"yunshu/internal/widgets"
 )
 
 // DatasetReal identifies the local SQLite workspace.
@@ -62,7 +69,33 @@ type Service struct {
 	agentVaultDir func() (string, error)
 	logs          func() *obs.Manager
 	clientLog     clientLogLimiter
+
+	syncHostMu      sync.Mutex
+	syncHostMgr     *synchub.Manager
+	syncHostCfg     synchub.HostConfig
+	syncHostDataDir func() (string, error)
+	syncHostOpts    []synchub.ManagerOption
+	syncHostGW      SyncHostGatewayFactory
+	syncHostGWBound bool
+
+	syncClientMu      sync.Mutex
+	syncClientStore   *store.Store
+	syncClientDBPath  string
+	syncClientProfile string
+	syncClient        *syncclient.Client
+	syncClientCustody syncclient.TokenCustody
+
+	widgetsMu      sync.Mutex
+	widgetsStore   *store.Store
+	widgetsDBPath  string
+	widgetsProfile string
+	widgetsMgr     *widgets.Manager
+	widgetsBridge  *mobilebridge.Bridge
 }
+
+// SyncHostGatewayFactory builds the authenticated Web/PWA HTTP handler attached
+// to a running synchub.Manager whenever web_enabled=true.
+type SyncHostGatewayFactory func(mgr *synchub.Manager) (http.Handler, error)
 
 // Option configures a Service.
 type Option func(*Service)
@@ -84,12 +117,86 @@ func WithAgentVaultDir(resolve func() (string, error)) Option {
 	return func(s *Service) { s.agentVaultDir = resolve }
 }
 
+// WithSyncHostGatewayFactory installs the authenticated Web/PWA RPC gateway factory
+// used when the embedded Sync Hub enables web access.
+func WithSyncHostGatewayFactory(fn SyncHostGatewayFactory) Option {
+	return func(s *Service) { s.syncHostGW = fn }
+}
+
+// WithSyncHostDataDir overrides the directory where the embedded Sync Hub stores hub.db and TLS material.
+func WithSyncHostDataDir(resolve func() (string, error)) Option {
+	return func(s *Service) { s.syncHostDataDir = resolve }
+}
+
+// WithSyncHostManagerOptions forwards extra synchub.ManagerOption values (such as test KDF params).
+func WithSyncHostManagerOptions(opts ...synchub.ManagerOption) Option {
+	return func(s *Service) {
+		s.syncHostOpts = append(s.syncHostOpts, opts...)
+	}
+}
+
+// WithSyncClientCustody overrides the TokenCustody backend used by syncclient.Client.
+func WithSyncClientCustody(c syncclient.TokenCustody) Option {
+	return func(s *Service) { s.syncClientCustody = c }
+}
+
+// WithWidgetsBridge overrides the mobilebridge.Bridge used for widget snapshot publishing and QR scanning.
+func WithWidgetsBridge(b *mobilebridge.Bridge) Option {
+	return func(s *Service) { s.widgetsBridge = b }
+}
+
+// SetSyncHostGatewayFactory installs or replaces the Web/PWA gateway factory on an existing Service.
+func (s *Service) SetSyncHostGatewayFactory(fn SyncHostGatewayFactory) {
+	s.syncHostMu.Lock()
+	s.syncHostGW = fn
+	s.syncHostGWBound = false
+	s.syncHostMu.Unlock()
+}
+
+// SetSyncHostDataDir installs or replaces the Sync Hub data directory resolver on an existing Service.
+func (s *Service) SetSyncHostDataDir(resolve func() (string, error)) {
+	s.syncHostMu.Lock()
+	s.syncHostDataDir = resolve
+	s.syncHostMu.Unlock()
+}
+
+// Close gracefully stops any running embedded Sync Hub and pending widget refresh timers.
+func (s *Service) Close() error {
+	var errs []error
+	s.widgetsMu.Lock()
+	if s.widgetsMgr != nil {
+		s.widgetsMgr.Stop()
+		s.widgetsMgr = nil
+	}
+	s.widgetsMu.Unlock()
+
+	s.syncHostMu.Lock()
+	mgr := s.syncHostMgr
+	s.syncHostMgr = nil
+	s.syncHostGWBound = false
+	s.syncHostMu.Unlock()
+
+	if mgr != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := mgr.Stop(ctx); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // New returns a Service backed by rt.
 func New(rt Runtime, opts ...Option) *Service {
 	if rt == nil {
 		panic("desktop: New requires a Runtime")
 	}
-	s := &Service{rt: rt, agentVaultDir: func() (string, error) { return agentauth.ResolveVaultDir("") }, logs: obs.Default}
+	s := &Service{
+		rt:            rt,
+		agentVaultDir: func() (string, error) { return agentauth.ResolveVaultDir("") },
+		logs:          obs.Default,
+		widgetsBridge: mobilebridge.New(mobilebridge.Options{}),
+	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(s)

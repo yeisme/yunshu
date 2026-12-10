@@ -341,6 +341,14 @@ func (m *Manager) URLs() []string {
 	if cfg.PublicURL != "" {
 		add(cfg.PublicURL)
 	}
+	if bound != "" {
+		if host, _, err := net.SplitHostPort(bound); err == nil {
+			if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+				add(fmt.Sprintf("%s://%s", scheme, bound))
+				return out
+			}
+		}
+	}
 	for _, u := range DiscoverLANURLs(scheme, port) {
 		add(u)
 	}

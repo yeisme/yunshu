@@ -959,7 +959,17 @@ func readLimitedBody(body io.ReadCloser, limit int64) ([]byte, error) {
 }
 
 func decodeStrictJSON(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
-	data, err := readLimitedBody(r.Body, limit)
+	body := r.Body
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Content-Encoding")), "gzip") {
+		gz, err := gzip.NewReader(io.LimitReader(r.Body, limit+1))
+		if err != nil {
+			WriteError(w, http.StatusBadRequest, CodeInvalidArgument, "invalid gzip request body: "+err.Error())
+			return false
+		}
+		defer gz.Close()
+		body = gz
+	}
+	data, err := readLimitedBody(body, limit)
 	if err != nil {
 		if errors.Is(err, ErrPayloadTooLarge) {
 			WriteError(w, http.StatusRequestEntityTooLarge, CodePayloadTooLarge, "request body exceeds limit")

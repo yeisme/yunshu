@@ -85,6 +85,11 @@ func (c *Client) EnqueueLocalChangelog(ctx context.Context) (int, error) {
 			// Hydrate full canonical row from SQLite so peers receive complete schema columns + lineage/blob metadata.
 			payloadToSend := it.PayloadJSON
 			if snap, ok, rerr := readEntitySnapshotTx(ctx, tx, ct, it.EntityID); rerr == nil && ok {
+				depCount, derr := c.enqueueImplicitParentDepsTx(ctx, tx, ct, it.EntityID, snap, it.OccurredAt)
+				if derr != nil {
+					return derr
+				}
+				enqueued += depCount
 				if raw, merr := json.Marshal(snap); merr == nil {
 					payloadToSend = string(raw)
 				}
@@ -125,6 +130,87 @@ func (c *Client) EnqueueLocalChangelog(ctx context.Context) (int, error) {
 	return enqueued, err
 }
 
+// enqueueImplicitParentDepsTx ensures implicitly auto-created parent rows (such as
+// src_manual_YYYY-MM-DD, src_manual_subscriptions, and acct_manual_cny inserted directly
+// by app writers without their own changelog rows) are queued before child envelopes.
+func (c *Client) enqueueImplicitParentDepsTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	childType, childID string,
+	snap map[string]any,
+	occurredAt string,
+) (int, error) {
+	if snap == nil {
+		return 0, nil
+	}
+	enqueued := 0
+	var ensureParent func(parentType, parentID string) error
+	ensureParent = func(parentType, parentID string) error {
+		parentID = strings.TrimSpace(parentID)
+		if parentID == "" || (parentType == childType && parentID == childID) {
+			return nil
+		}
+		var exists int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(
+				SELECT 1 FROM sync_outbox WHERE profile_id = ? AND entity_type = ? AND entity_id = ?
+				UNION ALL
+				SELECT 1 FROM sync_entity_state WHERE profile_id = ? AND entity_type = ? AND entity_id = ?
+			)`,
+			c.profileID, parentType, parentID, c.profileID, parentType, parentID,
+		).Scan(&exists); err != nil {
+			return err
+		}
+		if exists != 0 {
+			return nil
+		}
+
+		parentSnap, ok, err := readEntitySnapshotTx(ctx, tx, parentType, parentID)
+		if err != nil || !ok {
+			return err
+		}
+		if parentType == "category" {
+			if isSys, ok := int64FieldVal(parentSnap, "is_system"); ok && isSys != 0 {
+				return nil
+			}
+		}
+		if parentType == "account" {
+			if err := ensureParent("source", strField(parentSnap, "source_id")); err != nil {
+				return err
+			}
+		}
+		raw, err := json.Marshal(parentSnap)
+		if err != nil {
+			return err
+		}
+		depChangeID := "chg_dep_" + parentType + "_" + parentID
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO sync_outbox(change_id, changelog_seq, profile_id, entity_type, entity_id, op, client_rev, payload_json, occurred_at, pushed_at)
+			VALUES (?, 0, ?, ?, ?, 'create', 1, ?, ?, NULL)
+			ON CONFLICT(change_id) DO NOTHING`,
+			depChangeID, c.profileID, parentType, parentID, string(raw), occurredAt,
+		)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			enqueued++
+		}
+		return nil
+	}
+
+	if err := ensureParent("source", strField(snap, "source_id")); err != nil {
+		return enqueued, err
+	}
+	if err := ensureParent("account", strField(snap, "account_id")); err != nil {
+		return enqueued, err
+	}
+	if err := ensureParent("category", strField(snap, "category_id")); err != nil {
+		return enqueued, err
+	}
+	return enqueued, nil
+}
+
 func (c *Client) flushOutbox(ctx context.Context, state localSyncState, dataKey []byte) (pushedCount int, headSeq int64, blobsUploaded int, err error) {
 	// Upload any unuploaded encrypted attachment blobs first so peers can fetch them right away.
 	blobsUploaded, err = c.uploadPendingBlobs(ctx, state, dataKey)
@@ -144,7 +230,7 @@ func (c *Client) flushOutbox(ctx context.Context, state localSyncState, dataKey 
 				SELECT change_id, changelog_seq, entity_type, entity_id, op, client_rev, payload_json, occurred_at
 				FROM sync_outbox
 				WHERE profile_id = ? AND pushed_at IS NULL
-				ORDER BY changelog_seq ASC
+				ORDER BY changelog_seq ASC, rowid ASC
 				LIMIT ?`, c.profileID, batchSize)
 			if qerr != nil {
 				return qerr

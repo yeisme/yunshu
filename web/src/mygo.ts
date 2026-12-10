@@ -1104,6 +1104,18 @@ export interface DateRange {
   reason: string;
 }
 
+export interface DeviceRecord {
+  device_id: string;
+  device_name: string;
+  platform: string;
+  status: string;
+  created_at: string;
+  last_seen_at: string;
+  last_ip: string;
+  revoked_at?: string;
+  current: boolean;
+}
+
 export interface DiagnosticBundle {
   exported_at: string;
   dataset: string;
@@ -1888,6 +1900,43 @@ export interface HealthPoint {
   metrics: HealthMetrics;
 }
 
+export interface HostStatus {
+  running: boolean;
+  hub_id: string;
+  hub_name: string;
+  initialized: boolean;
+  web_enabled: boolean;
+  separate_e2ee: boolean;
+  listen_addr: string;
+  bound_addr?: string;
+  urls: string[];
+  cert_fp?: string;
+  device_count: number;
+  head_seq: number;
+  envelope_count: number;
+  blob_count: number;
+  has_wrapped_key: boolean;
+  capabilities: string[];
+  pairing_required: boolean;
+}
+
+export interface HubHealth {
+  ok: boolean;
+  service: string;
+  version: string;
+  hub_id: string;
+  hub_name: string;
+  initialized: boolean;
+  web_enabled: boolean;
+  separate_e2ee: boolean;
+  kdf_salt: string;
+  e2ee_kdf_salt?: string;
+  kdf_params: KDFParams;
+  has_wrapped_data_key: boolean;
+  cert_fp?: string;
+  capabilities: string[];
+}
+
 export interface ImportDraft {
   row: number;
   entry: LedgerEntry;
@@ -2047,6 +2096,13 @@ export interface InvestmentTradeRow {
 export interface IssuedKeyResult {
   key: AgentKeySummary;
   plaintext_key: string;
+}
+
+export interface KDFParams {
+  memory_kib: number;
+  iterations: number;
+  parallelism: number;
+  key_len: number;
 }
 
 export interface LedgerCategoryGroup {
@@ -2452,9 +2508,48 @@ export interface NetWorthPoint {
   checkin_ids?: string[];
 }
 
+export interface OverrideConflictRequest {
+  conflict_id: string;
+  strategy: string;
+  chosen_fields?: Record<string, unknown>;
+}
+
 export interface Pace {
   v_minor: number;
   source: string;
+}
+
+export interface PairConfig {
+  hub_url: string;
+  candidate_urls?: string[];
+  cert_fp?: string;
+  password: string;
+  separate_e2ee?: boolean;
+  e2ee_passphrase?: string;
+  device_name: string;
+  platform: string;
+  client_device_id?: string;
+  pair_code?: string;
+  profile_id?: string;
+}
+
+export interface PairingInfo {
+  payload: PairingPayload;
+  uri: string;
+  qr_svg: string;
+  qr_ascii: string;
+  pair_code?: string;
+  pair_code_expires_at?: string;
+}
+
+export interface PairingPayload {
+  v: number;
+  hub_id: string;
+  hub_name: string;
+  urls: string[];
+  cert_fp?: string;
+  web_enabled: boolean;
+  issued_at: string;
 }
 
 export interface PendingConfirmationItem {
@@ -2780,6 +2875,18 @@ export interface RelayResponse {
   content_type?: string;
   retry_after?: string;
   body: string;
+}
+
+export interface RemoteDevice {
+  device_id: string;
+  device_name: string;
+  platform: string;
+  status: string;
+  created_at: string;
+  last_seen_at: string;
+  last_ip: string;
+  revoked_at?: string;
+  current: boolean;
 }
 
 export interface RequiredMonthly {
@@ -3137,6 +3244,88 @@ export interface SubscriptionWriteResult {
   subscription: SubscriptionSnapshot;
 }
 
+export interface SyncConflict {
+  conflict_id: string;
+  profile_id: string;
+  entity_type: string;
+  entity_id: string;
+  local_rev: number;
+  remote_rev: number;
+  base_json: unknown;
+  local_json: unknown;
+  remote_json: unknown;
+  merged_json: unknown;
+  conflict_fields: string[];
+  status: string;
+  resolution_json?: unknown;
+  created_at: string;
+  resolved_at?: string;
+}
+
+export interface SyncHostSetPasswordRequest {
+  password: string;
+  separate_e2ee?: boolean;
+  hub_name?: string;
+  web_enabled?: boolean;
+}
+
+export interface SyncHostStartRequest {
+  listen_addr?: string;
+  public_url?: string;
+  hub_name?: string;
+  password?: string;
+  separate_e2ee?: boolean;
+  web_enabled?: boolean;
+  tls_self_signed?: boolean;
+  tls_cert_path?: string;
+  tls_key_path?: string;
+  require_pair_approval?: boolean;
+}
+
+export interface SyncResult {
+  pushed_count: number;
+  pulled_count: number;
+  applied_count: number;
+  deferred_count: number;
+  replayed_count: number;
+  conflict_count: number;
+  blobs_uploaded: number;
+  blobs_downloaded: number;
+  head_seq: number;
+  synced_at: string;
+}
+
+export interface SyncStatus {
+  mode: string;
+  profile_id: string;
+  hub_id?: string;
+  hub_url?: string;
+  hub_name?: string;
+  cert_fp?: string;
+  device_id?: string;
+  session_id?: string;
+  separate_e2ee: boolean;
+  status: string;
+  last_synced_at?: string;
+  last_pushed_changelog_seq: number;
+  last_pulled_seq: number;
+  pending_push_count: number;
+  deferred_count: number;
+  open_conflicts_count: number;
+  custody_mode: string;
+  last_error?: string;
+}
+
+export interface SyncclientPairingPayload {
+  v: number;
+  hub_id: string;
+  hub_name?: string;
+  urls: string[];
+  cert_fp?: string;
+  web_enabled?: boolean;
+  issued_at?: string;
+}
+
 export interface TagBrief {
   tag_id: string;
   name: string;
@@ -3371,6 +3560,20 @@ export interface WeekPoint {
   amount_minor: number | null;
   entry_count: number;
   month_overlap: boolean;
+}
+
+export interface WidgetPrefs {
+  privacy_masked: boolean;
+  currency?: string;
+  quick_presets: WidgetQuickPreset[];
+}
+
+export interface WidgetQuickPreset {
+  id: string;
+  label: string;
+  direction: string;
+  category_id: string;
+  deep_link: string;
 }
 
 /** WorkspaceInfo describes the selected dataset and the available choices. */
@@ -3904,6 +4107,75 @@ export const SyncProxy = {
   saveProfile: bind<[SaveProxyProfileRequest], ProxyConfigView>("SyncProxy.SaveProfile", (req: SaveProxyProfileRequest) => [req]),
   testConnection: bind<[TestProxyRequest], ProxyTestResult>("SyncProxy.TestConnection", (req: TestProxyRequest) => [req]),
   updateSettings: bind<[UpdateProxySettingsRequest], ProxyConfigView>("SyncProxy.UpdateSettings", (req: UpdateProxySettingsRequest) => [req]),
+} as const;
+
+/**
+ * SyncHost exposes the embedded LAN/Tailscale Sync Hub lifecycle, vault password management,
+ * public pairing QR metadata, paired device management, and Web/PWA gateway controls.
+ */
+export const SyncHost = {
+  /** ListDevices lists all devices registered with the embedded Sync Hub. */
+  listDevices: bind<[], DeviceRecord[]>("SyncHost.ListDevices", () => []),
+  /** PairingInfo returns the public yunshu-sync://v2 URI, SVG QR, and metadata (zero secrets). */
+  pairingInfo: bind<[], PairingInfo>("SyncHost.PairingInfo", () => []),
+  /** RevokeDevice immediately revokes a paired device and all of its active sessions. */
+  revokeDevice: bind<[string], void>("SyncHost.RevokeDevice", (deviceID: string) => [deviceID]),
+  /** SetPassword initializes the Sync Hub vault or rotates its master password. */
+  setPassword: bind<[SyncHostSetPasswordRequest], HostStatus>("SyncHost.SetPassword", (req: SyncHostSetPasswordRequest) => [req]),
+  /** SetWebEnabled toggles the authenticated Web/PWA RPC gateway on the embedded Sync Hub. */
+  setWebEnabled: bind<[boolean], HostStatus>("SyncHost.SetWebEnabled", (enabled: boolean) => [enabled]),
+  /** Start configures and starts the embedded Sync Hub (and authenticated Web/PWA gateway when enabled). */
+  start: bind<[SyncHostStartRequest], HostStatus>("SyncHost.Start", (req: SyncHostStartRequest) => [req]),
+  /** Status returns the current running/initialization status of the embedded Sync Hub. */
+  status: bind<[], HostStatus>("SyncHost.Status", () => []),
+  /** Stop gracefully stops the running embedded Sync Hub. */
+  stop: bind<[], HostStatus>("SyncHost.Stop", () => []),
+} as const;
+
+/**
+ * Sync exposes zero-registration E2EE vault pairing, bidirectional sync, device management,
+ * and 3-way merge conflict resolution for the active profile.
+ */
+export const Sync = {
+  /** AcceptConflict marks an open conflict as accepted (confirming the LWW merged result). */
+  acceptConflict: bind<[string], void>("Sync.AcceptConflict", (conflictID: string) => [conflictID]),
+  /** Disconnect detaches the active profile from its Sync Hub and wipes local custody secrets. */
+  disconnect: bind<[boolean], SyncStatus>("Sync.Disconnect", (clearRemote: boolean) => [clearRemote]),
+  /** ListConflicts lists all persisted 3-way merge conflicts for the active profile. */
+  listConflicts: bind<[], SyncConflict[]>("Sync.ListConflicts", () => []),
+  /** ListDevices queries GET /v1/devices on the paired Sync Hub. */
+  listDevices: bind<[], RemoteDevice[]>("Sync.ListDevices", () => []),
+  /** OverrideConflict applies user-selected conflict fields back to SQLite and queues sync propagation. */
+  overrideConflict: bind<[OverrideConflictRequest], void>("Sync.OverrideConflict", (req: OverrideConflictRequest) => [req]),
+  /** Pair pairs the active profile with a Sync Hub and persists keys strictly in OS custody. */
+  pair: bind<[PairConfig], SyncStatus>("Sync.Pair", (req: PairConfig) => [req]),
+  /** ParsePairingURI validates and decodes a yunshu-sync://v2 pairing URI. */
+  parsePairingURI: bind<[string], SyncclientPairingPayload>("Sync.ParsePairingURI", (uri: string) => [uri]),
+  /** ProbeHub probes GET /v1/healthz on a candidate hub URL with optional SHA-256 cert pinning. */
+  probeHub: bind<[string, string], HubHealth>("Sync.ProbeHub", (rawURL: string, certFP: string) => [rawURL, certFP]),
+  /** PushPull runs one complete bidirectional E2EE sync cycle (push outbox + blobs, pull + merge). */
+  pushPull: bind<[], SyncResult>("Sync.PushPull", () => []),
+  /** RevokeDevice revokes deviceID on the paired Sync Hub. */
+  revokeDevice: bind<[string], void>("Sync.RevokeDevice", (deviceID: string) => [deviceID]),
+  /** Status returns local sync pairing state, pending outbox count, and open conflict count. */
+  status: bind<[], SyncStatus>("Sync.Status", () => []),
+} as const;
+
+/**
+ * Widgets exposes Home Screen Widget snapshots, privacy mask preferences,
+ * quick-entry presets, and mobile native QR scanning.
+ */
+export const Widgets = {
+  /** GetPrefs loads persisted widget preferences (privacy_masked, currency, quick_presets). */
+  getPrefs: bind<[], WidgetPrefs>("Widgets.GetPrefs", () => []),
+  /** GetSnapshot returns the current cached or materialized WidgetSnapshotV1. */
+  getSnapshot: bind<[], unknown>("Widgets.GetSnapshot", () => []),
+  /** RefreshSnapshot rebuilds widget_snapshot.json from SQLite and pushes it to the native OS widget bridge. */
+  refreshSnapshot: bind<[], unknown>("Widgets.RefreshSnapshot", () => []),
+  /** ScanQRCode launches the native camera QR scanner on iOS/Android, or returns YUNSHU_UNSUPPORTED on desktop. */
+  scanQRCode: bind<[], string>("Widgets.ScanQRCode", () => []),
+  /** UpdatePrefs saves widget preferences and immediately refreshes the shared widget snapshot. */
+  updatePrefs: bind<[WidgetPrefs], WidgetPrefs>("Widgets.UpdatePrefs", (req: WidgetPrefs) => [req]),
 } as const;
 
 /**

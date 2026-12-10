@@ -197,6 +197,9 @@ type RefreshResponse struct {
 	AccessExpiresAt  string `json:"access_expires_at"`
 	RefreshToken     string `json:"refresh_token"`
 	RefreshExpiresAt string `json:"refresh_expires_at"`
+	WrappedDataKey   string `json:"wrapped_data_key,omitempty"`
+	WrappedKeyNonce  string `json:"wrapped_key_nonce,omitempty"`
+	HeadSeq          int64  `json:"head_seq,omitempty"`
 }
 
 // SyncStateResponse matches GET /v1/sync/state from CONTRACT.md §2.3.
@@ -208,6 +211,7 @@ type SyncStateResponse struct {
 	WrappedDataKey  string    `json:"wrapped_data_key"`
 	WrappedKeyNonce string    `json:"wrapped_key_nonce"`
 	KDFSalt         string    `json:"kdf_salt"`
+	E2EEKDFSalt     string    `json:"e2ee_kdf_salt,omitempty"`
 	KDFParams       KDFParams `json:"kdf_params"`
 	DeviceID        string    `json:"device_id"`
 }
@@ -221,8 +225,9 @@ type SyncKeyRequest struct {
 
 // SyncKeyResponse matches POST /v1/sync/key 200 OK.
 type SyncKeyResponse struct {
-	WrappedDataKey  string `json:"wrapped_data_key"`
-	WrappedKeyNonce string `json:"wrapped_key_nonce"`
+	OK              bool   `json:"ok,omitempty"`
+	WrappedDataKey  string `json:"wrapped_data_key,omitempty"`
+	WrappedKeyNonce string `json:"wrapped_key_nonce,omitempty"`
 	Updated         bool   `json:"updated,omitempty"`
 }
 
