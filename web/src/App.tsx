@@ -84,11 +84,15 @@ import {
   type KeymapPlatform,
 } from "@/lib/keymap";
 import { useWorkspace } from "@/lib/go";
+import { isNativeMyGo } from "@/lib/go-rpc";
 import { cn } from "@/lib/utils";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
+import { MobileInstallPromptCard } from "@/components/yunshu/mobile/InstallGuideSheet";
+import type { MobileQuickEntryPrefill } from "@/components/yunshu/mobile/MobileQuickEntrySheet";
 
 const GlobalSearchPalette = lazy(() => import("@/components/yunshu/search/GlobalSearchPalette").then(m => ({ default: m.GlobalSearchPalette })));
 const ShortcutHelpDialog = lazy(() => import("@/components/yunshu/ShortcutHelpDialog").then(m => ({ default: m.ShortcutHelpDialog })));
+const MobileQuickEntrySheet = lazy(() => import("@/components/yunshu/mobile/MobileQuickEntrySheet").then(m => ({ default: m.MobileQuickEntrySheet })));
 
 const TodayPage = lazy(() => import("@/pages/Today"));
 const AssetsPage = lazy(() => import("@/pages/AssetsLiabilities"));
@@ -192,6 +196,30 @@ function handleRadioGroupKeyDown<T extends string>(
   radios?.[nextIdx]?.focus();
 }
 
+export type DeviceShellPlatform = KeymapPlatform | "ios" | "android";
+
+/**
+ * 解析完整设备平台（区分 macos / windows / linux / ios / android），用于原生壳安全区与移动适配。
+ */
+export function detectDeviceShellPlatform(
+  infoPlatform?: string | null,
+  navPlatform?: string,
+  navUserAgent?: string,
+): DeviceShellPlatform {
+  const raw = (infoPlatform ?? "").trim().toLowerCase();
+  if (raw) {
+    if (raw.includes("ios") || raw.includes("iphone") || raw.includes("ipad")) return "ios";
+    if (raw.includes("android")) return "android";
+    if (raw.includes("mac") || raw.includes("darwin")) return "macos";
+    if (raw.includes("win")) return "windows";
+    return "linux";
+  }
+  const ua = (navUserAgent ?? (typeof navigator !== "undefined" ? navigator.userAgent : "")).toLowerCase();
+  if (/iphone|ipad|ipod/.test(ua)) return "ios";
+  if (/android/.test(ua)) return "android";
+  return detectKeymapPlatform(navUserAgent, navPlatform);
+}
+
 /**
  * 解析当前桌面壳层平台：优先采用 Go 后端 `Workspace.Info().platform`（darwin / windows / linux），
  * 未就绪时回退至浏览器 `navigator.platform` / `navigator.userAgent`。
@@ -201,13 +229,9 @@ export function detectShellPlatform(
   navPlatform?: string,
   navUserAgent?: string,
 ): KeymapPlatform {
-  const raw = (infoPlatform ?? "").trim().toLowerCase();
-  if (raw) {
-    if (raw.includes("mac") || raw.includes("darwin")) return "macos";
-    if (raw.includes("win")) return "windows";
-    return "linux";
-  }
-  return detectKeymapPlatform(navUserAgent, navPlatform);
+  const device = detectDeviceShellPlatform(infoPlatform, navPlatform, navUserAgent);
+  if (device === "ios" || device === "android") return "linux";
+  return device;
 }
 
 /** 顶栏全局搜索键帽文案：macOS 为 `⌘K`，Windows / Linux 为 `Ctrl K` */
@@ -689,10 +713,13 @@ export default function App() {
   const previousRoute = useRef(route);
 
   const { info, scopeKey } = useWorkspace();
+  const { resolved: resolvedTheme } = useTheme();
   const [layoutPrefs, updateLayoutPrefs] = useWorkspaceLayoutPrefs();
   const { platform: keymapPlatform, config: keymapConfig, bindings: keyBindings } = useKeymapConfig();
+  const devicePlatform = detectDeviceShellPlatform(info?.platform);
   const shellPlatform = detectShellPlatform(info?.platform);
-  const isMac = shellPlatform === "macos";
+  const isMac = devicePlatform === "macos";
+  const runtimeKind = isNativeMyGo() ? "native" : "web";
   const effectiveBindings =
     shellPlatform === keymapPlatform
       ? keyBindings
@@ -745,8 +772,56 @@ export default function App() {
   }, [route]);
 
   useEffect(() => {
-    document.documentElement.dataset.platform = shellPlatform;
-  }, [shellPlatform]);
+    document.documentElement.dataset.platform = devicePlatform;
+    document.documentElement.dataset.runtime = runtimeKind;
+  }, [devicePlatform, runtimeKind]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const meta = document.querySelector?.('meta[name="theme-color"]');
+    if (!meta) return;
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
+    if (bg) meta.setAttribute("content", bg);
+  }, [resolvedTheme]);
+
+  const [mobileQuickEntryOpen, setMobileQuickEntryOpen] = useState(false);
+  const [mobileQuickPrefill, setMobileQuickPrefill] = useState<MobileQuickEntryPrefill | null>(null);
+
+  useEffect(() => {
+    const parseQuickHash = () => {
+      const qIdx = location.hash.indexOf("?");
+      if (qIdx < 0) return;
+      const params = new URLSearchParams(location.hash.slice(qIdx + 1));
+      if (params.get("quick") === "1") {
+        const dir = params.get("direction");
+        setMobileQuickPrefill({
+          direction: dir === "income" || dir === "refund" || dir === "transfer" ? dir : "expense",
+          categoryId: params.get("category") || undefined,
+          amountStr: params.get("amount") || undefined,
+          text: params.get("text") || undefined,
+        });
+        setMobileQuickEntryOpen(true);
+        const base = location.hash.slice(0, qIdx);
+        history.replaceState(null, "", base || "#/overview");
+      }
+      const section = params.get("section");
+      if (section && location.hash.startsWith("#/settings")) {
+        sessionStorage.setItem("yunshu.settingsScrollTarget", section);
+      }
+    };
+    const onOpenMobileQuick = (ev: Event) => {
+      const detail = (ev as CustomEvent<MobileQuickEntryPrefill | undefined>).detail;
+      setMobileQuickPrefill(detail ?? null);
+      setMobileQuickEntryOpen(true);
+    };
+    parseQuickHash();
+    window.addEventListener("hashchange", parseQuickHash);
+    window.addEventListener("yunshu:open-mobile-quick-entry", onOpenMobileQuick);
+    return () => {
+      window.removeEventListener("hashchange", parseQuickHash);
+      window.removeEventListener("yunshu:open-mobile-quick-entry", onOpenMobileQuick);
+    };
+  }, []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchMounted, setSearchMounted] = useState(false);
   if (searchOpen && !searchMounted) setSearchMounted(true);
@@ -1108,7 +1183,7 @@ export default function App() {
     <PrivacyProvider>
     <PageAnchorProvider>
     <TopbarSubnavProvider>
-    <div className="yunshu-shell flex min-h-svh bg-background" data-platform={shellPlatform}>
+    <div className="yunshu-shell flex min-h-svh bg-background" data-platform={devicePlatform} data-runtime={runtimeKind}>
       <ThemeStatusLive themeShortcutLabel={themeShortcutLabel} />
       {/* 只在键盘聚焦时显示的「跳到正文」链接：阻止默认 hash 跳转以免覆盖路由，直接将焦点移至 #main */}
       <a
@@ -1329,7 +1404,7 @@ export default function App() {
           </div>
 
           <div className="app-titlebar-no-drag ml-auto flex shrink-0 items-center gap-1.5 md:ml-0 md:gap-2">
-            {topbarCta && (
+            {topbarCta ? (
               <Button
                 type="button"
                 size="sm"
@@ -1339,6 +1414,20 @@ export default function App() {
               >
                 <Plus className="size-3.5" strokeWidth={2} aria-hidden="true" />
                 <span className="max-sm:hidden">{topbarCta.label}</span>
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                data-testid="mobile-topbar-quick-capture"
+                aria-label="极速记账"
+                onClick={() => {
+                  setMobileQuickPrefill(null);
+                  setMobileQuickEntryOpen(true);
+                }}
+                className="md:hidden"
+              >
+                <Plus className="size-3.5" strokeWidth={2} aria-hidden="true" />
               </Button>
             )}
             <PrivacyToggleButton shortcutLabel={privacyShortcutLabel} />
@@ -1354,7 +1443,7 @@ export default function App() {
           tabIndex={-1}
           data-canvas-mode={layoutPrefs.wideCanvasMode}
           className={cn(
-            "mx-auto w-full flex-1 rounded-sm p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(5.5rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] md:p-[var(--density-main-pad)] md:pr-[max(var(--density-main-pad),env(safe-area-inset-right))] md:pb-[max(var(--density-main-pad),env(safe-area-inset-bottom))]",
+            "mx-auto w-full flex-1 rounded-sm p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(var(--mobile-tabbar-h)+1.75rem)] pl-[max(1rem,env(safe-area-inset-left))] md:p-[var(--density-main-pad)] md:pr-[max(var(--density-main-pad),env(safe-area-inset-right))] md:pb-[max(var(--density-main-pad),env(safe-area-inset-bottom))]",
             layoutPrefs.wideCanvasMode === "full" ? "max-w-none" : "max-w-[1880px]",
           )}
         >
@@ -1403,7 +1492,24 @@ export default function App() {
         route={route}
         onNavigate={goMobile}
       >
+        <button
+          type="button"
+          data-testid="mobile-more-quick-capture"
+          onClick={() => {
+            setMoreOpen(false);
+            setMobileQuickPrefill(null);
+            setMobileQuickEntryOpen(true);
+          }}
+          className="mt-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 text-left text-xs font-medium text-foreground transition-colors active:bg-primary/15"
+        >
+          <span className="flex items-center gap-2">
+            <Plus className="size-4 text-primary" strokeWidth={2} aria-hidden="true" />
+            <span>极速记账（一句话 / 键盘）</span>
+          </span>
+          <span className="text-[11px] text-primary">立即记账</span>
+        </button>
         <MobilePrivacyDrawerButton />
+        <MobileInstallPromptCard />
         <div className="mt-5 border-t border-border pt-3 text-xs text-muted-foreground">
           <WorkspaceAccountMenu
             compact
@@ -1428,6 +1534,13 @@ export default function App() {
           onOpenChange={setSearchOpen} onNavigate={path => { location.hash = path; }} />}
         {shortcutHelpOpen && <ShortcutHelpDialog open onOpenChange={setShortcutHelpOpen}
           currentRoute={route} pendingChord={pendingChord} />}
+        {mobileQuickEntryOpen && (
+          <MobileQuickEntrySheet
+            open={mobileQuickEntryOpen}
+            onOpenChange={setMobileQuickEntryOpen}
+            prefill={mobileQuickPrefill}
+          />
+        )}
       </Suspense>
       {pendingChord && (
         <div

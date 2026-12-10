@@ -65,6 +65,8 @@ const HAS_VENTURES =
 const HAS_SYNC_CONFLICTS = false;
 // 页内分区（Tab）也要过一遍：设置、规划与周期的大部分内容藏在第 2/3 个分区里
 const SUB_VIEWS = [
+  ["recurring", "loans", '[data-testid="recurring-segment-loans"]'],
+  ["recurring", "goals", '[data-testid="recurring-segment-goals"]'],
   ["planning", "manage", '[data-testid="categories-tab-manage"]'],
   ["planning", "rules", '[data-testid="categories-tab-rules"]'],
   ["settings", "data", '[data-testid="settings-tab-data"]'],
@@ -1000,6 +1002,7 @@ try {
   const safeOverlaySlots = interact && !onlyRoute ? SAFE_OVERLAYS.map(() => allocSafe()) : [];
   const safeLandscapeSlots = interact && !onlyRoute ? [allocSafe(), allocSafe()] : [];
   const safeDesktopSlot = interact && !onlyRoute ? allocSafe() : -1;
+  const safeMacNarrowSlot = interact && !onlyRoute ? allocSafe() : -1;
 
   const desktopGrid = [
     { vp: { width: 1440, height: 900 }, route: "today" },
@@ -1480,6 +1483,34 @@ try {
             detail: `顶栏 ${d.headerH}px pad(T/R/L)=${d.headerPad} · 侧栏 ${d.asideW}px pad(T/B/L)=${d.asidePad} · 正文 pad=${d.mainPad.join("/")}`,
             sample: [],
           };
+          // macOS 窄窗红绿灯防重叠守卫（400×844 原生窗口）
+          await setViewport(t, { width: 400, height: 844, mobile: false });
+          await gotoRoute(t, "recurring");
+          const macNarrow = await t.evaluate(`(() => {
+            const root = document.documentElement;
+            const prevP = root.dataset.platform;
+            const prevR = root.dataset.runtime;
+            const prevI = root.style.getPropertyValue("--mygo-titlebar-inset-left");
+            root.dataset.platform = "macos";
+            root.dataset.runtime = "native";
+            root.style.setProperty("--mygo-titlebar-inset-left", "16px");
+            const h1 = document.querySelector("header.yunshu-topbar h1");
+            const r = h1 ? h1.getBoundingClientRect() : { left: 0, right: 0 };
+            const topbar = document.querySelector("header.yunshu-topbar");
+            const tr = topbar ? topbar.getBoundingClientRect() : { right: 400 };
+            root.dataset.platform = prevP || "";
+            root.dataset.runtime = prevR || "";
+            if (prevI) root.style.setProperty("--mygo-titlebar-inset-left", prevI);
+            else root.style.removeProperty("--mygo-titlebar-inset-left");
+            return { h1Left: Math.round(r.left), h1Right: Math.round(r.right), topbarRight: Math.round(tr.right) };
+          })()`);
+          safeSlots[safeMacNarrowSlot] = {
+            name: "macOS窄窗红绿灯",
+            ok: macNarrow.h1Left >= 84 && macNarrow.h1Right <= macNarrow.topbarRight,
+            detail: `400×844 h1.left=${macNarrow.h1Left}≥84 · h1.right=${macNarrow.h1Right}≤${macNarrow.topbarRight}`,
+            sample: [],
+          };
+          await setViewport(t, { width: 1440, height: 900, mobile: false });
           collectErrors(safeDeskOrder, t.errors.slice(errStart), "safe-desktop");
         }
         if (desktop) {

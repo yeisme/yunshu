@@ -13,9 +13,9 @@ export interface SpatialCardProps {
 }
 
 const PAD_CLASS: Record<NonNullable<SpatialCardProps["padding"]>, string> = {
-  compact: "p-4",
-  default: "p-5",
-  hero: "p-6",
+  compact: "p-4 max-md:p-3",
+  default: "p-5 max-md:p-4",
+  hero: "p-6 max-md:p-4",
 };
 
 /**
@@ -37,6 +37,7 @@ export function SpatialCard({
       data-slot="spatial-card"
       data-testid={testId}
       className={cn(
+        "min-w-0 max-w-full",
         variant === "hero" && "ys-spatial-hero rounded-[20px]",
         variant === "default" && "ys-spatial-card rounded-2xl",
         variant === "well" && "ys-spatial-well rounded-xl",
@@ -79,7 +80,8 @@ export function SpatialSegmentedControl<T extends string>({
       aria-label={ariaLabel}
       data-testid={testId}
       data-horizontal-scroll="true"
-      className={cn("ys-spatial-segment max-w-full overflow-x-auto", className)}
+      data-mobile-scroll={testId || "spatial-segment"}
+      className={cn("ys-spatial-segment ys-scrollbar-none max-w-full overflow-x-auto", className)}
     >
       {options.map((opt) => {
         const active = opt.value === value;
