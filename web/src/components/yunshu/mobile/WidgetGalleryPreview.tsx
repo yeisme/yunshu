@@ -165,7 +165,11 @@ export function WidgetGalleryPreview({
           <div className="min-w-0">
             <div className="text-sm font-semibold text-foreground">桌面组件隐私遮罩</div>
             <p className="text-xs text-muted-foreground">
-              开启后共享快照 `widget_snapshot.json` 仅写入脱敏文本与进度环，不暴露具体余额。
+              开启后共享快照{" "}
+              <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
+                widget_snapshot.json
+              </code>{" "}
+              仅写入脱敏文本与进度环，不暴露具体余额。
             </p>
           </div>
         </div>

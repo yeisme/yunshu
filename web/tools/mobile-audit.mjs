@@ -69,6 +69,7 @@ const SUB_VIEWS = [
   ["recurring", "goals", '[data-testid="recurring-segment-goals"]'],
   ["planning", "manage", '[data-testid="categories-tab-manage"]'],
   ["planning", "rules", '[data-testid="categories-tab-rules"]'],
+  ["settings", "sync", '[data-testid="settings-tab-sync"]'],
   ["settings", "data", '[data-testid="settings-tab-data"]'],
   ["settings", "advanced", '[data-testid="settings-tab-advanced"]'],
 ];

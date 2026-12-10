@@ -225,7 +225,7 @@ export function PwaAuthGate() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent data-testid="pwa-auth-gate" className="sm:max-w-[26rem]">
+      <DialogContent data-testid="pwa-auth-gate" size="md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <Lock className="size-4 text-primary" aria-hidden="true" />
