@@ -1,12 +1,14 @@
 /**
- * Real Browser HTTP RPC transport for Yunshu v2.2.
+ * Real Browser HTTP RPC transport for Yunshu (Desktop Dev / Preview / Authenticated PWA).
  *
- * Inside the native MyGo desktop WebView, `globalThis.mygo` is injected directly by Go and this
- * module leaves it completely untouched. Outside native WebView (Vite dev server, `web/cmd/preview`,
- * and CDP audits), `installHttpRpcRuntime()` installs a thin `globalThis.mygo` bridge that forwards
- * every generated `@/mygo` call directly to `POST /api/rpc/{Service}/{Method}` on the real Go
- * SQLite engine (`web/cmd/preview`).
+ * Inside native MyGo WebView (Desktop / iOS / Android), `globalThis.mygo` is injected directly by
+ * Go and this module leaves it untouched. Outside native WebView, `installHttpRpcRuntime()` bridges
+ * generated `@/mygo` calls to `POST /api/rpc/{Service}/{Method}` with optional memory-only Bearer
+ * tokens, HttpOnly cookie + CSRF header support, single-flight 401 refresh, and SSE live sync.
  */
+
+export const EVENT_PWA_AUTH_REQUIRED = "yunshu:pwa-auth-required";
+export const EVENT_PWA_AUTH_READY = "yunshu:pwa-auth-ready";
 
 export interface HttpRpcCallError extends Error {
   name: "CallError";
@@ -19,6 +21,10 @@ export interface HttpRpcOptions {
   baseUrl?: string;
   /** Injectable `fetch` implementation for unit tests. */
   fetchImpl?: typeof fetch;
+  /** Optional dynamic access token reader (defaults to private memory token closure). */
+  getAccessToken?: () => string | null;
+  /** Optional access token writer after 401 refresh. */
+  setAccessToken?: (token: string | null) => void;
 }
 
 export interface HttpRpcRuntime {
@@ -51,6 +57,26 @@ interface RpcEnvelope {
   code?: string;
 }
 
+// 私有内存态：绝不写入 localStorage / sessionStorage / window。
+let rpcMemoryAccessToken: string | null = null;
+let rpcBaseUrlOverride = "";
+
+export function setRpcAccessToken(token: string | null): void {
+  rpcMemoryAccessToken = token && token.trim() ? token.trim() : null;
+}
+
+export function getRpcAccessToken(): string | null {
+  return rpcMemoryAccessToken;
+}
+
+export function setRpcBaseUrl(baseUrl: string): void {
+  rpcBaseUrlOverride = normalizeBaseUrl(baseUrl);
+}
+
+export function getRpcBaseUrl(): string {
+  return rpcBaseUrlOverride;
+}
+
 function normalizeBaseUrl(baseUrl?: string): string {
   const raw = (baseUrl ?? "").trim();
   return raw ? raw.replace(/\/+$/, "") : "";
@@ -81,10 +107,74 @@ function splitMethodName(method: string): [string, string] {
   return [service, fn];
 }
 
+function dispatchAuthRequired(code?: string, status?: number): void {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent(EVENT_PWA_AUTH_REQUIRED, { detail: { code, status } }));
+  }
+}
+
 export function createHttpRpcRuntime(options: HttpRpcOptions = {}): HttpRpcRuntime {
-  const baseUrl = normalizeBaseUrl(options.baseUrl);
+  const staticBaseUrl = options.baseUrl !== undefined ? normalizeBaseUrl(options.baseUrl) : null;
   const fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const readToken = options.getAccessToken ?? getRpcAccessToken;
+  const writeToken = options.setAccessToken ?? setRpcAccessToken;
   let channelSeq = 0;
+  let inflightRefresh: Promise<boolean> | null = null;
+
+  const resolveOrigin = () => (staticBaseUrl !== null ? staticBaseUrl : rpcBaseUrlOverride);
+
+  const attemptRefresh = async (): Promise<boolean> => {
+    if (inflightRefresh) return inflightRefresh;
+    inflightRefresh = (async () => {
+      try {
+        const res = await fetchFn(`${resolveOrigin()}/v1/vault/refresh`, {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Yunshu-CSRF": "1",
+          },
+          body: "{}",
+        });
+        if (!res.ok) {
+          writeToken(null);
+          return false;
+        }
+        const data = (await res.json().catch(() => null)) as { access_token?: string } | null;
+        if (data?.access_token && typeof data.access_token === "string") {
+          writeToken(data.access_token);
+        }
+        return true;
+      } catch {
+        return false;
+      } finally {
+        inflightRefresh = null;
+      }
+    })();
+    return inflightRefresh;
+  };
+
+  const executeRpc = async (
+    url: string,
+    args: unknown[],
+    signal?: AbortSignal,
+  ): Promise<Response> => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      "X-Yunshu-CSRF": "1",
+    };
+    const token = readToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return fetchFn(url, {
+      method: "POST",
+      credentials: "include",
+      headers,
+      body: JSON.stringify(Array.isArray(args) ? args : []),
+      signal,
+    });
+  };
 
   const callWith = async (
     method: string,
@@ -92,13 +182,15 @@ export function createHttpRpcRuntime(options: HttpRpcOptions = {}): HttpRpcRunti
     callOptions?: { signal?: AbortSignal },
   ): Promise<unknown> => {
     const [service, fn] = splitMethodName(method);
-    const url = `${baseUrl}/api/rpc/${encodeURIComponent(service)}/${encodeURIComponent(fn)}`;
-    const response = await fetchFn(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(Array.isArray(args) ? args : []),
-      signal: callOptions?.signal,
-    });
+    const url = `${resolveOrigin()}/api/rpc/${encodeURIComponent(service)}/${encodeURIComponent(fn)}`;
+    let response = await executeRpc(url, args, callOptions?.signal);
+
+    if (response.status === 401) {
+      const refreshed = await attemptRefresh();
+      if (refreshed) {
+        response = await executeRpc(url, args, callOptions?.signal);
+      }
+    }
 
     const text = await response.text();
     let payload: RpcEnvelope | null = null;
@@ -107,6 +199,9 @@ export function createHttpRpcRuntime(options: HttpRpcOptions = {}): HttpRpcRunti
         payload = JSON.parse(text) as RpcEnvelope;
       } catch {
         if (!response.ok) {
+          if (response.status === 401) {
+            dispatchAuthRequired(undefined, response.status);
+          }
           throw makeCallError(
             `${method} failed with HTTP ${response.status}: ${text.slice(0, 200)}`,
             undefined,
@@ -115,6 +210,10 @@ export function createHttpRpcRuntime(options: HttpRpcOptions = {}): HttpRpcRunti
         }
         throw makeCallError(`${method} returned non-JSON response`, "YUNSHU_INTERNAL", response.status);
       }
+    }
+
+    if (response.status === 401) {
+      dispatchAuthRequired(payload?.code, response.status);
     }
 
     if (!response.ok || (payload && typeof payload.error === "string" && payload.error.length > 0)) {
@@ -156,6 +255,58 @@ export function createHttpRpcRuntime(options: HttpRpcOptions = {}): HttpRpcRunti
 }
 
 /**
+ * 订阅鉴权服务端 SSE 变更通知（`/api/events`），用于 PWA 多设备实时同步刷新。
+ */
+export function subscribeWorkspaceEvents(
+  onChanged: () => void,
+  options: { baseUrl?: string } = {},
+): () => void {
+  if (typeof EventSource === "undefined") return () => {};
+  const origin = options.baseUrl !== undefined ? normalizeBaseUrl(options.baseUrl) : rpcBaseUrlOverride;
+  let closed = false;
+  let es: EventSource | null = null;
+  let retryTimer: number | null = null;
+  let retryMs = 1500;
+
+  const connect = () => {
+    if (closed) return;
+    try {
+      es = new EventSource(`${origin}/api/events`, { withCredentials: true });
+      const handle = () => {
+        retryMs = 1500;
+        onChanged();
+      };
+      es.addEventListener("workspace_changed", handle);
+      es.addEventListener("sync_head", handle);
+      es.addEventListener("device_revoked", () => {
+        setRpcAccessToken(null);
+        dispatchAuthRequired("YUNSHU_DEVICE_REVOKED", 401);
+        es?.close();
+      });
+      es.onerror = () => {
+        es?.close();
+        es = null;
+        if (!closed && typeof window !== "undefined") {
+          retryTimer = window.setTimeout(connect, retryMs);
+          retryMs = Math.min(30000, retryMs * 2);
+        }
+      };
+    } catch {
+      // EventSource unavailable in non-browser environment
+    }
+  };
+
+  connect();
+  return () => {
+    closed = true;
+    if (retryTimer != null && typeof window !== "undefined") {
+      window.clearTimeout(retryTimer);
+    }
+    es?.close();
+  };
+}
+
+/**
  * Installs the browser HTTP RPC transport when not running inside a native MyGo desktop WebView.
  * Returns `true` when installed, or `false` when native `globalThis.mygo` was already present.
  */
@@ -166,12 +317,12 @@ export function installHttpRpcRuntime(options: HttpRpcOptions = {}): boolean {
   return true;
 }
 
-/** Returns true when `globalThis.mygo` is backed by the browser HTTP RPC bridge (`web/cmd/preview`). */
+/** Returns true when `globalThis.mygo` is backed by the browser HTTP RPC bridge. */
 export function isHttpRpcRuntime(): boolean {
   return (globalThis as { mygo?: { transport?: unknown } }).mygo?.transport === "http-rpc";
 }
 
-/** Returns true when running inside the native MyGo desktop WebView (Go injected `globalThis.mygo`). */
+/** Returns true when running inside the native MyGo WebView (Go injected `globalThis.mygo`). */
 export function isNativeMyGo(): boolean {
   const rt = (globalThis as { mygo?: { transport?: unknown } }).mygo;
   return rt !== undefined && rt.transport !== "http-rpc";
@@ -179,7 +330,7 @@ export function isNativeMyGo(): boolean {
 
 /**
  * Legacy fake-preview flag. Always `false` in both native MyGo WebView and real Go HTTP RPC
- * (`web/cmd/preview`) runtimes; only true when a unit test explicitly injects `{ preview: true }`.
+ * runtimes; only true when a unit test explicitly injects `{ preview: true }`.
  */
 export function isPreview(): boolean {
   return (globalThis as { mygo?: { preview?: boolean } }).mygo?.preview === true;
