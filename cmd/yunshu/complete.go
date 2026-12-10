@@ -60,6 +60,7 @@ var groupUsage = map[string]string{
 	"archive":      "用法: yunshu archive candidates [--dir <dir>]|export [--dir <dir>] [--dry-run]|purge [--dir <dir>] [--keep N] [--dry-run] [--yes]|restore --file <archive.ysarchive.zip> --yes",
 	"tasks":        "用法: yunshu tasks list|create|update|relink|archive|clear-completed|subtask <add|toggle|archive>",
 	"proxy":        "用法: yunshu proxy status|config|save|delete|enable|disable|use|bypass|test",
+	"sync":         "用法: yunshu sync status | pair (--url <URL> | --uri <yunshu-sync://v2?...>) (--password-file <FILE> | --password-env <ENV>) [--device-name <NAME>] [--cert-fp <FP>] | push-pull | devices [--revoke <device_id>] | conflicts [--accept <conflict_id>]",
 	"report":       "用法: yunshu report daily-check|monthly-review|subscriptions|anomalies|export <report-id> --format markdown|csv|json",
 	"audit":        "用法: yunshu audit list|show <audit-id>|verify|diagnostics",
 	"ledger":       "用法: yunshu ledger list|add|edit|void|confirm|attach --entry <id> --url <url> [--mode archive|link] [--role receipt]",
@@ -90,6 +91,7 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   audit list|show|verify|diagnostics
   backup create|list|verify|restore
   backups list (alias) | verify (alias) | restore (alias)
+  sync status|pair|push-pull|devices|conflicts
   today
   version
   account balances|reconcile|transfer
@@ -200,6 +202,7 @@ func (r *completeRunner) groupTable() map[string]subHandler {
 		"archive":      r.cmdArchive,
 		"tasks":        r.cmdTasks,
 		"proxy":        r.cmdProxy,
+		"sync":         r.cmdSync,
 	}
 }
 

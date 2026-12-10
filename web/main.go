@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"log/slog"
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -37,6 +41,7 @@ func main() {
 			log.Fatal(err)
 		}
 		defer store.Close()
+		defer shared.Close()
 		setAppStore(store)
 		if _, err := desktop.ResolveInitialDataset(os.Getenv("YUNSHU_DATASET"), store.Path()); err != nil {
 			log.Fatal(err)
@@ -95,17 +100,26 @@ func main() {
 	mygo.Bind(newImporter(appStore))
 	mygo.Bind(AgentWriteService{})
 	mygo.Bind(SyncProxy{})
+	mygo.BindAs("SyncHost", SyncHost{})
+	mygo.BindAs("Sync", Sync{})
+	mygo.BindAs("Widgets", Widgets{})
 	mygo.Bind(Audit{})
 	mygo.Bind(Diagnostics{})
 	mygo.BindAs("Store", StoreService{})
+	installWebSyncHostGateway()
 
-	if os.Getenv("MYGO_GENERATE") == "" && os.Getenv("YUNSHU_ALLOW_MULTI_INSTANCE") != "1" {
+	isMobile := isMobilePlatform(runtime.GOOS)
+	if !isMobile && os.Getenv("MYGO_GENERATE") == "" && os.Getenv("YUNSHU_ALLOW_MULTI_INSTANCE") != "1" {
 		if !mygo.App.RequestSingleInstanceLock() {
 			return
 		}
 	}
 
-	var mainWin *mygo.Window
+	var (
+		mainWin           *mygo.Window
+		pendingDeepLinkMu sync.Mutex
+		pendingDeepLinks  []deepLinkAction
+	)
 	openWindow := func(initialRoute string) *mygo.Window {
 		opts := windowOptionsForPlatform(runtime.GOOS)
 		if initialRoute != "" {
@@ -144,8 +158,24 @@ func main() {
 		mainWin.Focus()
 		mygo.App.Focus()
 	})
-	mygo.App.OnSecondInstance(func(args []string, _ string) {
-		applyLaunchArgsToWindow(ensureMainWindow, args)
+	if !isMobile {
+		mygo.App.OnSecondInstance(func(args []string, _ string) {
+			applyLaunchArgsToWindow(ensureMainWindow, args)
+		})
+	}
+	mygo.App.OnOpenURL(func(rawURL string) {
+		action, ok := resolveDeepLink(rawURL)
+		if !ok {
+			obs.Default().Logger("shell").Warn("deep_link_ignored", slog.String("url", rawURL))
+			return
+		}
+		if mainWin == nil || mainWin.IsDestroyed() {
+			pendingDeepLinkMu.Lock()
+			pendingDeepLinks = append(pendingDeepLinks, action)
+			pendingDeepLinkMu.Unlock()
+			return
+		}
+		dispatchDeepLinkToWindow(ensureMainWindow, action)
 	})
 
 	mygo.App.WhenReady(func() {
@@ -156,14 +186,26 @@ func main() {
 				obs.Default().Logger("shell").Warn("jumplist_init_failed", slog.String("error", err.Error()))
 			}
 		}
-		if initialQuick {
-			mainWin.OnReadyToShow(func() {
+		mainWin.OnReadyToShow(func() {
+			if initialQuick {
 				openLedgerActionInWindow(ensureMainWindow, "yunshu.openCreate", "yunshu:open-quick-entry")
-			})
+			}
+			pendingDeepLinkMu.Lock()
+			queued := pendingDeepLinks
+			pendingDeepLinks = nil
+			pendingDeepLinkMu.Unlock()
+			for _, action := range queued {
+				dispatchDeepLinkToWindow(ensureMainWindow, action)
+			}
+		})
+		if !isMobile {
+			if _, err := setupTray(ensureMainWindow); err != nil {
+				obs.Default().Logger("tray").Warn("tray_init_failed", slog.String("error", err.Error()))
+			}
 		}
-		if _, err := setupTray(ensureMainWindow); err != nil {
-			obs.Default().Logger("tray").Warn("tray_init_failed", slog.String("error", err.Error()))
-		}
+		go func() {
+			_, _ = shared.WidgetsRefreshSnapshot(context.Background())
+		}()
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
@@ -197,6 +239,97 @@ func allowedShellRoute(slug string) string {
 	default:
 		return ""
 	}
+}
+
+func isMobilePlatform(goos string) bool {
+	return goos == "ios" || goos == "android"
+}
+
+type deepLinkAction struct {
+	HashRoute  string
+	EventName  string
+	StorageKey string
+	Detail     map[string]string
+}
+
+func resolveDeepLink(rawURL string) (deepLinkAction, bool) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return deepLinkAction{}, false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || !strings.EqualFold(u.Scheme, "yunshu") {
+		return deepLinkAction{}, false
+	}
+	target := strings.ToLower(strings.TrimSpace(u.Host))
+	if target == "" {
+		target = strings.ToLower(strings.Trim(strings.TrimSpace(u.Path), "/"))
+	}
+	q := u.Query()
+	switch target {
+	case "quick-add":
+		detail := map[string]string{}
+		for _, k := range []string{"direction", "category", "amount", "merchant", "note"} {
+			if v := strings.TrimSpace(q.Get(k)); v != "" {
+				detail[k] = v
+			}
+		}
+		return deepLinkAction{
+			HashRoute:  "#/ledger",
+			EventName:  "yunshu:open-mobile-quick-entry",
+			StorageKey: "yunshu.pendingMobileQuickEntry",
+			Detail:     detail,
+		}, true
+	case "overview", "today":
+		return deepLinkAction{HashRoute: "#/overview"}, true
+	case "ledger":
+		return deepLinkAction{HashRoute: "#/ledger"}, true
+	case "recurring":
+		return deepLinkAction{HashRoute: "#/recurring"}, true
+	case "sync":
+		return deepLinkAction{HashRoute: "#/settings?section=sync"}, true
+	case "pair":
+		pairURI := strings.TrimSpace(q.Get("uri"))
+		detail := map[string]string{}
+		if pairURI != "" {
+			detail["uri"] = pairURI
+		}
+		return deepLinkAction{
+			HashRoute:  "#/settings?section=sync",
+			EventName:  "yunshu:open-sync-pair",
+			StorageKey: "yunshu.pendingSyncPair",
+			Detail:     detail,
+		}, true
+	default:
+		return deepLinkAction{}, false
+	}
+}
+
+func buildDeepLinkScript(action deepLinkAction) string {
+	routeJSON, _ := json.Marshal(action.HashRoute)
+	if action.EventName == "" {
+		return fmt.Sprintf("window.location.hash = %s;", routeJSON)
+	}
+	eventJSON, _ := json.Marshal(action.EventName)
+	storageJSON, _ := json.Marshal(action.StorageKey)
+	detail := action.Detail
+	if detail == nil {
+		detail = map[string]string{}
+	}
+	detailJSON, _ := json.Marshal(detail)
+	return fmt.Sprintf(`(function(){
+		var detail = %s;
+		try { sessionStorage.setItem(%s, JSON.stringify(detail)); } catch (_) {}
+		if (%s === 'yunshu:open-mobile-quick-entry') {
+			try { sessionStorage.setItem('yunshu.openCreate', '1'); } catch (_) {}
+		}
+		window.location.hash = %s;
+		window.dispatchEvent(new CustomEvent(%s, { detail: detail }));
+	})();`, detailJSON, storageJSON, eventJSON, routeJSON, eventJSON)
+}
+
+func dispatchDeepLinkToWindow(getWindow func() *mygo.Window, action deepLinkAction) {
+	dispatchScriptToWindow(getWindow, buildDeepLinkScript(action))
 }
 
 func resolveLaunchRoute(args []string) (route string, quickEntry bool) {

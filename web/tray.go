@@ -331,6 +331,11 @@ func trayOptionsForPlatformWithWindow(goos string, getWindow func() *mygo.Window
 			Label:    "云枢 · 本地个人财务",
 			Disabled: true,
 		},
+		{
+			ID:       "tray.sync_status",
+			Label:    "同步服务：未开启",
+			Disabled: true,
+		},
 		mygo.Separator(),
 		{
 			ID:    "tray.show",
@@ -374,6 +379,22 @@ func trayOptionsForPlatformWithWindow(goos string, getWindow func() *mygo.Window
 			Label: "Agent 与连接",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				dispatchScriptToWindow(getWindow, "window.location.hash='#/agents';")
+			},
+		},
+		{
+			ID:    "tray.sync_settings",
+			Label: "多端同步与二维码",
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				dispatchScriptToWindow(getWindow, "window.location.hash='#/settings?section=sync';")
+			},
+		},
+		{
+			ID:    "tray.sync_now",
+			Label: "立即同步",
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				go func() {
+					_, _ = (Sync{}).PushPull()
+				}()
 			},
 		},
 		{
@@ -473,5 +494,18 @@ func setupTray(getWindow func() *mygo.Window) (*mygo.Tray, error) {
 		}
 		opts.Menu.ItemByID("tray.status").Label = fmt.Sprintf("本月支出 %s · 待确认 %d 笔", amount, today.Data.Pending.Count)
 	}
+	if syncStatusItem := opts.Menu.ItemByID("tray.sync_status"); syncStatusItem != nil {
+		syncStatusItem.Label = resolveTraySyncStatusLabel()
+	}
 	return mygo.NewTray(opts)
+}
+
+func resolveTraySyncStatusLabel() string {
+	if host, err := (SyncHost{}).Status(); err == nil && host.Running {
+		return fmt.Sprintf("同步服务：运行中（%d 台设备）", host.DeviceCount)
+	}
+	if cliStatus, err := (Sync{}).Status(); err == nil && cliStatus.Mode == "paired" {
+		return "多端同步：已配对"
+	}
+	return "同步服务：未开启"
 }
