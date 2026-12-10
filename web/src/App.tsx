@@ -90,6 +90,7 @@ import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/Mobil
 import { MobileInstallPromptCard } from "@/components/yunshu/mobile/InstallGuideSheet";
 import { MobilePullToRefresh } from "@/components/yunshu/mobile/MobilePullToRefresh";
 import type { MobileQuickEntryPrefill } from "@/components/yunshu/mobile/MobileQuickEntrySheet";
+import { SyncStatusPill, useSyncOverview } from "@/components/yunshu/sync/SyncStatusPill";
 
 const GlobalSearchPalette = lazy(() => import("@/components/yunshu/search/GlobalSearchPalette").then(m => ({ default: m.GlobalSearchPalette })));
 const ShortcutHelpDialog = lazy(() => import("@/components/yunshu/ShortcutHelpDialog").then(m => ({ default: m.ShortcutHelpDialog })));
@@ -715,6 +716,7 @@ export default function App() {
   const previousRoute = useRef(route);
 
   const { info, scopeKey } = useWorkspace();
+  const { syncStatus, hostStatus, openConflictsCount, syncing } = useSyncOverview();
   const { resolved: resolvedTheme } = useTheme();
   const [layoutPrefs, updateLayoutPrefs] = useWorkspaceLayoutPrefs();
   const { platform: keymapPlatform, config: keymapConfig, bindings: keyBindings } = useKeymapConfig();
@@ -809,6 +811,9 @@ export default function App() {
       const section = params.get("section");
       if (section && location.hash.startsWith("#/settings")) {
         sessionStorage.setItem("yunshu.settingsScrollTarget", section);
+        if (section === "sync" || section === "keymap" || section === "accounts" || section === "data" || section === "advanced") {
+          window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: section } }));
+        }
       }
     };
     const onOpenMobileQuick = (ev: Event) => {
@@ -816,12 +821,29 @@ export default function App() {
       setMobileQuickPrefill(detail ?? null);
       setMobileQuickEntryOpen(true);
     };
+    const onOpenSyncPair = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ uri?: string } | undefined>).detail;
+      if (detail?.uri) {
+        try {
+          sessionStorage.setItem("yunshu.pendingSyncPair", JSON.stringify(detail));
+        } catch {
+          // ignore storage errors
+        }
+      }
+      sessionStorage.setItem("yunshu.settingsScrollTarget", "sync");
+      window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: "sync" } }));
+      if (!location.hash.startsWith("#/settings")) {
+        location.hash = "#/settings?section=sync";
+      }
+    };
     parseQuickHash();
     window.addEventListener("hashchange", parseQuickHash);
     window.addEventListener("yunshu:open-mobile-quick-entry", onOpenMobileQuick);
+    window.addEventListener("yunshu:open-sync-pair", onOpenSyncPair);
     return () => {
       window.removeEventListener("hashchange", parseQuickHash);
       window.removeEventListener("yunshu:open-mobile-quick-entry", onOpenMobileQuick);
+      window.removeEventListener("yunshu:open-sync-pair", onOpenSyncPair);
     };
   }, []);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1433,6 +1455,19 @@ export default function App() {
                 <Plus className="size-3.5" strokeWidth={2} aria-hidden="true" />
               </Button>
             )}
+            <span className="hidden xl:inline-flex">
+              <SyncStatusPill
+                syncStatus={syncStatus}
+                hostStatus={hostStatus}
+                syncing={syncing}
+                variant="topbar"
+                onOpenSyncSettings={() => {
+                  sessionStorage.setItem("yunshu.settingsScrollTarget", "sync");
+                  window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: "sync" } }));
+                  location.hash = "#/settings?section=sync";
+                }}
+              />
+            </span>
             <PrivacyToggleButton shortcutLabel={privacyShortcutLabel} />
             <AppearanceMenu
               open={appearanceOpen}
@@ -1484,6 +1519,7 @@ export default function App() {
         primary={MOBILE_PRIMARY}
         route={route}
         moreOpen={moreOpen}
+        moreBadge={openConflictsCount}
         onNavigate={goMobile}
         onOpenMore={() => setMoreOpen(true)}
         onOpenSearch={() => setSearchOpen(true)}
@@ -1493,6 +1529,7 @@ export default function App() {
         onOpenChange={setMoreOpen}
         items={NAV}
         route={route}
+        badges={openConflictsCount > 0 ? { settings: openConflictsCount } : undefined}
         onNavigate={goMobile}
       >
         <button
@@ -1511,6 +1548,18 @@ export default function App() {
           </span>
           <span className="text-[11px] text-primary">立即记账</span>
         </button>
+        <SyncStatusPill
+          syncStatus={syncStatus}
+          hostStatus={hostStatus}
+          syncing={syncing}
+          variant="drawer"
+          onOpenSyncSettings={() => {
+            setMoreOpen(false);
+            sessionStorage.setItem("yunshu.settingsScrollTarget", "sync");
+            window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: "sync" } }));
+            location.hash = "#/settings?section=sync";
+          }}
+        />
         <MobilePrivacyDrawerButton />
         <MobileInstallPromptCard />
         <div className="mt-5 border-t border-border pt-3 text-xs text-muted-foreground">
