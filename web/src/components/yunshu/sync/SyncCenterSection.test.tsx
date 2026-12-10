@@ -8,6 +8,7 @@ import {
   detectClientDeviceDefaults,
   parseQuickAddDeepLink,
   platformBadgeLabel,
+  resolveInitialSyncTab,
   svgToDataUri,
 } from "@/components/yunshu/sync/SyncCenterSection";
 import {
@@ -76,6 +77,47 @@ describe("SyncCenterSection helpers", () => {
     expect(partial.currency).toBe("USD");
     expect(partial.today.pending_count).toBe(2);
     expect(partial.budget.top_categories.length).toBe(0);
+  });
+
+  test("resolveInitialSyncTab selects client, host, or platform default smartly", () => {
+    const pairedStatus = {
+      mode: "paired" as const,
+      profile_id: "default",
+      hub_url: "https://192.168.1.10:8787",
+      separate_e2ee: false,
+      status: "idle" as const,
+      last_pushed_changelog_seq: 1,
+      last_pulled_seq: 1,
+      pending_push_count: 0,
+      deferred_count: 0,
+      open_conflicts_count: 0,
+      custody_mode: "macos_keychain",
+    };
+    const runningHost = {
+      running: true,
+      hub_id: "h1",
+      hub_name: "Mac",
+      initialized: true,
+      web_enabled: false,
+      separate_e2ee: false,
+      listen_addr: ":8787",
+      urls: [],
+      device_count: 1,
+      head_seq: 1,
+      envelope_count: 1,
+      blob_count: 0,
+      has_wrapped_key: true,
+      capabilities: [],
+      pairing_required: false,
+    };
+
+    expect(resolveInitialSyncTab(pairedStatus, runningHost, "darwin")).toBe("client");
+    expect(resolveInitialSyncTab(null, runningHost, "ios")).toBe("host");
+    expect(resolveInitialSyncTab(null, null, "darwin")).toBe("host");
+    expect(resolveInitialSyncTab(null, null, "windows")).toBe("host");
+    expect(resolveInitialSyncTab(null, null, "ios")).toBe("client");
+    expect(resolveInitialSyncTab(null, null, "android-pwa")).toBe("client");
+    expect(resolveInitialSyncTab(null, null, "web")).toBe("client");
   });
 });
 
@@ -217,5 +259,11 @@ describe("Sync UI static security & design contracts", () => {
       expect(src.includes("dangerouslySetInnerHTML")).toBe(false);
       expect(/\blocalStorage\s*[.[]/.test(src)).toBe(false);
     }
+
+    const centerSrc = readFileSync(join(dir, "SyncCenterSection.tsx"), "utf8");
+    expect(centerSrc.includes('data-testid="sync-section-tabs"')).toBe(true);
+    expect(centerSrc.includes("启动宿主机")).toBe(true);
+    expect(centerSrc.includes("扫码配对")).toBe(true);
+    expect(centerSrc.includes("配对并同步")).toBe(true);
   });
 });

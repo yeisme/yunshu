@@ -10,6 +10,7 @@ import {
   GitMerge,
   KeyRound,
   Laptop,
+  LayoutGrid,
   Lock,
   Power,
   QrCode,
@@ -52,6 +53,8 @@ import { decodePairingURI, validateHubUrl } from "@/lib/pairing-uri";
 import { cn } from "@/lib/utils";
 
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+export type SyncCenterTab = "client" | "host" | "widgets";
 
 const EMPTY_WIDGET_SNAPSHOT: WidgetSnapshotPreviewData = {
   schema_version: 1,
@@ -116,6 +119,19 @@ export function detectClientDeviceDefaults(platformHint?: string): { name: strin
     if (/Android/i.test(ua)) return { name: "Android · 云枢", platform: "android-pwa" };
   }
   return { name: "云枢客户端", platform: "web" };
+}
+
+/** 根据当前连接态与设备类型智能选择同步中心默认分段 */
+export function resolveInitialSyncTab(
+  syncStatus: SyncStatus | null,
+  hostStatus: HostStatus | null,
+  platform?: string,
+): SyncCenterTab {
+  if (isSyncPaired(syncStatus)) return "client";
+  if (hostStatus?.running) return "host";
+  const p = (platform ?? "").toLowerCase();
+  if (p === "darwin" || p === "windows" || p === "linux") return "host";
+  return "client";
 }
 
 export function custodyLabel(mode?: string): string {
@@ -228,7 +244,14 @@ export function SyncCenterSection({
   const { info, refresh: refreshWorkspace } = useWorkspace();
   const defaults = useMemo(() => detectClientDeviceDefaults(info?.platform), [info?.platform]);
 
+  const effectivePlatform =
+    typeof window !== "undefined" && window.innerWidth < 768 ? "mobile" : defaults.platform;
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<SyncCenterTab>(() =>
+    resolveInitialSyncTab(null, null, effectivePlatform),
+  );
+  const initialTabResolvedRef = useRef(false);
+
   const [hostStatus, setHostStatus] = useState<HostStatus | null>(null);
   const [pairingInfo, setPairingInfo] = useState<PairingInfo | null>(null);
   const [hostDevices, setHostDevices] = useState<DeviceRecord[]>([]);
@@ -253,12 +276,14 @@ export function SyncCenterSection({
   const [hostWebEnabled, setHostWebEnabled] = useState(false);
   const [hostSeparateE2EE, setHostSeparateE2EE] = useState(false);
   const [hostRequireApproval, setHostRequireApproval] = useState(false);
+  const [hostAdvancedOpen, setHostAdvancedOpen] = useState(false);
   const [hostBusy, setHostBusy] = useState(false);
   const [hostError, setHostError] = useState<string | null>(null);
   const [hostFeedback, setHostFeedback] = useState<string | null>(null);
   const [rotatePwdOpen, setRotatePwdOpen] = useState(false);
   const [rotatePassword, setRotatePassword] = useState("");
   const [headlessGuideOpen, setHeadlessGuideOpen] = useState(false);
+  const [confirmKickHostId, setConfirmKickHostId] = useState<string | null>(null);
 
   // Client pair form state
   const [pairTab, setPairTab] = useState<"scan" | "manual">("scan");
@@ -277,6 +302,7 @@ export function SyncCenterSection({
   const [clientError, setClientError] = useState<string | null>(null);
   const [clientFeedback, setClientFeedback] = useState<string | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [confirmKickRemoteId, setConfirmKickRemoteId] = useState<string | null>(null);
 
   // Camera fallback for QR scanning in browser
   const [cameraActive, setCameraActive] = useState(false);
@@ -300,16 +326,19 @@ export function SyncCenterSection({
 
   useEffect(() => stopCamera, [stopCamera]);
 
-  const copyText = useCallback(async (key: string, value: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedKey(key);
-      onAnnounce?.(`已复制${label}`);
-      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800);
-    } catch {
-      onAnnounce?.(`无法访问剪贴板，请手动复制${label}`);
-    }
-  }, [onAnnounce]);
+  const copyText = useCallback(
+    async (key: string, value: string, label: string) => {
+      try {
+        await navigator.clipboard.writeText(value);
+        setCopiedKey(key);
+        onAnnounce?.(`已复制${label}`);
+        window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800);
+      } catch {
+        onAnnounce?.(`无法访问剪贴板，请手动复制${label}`);
+      }
+    },
+    [onAnnounce],
+  );
 
   const loadAll = useCallback(async () => {
     try {
@@ -350,12 +379,17 @@ export function SyncCenterSection({
         setRemoteDevices([]);
       }
 
+      if (!initialTabResolvedRef.current) {
+        initialTabResolvedRef.current = true;
+        setActiveTab(resolveInitialSyncTab(sStatus, hStatus, effectivePlatform));
+      }
+
       if (wSnap) setWidgetSnap(coerceWidgetSnapshot(wSnap));
       if (wPrefs) setWidgetPrefs(wPrefs);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [effectivePlatform]);
 
   useEffect(() => {
     void loadAll();
@@ -381,6 +415,7 @@ export function SyncCenterSection({
     async (rawUri: string) => {
       setClientError(null);
       setClientFeedback(null);
+      setActiveTab("client");
       try {
         let urls: string[] = [];
         let parsedFp = "";
@@ -404,12 +439,12 @@ export function SyncCenterSection({
         setPairUriInput(rawUri.trim());
         setPairTab("manual");
         stopCamera();
-        setClientFeedback(`已识别服务端「${parsedName || primary}」，请输入连接密码完成配对。`);
+        setClientFeedback(`已识别「${parsedName || primary}」，输入连接密码即可完成配对。`);
         onAnnounce?.("已解析同步配对二维码，请输入密码");
         try {
           await probeCandidateHub(primary, parsedFp);
         } catch {
-          // probe is best-effort; user can still edit URL or retry
+          // probe is best-effort
         }
         window.requestAnimationFrame(() => passwordInputRef.current?.focus());
       } catch (err) {
@@ -431,7 +466,7 @@ export function SyncCenterSection({
           void applyScannedPairingURI(parsed.uri);
         }
       } catch {
-        // ignore malformed deep link payload
+        // ignore malformed payload
       }
     };
     const onOpenSyncPair = (ev: Event) => {
@@ -454,7 +489,7 @@ export function SyncCenterSection({
     setHostError(null);
     setHostFeedback(null);
     if (!hostStatus?.initialized && hostPassword.trim().length < 6) {
-      setHostError("首次启动同步宿主机时，请设置至少 6 位连接密码。");
+      setHostError("首次启动宿主机时，请设置至少 6 位连接密码。");
       return;
     }
     setHostBusy(true);
@@ -471,7 +506,7 @@ export function SyncCenterSection({
       });
       setHostStatus(next);
       setHostPassword("");
-      setHostFeedback("本机同步宿主机已启动，可直接用手机扫码配对。");
+      setHostFeedback("宿主机已启动，用手机扫码即可接入同步。");
       onAnnounce?.("本机同步宿主机已启动");
       await loadAll();
       dispatchSyncStateChanged();
@@ -510,7 +545,7 @@ export function SyncCenterSection({
       setHostStatus(next);
       const pInfo = await SyncHost.pairingInfo().catch(() => null);
       if (pInfo) setPairingInfo(pInfo);
-      setHostFeedback(enabled ? "已开启局域网手机浏览器 / PWA 访问。" : "已关闭浏览器 / PWA 网关，仅保留原生 E2EE 同步。");
+      setHostFeedback(enabled ? "已开启局域网手机浏览器 / PWA 访问。" : "已关闭浏览器访问，仅保留原生加密同步。");
       dispatchSyncStateChanged();
     } catch (err) {
       setHostWebEnabled(!enabled);
@@ -537,7 +572,7 @@ export function SyncCenterSection({
       setHostStatus(next);
       setRotatePassword("");
       setRotatePwdOpen(false);
-      setHostFeedback("宿主机连接密码已更新。");
+      setHostFeedback("连接密码已更新。");
       onAnnounce?.("宿主机连接密码已更新");
       dispatchSyncStateChanged();
     } catch (err) {
@@ -552,7 +587,8 @@ export function SyncCenterSection({
     setHostBusy(true);
     try {
       await SyncHost.revokeDevice(deviceID);
-      setHostFeedback("已踢出该设备并吊销其所有活跃会话。");
+      setConfirmKickHostId(null);
+      setHostFeedback("已移除该设备并吊销其会话。");
       await loadAll();
       dispatchSyncStateChanged();
     } catch (err) {
@@ -571,7 +607,7 @@ export function SyncCenterSection({
       }
     ).BarcodeDetector;
     if (!Detector || !navigator.mediaDevices?.getUserMedia) {
-      setClientError("当前环境不支持摄像头扫码，请直接粘贴配对链接或切换到「手动填写连接 + 密码」。");
+      setClientError("当前浏览器不支持摄像头扫码，请粘贴配对链接或切换到「手动连接」。");
       return;
     }
     try {
@@ -597,7 +633,7 @@ export function SyncCenterSection({
             return;
           }
         } catch {
-          // frame not ready yet
+          // frame not ready
         }
         if (streamRef.current) {
           window.setTimeout(() => void tick(), 250);
@@ -639,7 +675,7 @@ export function SyncCenterSection({
     setClientBusy(true);
     try {
       const health = await probeCandidateHub(hubUrl, certFp);
-      setClientFeedback(`已连通「${health.hub_name || "云枢同步服务"}」(${health.version || "v1"})`);
+      setClientFeedback(`已连通「${health.hub_name || "云枢同步服务"}」`);
       onAnnounce?.("同步服务连通测试成功");
     } catch (err) {
       setProbeResult(null);
@@ -710,7 +746,7 @@ export function SyncCenterSection({
       await loadAll();
       dispatchSyncStateChanged();
       setClientFeedback(
-        `同步完成：推送 ${res.pushed_count} 条，拉取 ${res.pulled_count} 条，应用 ${res.applied_count} 条${res.conflict_count > 0 ? `，新增 ${res.conflict_count} 条冲突待审阅` : ""}。`,
+        `同步完成：推送 ${res.pushed_count} 条，拉取 ${res.pulled_count} 条，应用 ${res.applied_count} 条${res.conflict_count > 0 ? `，新增 ${res.conflict_count} 条冲突` : ""}。`,
       );
       onAnnounce?.("多端加密同步已完成");
     } catch (err) {
@@ -727,7 +763,7 @@ export function SyncCenterSection({
       await Sync.disconnect(false);
       setConfirmDisconnect(false);
       setProbeResult(null);
-      setClientFeedback("已断开与同步服务的连接，并已安全清理本机托管密钥。");
+      setClientFeedback("已断开连接并清理本机托管密钥。");
       await loadAll();
       dispatchSyncStateChanged();
     } catch (err) {
@@ -742,7 +778,8 @@ export function SyncCenterSection({
     setClientBusy(true);
     try {
       await Sync.revokeDevice(deviceID);
-      setClientFeedback("已在同步服务端踢出该设备。");
+      setConfirmKickRemoteId(null);
+      setClientFeedback("已在服务端移除该设备。");
       await loadAll();
       dispatchSyncStateChanged();
     } catch (err) {
@@ -782,14 +819,22 @@ export function SyncCenterSection({
 
   const handleQuickAddDeepLink = (deepLink: string) => {
     const prefill = parseQuickAddDeepLink(deepLink);
-    window.dispatchEvent(new CustomEvent("yunshu:open-mobile-quick-entry", { detail: prefill }));
+    window.dispatchEvent(
+      new CustomEvent("yunshu:open-mobile-quick-entry", {
+        detail: {
+          direction: prefill.direction,
+          categoryId: prefill.categoryId,
+          amountStr: prefill.amountStr,
+        },
+      }),
+    );
   };
 
   if (loading) {
     return (
       <div className="flex flex-col gap-4" aria-busy="true">
-        <Skeleton className="h-24 w-full rounded-2xl" />
-        <Skeleton className="h-64 w-full rounded-2xl" />
+        <Skeleton className="h-20 w-full rounded-2xl" />
+        <Skeleton className="h-11 w-full rounded-xl" />
         <Skeleton className="h-64 w-full rounded-2xl" />
       </div>
     );
@@ -803,11 +848,36 @@ export function SyncCenterSection({
     ? `${shortcutOrigin.replace(/\/+$/, "")}/v1/shortcuts/quick-capture`
     : undefined;
 
+  const sectionTabs: ReadonlyArray<{
+    id: SyncCenterTab;
+    label: string;
+    icon: typeof Smartphone;
+    badge?: string;
+  }> = [
+    {
+      id: "client",
+      label: "连接同步",
+      icon: Smartphone,
+      badge: openConflicts.length > 0 ? `${openConflicts.length}` : isPaired ? "已连" : undefined,
+    },
+    {
+      id: "host",
+      label: "本机宿主机",
+      icon: Laptop,
+      badge: hostStatus?.running ? "运行中" : undefined,
+    },
+    {
+      id: "widgets",
+      label: "桌面组件",
+      icon: LayoutGrid,
+    },
+  ];
+
   return (
-    <div id="sync" data-testid="sync-center-section" className="flex min-w-0 flex-col gap-5">
-      {/* 1. 顶部双端状态总览 */}
+    <div id="sync" data-testid="sync-center-section" className="flex min-w-0 flex-col gap-4">
+      {/* 1. 顶部精简状态卡 */}
       <SpatialCard padding="default" data-testid="sync-overview-card" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
             <span
               data-testid="sync-client-badge"
@@ -823,8 +893,8 @@ export function SyncCenterSection({
               <Cloud className="size-3.5 shrink-0" aria-hidden="true" />
               <span>
                 {isPaired
-                  ? `客户端已连 · ${syncStatus?.hub_name || "同步服务端"}`
-                  : "客户端：纯本地离线模式"}
+                  ? `已连 · ${syncStatus?.hub_name || "同步服务端"}`
+                  : "客户端：未连接"}
               </span>
             </span>
             <span
@@ -839,8 +909,8 @@ export function SyncCenterSection({
               <Radio className="size-3.5 shrink-0" aria-hidden="true" />
               <span>
                 {hostStatus?.running
-                  ? `本机宿主机运行中 · ${hostStatus.device_count} 台设备`
-                  : "本机宿主机未启动"}
+                  ? `宿主机运行中 · ${hostStatus.device_count} 台设备`
+                  : "宿主机：未开启"}
               </span>
             </span>
           </div>
@@ -856,7 +926,7 @@ export function SyncCenterSection({
                 className="min-h-9 border-warning/40 text-warning"
               >
                 <GitMerge className="size-3.5" aria-hidden="true" />
-                处理冲突（{openConflicts.length}）
+                冲突（{openConflicts.length}）
               </Button>
             )}
             {isPaired && (
@@ -880,920 +950,1035 @@ export function SyncCenterSection({
               onClick={() => void loadAll()}
               className="min-h-9"
             >
-              刷新状态
+              刷新
             </Button>
           </div>
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          云枢采用零注册个人 Vault 端到端加密同步：同一份账本既可由电脑端内置服务直接托管（手机扫码即连），也可部署无头服务端{" "}
-          <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">yunshud</code>{" "}
-          在 NAS / VPS 上 24 小时同步。
+          零注册端到端加密同步：一台设备作为宿主机（或 NAS 部署），其余手机与电脑扫码即可安全互通。
         </p>
       </SpatialCard>
 
-      {/* 2. 手机 / 客户端配对与同步卡片 */}
-      <SpatialCard padding="default" data-testid="sync-client-card" className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 items-start gap-2.5">
-            <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary">
-              <Smartphone className="size-4" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-foreground">连接电脑端或无头服务端</h3>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                扫码或填写服务地址 + 密码，零注册建立端到端加密同步通道；密码派生密钥绝不离开本机。
-              </p>
-            </div>
-          </div>
-          {isPaired && (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-primary">
-              <ShieldCheck className="size-3.5" aria-hidden="true" />
-              {custodyLabel(syncStatus?.custody_mode)}
-            </span>
-          )}
-        </div>
-
-        {isPaired && syncStatus ? (
-          <div className="flex flex-col gap-4">
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <div className="ys-spatial-well flex min-w-0 flex-col gap-0.5 rounded-xl p-3">
-                <span className="text-[11px] text-muted-foreground">同步目标</span>
-                <span className="truncate text-sm font-semibold text-foreground">
-                  {syncStatus.hub_name || "云枢同步服务端"}
-                </span>
-                <span className="num truncate font-mono text-[11px] text-muted-foreground">
-                  {syncStatus.hub_url || "—"}
-                </span>
-              </div>
-              <div className="ys-spatial-well flex min-w-0 flex-col gap-0.5 rounded-xl p-3">
-                <span className="text-[11px] text-muted-foreground">上次同步</span>
-                <span className="num text-sm font-semibold text-foreground">
-                  {formatShortTime(syncStatus.last_synced_at)}
-                </span>
-                <span className="num text-[11px] text-muted-foreground">
-                  本地待推 {syncStatus.pending_push_count} · 远端序号 #{syncStatus.last_pulled_seq}
-                </span>
-              </div>
-              <div className="ys-spatial-well flex min-w-0 flex-col gap-0.5 rounded-xl p-3">
-                <span className="text-[11px] text-muted-foreground">冲突与完整性</span>
+      {/* 2. 三段清晰分流导航：连接同步 | 本机宿主机 | 桌面组件 */}
+      <div
+        role="tablist"
+        aria-label="同步管理功能切换"
+        data-testid="sync-section-tabs"
+        className="grid grid-cols-3 gap-1 rounded-xl border border-border-hairline bg-muted/60 p-1"
+      >
+        {sectionTabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              data-testid={`sync-tab-${tab.id}`}
+              onClick={() => {
+                if (tab.id !== "client") stopCamera();
+                setActiveTab(tab.id);
+              }}
+              className={cn(
+                "flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors",
+                FOCUS_RING,
+                active
+                  ? "bg-card text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{tab.label}</span>
+              {tab.badge && (
                 <span
                   className={cn(
-                    "num text-sm font-semibold",
-                    openConflicts.length > 0 ? "text-warning" : "text-positive",
+                    "num hidden rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium sm:inline-flex",
+                    tab.id === "client" && openConflicts.length > 0
+                      ? "bg-warning-bg text-warning"
+                      : "bg-positive-bg text-positive",
                   )}
                 >
-                  {openConflicts.length > 0 ? `${openConflicts.length} 条冲突待审阅` : "无冲突 · 校验正常"}
+                  {tab.badge}
                 </span>
-                <span className="text-[11px] text-muted-foreground">
-                  {syncStatus.separate_e2ee ? "双密码分离加密" : "单密码派生 E2EE"}
-                  {syncStatus.deferred_count > 0 ? ` · 延后依赖 ${syncStatus.deferred_count}` : ""}
-                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 3A. 客户端配对与同步面板 */}
+      {activeTab === "client" && (
+        <SpatialCard padding="default" data-testid="sync-client-card" className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-2.5">
+              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary">
+                <Smartphone className="size-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-foreground">连接同步服务</h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  扫码或填写地址与密码，将本机账本加密接入电脑宿主机或 NAS。
+                </p>
               </div>
             </div>
-
-            {syncStatus.last_error && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-xl border border-warning/40 bg-warning-bg px-3 py-2 text-xs text-warning"
-              >
-                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 break-all">上次同步异常：{syncStatus.last_error}</span>
-              </div>
+            {isPaired && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-primary">
+                <ShieldCheck className="size-3.5" aria-hidden="true" />
+                {custodyLabel(syncStatus?.custody_mode)}
+              </span>
             )}
+          </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                disabled={clientBusy}
-                data-testid="sync-push-pull-btn"
-                onClick={() => void handlePushPull()}
-                className="min-h-9"
-              >
-                <RefreshCw className="size-3.5" aria-hidden="true" />
-                {clientBusy ? "正在双向同步…" : "立即双向同步"}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                data-testid="sync-review-conflicts-btn"
-                onClick={() => setConflictDrawerOpen(true)}
-                className="min-h-9"
-              >
-                <GitMerge className="size-3.5" aria-hidden="true" />
-                冲突审阅（{openConflicts.length}）
-              </Button>
-              {!confirmDisconnect ? (
+          {isPaired && syncStatus ? (
+            <div className="flex flex-col gap-4">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="ys-spatial-well flex min-w-0 flex-col gap-0.5 rounded-xl p-3">
+                  <span className="text-[11px] text-muted-foreground">同步目标</span>
+                  <span className="truncate text-sm font-semibold text-foreground">
+                    {syncStatus.hub_name || "云枢同步服务端"}
+                  </span>
+                  <span className="num truncate font-mono text-[11px] text-muted-foreground">
+                    {syncStatus.hub_url || "—"}
+                  </span>
+                </div>
+                <div className="ys-spatial-well flex min-w-0 flex-col gap-0.5 rounded-xl p-3">
+                  <span className="text-[11px] text-muted-foreground">上次同步</span>
+                  <span className="num text-sm font-semibold text-foreground">
+                    {formatShortTime(syncStatus.last_synced_at)}
+                  </span>
+                  <span className="num text-[11px] text-muted-foreground">
+                    待推送 {syncStatus.pending_push_count} · 远端版本 #{syncStatus.last_pulled_seq}
+                  </span>
+                </div>
+                <div className="ys-spatial-well flex min-w-0 flex-col gap-0.5 rounded-xl p-3">
+                  <span className="text-[11px] text-muted-foreground">数据状态</span>
+                  <span
+                    className={cn(
+                      "num text-sm font-semibold",
+                      openConflicts.length > 0 ? "text-warning" : "text-positive",
+                    )}
+                  >
+                    {openConflicts.length > 0 ? `${openConflicts.length} 条冲突` : "一致 · 无冲突"}
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {syncStatus.separate_e2ee ? "双密码分离加密" : "端到端加密"}
+                  </span>
+                </div>
+              </div>
+
+              {syncStatus.last_error && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border border-warning/40 bg-warning-bg px-3 py-2 text-xs text-warning"
+                >
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 break-all">上次同步异常：{syncStatus.last_error}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   type="button"
                   size="sm"
-                  variant="ghost"
-                  data-testid="sync-disconnect-trigger"
-                  onClick={() => setConfirmDisconnect(true)}
-                  className="min-h-9 text-muted-foreground hover:text-negative"
+                  disabled={clientBusy}
+                  data-testid="sync-push-pull-btn"
+                  onClick={() => void handlePushPull()}
+                  className="min-h-9"
                 >
-                  <Unlink className="size-3.5" aria-hidden="true" />
-                  断开同步
+                  <RefreshCw className="size-3.5" aria-hidden="true" />
+                  {clientBusy ? "同步中…" : "立即同步"}
                 </Button>
-              ) : (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-negative/30 bg-negative-bg px-2.5 py-1 text-xs">
-                  <span className="text-negative">确认断开并清除本机同步密钥？</span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="destructive"
-                    disabled={clientBusy}
-                    onClick={() => void handleDisconnect()}
-                    className="h-7 px-2 text-xs"
-                  >
-                    确认断开
-                  </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid="sync-review-conflicts-btn"
+                  onClick={() => setConflictDrawerOpen(true)}
+                  className="min-h-9"
+                >
+                  <GitMerge className="size-3.5" aria-hidden="true" />
+                  冲突审阅（{openConflicts.length}）
+                </Button>
+                {!confirmDisconnect ? (
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
-                    onClick={() => setConfirmDisconnect(false)}
-                    className="h-7 px-2 text-xs"
+                    data-testid="sync-disconnect-trigger"
+                    onClick={() => setConfirmDisconnect(true)}
+                    className="min-h-9 text-muted-foreground hover:text-negative"
                   >
-                    取消
+                    <Unlink className="size-3.5" aria-hidden="true" />
+                    断开连接
                   </Button>
-                </div>
-              )}
-            </div>
-
-            {remoteDevices.length > 0 && (
-              <div className="flex flex-col gap-2 border-t border-border-hairline pt-3">
-                <h4 className="text-xs font-semibold text-foreground">该同步服务端已配对设备（{remoteDevices.length}）</h4>
-                <ul className="divide-y divide-border-hairline rounded-xl border border-border-hairline">
-                  {remoteDevices.map((dev) => (
-                    <li
-                      key={dev.device_id}
-                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate font-medium text-foreground">{dev.device_name}</span>
-                          <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                            {platformBadgeLabel(dev.platform)}
-                          </span>
-                          {dev.current && (
-                            <span className="rounded bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium text-primary">
-                              本机
-                            </span>
-                          )}
-                          {dev.status !== "active" && (
-                            <span className="rounded bg-negative-bg px-1.5 py-0.5 text-[11px] text-negative">
-                              已吊销
-                            </span>
-                          )}
-                        </div>
-                        <div className="num mt-0.5 truncate text-[11px] text-muted-foreground">
-                          最近活跃 {formatShortTime(dev.last_seen_at)} · IP {dev.last_ip || "—"}
-                        </div>
-                      </div>
-                      {!dev.current && dev.status === "active" && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={clientBusy}
-                          onClick={() => void handleRevokeRemoteDevice(dev.device_id)}
-                          className="min-h-8 shrink-0 text-negative hover:text-negative"
-                        >
-                          <Trash2 className="size-3.5" aria-hidden="true" />
-                          踢出
-                        </Button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3.5">
-            <div
-              className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1"
-              role="tablist"
-              aria-label="客户端配对方式"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={pairTab === "scan"}
-                data-testid="sync-pair-tab-scan"
-                onClick={() => setPairTab("scan")}
-                className={cn(
-                  "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-medium transition-colors",
-                  FOCUS_RING,
-                  pairTab === "scan" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground",
-                )}
-              >
-                <QrCode className="size-3.5" aria-hidden="true" />
-                扫码 / 配对码
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={pairTab === "manual"}
-                data-testid="sync-pair-tab-manual"
-                onClick={() => {
-                  stopCamera();
-                  setPairTab("manual");
-                }}
-                className={cn(
-                  "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-medium transition-colors",
-                  FOCUS_RING,
-                  pairTab === "manual" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground",
-                )}
-              >
-                <KeyRound className="size-3.5" aria-hidden="true" />
-                填写连接 + 密码
-              </button>
-            </div>
-
-            {pairTab === "scan" ? (
-              <div className="flex flex-col gap-3">
-                {cameraActive ? (
-                  <div className="relative overflow-hidden rounded-xl border border-border bg-muted">
-                    <video ref={videoRef} playsInline muted className="aspect-square max-h-72 w-full object-cover" />
+                ) : (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-negative/30 bg-negative-bg px-2.5 py-1 text-xs">
+                    <span className="text-negative">确认断开并清除本机密钥？</span>
                     <Button
                       type="button"
                       size="sm"
-                      variant="secondary"
-                      onClick={stopCamera}
-                      className="absolute right-3 bottom-3 min-h-9"
+                      variant="destructive"
+                      disabled={clientBusy}
+                      onClick={() => void handleDisconnect()}
+                      className="h-7 px-2 text-xs"
                     >
-                      停止扫描
+                      确认断开
                     </Button>
-                  </div>
-                ) : (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    data-testid="sync-scan-qr-btn"
-                    onClick={() => void handleScanQR()}
-                    className="min-h-11 w-full"
-                  >
-                    <Camera className="size-4" aria-hidden="true" />
-                    扫描电脑端 / 无头服务二维码
-                  </Button>
-                )}
-
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="sync-pair-uri" className="text-xs font-medium text-muted-foreground">
-                    或粘贴配对链接（yunshu-sync://v2?data=...）
-                  </label>
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <Input
-                      id="sync-pair-uri"
-                      data-testid="sync-pair-uri-input"
-                      value={pairUriInput}
-                      onChange={(e) => setPairUriInput(e.target.value)}
-                      placeholder="yunshu-sync://v2?data=..."
-                      className="flex-1"
-                    />
                     <Button
                       type="button"
-                      variant="outline"
-                      disabled={!pairUriInput.trim()}
-                      data-testid="sync-parse-uri-btn"
-                      onClick={() => void applyScannedPairingURI(pairUriInput)}
-                      className="min-h-10 shrink-0"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setConfirmDisconnect(false)}
+                      className="h-7 px-2 text-xs"
                     >
-                      解析配对码
+                      取消
                     </Button>
                   </div>
-                </div>
+                )}
               </div>
-            ) : (
-              <div className="flex flex-col gap-3">
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="sync-hub-url" className="text-xs font-medium text-muted-foreground">
-                    同步服务连接地址（LAN / Tailscale / 自托管域名）
-                  </label>
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <Input
-                      id="sync-hub-url"
-                      type="url"
-                      data-testid="sync-hub-url-input"
-                      value={hubUrl}
-                      onChange={(e) => setHubUrl(e.target.value)}
-                      placeholder="https://192.168.1.10:8787"
-                      className="flex-1"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={clientBusy || !hubUrl.trim()}
-                      data-testid="sync-probe-btn"
-                      onClick={() => void handleProbeHub()}
-                      className="min-h-10 shrink-0"
-                    >
-                      <Wifi className="size-3.5" aria-hidden="true" />
-                      测试连接
-                    </Button>
-                  </div>
+
+              {remoteDevices.length > 0 && (
+                <div className="flex flex-col gap-2 border-t border-border-hairline pt-3">
+                  <h4 className="text-xs font-semibold text-foreground">
+                    同账本已配对设备（{remoteDevices.length}）
+                  </h4>
+                  <ul className="divide-y divide-border-hairline rounded-xl border border-border-hairline">
+                    {remoteDevices.map((dev) => {
+                      const confirming = confirmKickRemoteId === dev.device_id;
+                      return (
+                        <li
+                          key={dev.device_id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate font-medium text-foreground">{dev.device_name}</span>
+                              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                                {platformBadgeLabel(dev.platform)}
+                              </span>
+                              {dev.current && (
+                                <span className="rounded bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                                  本机
+                                </span>
+                              )}
+                              {dev.status !== "active" && (
+                                <span className="rounded bg-negative-bg px-1.5 py-0.5 text-[11px] text-negative">
+                                  已吊销
+                                </span>
+                              )}
+                            </div>
+                            <div className="num mt-0.5 truncate text-[11px] text-muted-foreground">
+                              最近活跃 {formatShortTime(dev.last_seen_at)} · IP {dev.last_ip || "—"}
+                            </div>
+                          </div>
+                          {!dev.current && dev.status === "active" && (
+                            confirming ? (
+                              <div className="flex items-center gap-1 rounded-lg border border-negative/30 bg-negative-bg px-2 py-1">
+                                <span className="text-[11px] text-negative">确认移除？</span>
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="destructive"
+                                  disabled={clientBusy}
+                                  onClick={() => void handleRevokeRemoteDevice(dev.device_id)}
+                                >
+                                  移除
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="ghost"
+                                  onClick={() => setConfirmKickRemoteId(null)}
+                                >
+                                  取消
+                                </Button>
+                              </div>
+                            ) : (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={clientBusy}
+                                onClick={() => setConfirmKickRemoteId(dev.device_id)}
+                                className="min-h-8 shrink-0 text-negative hover:text-negative"
+                              >
+                                <Trash2 className="size-3.5" aria-hidden="true" />
+                                移除
+                              </Button>
+                            )
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
-
-                {probeResult && (
-                  <div
-                    data-testid="sync-probe-result"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-                      <span className="truncate font-medium">
-                        {probeResult.health.hub_name || "云枢同步服务端"}
-                      </span>
-                    </span>
-                    <span className="num shrink-0 font-mono text-[11px]">
-                      延迟 {probeResult.latencyMs}ms
-                    </span>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="flex flex-col gap-1.5">
-                    <label htmlFor="sync-client-password" className="text-xs font-medium text-muted-foreground">
-                      连接密码
-                    </label>
-                    <Input
-                      ref={passwordInputRef}
-                      id="sync-client-password"
-                      type="password"
-                      autoComplete="current-password"
-                      data-testid="sync-client-password-input"
-                      value={clientPassword}
-                      onChange={(e) => setClientPassword(e.target.value)}
-                      placeholder="输入宿主机设置的访问密码"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <label htmlFor="sync-device-name" className="text-xs font-medium text-muted-foreground">
-                      本设备显示名称
-                    </label>
-                    <Input
-                      id="sync-device-name"
-                      data-testid="sync-device-name-input"
-                      value={clientDeviceName}
-                      onChange={(e) => setClientDeviceName(e.target.value)}
-                    />
-                  </div>
-                </div>
-
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3.5">
+              <div
+                className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1"
+                role="tablist"
+                aria-label="客户端配对方式"
+              >
                 <button
                   type="button"
-                  aria-expanded={advancedPairOpen}
-                  onClick={() => setAdvancedPairOpen((v) => !v)}
+                  role="tab"
+                  aria-selected={pairTab === "scan"}
+                  data-testid="sync-pair-tab-scan"
+                  onClick={() => setPairTab("scan")}
                   className={cn(
-                    "inline-flex min-h-9 w-fit cursor-pointer items-center gap-1.5 rounded-lg px-1 text-xs font-medium text-muted-foreground hover:text-foreground",
+                    "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-medium transition-colors",
                     FOCUS_RING,
+                    pairTab === "scan" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground",
                   )}
                 >
-                  <span>高级安全项（TLS 证书指纹、独立加密口令、6 位确认码）</span>
-                  <ChevronDown
-                    className={cn("size-3.5 transition-transform duration-150", advancedPairOpen && "rotate-180")}
-                    aria-hidden="true"
-                  />
+                  <QrCode className="size-3.5" aria-hidden="true" />
+                  扫码配对
                 </button>
-
-                {advancedPairOpen && (
-                  <div className="ys-spatial-well flex flex-col gap-3 rounded-xl p-3.5">
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div className="flex flex-col gap-1.5">
-                        <label htmlFor="sync-cert-fp" className="text-xs font-medium text-muted-foreground">
-                          TLS 证书指纹（sha256:...，扫码自动填入）
-                        </label>
-                        <Input
-                          id="sync-cert-fp"
-                          value={certFp}
-                          onChange={(e) => setCertFp(e.target.value)}
-                          placeholder="sha256:..."
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1.5">
-                        <label htmlFor="sync-pair-code" className="text-xs font-medium text-muted-foreground">
-                          6 位配对确认码（若服务端要求）
-                        </label>
-                        <Input
-                          id="sync-pair-code"
-                          inputMode="numeric"
-                          maxLength={6}
-                          value={clientPairCode}
-                          onChange={(e) => setClientPairCode(e.target.value)}
-                          placeholder="留空或填写 6 位数字"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3">
-                      <label htmlFor="sync-client-separate-e2ee" className="text-xs font-medium text-foreground">
-                        使用独立端到端加密口令（与连接密码分离）
-                      </label>
-                      <Switch
-                        id="sync-client-separate-e2ee"
-                        checked={clientSeparateE2EE}
-                        onCheckedChange={setClientSeparateE2EE}
-                      />
-                    </div>
-
-                    {clientSeparateE2EE && (
-                      <div className="flex flex-col gap-1.5">
-                        <label htmlFor="sync-e2ee-pass" className="text-xs font-medium text-muted-foreground">
-                          独立端到端加密口令
-                        </label>
-                        <Input
-                          id="sync-e2ee-pass"
-                          type="password"
-                          value={clientE2eePassphrase}
-                          onChange={(e) => setClientE2eePassphrase(e.target.value)}
-                          placeholder="输入仅用于本机加解密的独立口令"
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <Button
+                <button
                   type="button"
-                  disabled={clientBusy}
-                  data-testid="sync-pair-submit-btn"
-                  onClick={() => void handlePairClient()}
-                  className="min-h-11 w-full sm:w-fit"
-                >
-                  <Lock className="size-4" aria-hidden="true" />
-                  {clientBusy ? "正在配对并同步…" : "配对并立即加密同步"}
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {clientFeedback && (
-          <p
-            role="status"
-            className="flex items-center gap-1.5 rounded-xl border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
-          >
-            <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>{clientFeedback}</span>
-          </p>
-        )}
-        {clientError && (
-          <p
-            role="alert"
-            className="flex items-center gap-1.5 rounded-xl border border-negative/30 bg-negative-bg px-3 py-2 text-xs text-negative"
-          >
-            <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 break-all">{clientError}</span>
-          </p>
-        )}
-      </SpatialCard>
-
-      {/* 3. 本机同步宿主机（电脑端内置服务 & 离线二维码 & 无头部署指南） */}
-      <SpatialCard padding="default" data-testid="sync-host-card" className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 items-start gap-2.5">
-            <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-positive/12 text-positive">
-              <Laptop className="size-4" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-foreground">电脑端内置同步宿主机</h3>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                将当前电脑作为个人同步中心，自动发现局域网 / Tailscale 地址并生成离线二维码供手机扫码接入。
-              </p>
-            </div>
-          </div>
-
-          {hostStatus?.running && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={hostBusy}
-              data-testid="sync-host-stop-btn"
-              onClick={() => void handleStopHost()}
-              className="min-h-9 shrink-0 text-negative hover:text-negative"
-            >
-              <Power className="size-3.5" aria-hidden="true" />
-              停止宿主机
-            </Button>
-          )}
-        </div>
-
-        {hostStatus?.running ? (
-          <div className="flex flex-col gap-4">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-[auto_1fr]">
-              {/* 离线生成二维码（仅含公开地址与证书指纹，零密码） */}
-              <div className="flex flex-col items-center gap-2 rounded-2xl border border-border-hairline bg-muted/25 p-4">
-                {qrDataUri ? (
-                  <img
-                    src={qrDataUri}
-                    alt="云枢同步配对二维码"
-                    data-testid="sync-host-qr-img"
-                    className="size-44 rounded-xl border border-border-hairline bg-background p-2"
-                  />
-                ) : (
-                  <div className="flex size-44 items-center justify-center rounded-xl border border-border-hairline bg-card text-xs text-muted-foreground">
-                    正在生成二维码…
-                  </div>
-                )}
-                <span className="max-w-44 text-center text-[11px] leading-snug text-muted-foreground">
-                  仅含局域网地址与 TLS 指纹，不含任何密码
-                </span>
-                {pairingInfo?.pair_code && (
-                  <div className="flex flex-col items-center rounded-lg border border-primary/30 bg-primary/10 px-3 py-1.5">
-                    <span className="text-[11px] text-muted-foreground">一次性 6 位配对确认码</span>
-                    <span className="num font-mono text-base font-semibold tracking-widest text-primary">
-                      {pairingInfo.pair_code}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex min-w-0 flex-col justify-between gap-3">
-                <div className="flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-medium text-foreground">可用连接地址（自动发现 LAN / Tailscale）</span>
-                    <span className="num text-[11px] text-muted-foreground">
-                      已存密文 {hostStatus.envelope_count} · 附件 {hostStatus.blob_count}
-                    </span>
-                  </div>
-                  <ul className="flex flex-col gap-1.5">
-                    {(hostStatus.urls ?? []).map((u) => (
-                      <li
-                        key={u}
-                        className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-border-hairline bg-muted/25 px-3 py-2 text-xs"
-                      >
-                        <span className="num min-w-0 flex-1 truncate font-mono text-foreground">{u}</span>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => void copyText(`url-${u}`, u, "连接地址")}
-                          className="h-7 shrink-0 px-2 text-xs"
-                        >
-                          {copiedKey === `url-${u}` ? (
-                            <>
-                              <Check className="size-3.5 text-positive" aria-hidden="true" />
-                              已复制
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="size-3.5" aria-hidden="true" />
-                              复制
-                            </>
-                          )}
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                  {hostStatus.cert_fp && (
-                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                      <ShieldCheck className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                      <span className="num min-w-0 truncate font-mono">TLS 指纹：{hostStatus.cert_fp}</span>
-                    </div>
+                  role="tab"
+                  aria-selected={pairTab === "manual"}
+                  data-testid="sync-pair-tab-manual"
+                  onClick={() => {
+                    stopCamera();
+                    setPairTab("manual");
+                  }}
+                  className={cn(
+                    "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-medium transition-colors",
+                    FOCUS_RING,
+                    pairTab === "manual" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground",
                   )}
-                </div>
+                >
+                  <KeyRound className="size-3.5" aria-hidden="true" />
+                  手动连接
+                </button>
+              </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {pairingInfo?.uri && (
+              {pairTab === "scan" ? (
+                <div className="flex flex-col gap-3">
+                  {cameraActive ? (
+                    <div className="relative overflow-hidden rounded-xl border border-border bg-muted">
+                      <video ref={videoRef} playsInline muted className="aspect-square max-h-72 w-full object-cover" />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={stopCamera}
+                        className="absolute right-3 bottom-3 min-h-9"
+                      >
+                        停止扫描
+                      </Button>
+                    </div>
+                  ) : (
                     <Button
                       type="button"
-                      size="sm"
                       variant="outline"
-                      data-testid="sync-copy-pair-uri-btn"
-                      onClick={() => void copyText("pair-uri", pairingInfo.uri, "配对链接")}
-                      className="min-h-9"
+                      data-testid="sync-scan-qr-btn"
+                      onClick={() => void handleScanQR()}
+                      className="min-h-11 w-full"
                     >
-                      {copiedKey === "pair-uri" ? (
-                        <>
-                          <Check className="size-3.5 text-positive" aria-hidden="true" />
-                          已复制配对链接
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="size-3.5" aria-hidden="true" />
-                          复制配对链接
-                        </>
-                      )}
+                      <Camera className="size-4" aria-hidden="true" />
+                      扫码配对
                     </Button>
                   )}
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setRotatePwdOpen((v) => !v)}
-                    className="min-h-9"
-                  >
-                    <KeyRound className="size-3.5" aria-hidden="true" />
-                    修改连接密码
-                  </Button>
-                </div>
 
-                <div className="ys-spatial-well flex flex-wrap items-center justify-between gap-3 rounded-xl p-3">
-                  <div className="min-w-0 flex-1">
-                    <label htmlFor="sync-host-web-live" className="text-xs font-semibold text-foreground">
-                      允许手机浏览器 / PWA 访问
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="sync-pair-uri" className="text-xs font-medium text-muted-foreground">
+                      或粘贴配对链接
                     </label>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      开启后手机可直接打开上述地址安装 PWA 并密码解锁；仅建议在家庭局域网或 Tailscale 内启用。
-                    </p>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <Input
+                        id="sync-pair-uri"
+                        data-testid="sync-pair-uri-input"
+                        value={pairUriInput}
+                        onChange={(e) => setPairUriInput(e.target.value)}
+                        placeholder="yunshu-sync://v2?data=..."
+                        className="flex-1"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={!pairUriInput.trim()}
+                        data-testid="sync-parse-uri-btn"
+                        onClick={() => void applyScannedPairingURI(pairUriInput)}
+                        className="min-h-10 shrink-0"
+                      >
+                        解析
+                      </Button>
+                    </div>
                   </div>
-                  <Switch
-                    id="sync-host-web-live"
-                    disabled={hostBusy}
-                    checked={hostWebEnabled}
-                    onCheckedChange={(v) => void handleToggleHostWeb(v)}
-                  />
                 </div>
-              </div>
-            </div>
-
-            {rotatePwdOpen && (
-              <div className="ys-spatial-well flex flex-col gap-2.5 rounded-xl p-3.5">
-                <label htmlFor="sync-rotate-pwd" className="text-xs font-medium text-foreground">
-                  设置新的宿主机连接密码（至少 6 位）
-                </label>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Input
-                    id="sync-rotate-pwd"
-                    type="password"
-                    value={rotatePassword}
-                    onChange={(e) => setRotatePassword(e.target.value)}
-                    placeholder="输入新密码"
-                    className="flex-1"
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={hostBusy}
-                    onClick={() => void handleRotateHostPassword()}
-                    className="min-h-10 shrink-0"
-                  >
-                    更新密码
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            <div className="flex flex-col gap-2 border-t border-border-hairline pt-3">
-              <h4 className="text-xs font-semibold text-foreground">已接入本宿主机的设备（{hostDevices.length}）</h4>
-              {hostDevices.length === 0 ? (
-                <p className="text-xs text-muted-foreground">暂无外部设备配对，用手机扫描上方二维码即可加入。</p>
               ) : (
-                <ul className="divide-y divide-border-hairline rounded-xl border border-border-hairline">
-                  {hostDevices.map((dev) => (
-                    <li
-                      key={dev.device_id}
-                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="sync-hub-url" className="text-xs font-medium text-muted-foreground">
+                      同步服务地址
+                    </label>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <Input
+                        id="sync-hub-url"
+                        type="url"
+                        data-testid="sync-hub-url-input"
+                        value={hubUrl}
+                        onChange={(e) => setHubUrl(e.target.value)}
+                        placeholder="https://192.168.1.10:8787"
+                        className="flex-1"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={clientBusy || !hubUrl.trim()}
+                        data-testid="sync-probe-btn"
+                        onClick={() => void handleProbeHub()}
+                        className="min-h-10 shrink-0"
+                      >
+                        <Wifi className="size-3.5" aria-hidden="true" />
+                        测速
+                      </Button>
+                    </div>
+                  </div>
+
+                  {probeResult && (
+                    <div
+                      data-testid="sync-probe-result"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate font-medium text-foreground">{dev.device_name}</span>
-                          <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                            {platformBadgeLabel(dev.platform)}
-                          </span>
-                          {dev.status !== "active" && (
-                            <span className="rounded bg-negative-bg px-1.5 py-0.5 text-[11px] text-negative">
-                              已吊销
-                            </span>
-                          )}
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate font-medium">
+                          {probeResult.health.hub_name || "云枢同步服务端"}
+                        </span>
+                      </span>
+                      <span className="num shrink-0 font-mono text-[11px]">
+                        延迟 {probeResult.latencyMs}ms
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="sync-client-password" className="text-xs font-medium text-muted-foreground">
+                        连接密码
+                      </label>
+                      <Input
+                        ref={passwordInputRef}
+                        id="sync-client-password"
+                        type="password"
+                        autoComplete="current-password"
+                        data-testid="sync-client-password-input"
+                        value={clientPassword}
+                        onChange={(e) => setClientPassword(e.target.value)}
+                        placeholder="输入宿主机访问密码"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="sync-device-name" className="text-xs font-medium text-muted-foreground">
+                        本设备名称
+                      </label>
+                      <Input
+                        id="sync-device-name"
+                        data-testid="sync-device-name-input"
+                        value={clientDeviceName}
+                        onChange={(e) => setClientDeviceName(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    aria-expanded={advancedPairOpen}
+                    onClick={() => setAdvancedPairOpen((v) => !v)}
+                    className={cn(
+                      "inline-flex min-h-9 w-fit cursor-pointer items-center gap-1.5 rounded-lg px-1 text-xs font-medium text-muted-foreground hover:text-foreground",
+                      FOCUS_RING,
+                    )}
+                  >
+                    <span>高级安全项（证书指纹 / 独立口令 / 确认码）</span>
+                    <ChevronDown
+                      className={cn("size-3.5 transition-transform duration-150", advancedPairOpen && "rotate-180")}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {advancedPairOpen && (
+                    <div className="ys-spatial-well flex flex-col gap-3 rounded-xl p-3.5">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="flex flex-col gap-1.5">
+                          <label htmlFor="sync-cert-fp" className="text-xs font-medium text-muted-foreground">
+                            TLS 证书指纹（扫码自动填入）
+                          </label>
+                          <Input
+                            id="sync-cert-fp"
+                            value={certFp}
+                            onChange={(e) => setCertFp(e.target.value)}
+                            placeholder="sha256:..."
+                          />
                         </div>
-                        <div className="num mt-0.5 truncate text-[11px] text-muted-foreground">
-                          最近同步 {formatShortTime(dev.last_seen_at)} · IP {dev.last_ip || "—"}
+                        <div className="flex flex-col gap-1.5">
+                          <label htmlFor="sync-pair-code" className="text-xs font-medium text-muted-foreground">
+                            6 位确认码（可选）
+                          </label>
+                          <Input
+                            id="sync-pair-code"
+                            inputMode="numeric"
+                            maxLength={6}
+                            value={clientPairCode}
+                            onChange={(e) => setClientPairCode(e.target.value)}
+                            placeholder="留空或填 6 位数字"
+                          />
                         </div>
                       </div>
-                      {dev.status === "active" && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={hostBusy}
-                          onClick={() => void handleRevokeHostDevice(dev.device_id)}
-                          className="min-h-8 shrink-0 text-negative hover:text-negative"
-                        >
-                          <Trash2 className="size-3.5" aria-hidden="true" />
-                          踢出
-                        </Button>
+
+                      <div className="flex items-center justify-between gap-3">
+                        <label htmlFor="sync-client-separate-e2ee" className="text-xs font-medium text-foreground">
+                          使用独立端到端加密口令
+                        </label>
+                        <Switch
+                          id="sync-client-separate-e2ee"
+                          checked={clientSeparateE2EE}
+                          onCheckedChange={setClientSeparateE2EE}
+                        />
+                      </div>
+
+                      {clientSeparateE2EE && (
+                        <div className="flex flex-col gap-1.5">
+                          <label htmlFor="sync-e2ee-pass" className="text-xs font-medium text-muted-foreground">
+                            独立端到端加密口令
+                          </label>
+                          <Input
+                            id="sync-e2ee-pass"
+                            type="password"
+                            value={clientE2eePassphrase}
+                            onChange={(e) => setClientE2eePassphrase(e.target.value)}
+                            placeholder="仅用于本机加解密的独立口令"
+                          />
+                        </div>
                       )}
-                    </li>
-                  ))}
-                </ul>
+                    </div>
+                  )}
+
+                  <Button
+                    type="button"
+                    disabled={clientBusy}
+                    data-testid="sync-pair-submit-btn"
+                    onClick={() => void handlePairClient()}
+                    className="min-h-11 w-full sm:w-fit"
+                  >
+                    <Lock className="size-4" aria-hidden="true" />
+                    {clientBusy ? "配对中…" : "配对并同步"}
+                  </Button>
+                </div>
               )}
             </div>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="host-hub-name" className="text-xs font-medium text-muted-foreground">
-                  宿主机显示名称
-                </label>
-                <Input
-                  id="host-hub-name"
-                  data-testid="sync-host-name-input"
-                  value={hostHubName}
-                  onChange={(e) => setHostHubName(e.target.value)}
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="host-listen-addr" className="text-xs font-medium text-muted-foreground">
-                  监听地址与端口
-                </label>
-                <Input
-                  id="host-listen-addr"
-                  data-testid="sync-host-listen-input"
-                  value={hostListenAddr}
-                  onChange={(e) => setHostListenAddr(e.target.value)}
-                  placeholder=":8787"
-                />
-              </div>
-            </div>
+          )}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="host-password" className="text-xs font-medium text-muted-foreground">
-                  {hostStatus?.initialized ? "连接密码（留空沿用已设置密码）" : "连接密码（首次启动必填，至少 6 位）"}
-                </label>
-                <Input
-                  id="host-password"
-                  type="password"
-                  autoComplete="new-password"
-                  data-testid="sync-host-password-input"
-                  value={hostPassword}
-                  onChange={(e) => setHostPassword(e.target.value)}
-                  placeholder="设置手机配对与访问口令"
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="host-public-url" className="text-xs font-medium text-muted-foreground">
-                  自定义公网 / Tailscale 地址（可选）
-                </label>
-                <Input
-                  id="host-public-url"
-                  type="url"
-                  value={hostPublicUrl}
-                  onChange={(e) => setHostPublicUrl(e.target.value)}
-                  placeholder="https://mac.tailnet.ts.net:8787"
-                />
-              </div>
-            </div>
-
-            <div className="ys-spatial-well flex flex-col gap-2.5 rounded-xl p-3.5 text-xs">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <label htmlFor="host-web-toggle" className="font-medium text-foreground">
-                    同时启用手机浏览器 / PWA 访问
-                  </label>
-                  <p className="text-[11px] text-muted-foreground">
-                    默认关闭，仅开启原生端到端加密同步接口；开启后可用 Safari/Chrome 安装 PWA。
-                  </p>
-                </div>
-                <Switch
-                  id="host-web-toggle"
-                  checked={hostWebEnabled}
-                  onCheckedChange={setHostWebEnabled}
-                />
-              </div>
-              <div className="flex items-center justify-between gap-3 border-t border-border-hairline pt-2.5">
-                <div className="min-w-0">
-                  <label htmlFor="host-approval-toggle" className="font-medium text-foreground">
-                    新设备配对需 6 位一次性确认码
-                  </label>
-                  <p className="text-[11px] text-muted-foreground">
-                    增强防御：除连接密码外，新设备还需输入本机屏幕显示的 6 位短码。
-                  </p>
-                </div>
-                <Switch
-                  id="host-approval-toggle"
-                  checked={hostRequireApproval}
-                  onCheckedChange={setHostRequireApproval}
-                />
-              </div>
-            </div>
-
-            <Button
-              type="button"
-              disabled={hostBusy}
-              data-testid="sync-host-start-btn"
-              onClick={() => void handleStartHost()}
-              className="min-h-11 w-full sm:w-fit"
+          {clientFeedback && (
+            <p
+              role="status"
+              className="flex items-center gap-1.5 rounded-xl border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
             >
-              <Server className="size-4" aria-hidden="true" />
-              {hostBusy ? "正在启动宿主机…" : "启动本机同步宿主机并生成二维码"}
-            </Button>
-          </div>
-        )}
+              <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{clientFeedback}</span>
+            </p>
+          )}
+          {clientError && (
+            <p
+              role="alert"
+              className="flex items-center gap-1.5 rounded-xl border border-negative/30 bg-negative-bg px-3 py-2 text-xs text-negative"
+            >
+              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 break-all">{clientError}</span>
+            </p>
+          )}
+        </SpatialCard>
+      )}
 
-        {hostFeedback && (
-          <p
-            role="status"
-            className="flex items-center gap-1.5 rounded-xl border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
-          >
-            <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>{hostFeedback}</span>
-          </p>
-        )}
-        {hostError && (
-          <p
-            role="alert"
-            className="flex items-center gap-1.5 rounded-xl border border-negative/30 bg-negative-bg px-3 py-2 text-xs text-negative"
-          >
-            <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 break-all">{hostError}</span>
-          </p>
-        )}
+      {/* 3B. 本机宿主机面板 */}
+      {activeTab === "host" && (
+        <SpatialCard padding="default" data-testid="sync-host-card" className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-2.5">
+              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-positive/12 text-positive">
+                <Laptop className="size-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-foreground">本机同步宿主机</h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  将当前电脑设为同步中心，自动发现局域网 / Tailscale 地址并生成配对二维码。
+                </p>
+              </div>
+            </div>
 
-        {/* 无头服务端部署速查（NAS / Linux / Docker） */}
-        <div className="border-t border-border-hairline pt-3">
-          <button
-            type="button"
-            aria-expanded={headlessGuideOpen}
-            data-testid="sync-headless-guide-toggle"
-            onClick={() => setHeadlessGuideOpen((v) => !v)}
-            className={cn(
-              "flex min-h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-lg text-left text-xs font-medium text-muted-foreground hover:text-foreground",
-              FOCUS_RING,
-            )}
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <Terminal className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-              <span className="truncate">无头服务端 yunshud 自托管部署速查（Linux / NAS / Docker）</span>
-            </span>
-            <ChevronDown
-              className={cn("size-3.5 shrink-0 transition-transform duration-150", headlessGuideOpen && "rotate-180")}
-              aria-hidden="true"
-            />
-          </button>
-
-          {headlessGuideOpen && (
-            <div className="mt-2.5 flex flex-col gap-2 rounded-xl border border-border-hairline bg-muted/30 p-3">
-              <pre className="overflow-x-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-foreground">
-                {HEADLESS_DEPLOY_SNIPPET}
-              </pre>
+            {hostStatus?.running && (
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => void copyText("headless-cmd", HEADLESS_DEPLOY_SNIPPET, "无头部署命令")}
-                className="min-h-8 w-fit"
+                disabled={hostBusy}
+                data-testid="sync-host-stop-btn"
+                onClick={() => void handleStopHost()}
+                className="min-h-9 shrink-0 text-negative hover:text-negative"
               >
-                {copiedKey === "headless-cmd" ? (
-                  <>
-                    <Check className="size-3.5 text-positive" aria-hidden="true" />
-                    已复制部署命令
-                  </>
+                <Power className="size-3.5" aria-hidden="true" />
+                停止服务
+              </Button>
+            )}
+          </div>
+
+          {hostStatus?.running ? (
+            <div className="flex flex-col gap-4">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-[auto_1fr]">
+                {/* 离线生成二维码（仅含公开地址与证书指纹，零密码） */}
+                <div className="flex flex-col items-center gap-2 rounded-2xl border border-border-hairline bg-muted/25 p-4">
+                  {qrDataUri ? (
+                    <img
+                      src={qrDataUri}
+                      alt="云枢同步配对二维码"
+                      data-testid="sync-host-qr-img"
+                      className="size-44 rounded-xl border border-border-hairline bg-background p-2"
+                    />
+                  ) : (
+                    <div className="flex size-44 items-center justify-center rounded-xl border border-border-hairline bg-card text-xs text-muted-foreground">
+                      正在生成二维码…
+                    </div>
+                  )}
+                  <span className="max-w-44 text-center text-[11px] leading-snug text-muted-foreground">
+                    仅含地址与 TLS 指纹，不含密码
+                  </span>
+                  {pairingInfo?.pair_code && (
+                    <div className="flex flex-col items-center rounded-lg border border-primary/30 bg-primary/10 px-3 py-1.5">
+                      <span className="text-[11px] text-muted-foreground">6 位配对确认码</span>
+                      <span className="num font-mono text-base font-semibold tracking-widest text-primary">
+                        {pairingInfo.pair_code}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex min-w-0 flex-col justify-between gap-3">
+                  <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-foreground">可用连接地址</span>
+                      <span className="num text-[11px] text-muted-foreground">
+                        已存密文 {hostStatus.envelope_count} · 附件 {hostStatus.blob_count}
+                      </span>
+                    </div>
+                    <ul className="flex flex-col gap-1.5">
+                      {(hostStatus.urls ?? []).map((u) => (
+                        <li
+                          key={u}
+                          className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-border-hairline bg-muted/25 px-3 py-2 text-xs"
+                        >
+                          <span className="num min-w-0 flex-1 truncate font-mono text-foreground">{u}</span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => void copyText(`url-${u}`, u, "连接地址")}
+                            className="h-7 shrink-0 px-2 text-xs"
+                          >
+                            {copiedKey === `url-${u}` ? (
+                              <>
+                                <Check className="size-3.5 text-positive" aria-hidden="true" />
+                                已复制
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="size-3.5" aria-hidden="true" />
+                                复制
+                              </>
+                            )}
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                    {hostStatus.cert_fp && (
+                      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <ShieldCheck className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                        <span className="num min-w-0 truncate font-mono">TLS 指纹：{hostStatus.cert_fp}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {pairingInfo?.uri && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        data-testid="sync-copy-pair-uri-btn"
+                        onClick={() => void copyText("pair-uri", pairingInfo.uri, "配对链接")}
+                        className="min-h-9"
+                      >
+                        {copiedKey === "pair-uri" ? (
+                          <>
+                            <Check className="size-3.5 text-positive" aria-hidden="true" />
+                            已复制链接
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="size-3.5" aria-hidden="true" />
+                            复制配对码
+                          </>
+                        )}
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setRotatePwdOpen((v) => !v)}
+                      className="min-h-9"
+                    >
+                      <KeyRound className="size-3.5" aria-hidden="true" />
+                      修改密码
+                    </Button>
+                  </div>
+
+                  <div className="ys-spatial-well flex flex-wrap items-center justify-between gap-3 rounded-xl p-3">
+                    <div className="min-w-0 flex-1">
+                      <label htmlFor="sync-host-web-live" className="text-xs font-semibold text-foreground">
+                        允许手机浏览器 / PWA 访问
+                      </label>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        开启后手机可直接打开上述地址使用网页版或安装桌面应用。
+                      </p>
+                    </div>
+                    <Switch
+                      id="sync-host-web-live"
+                      disabled={hostBusy}
+                      checked={hostWebEnabled}
+                      onCheckedChange={(v) => void handleToggleHostWeb(v)}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {rotatePwdOpen && (
+                <div className="ys-spatial-well flex flex-col gap-2.5 rounded-xl p-3.5">
+                  <label htmlFor="sync-rotate-pwd" className="text-xs font-medium text-foreground">
+                    设置新连接密码（至少 6 位）
+                  </label>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <Input
+                      id="sync-rotate-pwd"
+                      type="password"
+                      value={rotatePassword}
+                      onChange={(e) => setRotatePassword(e.target.value)}
+                      placeholder="输入新密码"
+                      className="flex-1"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={hostBusy}
+                      onClick={() => void handleRotateHostPassword()}
+                      className="min-h-10 shrink-0"
+                    >
+                      更新密码
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2 border-t border-border-hairline pt-3">
+                <h4 className="text-xs font-semibold text-foreground">已接入设备（{hostDevices.length}）</h4>
+                {hostDevices.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">暂无外部设备配对，用手机扫描上方二维码即可加入。</p>
                 ) : (
-                  <>
-                    <Copy className="size-3.5" aria-hidden="true" />
-                    复制部署命令
-                  </>
+                  <ul className="divide-y divide-border-hairline rounded-xl border border-border-hairline">
+                    {hostDevices.map((dev) => {
+                      const confirming = confirmKickHostId === dev.device_id;
+                      return (
+                        <li
+                          key={dev.device_id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate font-medium text-foreground">{dev.device_name}</span>
+                              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                                {platformBadgeLabel(dev.platform)}
+                              </span>
+                              {dev.status !== "active" && (
+                                <span className="rounded bg-negative-bg px-1.5 py-0.5 text-[11px] text-negative">
+                                  已吊销
+                                </span>
+                              )}
+                            </div>
+                            <div className="num mt-0.5 truncate text-[11px] text-muted-foreground">
+                              最近同步 {formatShortTime(dev.last_seen_at)} · IP {dev.last_ip || "—"}
+                            </div>
+                          </div>
+                          {dev.status === "active" && (
+                            confirming ? (
+                              <div className="flex items-center gap-1 rounded-lg border border-negative/30 bg-negative-bg px-2 py-1">
+                                <span className="text-[11px] text-negative">确认移除？</span>
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="destructive"
+                                  disabled={hostBusy}
+                                  onClick={() => void handleRevokeHostDevice(dev.device_id)}
+                                >
+                                  移除
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="ghost"
+                                  onClick={() => setConfirmKickHostId(null)}
+                                >
+                                  取消
+                                </Button>
+                              </div>
+                            ) : (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={hostBusy}
+                                onClick={() => setConfirmKickHostId(dev.device_id)}
+                                className="min-h-8 shrink-0 text-negative hover:text-negative"
+                              >
+                                <Trash2 className="size-3.5" aria-hidden="true" />
+                                移除
+                              </Button>
+                            )
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {/* 极简启动表单：默认仅需名称与密码，其余归入高级选项 */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="host-hub-name" className="text-xs font-medium text-muted-foreground">
+                    宿主机名称
+                  </label>
+                  <Input
+                    id="host-hub-name"
+                    data-testid="sync-host-name-input"
+                    value={hostHubName}
+                    onChange={(e) => setHostHubName(e.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="host-password" className="text-xs font-medium text-muted-foreground">
+                    {hostStatus?.initialized ? "连接密码（留空沿用已有密码）" : "连接密码（至少 6 位）"}
+                  </label>
+                  <Input
+                    id="host-password"
+                    type="password"
+                    autoComplete="new-password"
+                    data-testid="sync-host-password-input"
+                    value={hostPassword}
+                    onChange={(e) => setHostPassword(e.target.value)}
+                    placeholder="设置手机配对访问密码"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                aria-expanded={hostAdvancedOpen}
+                onClick={() => setHostAdvancedOpen((v) => !v)}
+                className={cn(
+                  "inline-flex min-h-9 w-fit cursor-pointer items-center gap-1.5 rounded-lg px-1 text-xs font-medium text-muted-foreground hover:text-foreground",
+                  FOCUS_RING,
+                )}
+              >
+                <span>网络与安全选项（端口 / 公网域名 / PWA / 6 位确认码）</span>
+                <ChevronDown
+                  className={cn("size-3.5 transition-transform duration-150", hostAdvancedOpen && "rotate-180")}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {hostAdvancedOpen && (
+                <div className="ys-spatial-well flex flex-col gap-3 rounded-xl p-3.5 text-xs">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="host-listen-addr" className="text-xs font-medium text-muted-foreground">
+                        监听地址与端口
+                      </label>
+                      <Input
+                        id="host-listen-addr"
+                        data-testid="sync-host-listen-input"
+                        value={hostListenAddr}
+                        onChange={(e) => setHostListenAddr(e.target.value)}
+                        placeholder=":8787"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="host-public-url" className="text-xs font-medium text-muted-foreground">
+                        自定义公网 / Tailscale 地址（可选）
+                      </label>
+                      <Input
+                        id="host-public-url"
+                        type="url"
+                        value={hostPublicUrl}
+                        onChange={(e) => setHostPublicUrl(e.target.value)}
+                        placeholder="https://mac.tailnet.ts.net:8787"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 border-t border-border-hairline pt-2.5">
+                    <div className="min-w-0">
+                      <label htmlFor="host-web-toggle" className="font-medium text-foreground">
+                        启用手机浏览器 / PWA 访问
+                      </label>
+                      <p className="text-[11px] text-muted-foreground">
+                        开启后可用手机浏览器直接打开并添加到桌面。
+                      </p>
+                    </div>
+                    <Switch id="host-web-toggle" checked={hostWebEnabled} onCheckedChange={setHostWebEnabled} />
+                  </div>
+                  <div className="flex items-center justify-between gap-3 border-t border-border-hairline pt-2.5">
+                    <div className="min-w-0">
+                      <label htmlFor="host-approval-toggle" className="font-medium text-foreground">
+                        新设备配对需 6 位确认码
+                      </label>
+                      <p className="text-[11px] text-muted-foreground">
+                        除密码外，新设备还需输入本机屏幕显示的 6 位短码。
+                      </p>
+                    </div>
+                    <Switch
+                      id="host-approval-toggle"
+                      checked={hostRequireApproval}
+                      onCheckedChange={setHostRequireApproval}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <Button
+                type="button"
+                disabled={hostBusy}
+                data-testid="sync-host-start-btn"
+                onClick={() => void handleStartHost()}
+                className="min-h-11 w-full sm:w-fit"
+              >
+                <Server className="size-4" aria-hidden="true" />
+                {hostBusy ? "启动中…" : "启动宿主机"}
               </Button>
             </div>
           )}
-        </div>
-      </SpatialCard>
 
-      {/* 4. 手机桌面与锁屏小组件实时画廊（直连后端 Widgets.getSnapshot / updatePrefs） */}
-      <section aria-labelledby="sync-widgets-heading" className="flex min-w-0 flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-          <div className="min-w-0">
-            <h3 id="sync-widgets-heading" className="text-sm font-semibold text-foreground">
-              手机桌面组件、锁屏组件与快捷指令
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              实时读取本机共享快照{" "}
-              <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
-                widget_snapshot.json
-              </code>
-              ，iOS WidgetKit / Android Glance 与快捷指令共用同一套脱敏口径。
+          {hostFeedback && (
+            <p
+              role="status"
+              className="flex items-center gap-1.5 rounded-xl border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
+            >
+              <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{hostFeedback}</span>
             </p>
-          </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={widgetBusy}
-            data-testid="widgets-refresh-snapshot-btn"
-            onClick={() => void handleRefreshWidgetSnapshot()}
-            className="min-h-9 shrink-0"
-          >
-            <RefreshCw className="size-3.5" aria-hidden="true" />
-            {widgetBusy ? "刷新中…" : "立即刷新组件快照"}
-          </Button>
-        </div>
+          )}
+          {hostError && (
+            <p
+              role="alert"
+              className="flex items-center gap-1.5 rounded-xl border border-negative/30 bg-negative-bg px-3 py-2 text-xs text-negative"
+            >
+              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 break-all">{hostError}</span>
+            </p>
+          )}
 
-        <WidgetGalleryPreview
-          snapshot={widgetSnap}
-          privacyMasked={widgetPrefs.privacy_masked}
-          onTogglePrivacyMask={(next) => void handleToggleWidgetPrivacy(next)}
-          onQuickAddDeepLink={handleQuickAddDeepLink}
-          shortcutsEndpointUrl={shortcutsEndpointUrl}
-        />
-      </section>
+          {/* 无头服务端部署速查（NAS / Linux / Docker） */}
+          <div className="border-t border-border-hairline pt-3">
+            <button
+              type="button"
+              aria-expanded={headlessGuideOpen}
+              data-testid="sync-headless-guide-toggle"
+              onClick={() => setHeadlessGuideOpen((v) => !v)}
+              className={cn(
+                "flex min-h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-lg text-left text-xs font-medium text-muted-foreground hover:text-foreground",
+                FOCUS_RING,
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <Terminal className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <span className="truncate">NAS / Linux / Docker 自托管命令</span>
+              </span>
+              <ChevronDown
+                className={cn("size-3.5 shrink-0 transition-transform duration-150", headlessGuideOpen && "rotate-180")}
+                aria-hidden="true"
+              />
+            </button>
+
+            {headlessGuideOpen && (
+              <div className="mt-2.5 flex flex-col gap-2 rounded-xl border border-border-hairline bg-muted/30 p-3">
+                <pre className="overflow-x-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-foreground">
+                  {HEADLESS_DEPLOY_SNIPPET}
+                </pre>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void copyText("headless-cmd", HEADLESS_DEPLOY_SNIPPET, "部署命令")}
+                  className="min-h-8 w-fit"
+                >
+                  {copiedKey === "headless-cmd" ? (
+                    <>
+                      <Check className="size-3.5 text-positive" aria-hidden="true" />
+                      已复制
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="size-3.5" aria-hidden="true" />
+                      复制命令
+                    </>
+                  )}
+                </Button>
+              </div>
+            )}
+          </div>
+        </SpatialCard>
+      )}
+
+      {/* 3C. 手机桌面组件与快捷指令面板 */}
+      {activeTab === "widgets" && (
+        <section aria-labelledby="sync-widgets-heading" className="flex min-w-0 flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+            <div className="min-w-0">
+              <h3 id="sync-widgets-heading" className="text-sm font-semibold text-foreground">
+                桌面组件与快捷指令
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                iOS WidgetKit / Android Glance 与快捷指令共用脱敏快照，不暴露敏感明文。
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={widgetBusy}
+              data-testid="widgets-refresh-snapshot-btn"
+              onClick={() => void handleRefreshWidgetSnapshot()}
+              className="min-h-9 shrink-0"
+            >
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              {widgetBusy ? "刷新中…" : "刷新快照"}
+            </Button>
+          </div>
+
+          <WidgetGalleryPreview
+            snapshot={widgetSnap}
+            privacyMasked={widgetPrefs.privacy_masked}
+            onTogglePrivacyMask={(next) => void handleToggleWidgetPrivacy(next)}
+            onQuickAddDeepLink={handleQuickAddDeepLink}
+            shortcutsEndpointUrl={shortcutsEndpointUrl}
+          />
+        </section>
+      )}
 
       <ConflictReviewDrawer
         open={conflictDrawerOpen}
@@ -1803,7 +1988,7 @@ export function SyncCenterSection({
           await refreshWorkspace();
           await loadAll();
           dispatchSyncStateChanged();
-          onAnnounce?.("已持久化解决同步冲突");
+          onAnnounce?.("已解决同步冲突");
         }}
       />
     </div>

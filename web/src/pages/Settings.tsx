@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   AlertTriangle, Archive, ArrowUpRight, Bot, ChevronDown, ChevronRight, Database,
-  FileDown, Keyboard, Palette, RefreshCw, SlidersHorizontal, Smartphone, Tags, Wallet, type LucideIcon,
+  FileDown, Keyboard, Palette, RefreshCw, SlidersHorizontal, Smartphone, Tags, Users, Wallet, type LucideIcon,
 } from "lucide-react";
 import { BalanceSheet, Ledger, Store, type AssetValuation, type Source } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
@@ -26,14 +26,16 @@ import { FxSnapshotsSection } from "@/components/yunshu/settings/FxSnapshotsSect
 import { CoverageSection, HistorySection } from "@/components/yunshu/settings/HistorySection";
 import { KeymapSection } from "@/components/yunshu/settings/KeymapSection";
 import { AppearanceSection, PolicySection, readExtendedTheme, useResolvedThemeMode } from "@/components/yunshu/settings/PolicySection";
+import { ProfilesSection } from "@/components/yunshu/settings/ProfilesSection";
 import { RulesSection } from "@/components/yunshu/settings/RulesSection";
 import { ShortcutReferenceCard } from "@/components/yunshu/settings/ShortcutReferenceCard";
 import { SourcesSection } from "@/components/yunshu/settings/SourcesSection";
 import { SyncCenterSection } from "@/components/yunshu/sync/SyncCenterSection";
+import { formatSyncCompactLabel, useSyncOverview } from "@/components/yunshu/sync/SyncStatusPill";
 import { SpatialCard } from "@/components/yunshu/spatial";
 import { cn } from "@/lib/utils";
 
-export type SettingsCategory = "appearance" | "sync" | "keymap" | "accounts" | "data" | "advanced";
+export type SettingsCategory = "appearance" | "profiles" | "sync" | "keymap" | "accounts" | "data" | "advanced";
 
 interface SettingsCategorySpec {
   readonly id: SettingsCategory;
@@ -46,7 +48,8 @@ interface SettingsCategorySpec {
 
 const SETTINGS_CATEGORIES: readonly SettingsCategorySpec[] = [
   { id: "appearance", testIdSuffix: "general", label: "外观与字体", hint: "主题、强调色、离线商用字体与动效", icon: Palette, squircleClass: "bg-primary/14 text-primary" },
-  { id: "sync", testIdSuffix: "sync", label: "多端同步与组件", hint: "电脑宿主机、无头服务端扫码配对、冲突审阅与手机桌面组件", icon: Smartphone, squircleClass: "bg-primary/14 text-primary" },
+  { id: "profiles", testIdSuffix: "profiles", label: "账本与成员", hint: "切换隔离本地账本、新建账本与配置共享成员角色", icon: Users, squircleClass: "bg-positive/14 text-positive" },
+  { id: "sync", testIdSuffix: "sync", label: "多端同步", hint: "连接同步服务、开启电脑宿主机与管理手机桌面组件", icon: Smartphone, squircleClass: "bg-primary/14 text-primary" },
   { id: "keymap", testIdSuffix: "keymap", label: "布局与快捷键", hint: "宽屏工作区、检视器停靠与自定义快捷键", icon: Keyboard, squircleClass: "bg-[color-mix(in_oklab,var(--chart-2)_14%,transparent)] text-[var(--chart-2)]" },
   { id: "accounts", testIdSuffix: "accounts", label: "账户与汇率", hint: "资金账户、汇率快照与账单数据源健康度", icon: Wallet, squircleClass: "bg-positive/14 text-positive" },
   { id: "data", testIdSuffix: "data", label: "数据与备份", hint: "SQLite 快照备份与账本导出", icon: Archive, squircleClass: "bg-warning-bg text-warning" },
@@ -126,15 +129,23 @@ function resolveInitialSettingsCategory(): SettingsCategory {
   const qIdx = window.location.hash.indexOf("?");
   if (qIdx >= 0) {
     const section = new URLSearchParams(window.location.hash.slice(qIdx + 1)).get("section");
-    if (section === "sync" || section === "keymap" || section === "accounts" || section === "data" || section === "advanced") {
+    if (
+      section === "profiles" ||
+      section === "sync" ||
+      section === "keymap" ||
+      section === "accounts" ||
+      section === "data" ||
+      section === "advanced"
+    ) {
       return section;
     }
   }
   try {
     const target = sessionStorage.getItem("yunshu.settingsScrollTarget");
-    if (target === "sync") return "sync";
+    if (target === "profiles" || target === "settings-panel-profiles") return "profiles";
+    if (target === "sync" || target === "settings-panel-sync") return "sync";
     if (target === "settings-backup" || target === "settings-export") return "data";
-    if (target === "settings-sources") return "accounts";
+    if (target === "settings-sources" || target === "settings-accounts" || target === "accounts") return "accounts";
     if (target === "settings-rules" || target === "settings-diagnostics-anchor" || target === "settings-policy-anchor") {
       return "advanced";
     }
@@ -203,6 +214,8 @@ function SettingsContent({
   const extTheme = readExtendedTheme(rawTheme);
   const resolvedTheme = useResolvedThemeMode(extTheme.resolved);
   const { info, version, scopeKey, refresh: refreshWorkspace } = useWorkspace();
+  const { syncStatus, hostStatus, syncing } = useSyncOverview();
+  const syncSummary = formatSyncCompactLabel(syncStatus, hostStatus, syncing);
   const today = useGo(() => Ledger.today(), [version]);
   const cutoff = today.data?.meta.as_of;
   const needsRows = activeCategory === "advanced" || (activeCategory === "data" && exportOpen);
@@ -437,12 +450,21 @@ function SettingsContent({
           </button>
           <button
             type="button"
+            data-testid="overview-item-profiles"
+            onClick={() => switchCategory("profiles", "已切换到账本与成员设置")}
+            className={cn("inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border-hairline bg-muted/40 px-2.5 text-foreground transition-colors hover:bg-muted", FOCUS_RING)}
+          >
+            <Users className="size-3.5 shrink-0 text-positive" strokeWidth={1.75} aria-hidden="true" />
+            <span className="font-medium">账本与成员</span>
+          </button>
+          <button
+            type="button"
             data-testid="overview-item-sync"
-            onClick={() => switchCategory("sync", "已切换到多端同步与桌面组件设置")}
+            onClick={() => switchCategory("sync", "已切换到多端同步设置")}
             className={cn("inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border-hairline bg-muted/40 px-2.5 text-foreground transition-colors hover:bg-muted", FOCUS_RING)}
           >
             <Smartphone className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
-            <span className="font-medium">多端同步与组件</span>
+            <span className="font-medium">{syncSummary.label}</span>
           </button>
         </div>
         <span className="num text-xs text-muted-foreground" data-testid="settings-asof">
@@ -519,6 +541,12 @@ function SettingsContent({
               </SpatialCard>
               <FontSettingsCard value={rawTheme.fontFamily} onChange={rawTheme.setFontFamily} className="ys-spatial-card p-5" />
               <AgentsHubCalloutCard />
+            </div>
+          )}
+
+          {activeCategory === "profiles" && (
+            <div role="tabpanel" id="settings-panel-profiles" aria-labelledby="settings-tab-profiles" data-testid="settings-panel-profiles" className="flex flex-col gap-4">
+              <ProfilesSection onAnnounce={setLiveAnnouncement} />
             </div>
           )}
 

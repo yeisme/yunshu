@@ -318,7 +318,7 @@ export function ConflictReviewDrawer({
                         onClick={() => void resolveConflict(conflict, "accept")}
                         className="min-h-9 flex-1 sm:flex-none"
                       >
-                        接受合并结果
+                        接受合并
                       </Button>
                       {hasCustomChoices && (
                         <Button
@@ -328,7 +328,7 @@ export function ConflictReviewDrawer({
                           onClick={() => void resolveConflict(conflict, "custom")}
                           className="min-h-9 w-full sm:w-auto"
                         >
-                          应用自定义字段
+                          应用所选
                         </Button>
                       )}
                     </div>

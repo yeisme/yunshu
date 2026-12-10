@@ -51,7 +51,7 @@ export function ShortcutHelpDialog({
                 { keys: ["g", "s / p / ,"], label: "前往周期与目标 / 规划与工具 / 设置" },
               ]
             : []),
-          { keys: formatKeyTokens(bindings["open-search"], platform), label: "全局命令面板、搜索与一句话快记" },
+          { keys: formatKeyTokens(bindings["open-search"], platform), label: "全局命令面板与搜索" },
           { keys: formatKeyTokens(bindings["toggle-sidebar"], platform), label: "收起 / 展开左侧悬浮导航胶囊" },
           { keys: formatKeyTokens(bindings["open-shortcuts"], platform), label: "打开 / 关闭快捷键参考", note: "中文输入法按「？」亦可直接打开" },
         ],

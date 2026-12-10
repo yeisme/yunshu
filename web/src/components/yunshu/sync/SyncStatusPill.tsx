@@ -167,16 +167,18 @@ export function SyncStatusPill({
           : "text-muted-foreground";
 
   if (variant === "drawer") {
+    const drawerRightLabel =
+      !isPaired && !isHosting && !syncing && conflicts === 0 ? "未开启" : label;
     return (
       <button
         type="button"
         data-testid="mobile-more-sync-status"
         onClick={onOpenSyncSettings}
-        className="mt-2 flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-border-hairline bg-card px-3 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       >
         <span className="flex min-w-0 items-center gap-2">
           <Icon className={cn("size-4 shrink-0", toneIconClass)} strokeWidth={1.75} aria-hidden="true" />
-          <span className="truncate">多端同步与桌面组件</span>
+          <span className="truncate">多端同步</span>
         </span>
         <span
           className={cn(
@@ -184,7 +186,7 @@ export function SyncStatusPill({
             tone === "warning" ? "font-semibold text-warning" : tone === "positive" ? "text-positive" : "text-muted-foreground",
           )}
         >
-          {label}
+          {drawerRightLabel}
         </span>
       </button>
     );

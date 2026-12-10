@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import {
-  SPRINGS, FAN_MOBILE, FAN_DESKTOP, FAN_STAGE_DESKTOP, FAN_STAGE_WIDE, stepSpring, advanceSpring, isSpringAtRest, rubberBand,
+  SPRINGS, FAN_MOBILE, FAN_DESKTOP, FAN_STAGE_DESKTOP, FAN_STAGE_WIDE, FAN_STAGE_MOBILE,
+  computeMobileStageGeometry, mobileCarouselPose3D, mobileCarouselCssTransform3D,
+  stepSpring, advanceSpring, isSpringAtRest, rubberBand,
   clampWithRubber, projectRelease, nearestDetent, magneticPull, estimateVelocity, fanPose,
   fanCssTransform, fanStagePose3D, fanStageCssTransform3D, fanReach, computeFanScale, indexToDay, dayToIndex, easeOutQuart, lerpMinor,
 } from "./physics";
@@ -64,6 +66,30 @@ test("Appendix C fan reach and scale fit both stage geometries", () => {
   expect(peek1.opacity > 0.7 && peek1.tz < 0 && peek1.rotY < 0).toBe(true);
   expect(peek2.opacity > 0.4 && peek2.blurPx > 0).toBe(true);
   expect(fanStageCssTransform3D(1, FAN_STAGE_DESKTOP).includes("rotateY(")).toBe(true);
+
+  // Mobile wide-card carousel geometry & 3D pose invariants
+  const g390 = computeMobileStageGeometry(390);
+  const gNarrow = computeMobileStageGeometry(200);
+  const gWide = computeMobileStageGeometry(600);
+  expect(g390.cardW >= 310 && g390.cardH >= 400).toBe(true);
+  expect(g390.txStep < g390.cardW).toBe(true);
+  expect(gNarrow.cardW).toBe(264);
+  expect(gWide.cardW).toBe(352);
+
+  const mCenter = mobileCarouselPose3D(0, FAN_STAGE_MOBILE);
+  const mRight = mobileCarouselPose3D(1, FAN_STAGE_MOBILE);
+  const mLeft = mobileCarouselPose3D(-1, FAN_STAGE_MOBILE);
+  const mFar = mobileCarouselPose3D(2.2, FAN_STAGE_MOBILE);
+  expect(mCenter.opacity).toBe(1);
+  expect(mCenter.scale).toBe(1);
+  expect(mCenter.rotY).toBe(0);
+  expect(mCenter.blurPx).toBe(0);
+  expect(mRight.tx).toBe(-mLeft.tx);
+  expect(mRight.rotY).toBe(-mLeft.rotY);
+  expect(mRight.opacity).toBe(mLeft.opacity);
+  expect(mRight.opacity > 0.5 && mRight.scale < 1 && mRight.tz < 0).toBe(true);
+  expect(mFar.opacity).toBe(0);
+  expect(mobileCarouselCssTransform3D(1, FAN_STAGE_MOBILE).includes("rotateY(")).toBe(true);
 });
 
 test("piecewise index and day mapping clamps, round-trips and favors first duplicate", () => {

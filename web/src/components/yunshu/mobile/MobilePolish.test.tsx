@@ -65,4 +65,35 @@ describe("Mobile platform detection & PWA assets", () => {
     expect(sw.includes('url.pathname.startsWith("/api/")')).toBe(true);
     expect(sw.includes('url.pathname.startsWith("/v1/")')).toBe(true);
   });
+
+  test("removes legacy one-sentence quick-capture UI and keeps concise mobile button labels", () => {
+    const quickSheetSrc = readFileSync(
+      fileURLToPath(new URL("./MobileQuickEntrySheet.tsx", import.meta.url)),
+      "utf8",
+    );
+    const widgetSrc = readFileSync(
+      fileURLToPath(new URL("./WidgetGalleryPreview.tsx", import.meta.url)),
+      "utf8",
+    );
+    const shortcutSrc = readFileSync(
+      fileURLToPath(new URL("../ShortcutHelpDialog.tsx", import.meta.url)),
+      "utf8",
+    );
+    const appSrc = readFileSync(
+      fileURLToPath(new URL("../../../App.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    for (const src of [quickSheetSrc, widgetSrc, shortcutSrc, appSrc]) {
+      expect(src.includes("一句话记账")).toBe(false);
+      expect(src.includes("一句话快记")).toBe(false);
+    }
+    expect(quickSheetSrc.includes("parseQuickCapture")).toBe(false);
+    expect(quickSheetSrc.includes("mqe-mode-quick")).toBe(false);
+    expect(quickSheetSrc.includes("再记一笔")).toBe(true);
+    expect(quickSheetSrc.includes("保存并再记一笔")).toBe(false);
+    expect(appSrc.includes("mobile-more-quick-capture")).toBe(false);
+    expect(appSrc.includes('shortLabel: "账户"')).toBe(true);
+    expect(appSrc.includes('shortLabel: "周期"')).toBe(true);
+  });
 });

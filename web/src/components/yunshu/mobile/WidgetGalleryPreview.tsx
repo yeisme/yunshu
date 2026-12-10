@@ -214,7 +214,7 @@ export function WidgetGalleryPreview({
             </div>
 
             <div className="flex min-w-0 flex-col justify-between gap-2">
-              <span className="text-[11px] font-medium text-muted-foreground">快捷场景（点击直达快记）</span>
+              <span className="text-[11px] font-medium text-muted-foreground">快捷场景（点击预填分类）</span>
               <div className="grid grid-cols-2 gap-1.5">
                 {(view.quick_presets.length > 0
                   ? view.quick_presets.slice(0, 4)
@@ -331,7 +331,7 @@ export function WidgetGalleryPreview({
               <span className="num shrink-0 text-[11px] text-muted-foreground">锁屏预览</span>
             </div>
             <p className="leading-relaxed text-muted-foreground">
-              原生包内置 iOS WidgetKit / Android Glance 小组件与下拉磁贴；未装 Xcode 时也可通过 iOS「快捷指令」直连确定性快记接口，实现背面轻点或 Siri 一句话记账。
+              原生包内置 iOS WidgetKit / Android Glance 小组件与下拉磁贴；也可通过 iOS「快捷指令」接入快速记账接口。
             </p>
             <Button
               type="button"
@@ -344,12 +344,12 @@ export function WidgetGalleryPreview({
               {copiedShortcut ? (
                 <>
                   <Check className="size-3.5 text-positive" aria-hidden="true" />
-                  已复制 iOS 快捷指令接口参数
+                  已复制快捷指令配置
                 </>
               ) : (
                 <>
                   <Copy className="size-3.5" aria-hidden="true" />
-                  复制 iOS 快捷指令快记配置
+                  复制快捷指令配置
                 </>
               )}
             </Button>

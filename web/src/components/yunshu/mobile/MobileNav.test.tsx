@@ -61,4 +61,30 @@ describe("MobileTabBar", () => {
     expect(/<button\b(?:(?!<\/button>)[\s\S])*?<button\b/.test(html)).toBe(false);
     expect(/#[\da-f]{3,8}\b|\b(?:rgb|hsl)a?\s*\(/i.test(html)).toBe(false);
   });
+
+  test("renders concise shortLabel visually while preserving full label in aria-label", () => {
+    const longItems = [
+      { route: "overview", label: "总览", shortLabel: "总览", icon: Sun, group: "主视图" },
+      { route: "ledger", label: "流水", shortLabel: "流水", icon: ReceiptText, group: "主视图" },
+      { route: "accounts", label: "账户与净值", shortLabel: "账户", icon: Target, group: "主视图" },
+      { route: "recurring", label: "周期与目标", shortLabel: "周期", icon: Repeat, group: "主视图" },
+    ] as const;
+    const html = renderToStaticMarkup(
+      <MobileTabBar
+        items={longItems}
+        primary={["overview", "ledger", "accounts", "recurring"] as const}
+        route="accounts"
+        moreOpen={false}
+        onNavigate={() => {}}
+        onOpenMore={() => {}}
+        onOpenSearch={() => {}}
+      />,
+    );
+    expect(html.includes(">账户<")).toBe(true);
+    expect(html.includes(">周期<")).toBe(true);
+    expect(html.includes(">账户与净值<")).toBe(false);
+    expect(html.includes(">周期与目标<")).toBe(false);
+    expect(html.includes('aria-label="账户与净值"')).toBe(true);
+    expect(html.includes('aria-label="周期与目标"')).toBe(true);
+  });
 });

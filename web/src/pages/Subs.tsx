@@ -1014,10 +1014,37 @@ export default function SubsPage() {
       </div>
 
       <div id="subs-overview" data-testid="subs-ticket-desk" className="grid scroll-mt-28 items-start gap-4 xl:grid-cols-[7fr_5fr] max-md:scroll-mt-24">
-        <SubscriptionTicketHero asOf={asOf} {...deck} month={month} coverage={coverage}
-          coverageStatus={accounts.error || balance.error || (needsFx && fx.error) ? "error"
-            : accounts.loading || balance.loading || persisted.loading || (needsFx && fx.loading) ? "loading" : "ready"}
-          onOpen={id => { const sub = ofKind.find(s => s.subscription_id === id); if (sub) openSubDrill(sub, { select: false }); }} />
+        <SubscriptionTicketHero
+          asOf={asOf}
+          {...deck}
+          month={month}
+          coverage={coverage}
+          coverageStatus={
+            accounts.error || balance.error || (needsFx && fx.error)
+              ? "error"
+              : accounts.loading || balance.loading || persisted.loading || (needsFx && fx.loading)
+                ? "loading"
+                : "ready"
+          }
+          subscriptionsById={new Map(ofKind.map((s) => [s.subscription_id, s]))}
+          accountNames={accountNames}
+          onOpen={(id) => {
+            const sub = ofKind.find((s) => s.subscription_id === id);
+            if (sub) openSubDrill(sub, { select: false });
+          }}
+          onBook={(id) => {
+            const sub = ofKind.find((s) => s.subscription_id === id);
+            if (sub) setBookTarget(sub);
+          }}
+          onEdit={(id) => {
+            const sub = ofKind.find((s) => s.subscription_id === id);
+            if (sub) openEdit(sub);
+          }}
+          onPause={(id) => {
+            const sub = ofKind.find((s) => s.subscription_id === id);
+            if (sub) openAction(sub, "pause");
+          }}
+        />
         <div data-testid="subs-top-hero" className="grid min-w-0 gap-4">
           <KpiStrip columns={2} data-testid="subs-kpi-grid">
             {compactKpis.map((k, idx) => {

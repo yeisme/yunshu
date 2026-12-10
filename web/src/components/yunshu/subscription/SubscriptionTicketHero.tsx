@@ -1,13 +1,16 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Maximize2 } from "lucide-react";
 import { AnimatedAmount } from "@/components/yunshu/motion";
 import { resolveBrandCardTheme, type BrandCardTheme } from "@/lib/brand-cards";
 import type { CoverageResult, DeckTicket, MonthSplit } from "@/lib/derive/subscription-deck";
+import type { Subscription } from "@/lib/derive/subscriptions";
 import { currencyExponent, formatCurrencyAmount } from "@/lib/fx";
 import { money, relDays } from "@/lib/format";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { cn } from "@/lib/utils";
 import { AccountCoverageStrip } from "./AccountCoverageStrip";
 import { DateRulerScrubber } from "./DateRulerScrubber";
+import { SubscriptionFullscreenDeck } from "./SubscriptionFullscreenDeck";
 import { SubscriptionTicketDeck, ticketAmount, type DeckTicketFace } from "./SubscriptionTicketDeck";
 import { clamp, createScrubChannel, dateLabel, type ScrubChannel } from "./scrub-channel";
 
@@ -180,7 +183,12 @@ export function SubscriptionTicketHero({
   month,
   coverage,
   coverageStatus,
+  subscriptionsById,
+  accountNames,
   onOpen,
+  onBook,
+  onEdit,
+  onPause,
 }: {
   asOf: string;
   tickets: readonly DeckTicketFace[];
@@ -188,12 +196,19 @@ export function SubscriptionTicketHero({
   month: MonthSplit;
   coverage: CoverageResult;
   coverageStatus: "ready" | "loading" | "error";
+  subscriptionsById?: ReadonlyMap<string, Subscription>;
+  accountNames?: ReadonlyMap<string, string>;
   onOpen: (id: string) => void;
+  onBook?: (id: string) => void;
+  onEdit?: (id: string) => void;
+  onPause?: (id: string) => void;
 }) {
   const glowStopRef = useRef<SVGStopElement>(null);
   const glowMidStopRef = useRef<SVGStopElement>(null);
+  const fullscreenTriggerRef = useRef<HTMLButtonElement>(null);
   const glowId = useId();
   const [key, setKey] = useState<string | null>(null);
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const selected = Math.max(
     0,
     tickets.findIndex((t) => t.key === key),
@@ -315,6 +330,17 @@ export function SubscriptionTicketHero({
                   回到最近
                 </button>
               )}
+              <button
+                ref={fullscreenTriggerRef}
+                type="button"
+                data-testid="subs-fullscreen-trigger"
+                aria-label="全屏浏览订阅卡片"
+                onClick={() => setFullscreenOpen(true)}
+                className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-lg border border-border-hairline bg-card/85 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-9"
+              >
+                <Maximize2 className="size-3.5 text-primary" aria-hidden="true" />
+                <span>全屏</span>
+              </button>
             </div>
           </div>
           {sameDayTickets.length > 1 && (
@@ -328,7 +354,9 @@ export function SubscriptionTicketHero({
               onCommit={commit}
             />
           )}
-          <SubscriptionTicketDeck {...control} onOpen={onOpen} />
+          <div className="max-sm:-mx-4">
+            <SubscriptionTicketDeck {...control} onOpen={onOpen} />
+          </div>
           {tickets.length > 1 && tickets.length <= 16 && (
             <DeckPaginationDots
               tickets={tickets}
@@ -341,6 +369,24 @@ export function SubscriptionTicketHero({
             />
           )}
           <DateRulerScrubber {...control} asOf={asOf} />
+          <SubscriptionFullscreenDeck
+            open={fullscreenOpen}
+            onClose={() => {
+              setFullscreenOpen(false);
+              requestAnimationFrame(() => fullscreenTriggerRef.current?.focus({ preventScroll: true }));
+            }}
+            asOf={asOf}
+            tickets={tickets}
+            selected={selected}
+            channel={channel}
+            onCommit={commit}
+            subscriptionsById={subscriptionsById}
+            accountNames={accountNames}
+            onOpenDetail={onOpen}
+            onBook={onBook}
+            onEdit={onEdit}
+            onPause={onPause}
+          />
         </>
       ) : (
         <div

@@ -76,11 +76,11 @@ export function MobileInstallPromptCard() {
         type="button"
         data-testid="mobile-install-pwa-btn"
         onClick={() => void handleInstallClick()}
-        className="mt-2 flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/50"
+        className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-border-hairline bg-card px-3 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       >
         <span className="flex min-w-0 items-center gap-2">
           <Smartphone className="size-4 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
-          <span className="truncate">安装到手机主屏幕</span>
+          <span className="truncate">添加到桌面</span>
         </span>
         <span className="shrink-0 text-[11px] text-primary">
           {deferredPrompt ? "一键安装" : "查看步骤"}

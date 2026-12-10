@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ProfileRecord, ProfilesState } from "@/mygo";
 import { ProfileList, readProfiles } from "./ProfileManagerDialog";
+import { rolePermissionHint } from "./settings/ProfilesSection";
 
 const base: ProfileRecord = { profile_id: "default", name: "默认账本", icon: "", db_path: "private.sqlite", is_default: true, created_at: "", archived_at: "", share_mode: "private", share_role: "owner" };
 const state: ProfilesState = {
@@ -64,13 +65,33 @@ describe("local ledger profiles", () => {
     }
   });
 
-  test("manager and menu use the shared visual contracts", async () => {
-    for (const name of ["ProfileManagerDialog", "WorkspaceAccountMenu"]) {
-      const src = await (await fetch(new URL(name + ".tsx", import.meta.url))).text();
+  test("manager, menu and settings profiles section obey visual and v2 sync contracts", async () => {
+    const bareToken = ["outline", "none"].join("-");
+    for (const rel of ["./ProfileManagerDialog.tsx", "./WorkspaceAccountMenu.tsx", "./settings/ProfilesSection.tsx"]) {
+      const src = await (await fetch(new URL(rel, import.meta.url))).text();
       expect(/#[0-9a-f]{3,8}\b/i.test(src)).toBe(false);
       expect(src.includes("animate-" + "spin") || src.includes("Loader" + "2")).toBe(false);
       expect(src.includes("sm:" + "max-w-")).toBe(false);
-      if (name === "ProfileManagerDialog") expect(src.includes('<DialogContent size="md"')).toBe(true);
+      const bareLines = src
+        .split(/\r?\n/)
+        .filter((line) => line.includes(bareToken) && !line.includes("focus-visible:"));
+      expect(bareLines).toEqual([]);
+      if (rel === "./ProfileManagerDialog.tsx") {
+        expect(src.includes('<DialogContent size="md"')).toBe(true);
+      }
+      if (rel === "./WorkspaceAccountMenu.tsx") {
+        // Must bind to v2 sync state instead of legacy v1 useAuth or broken general-tab jump
+        expect(src.includes("useAuth")).toBe(false);
+        expect(src.includes('onNavigateSettings?.("sync")')).toBe(true);
+        expect(src.includes('onNavigateSettings?.("profiles")')).toBe(true);
+        expect(src.includes("settings-panel-general")).toBe(false);
+        // Trigger must use flexible min-h instead of cramped fixed h-10 flex-col
+        expect(src.includes("flex h-10 w-full flex-col")).toBe(false);
+      }
     }
+
+    expect(rolePermissionHint({ share_mode: "private", share_role: "owner" }).includes("仅自己")).toBe(true);
+    expect(rolePermissionHint({ share_mode: "shared_member", share_role: "viewer" }).includes("只读")).toBe(true);
+    expect(rolePermissionHint({ share_mode: "unknown", share_role: "unknown" }).includes("仅自己")).toBe(true);
   });
 });

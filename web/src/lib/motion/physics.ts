@@ -108,6 +108,22 @@ export const FAN_DESKTOP: FanGeometry = { cardW: 184, cardH: 256, rotStep: 7.5, 
 /** v2.1 大画幅 3D 景深悬浮叠卡舞台几何（约 1.8×~2.1× 面积，后排 2~3 张卡清晰露边） */
 export const FAN_STAGE_DESKTOP: FanGeometry = { cardW: 252, cardH: 334, rotStep: 8.5, txStep: 86, tyQuad: 10, scaleStep: 0.085, originY: 1.32 };
 export const FAN_STAGE_WIDE: FanGeometry = { cardW: 292, cardH: 372, rotStep: 9, txStep: 112, tyQuad: 12, scaleStep: 0.09, originY: 1.32 };
+/** v2.3 手机端大画幅全宽沉浸卡默认几何（390px 屏下约 312×412px，两侧露边提示左右滑切） */
+export const FAN_STAGE_MOBILE: FanGeometry = { cardW: 312, cardH: 412, rotStep: 4.5, txStep: 296, tyQuad: 10, scaleStep: 0.09, originY: 1.25 };
+
+/** 按移动端舞台实际宽度流体计算大画幅卡尺寸，绝不再缩成小邮票 */
+export function computeMobileStageGeometry(stageWidth: number): FanGeometry {
+  const safeWidth = Math.max(280, stageWidth);
+  const cardW = Math.round(Math.max(264, Math.min(352, safeWidth * 0.82)));
+  const cardH = Math.round(cardW * 1.32);
+  const txStep = Math.round(cardW * 0.94);
+  return {
+    ...FAN_STAGE_MOBILE,
+    cardW,
+    cardH,
+    txStep,
+  };
+}
 
 export interface FanPose {
   tx: number;
@@ -166,6 +182,36 @@ export function fanCssTransform(f: number, g: FanGeometry): string {
 
 export function fanStageCssTransform3D(f: number, g: FanGeometry): string {
   const p = fanStagePose3D(f, g);
+  return `translate3d(${p.tx.toFixed(2)}px, ${p.ty.toFixed(2)}px, ${p.tz.toFixed(1)}px) rotateY(${p.rotY.toFixed(2)}deg) rotate(${p.rot.toFixed(3)}deg) scale(${p.scale.toFixed(4)})`;
+}
+
+/** 手机端全宽沉浸轮播 3D 姿态：主卡 1:1 饱满居中，左右邻卡以景深缩进露边，滑切更具空间立体感 */
+export function mobileCarouselPose3D(f: number, g: FanGeometry): FanStagePose3D {
+  const a = Math.abs(f);
+  const clamped = Math.min(a, 2.2);
+  const tx = f * g.txStep;
+  const ty = g.tyQuad * Math.min(a, 1.8) * Math.min(a, 1.8);
+  const tz = clamped === 0 ? 0 : -Math.round(clamped * 42);
+  const rotY = f === 0 ? 0 : Math.max(-14, Math.min(14, -f * 11));
+  const rot = Math.max(-6, Math.min(6, f * g.rotStep));
+  const scale = Math.max(0.82, 1 - g.scaleStep * Math.min(a, 1.8));
+  const opacity = a <= 0.05 ? 1 : a >= 1.85 ? 0 : Math.max(0, Math.min(0.84, 1.04 - a * 0.34));
+  const blurPx = a <= 0.85 ? 0 : Math.min(1.4, (a - 0.85) * 0.9);
+  return {
+    tx,
+    ty,
+    tz,
+    rot,
+    rotY,
+    scale,
+    opacity: Number(opacity.toFixed(3)),
+    blurPx: Number(blurPx.toFixed(2)),
+    z: 100 - Math.round(a * 16),
+  };
+}
+
+export function mobileCarouselCssTransform3D(f: number, g: FanGeometry): string {
+  const p = mobileCarouselPose3D(f, g);
   return `translate3d(${p.tx.toFixed(2)}px, ${p.ty.toFixed(2)}px, ${p.tz.toFixed(1)}px) rotateY(${p.rotY.toFixed(2)}deg) rotate(${p.rot.toFixed(3)}deg) scale(${p.scale.toFixed(4)})`;
 }
 

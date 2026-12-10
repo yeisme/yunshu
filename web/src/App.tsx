@@ -108,15 +108,15 @@ const SettingsPage = lazy(() => import("@/pages/Settings"));
 
 type Route = "overview" | "ledger" | "accounts" | "investments" | "recurring" | "planning" | "agents" | "settings";
 
-const NAV: { route: Route; label: string; icon: LucideIcon; group: string }[] = [
-  { route: "overview", label: "总览", icon: LayoutGrid, group: "主视图" },
-  { route: "ledger", label: "流水", icon: ReceiptText, group: "主视图" },
-  { route: "accounts", label: "账户与净值", icon: WalletCards, group: "主视图" },
-  { route: "investments", label: "投资", icon: TrendingUp, group: "主视图" },
-  { route: "recurring", label: "周期与目标", icon: CalendarClock, group: "主视图" },
-  { route: "planning", label: "规划与工具", icon: Compass, group: "主视图" },
-  { route: "agents", label: "Agent 与连接", icon: Bot, group: "连接" },
-  { route: "settings", label: "设置", icon: Settings2, group: "系统" },
+const NAV: { route: Route; label: string; shortLabel: string; icon: LucideIcon; group: string }[] = [
+  { route: "overview", label: "总览", shortLabel: "总览", icon: LayoutGrid, group: "主视图" },
+  { route: "ledger", label: "流水", shortLabel: "流水", icon: ReceiptText, group: "主视图" },
+  { route: "accounts", label: "账户与净值", shortLabel: "账户", icon: WalletCards, group: "主视图" },
+  { route: "investments", label: "投资", shortLabel: "投资", icon: TrendingUp, group: "主视图" },
+  { route: "recurring", label: "周期与目标", shortLabel: "周期", icon: CalendarClock, group: "主视图" },
+  { route: "planning", label: "规划与工具", shortLabel: "规划", icon: Compass, group: "主视图" },
+  { route: "agents", label: "Agent 与连接", shortLabel: "Agent", icon: Bot, group: "连接" },
+  { route: "settings", label: "设置", shortLabel: "设置", icon: Settings2, group: "系统" },
 ];
 
 const TITLE: Record<Route, string> = {
@@ -695,7 +695,7 @@ function MobilePrivacyDrawerButton() {
       onClick={toggle}
       aria-pressed={masked}
       data-testid="mobile-privacy-toggle-btn"
-      className="mt-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/50"
+      className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-border-hairline bg-card px-3 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
       <span className="flex items-center gap-2">
         {masked ? (
@@ -703,9 +703,9 @@ function MobilePrivacyDrawerButton() {
         ) : (
           <Eye className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
         )}
-        <span>隐私金额遮罩</span>
+        <span>隐私遮罩</span>
       </span>
-      <span className="text-[11px] text-muted-foreground">{masked ? "已开启 · 点按恢复" : "已关闭"}</span>
+      <span className="text-[11px] text-muted-foreground">{masked ? "已开启" : "已关闭"}</span>
     </button>
   );
 }
@@ -716,7 +716,7 @@ export default function App() {
   const previousRoute = useRef(route);
 
   const { info, scopeKey } = useWorkspace();
-  const { syncStatus, hostStatus, openConflictsCount, syncing } = useSyncOverview();
+  const { syncStatus, hostStatus, openConflictsCount, syncing, triggerPushPull } = useSyncOverview();
   const { resolved: resolvedTheme } = useTheme();
   const [layoutPrefs, updateLayoutPrefs] = useWorkspaceLayoutPrefs();
   const { platform: keymapPlatform, config: keymapConfig, bindings: keyBindings } = useKeymapConfig();
@@ -802,7 +802,6 @@ export default function App() {
           direction: dir === "income" || dir === "refund" || dir === "transfer" ? dir : "expense",
           categoryId: params.get("category") || undefined,
           amountStr: params.get("amount") || undefined,
-          text: params.get("text") || undefined,
         });
         setMobileQuickEntryOpen(true);
         const base = location.hash.slice(0, qIdx);
@@ -811,7 +810,15 @@ export default function App() {
       const section = params.get("section");
       if (section && location.hash.startsWith("#/settings")) {
         sessionStorage.setItem("yunshu.settingsScrollTarget", section);
-        if (section === "sync" || section === "keymap" || section === "accounts" || section === "data" || section === "advanced") {
+        if (
+          section === "appearance" ||
+          section === "profiles" ||
+          section === "sync" ||
+          section === "keymap" ||
+          section === "accounts" ||
+          section === "data" ||
+          section === "advanced"
+        ) {
           window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: section } }));
         }
       }
@@ -938,12 +945,41 @@ export default function App() {
 
   const navigateSettingsSection = useCallback(
     (sectionId?: string) => {
+      const directCategory =
+        sectionId === "appearance" ||
+        sectionId === "profiles" ||
+        sectionId === "sync" ||
+        sectionId === "keymap" ||
+        sectionId === "accounts" ||
+        sectionId === "data" ||
+        sectionId === "advanced"
+          ? sectionId
+          : sectionId === "settings-accounts" || sectionId === "settings-sources"
+            ? "accounts"
+            : sectionId === "settings-backup" || sectionId === "settings-export"
+              ? "data"
+              : sectionId === "settings-panel-general"
+                ? "appearance"
+                : null;
       if (sectionId) {
         sessionStorage.setItem("yunshu.settingsScrollTarget", sectionId);
       }
+      if (directCategory) {
+        window.dispatchEvent(
+          new CustomEvent("yunshu:select-settings-category", { detail: { category: directCategory } }),
+        );
+      }
       if (route !== "settings") {
-        go("settings");
+        if (directCategory) {
+          location.hash = `#/settings?section=${directCategory}`;
+        } else {
+          go("settings");
+        }
       } else if (sectionId) {
+        if (directCategory) {
+          const desired = `#/settings?section=${directCategory}`;
+          if (location.hash !== desired) history.replaceState(null, "", desired);
+        }
         requestAnimationFrame(() => {
           const el = document.getElementById(sectionId);
           if (el) {
@@ -1360,18 +1396,19 @@ export default function App() {
               />
               {!sidebarCollapsed && <span className="truncate">设置</span>}
             </button>
-            {!sidebarCollapsed && (
-              <div className="px-0.5 pt-1">
-                <WorkspaceAccountMenu
-                  open={accountMenuOpen}
-                  onOpenChange={setAccountMenuOpen}
-                  onNavigateSettings={navigateSettingsSection}
-                  onOpenAppearance={() => setAppearanceOpen(true)}
-                  onOpenShortcuts={() => setShortcutHelpOpen(true)}
-                  data-testid="sidebar-runtime-status"
-                />
-              </div>
-            )}
+            <WorkspaceAccountMenu
+              collapsed={sidebarCollapsed}
+              open={accountMenuOpen}
+              onOpenChange={setAccountMenuOpen}
+              onNavigateSettings={navigateSettingsSection}
+              onOpenAppearance={() => setAppearanceOpen(true)}
+              onOpenShortcuts={() => setShortcutHelpOpen(true)}
+              syncStatus={syncStatus}
+              hostStatus={hostStatus}
+              syncing={syncing}
+              onTriggerSync={() => void triggerPushPull()}
+              data-testid="sidebar-runtime-status"
+            />
           </div>
         </div>
       </aside>
@@ -1445,7 +1482,7 @@ export default function App() {
                 type="button"
                 size="sm"
                 data-testid="mobile-topbar-quick-capture"
-                aria-label="极速记账"
+                aria-label="记一笔"
                 onClick={() => {
                   setMobileQuickPrefill(null);
                   setMobileQuickEntryOpen(true);
@@ -1532,39 +1569,27 @@ export default function App() {
         badges={openConflictsCount > 0 ? { settings: openConflictsCount } : undefined}
         onNavigate={goMobile}
       >
-        <button
-          type="button"
-          data-testid="mobile-more-quick-capture"
-          onClick={() => {
-            setMoreOpen(false);
-            setMobileQuickPrefill(null);
-            setMobileQuickEntryOpen(true);
-          }}
-          className="mt-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 text-left text-xs font-medium text-foreground transition-colors active:bg-primary/15"
-        >
-          <span className="flex items-center gap-2">
-            <Plus className="size-4 text-primary" strokeWidth={2} aria-hidden="true" />
-            <span>极速记账（一句话 / 键盘）</span>
-          </span>
-          <span className="text-[11px] text-primary">立即记账</span>
-        </button>
-        <SyncStatusPill
-          syncStatus={syncStatus}
-          hostStatus={hostStatus}
-          syncing={syncing}
-          variant="drawer"
-          onOpenSyncSettings={() => {
-            setMoreOpen(false);
-            sessionStorage.setItem("yunshu.settingsScrollTarget", "sync");
-            window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: "sync" } }));
-            location.hash = "#/settings?section=sync";
-          }}
-        />
-        <MobilePrivacyDrawerButton />
-        <MobileInstallPromptCard />
-        <div className="mt-5 border-t border-border pt-3 text-xs text-muted-foreground">
+        <div className="mt-4 flex flex-col gap-2">
+          <SyncStatusPill
+            syncStatus={syncStatus}
+            hostStatus={hostStatus}
+            syncing={syncing}
+            variant="drawer"
+            onOpenSyncSettings={() => {
+              setMoreOpen(false);
+              navigateSettingsSection("sync");
+            }}
+          />
+          <MobilePrivacyDrawerButton />
+          <MobileInstallPromptCard />
+        </div>
+        <div className="mt-4 border-t border-border-hairline pt-3">
           <WorkspaceAccountMenu
             compact
+            syncStatus={syncStatus}
+            hostStatus={hostStatus}
+            syncing={syncing}
+            onTriggerSync={() => void triggerPushPull()}
             onNavigateSettings={(sectionId) => {
               setMoreOpen(false);
               navigateSettingsSection(sectionId);
