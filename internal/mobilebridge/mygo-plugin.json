@@ -1,0 +1,35 @@
+{
+  "mobile": {
+    "id": "yunshu_mobile",
+    "ios": {
+      "sources": ["ios/*.swift"],
+      "class": "YunshuMobilePlugin",
+      "frameworks": ["AVFoundation", "WidgetKit"],
+      "infoPlist": {
+        "NSCameraUsageDescription": "云枢需要使用相机扫描同步配对二维码（仅解析连接地址与证书指纹，不上传图像）。"
+      },
+      "entitlements": {
+        "com.apple.security.application-groups": ["group.$(IDENTIFIER)"]
+      }
+    },
+    "android": {
+      "sources": ["android/*.kt"],
+      "class": "YunshuMobilePlugin",
+      "permissions": ["CAMERA"],
+      "dependencies": [
+        "androidx.glance:glance-appwidget:1.1.1",
+        "androidx.glance:glance-material3:1.1.1",
+        "androidx.camera:camera-camera2:1.4.0",
+        "androidx.camera:camera-lifecycle:1.4.0",
+        "androidx.camera:camera-view:1.4.0",
+        "com.google.mlkit:barcode-scanning:17.3.0"
+      ],
+      "application": [
+        "<receiver android:name=\"app.yunshu.widgets.QuickSpendWidgetReceiver\" android:exported=\"true\" android:label=\"云枢 · 今日速记\"><intent-filter><action android:name=\"android.appwidget.action.APPWIDGET_UPDATE\" /></intent-filter><meta-data android:name=\"android.appwidget.provider\" android:resource=\"@xml/yunshu_widget_quick_spend\" /></receiver>",
+        "<receiver android:name=\"app.yunshu.widgets.BudgetRunwayWidgetReceiver\" android:exported=\"true\" android:label=\"云枢 · 预算跑道\"><intent-filter><action android:name=\"android.appwidget.action.APPWIDGET_UPDATE\" /></intent-filter><meta-data android:name=\"android.appwidget.provider\" android:resource=\"@xml/yunshu_widget_budget\" /></receiver>",
+        "<receiver android:name=\"app.yunshu.widgets.UpcomingBillsWidgetReceiver\" android:exported=\"true\" android:label=\"云枢 · 近期账单\"><intent-filter><action android:name=\"android.appwidget.action.APPWIDGET_UPDATE\" /></intent-filter><meta-data android:name=\"android.appwidget.provider\" android:resource=\"@xml/yunshu_widget_upcoming\" /></receiver>",
+        "<service android:name=\"app.yunshu.widgets.QuickEntryTileService\" android:exported=\"true\" android:icon=\"@mipmap/ic_launcher\" android:label=\"云枢速记\" android:permission=\"android.permission.BIND_QUICK_SETTINGS_TILE\"><intent-filter><action android:name=\"android.service.quicksettings.action.QS_TILE\" /></intent-filter></service>"
+      ]
+    }
+  }
+}

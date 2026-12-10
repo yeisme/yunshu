@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="yunshu_widget_quick_spend_desc">查看本月支出与可支配余额，一键直达快捷记账</string>
+    <string name="yunshu_widget_budget_desc">追踪本月总预算与 Top 3 分类进度及最近流水</string>
+    <string name="yunshu_widget_upcoming_desc">未来 14 天即将扣款的订阅与周期账单倒计时</string>
+</resources>
