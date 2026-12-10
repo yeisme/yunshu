@@ -1,0 +1,32 @@
+[Unit]
+Description=Yunshu Personal E2EE Sync Hub Daemon
+Documentation=https://github.com/yunshu/yunshu
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=yunshu
+Group=yunshu
+WorkingDirectory=/var/lib/yunshu
+Environment=YUNSHU_DATA_DIR=/var/lib/yunshu
+Environment=YUNSHU_LISTEN=127.0.0.1:8787
+Environment=YUNSHU_ENABLE_WEB=false
+# EnvironmentFile=-/etc/yunshu/yunshud.env
+ExecStart=/usr/local/bin/yunshud serve
+Restart=on-failure
+RestartSec=5s
+
+# Security hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/yunshu
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target

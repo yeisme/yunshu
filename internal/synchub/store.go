@@ -1,0 +1,1146 @@
+package synchub
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"yunshu/internal/kdf"
+	"yunshu/internal/model"
+
+	_ "modernc.org/sqlite"
+)
+
+var (
+	profileIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+	sha256HexPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+// VaultMeta holds the persisted hub configuration and authentication verifier.
+type VaultMeta struct {
+	HubID           string
+	HubName         string
+	KDFSalt         []byte
+	KDFParams       KDFParams
+	ServerAuthSalt  []byte
+	ServerAuthHash  []byte
+	SeparateE2EE    bool
+	E2EEKDFSalt     []byte
+	WebEnabled      bool
+	WrappedDataKey  string
+	WrappedKeyNonce string
+	WrappedKeyHash  string
+	CreatedAt       string
+	UpdatedAt       string
+}
+
+// StoreOption configures HubStore behavior (mainly for tests).
+type StoreOption func(*HubStore)
+
+// WithKDFParams overrides the default Argon2id parameters when initializing a vault.
+func WithKDFParams(params KDFParams) StoreOption {
+	return func(s *HubStore) {
+		s.kdfParams = params
+	}
+}
+
+// WithTokenTTLs overrides the access and refresh token lifetimes.
+func WithTokenTTLs(accessTTL, refreshTTL time.Duration) StoreOption {
+	return func(s *HubStore) {
+		if accessTTL > 0 {
+			s.accessTTL = accessTTL
+		}
+		if refreshTTL > 0 {
+			s.refreshTTL = refreshTTL
+		}
+	}
+}
+
+// HubStore persists zero-registration vault metadata, devices, sessions, opaque sync envelopes, and encrypted blobs.
+type HubStore struct {
+	db         *sql.DB
+	dataDir    string
+	clock      func() time.Time
+	kdfParams  KDFParams
+	accessTTL  time.Duration
+	refreshTTL time.Duration
+}
+
+// OpenHubStore opens (or creates) hub.db inside dataDir with WAL + synchronous=FULL + foreign_keys=1.
+func OpenHubStore(dataDir string, clock func() time.Time, opts ...StoreOption) (*HubStore, error) {
+	if clock == nil {
+		return nil, ErrClockRequired
+	}
+	dir := strings.TrimSpace(dataDir)
+	if dir == "" {
+		return nil, fmt.Errorf("%w: data_dir is required", ErrInvalidArgument)
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(absDir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Join(absDir, "blobs"), 0o700); err != nil {
+		return nil, err
+	}
+
+	dbPath := filepath.Join(absDir, "hub.db")
+	u := url.URL{
+		Scheme:   "file",
+		Path:     filepath.ToSlash(dbPath),
+		RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(2)&_txlock=immediate",
+	}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+
+	st := &HubStore{
+		db:         db,
+		dataDir:    absDir,
+		clock:      clock,
+		kdfParams:  DefaultKDFParams(),
+		accessTTL:  15 * time.Minute,
+		refreshTTL: 30 * 24 * time.Hour,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(st)
+		}
+	}
+	if err := st.kdfParams.Validate(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := st.migrate(context.Background()); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return st, nil
+}
+
+// Close closes the underlying SQLite connection.
+func (s *HubStore) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+// DataDir returns the absolute data directory path.
+func (s *HubStore) DataDir() string {
+	return s.dataDir
+}
+
+func (s *HubStore) nowShanghai() time.Time {
+	return s.clock().In(model.Shanghai)
+}
+
+func (s *HubStore) migrate(ctx context.Context) error {
+	const ddl = `
+CREATE TABLE IF NOT EXISTS vault_meta (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	hub_id TEXT NOT NULL,
+	hub_name TEXT NOT NULL,
+	kdf_salt BLOB NOT NULL,
+	kdf_memory_kib INTEGER NOT NULL,
+	kdf_iterations INTEGER NOT NULL,
+	kdf_parallelism INTEGER NOT NULL,
+	kdf_key_len INTEGER NOT NULL,
+	server_auth_salt BLOB NOT NULL,
+	server_auth_hash BLOB NOT NULL,
+	separate_e2ee INTEGER NOT NULL DEFAULT 0,
+	e2ee_kdf_salt BLOB,
+	web_enabled INTEGER NOT NULL DEFAULT 0,
+	wrapped_data_key TEXT NOT NULL DEFAULT '',
+	wrapped_key_nonce TEXT NOT NULL DEFAULT '',
+	wrapped_key_hash TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS devices (
+	device_id TEXT PRIMARY KEY,
+	client_device_id TEXT NOT NULL DEFAULT '',
+	device_name TEXT NOT NULL,
+	platform TEXT NOT NULL,
+	status TEXT NOT NULL CHECK (status IN ('active', 'revoked')),
+	created_at TEXT NOT NULL,
+	last_seen_at TEXT NOT NULL,
+	last_ip TEXT NOT NULL DEFAULT '',
+	revoked_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_devices_client_id ON devices(client_device_id, status);
+
+CREATE TABLE IF NOT EXISTS sessions (
+	session_id TEXT PRIMARY KEY,
+	device_id TEXT NOT NULL REFERENCES devices(device_id),
+	access_token_hash TEXT NOT NULL UNIQUE,
+	access_expires_at TEXT NOT NULL,
+	refresh_token_hash TEXT NOT NULL UNIQUE,
+	refresh_expires_at TEXT NOT NULL,
+	status TEXT NOT NULL CHECK (status IN ('active', 'revoked')),
+	created_at TEXT NOT NULL,
+	last_used_at TEXT NOT NULL,
+	revoked_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_device_status ON sessions(device_id, status);
+
+CREATE TABLE IF NOT EXISTS sync_envelopes (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	change_id TEXT NOT NULL UNIQUE,
+	device_id TEXT NOT NULL REFERENCES devices(device_id),
+	profile_id TEXT NOT NULL,
+	entity_type TEXT NOT NULL,
+	entity_id TEXT NOT NULL,
+	op TEXT NOT NULL,
+	client_rev INTEGER NOT NULL,
+	envelope_ver INTEGER NOT NULL,
+	nonce TEXT NOT NULL,
+	ciphertext TEXT NOT NULL,
+	occurred_at TEXT NOT NULL,
+	received_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sync_envelopes_profile_seq ON sync_envelopes(profile_id, seq);
+
+CREATE TABLE IF NOT EXISTS sync_blobs (
+	profile_id TEXT NOT NULL,
+	sha256 TEXT NOT NULL,
+	size_bytes INTEGER NOT NULL,
+	device_id TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	PRIMARY KEY (profile_id, sha256)
+);
+`
+	_, err := s.db.ExecContext(ctx, ddl)
+	return err
+}
+
+// InitVault initializes (or updates if overwrite=true) the single personal vault metadata row.
+func (s *HubStore) InitVault(ctx context.Context, hubName, password string, separateE2EE, webEnabled, overwrite bool) (VaultMeta, error) {
+	if strings.TrimSpace(password) == "" {
+		return VaultMeta{}, fmt.Errorf("%w: password cannot be empty", ErrInvalidArgument)
+	}
+	name := strings.TrimSpace(hubName)
+	if name == "" {
+		name = "Yunshu Personal Hub"
+	}
+
+	existing, err := s.GetMeta(ctx)
+	if err == nil && !overwrite {
+		return existing, fmt.Errorf("%w: vault already initialized", ErrConflict)
+	}
+	if err != nil && !errors.Is(err, ErrVaultNotInit) {
+		return VaultMeta{}, err
+	}
+
+	kdfSalt, err := RandomBytes(16)
+	if err != nil {
+		return VaultMeta{}, err
+	}
+	serverSalt, err := RandomBytes(16)
+	if err != nil {
+		return VaultMeta{}, err
+	}
+	var e2eeSalt []byte
+	if separateE2EE {
+		e2eeSalt, err = RandomBytes(16)
+		if err != nil {
+			return VaultMeta{}, err
+		}
+	}
+
+	authKey, kek, err := DeriveFromPassword(password, kdfSalt, s.kdfParams)
+	if err != nil {
+		return VaultMeta{}, err
+	}
+	defer kdf.ZeroBytes(authKey)
+	defer kdf.ZeroBytes(kek)
+
+	authHash, err := HashAuthKey(authKey, serverSalt, s.kdfParams)
+	if err != nil {
+		return VaultMeta{}, err
+	}
+	defer kdf.ZeroBytes(authHash)
+
+	hubID, err := RandomPrefixedID("hub_")
+	if err != nil {
+		return VaultMeta{}, err
+	}
+	nowStr := s.nowShanghai().Format(time.RFC3339)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return VaultMeta{}, err
+	}
+	defer tx.Rollback()
+
+	_, err = tx.ExecContext(ctx, `
+INSERT INTO vault_meta (
+	id, hub_id, hub_name, kdf_salt, kdf_memory_kib, kdf_iterations, kdf_parallelism, kdf_key_len,
+	server_auth_salt, server_auth_hash, separate_e2ee, e2ee_kdf_salt, web_enabled,
+	wrapped_data_key, wrapped_key_nonce, wrapped_key_hash, created_at, updated_at
+) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+	hub_id = excluded.hub_id,
+	hub_name = excluded.hub_name,
+	kdf_salt = excluded.kdf_salt,
+	kdf_memory_kib = excluded.kdf_memory_kib,
+	kdf_iterations = excluded.kdf_iterations,
+	kdf_parallelism = excluded.kdf_parallelism,
+	kdf_key_len = excluded.kdf_key_len,
+	server_auth_salt = excluded.server_auth_salt,
+	server_auth_hash = excluded.server_auth_hash,
+	separate_e2ee = excluded.separate_e2ee,
+	e2ee_kdf_salt = excluded.e2ee_kdf_salt,
+	web_enabled = excluded.web_enabled,
+	wrapped_data_key = '',
+	wrapped_key_nonce = '',
+	wrapped_key_hash = '',
+	updated_at = excluded.updated_at`,
+		hubID, name, kdfSalt, s.kdfParams.MemoryKiB, s.kdfParams.Iterations, s.kdfParams.Parallelism, s.kdfParams.KeyLen,
+		serverSalt, authHash, boolToInt(separateE2EE), e2eeSalt, boolToInt(webEnabled), nowStr, nowStr,
+	)
+	if err != nil {
+		return VaultMeta{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return VaultMeta{}, err
+	}
+	return s.GetMeta(ctx)
+}
+
+// RotatePassword updates the vault's access password verifier and revokes all active sessions.
+func (s *HubStore) RotatePassword(ctx context.Context, newPassword string) error {
+	if strings.TrimSpace(newPassword) == "" {
+		return fmt.Errorf("%w: password cannot be empty", ErrInvalidArgument)
+	}
+	meta, err := s.GetMeta(ctx)
+	if err != nil {
+		return err
+	}
+	authKey, kek, err := DeriveFromPassword(newPassword, meta.KDFSalt, meta.KDFParams)
+	if err != nil {
+		return err
+	}
+	defer kdf.ZeroBytes(authKey)
+	defer kdf.ZeroBytes(kek)
+
+	newServerSalt, err := RandomBytes(16)
+	if err != nil {
+		return err
+	}
+	newAuthHash, err := HashAuthKey(authKey, newServerSalt, meta.KDFParams)
+	if err != nil {
+		return err
+	}
+	defer kdf.ZeroBytes(newAuthHash)
+
+	nowStr := s.nowShanghai().Format(time.RFC3339)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE vault_meta
+		SET server_auth_salt = ?, server_auth_hash = ?, updated_at = ?
+		WHERE id = 1`,
+		newServerSalt, newAuthHash, nowStr,
+	); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE sessions
+		SET status = 'revoked', revoked_at = ?
+		WHERE status = 'active'`,
+		nowStr,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SetWebEnabled toggles web_enabled in vault_meta.
+func (s *HubStore) SetWebEnabled(ctx context.Context, enabled bool) error {
+	if _, err := s.GetMeta(ctx); err != nil {
+		return err
+	}
+	nowStr := s.nowShanghai().Format(time.RFC3339)
+	_, err := s.db.ExecContext(ctx, `UPDATE vault_meta SET web_enabled = ?, updated_at = ? WHERE id = 1`, boolToInt(enabled), nowStr)
+	return err
+}
+
+// GetMeta returns the persisted vault metadata or ErrVaultNotInit if uninitialized.
+func (s *HubStore) GetMeta(ctx context.Context) (VaultMeta, error) {
+	var m VaultMeta
+	var sepInt, webInt int
+	var par uint32
+	err := s.db.QueryRowContext(ctx, `
+		SELECT hub_id, hub_name, kdf_salt, kdf_memory_kib, kdf_iterations, kdf_parallelism, kdf_key_len,
+		       server_auth_salt, server_auth_hash, separate_e2ee, e2ee_kdf_salt, web_enabled,
+		       wrapped_data_key, wrapped_key_nonce, wrapped_key_hash, created_at, updated_at
+		FROM vault_meta WHERE id = 1`,
+	).Scan(
+		&m.HubID, &m.HubName, &m.KDFSalt,
+		&m.KDFParams.MemoryKiB, &m.KDFParams.Iterations, &par, &m.KDFParams.KeyLen,
+		&m.ServerAuthSalt, &m.ServerAuthHash, &sepInt, &m.E2EEKDFSalt, &webInt,
+		&m.WrappedDataKey, &m.WrappedKeyNonce, &m.WrappedKeyHash, &m.CreatedAt, &m.UpdatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return VaultMeta{}, ErrVaultNotInit
+	}
+	if err != nil {
+		return VaultMeta{}, err
+	}
+	m.KDFParams.Parallelism = uint8(par)
+	m.SeparateE2EE = sepInt != 0
+	m.WebEnabled = webInt != 0
+	return m, nil
+}
+
+// SetWrappedDataKey stores the wrapped E2EE DataKey if empty, or rotates it if expectedPrevHash matches.
+func (s *HubStore) SetWrappedDataKey(ctx context.Context, wrappedKey, nonce, expectedPrevHash string) error {
+	if strings.TrimSpace(wrappedKey) == "" || strings.TrimSpace(nonce) == "" {
+		return fmt.Errorf("%w: wrapped_data_key and wrapped_key_nonce are required", ErrInvalidArgument)
+	}
+	if _, err := base64.RawURLEncoding.DecodeString(wrappedKey); err != nil {
+		return fmt.Errorf("%w: invalid wrapped_data_key base64url", ErrInvalidArgument)
+	}
+	if nb, err := base64.RawURLEncoding.DecodeString(nonce); err != nil || len(nb) != 12 {
+		return fmt.Errorf("%w: wrapped_key_nonce must be 12-byte base64url", ErrInvalidArgument)
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var curKey, curNonce, curHash string
+	err = tx.QueryRowContext(ctx, `SELECT wrapped_data_key, wrapped_key_nonce, wrapped_key_hash FROM vault_meta WHERE id = 1`).Scan(&curKey, &curNonce, &curHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrVaultNotInit
+	}
+	if err != nil {
+		return err
+	}
+
+	newHash := SHA256Hex([]byte(wrappedKey + "|" + nonce))
+	if curKey == "" {
+		if expectedPrevHash != "" {
+			return fmt.Errorf("%w: expected_prev_hash mismatch on empty key", ErrConflict)
+		}
+	} else {
+		if curKey == wrappedKey && curNonce == nonce {
+			return tx.Commit()
+		}
+		if expectedPrevHash == "" || curHash != expectedPrevHash {
+			return fmt.Errorf("%w: wrapped data key already exists and expected_prev_hash does not match", ErrConflict)
+		}
+	}
+
+	nowStr := s.nowShanghai().Format(time.RFC3339)
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE vault_meta
+		SET wrapped_data_key = ?, wrapped_key_nonce = ?, wrapped_key_hash = ?, updated_at = ?
+		WHERE id = 1`,
+		wrappedKey, nonce, newHash, nowStr,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RegisterDeviceAndSession registers (or updates an active matching client_device_id) device and issues a session token pair.
+func (s *HubStore) RegisterDeviceAndSession(ctx context.Context, deviceName, platform, clientDeviceID, clientIP, wrappedKey, wrappedNonce string) (PairResponse, error) {
+	name := strings.TrimSpace(deviceName)
+	if name == "" {
+		name = "Yunshu Client"
+	}
+	plat := strings.TrimSpace(platform)
+	if plat == "" {
+		plat = "unknown"
+	}
+	cid := strings.TrimSpace(clientDeviceID)
+
+	now := s.nowShanghai()
+	nowStr := now.Format(time.RFC3339)
+	accessExp := now.Add(s.accessTTL).Format(time.RFC3339)
+	refreshExp := now.Add(s.refreshTTL).Format(time.RFC3339)
+
+	accessToken, err := RandomToken(32)
+	if err != nil {
+		return PairResponse{}, err
+	}
+	refreshToken, err := RandomToken(32)
+	if err != nil {
+		return PairResponse{}, err
+	}
+	sessionID, err := RandomPrefixedID("ses_")
+	if err != nil {
+		return PairResponse{}, err
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return PairResponse{}, err
+	}
+	defer tx.Rollback()
+
+	var hubID, curWrapped, curNonce string
+	err = tx.QueryRowContext(ctx, `SELECT hub_id, wrapped_data_key, wrapped_key_nonce FROM vault_meta WHERE id = 1`).Scan(&hubID, &curWrapped, &curNonce)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PairResponse{}, ErrVaultNotInit
+	}
+	if err != nil {
+		return PairResponse{}, err
+	}
+
+	if curWrapped == "" && strings.TrimSpace(wrappedKey) != "" && strings.TrimSpace(wrappedNonce) != "" {
+		if _, err := base64.RawURLEncoding.DecodeString(wrappedKey); err != nil {
+			return PairResponse{}, fmt.Errorf("%w: invalid wrapped_data_key", ErrInvalidArgument)
+		}
+		if nb, err := base64.RawURLEncoding.DecodeString(wrappedNonce); err != nil || len(nb) != 12 {
+			return PairResponse{}, fmt.Errorf("%w: invalid wrapped_key_nonce", ErrInvalidArgument)
+		}
+		newHash := SHA256Hex([]byte(wrappedKey + "|" + wrappedNonce))
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE vault_meta
+			SET wrapped_data_key = ?, wrapped_key_nonce = ?, wrapped_key_hash = ?, updated_at = ?
+			WHERE id = 1`,
+			wrappedKey, wrappedNonce, newHash, nowStr,
+		); err != nil {
+			return PairResponse{}, err
+		}
+		curWrapped = wrappedKey
+		curNonce = wrappedNonce
+	}
+
+	var deviceID string
+	if cid != "" {
+		err = tx.QueryRowContext(ctx, `
+			SELECT device_id FROM devices
+			WHERE client_device_id = ? AND status = 'active'
+			LIMIT 1`, cid).Scan(&deviceID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return PairResponse{}, err
+		}
+	}
+	if deviceID == "" {
+		deviceID, err = RandomPrefixedID("dev_")
+		if err != nil {
+			return PairResponse{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO devices (device_id, client_device_id, device_name, platform, status, created_at, last_seen_at, last_ip, revoked_at)
+			VALUES (?, ?, ?, ?, 'active', ?, ?, ?, '')`,
+			deviceID, cid, name, plat, nowStr, nowStr, clientIP,
+		); err != nil {
+			return PairResponse{}, err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE devices
+			SET device_name = ?, platform = ?, last_seen_at = ?, last_ip = ?
+			WHERE device_id = ?`,
+			name, plat, nowStr, clientIP, deviceID,
+		); err != nil {
+			return PairResponse{}, err
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO sessions (session_id, device_id, access_token_hash, access_expires_at, refresh_token_hash, refresh_expires_at, status, created_at, last_used_at, revoked_at)
+		VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, '')`,
+		sessionID, deviceID, HashToken(accessToken), accessExp, HashToken(refreshToken), refreshExp, nowStr, nowStr,
+	); err != nil {
+		return PairResponse{}, err
+	}
+
+	var headSeq int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM sync_envelopes`).Scan(&headSeq); err != nil {
+		return PairResponse{}, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return PairResponse{}, err
+	}
+
+	return PairResponse{
+		HubID:            hubID,
+		DeviceID:         deviceID,
+		SessionID:        sessionID,
+		AccessToken:      accessToken,
+		AccessExpiresAt:  accessExp,
+		RefreshToken:     refreshToken,
+		RefreshExpiresAt: refreshExp,
+		WrappedDataKey:   curWrapped,
+		WrappedKeyNonce:  curNonce,
+		HeadSeq:          headSeq,
+	}, nil
+}
+
+// AuthenticateAccessToken validates an access token, enforcing expiry and device/session revocation.
+func (s *HubStore) AuthenticateAccessToken(ctx context.Context, rawToken, clientIP string) (*Principal, error) {
+	tok := strings.TrimSpace(rawToken)
+	if tok == "" {
+		return nil, ErrAuthInvalid
+	}
+	hash := HashToken(tok)
+	now := s.nowShanghai()
+	nowStr := now.Format(time.RFC3339)
+
+	var hubID, deviceID, sessionID, sesStatus, devStatus, expStr string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT v.hub_id, s.device_id, s.session_id, s.status, d.status, s.access_expires_at
+		FROM sessions s
+		JOIN devices d ON d.device_id = s.device_id
+		JOIN vault_meta v ON v.id = 1
+		WHERE s.access_token_hash = ?`, hash).Scan(&hubID, &deviceID, &sessionID, &sesStatus, &devStatus, &expStr)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrAuthInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	if devStatus != "active" || sesStatus != "active" {
+		return nil, ErrDeviceRevoked
+	}
+	expTime, err := time.Parse(time.RFC3339, expStr)
+	if err != nil || !now.Before(expTime) {
+		return nil, ErrAuthInvalid
+	}
+	if clientIP != "" {
+		_, _ = s.db.ExecContext(ctx, `UPDATE devices SET last_seen_at = ?, last_ip = ? WHERE device_id = ?`, nowStr, clientIP, deviceID)
+	} else {
+		_, _ = s.db.ExecContext(ctx, `UPDATE devices SET last_seen_at = ? WHERE device_id = ?`, nowStr, deviceID)
+	}
+	_, _ = s.db.ExecContext(ctx, `UPDATE sessions SET last_used_at = ? WHERE session_id = ?`, nowStr, sessionID)
+
+	return &Principal{
+		HubID:     hubID,
+		DeviceID:  deviceID,
+		SessionID: sessionID,
+	}, nil
+}
+
+// RotateRefreshSession verifies a refresh token, rotates both tokens, and rejects revoked devices.
+func (s *HubStore) RotateRefreshSession(ctx context.Context, rawRefresh, clientIP string) (PairResponse, error) {
+	tok := strings.TrimSpace(rawRefresh)
+	if tok == "" {
+		return PairResponse{}, ErrAuthInvalid
+	}
+	hash := HashToken(tok)
+	now := s.nowShanghai()
+	nowStr := now.Format(time.RFC3339)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return PairResponse{}, err
+	}
+	defer tx.Rollback()
+
+	var hubID, curWrapped, curNonce string
+	var deviceID, sessionID, sesStatus, devStatus, expStr string
+	err = tx.QueryRowContext(ctx, `
+		SELECT v.hub_id, v.wrapped_data_key, v.wrapped_key_nonce,
+		       s.device_id, s.session_id, s.status, d.status, s.refresh_expires_at
+		FROM sessions s
+		JOIN devices d ON d.device_id = s.device_id
+		JOIN vault_meta v ON v.id = 1
+		WHERE s.refresh_token_hash = ?`, hash).Scan(
+		&hubID, &curWrapped, &curNonce,
+		&deviceID, &sessionID, &sesStatus, &devStatus, &expStr,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PairResponse{}, ErrAuthInvalid
+	}
+	if err != nil {
+		return PairResponse{}, err
+	}
+	if devStatus != "active" || sesStatus != "active" {
+		return PairResponse{}, ErrDeviceRevoked
+	}
+	expTime, err := time.Parse(time.RFC3339, expStr)
+	if err != nil || !now.Before(expTime) {
+		return PairResponse{}, ErrAuthInvalid
+	}
+
+	newAccess, err := RandomToken(32)
+	if err != nil {
+		return PairResponse{}, err
+	}
+	newRefresh, err := RandomToken(32)
+	if err != nil {
+		return PairResponse{}, err
+	}
+	accessExp := now.Add(s.accessTTL).Format(time.RFC3339)
+	refreshExp := now.Add(s.refreshTTL).Format(time.RFC3339)
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE sessions
+		SET access_token_hash = ?, access_expires_at = ?,
+		    refresh_token_hash = ?, refresh_expires_at = ?,
+		    last_used_at = ?
+		WHERE session_id = ?`,
+		HashToken(newAccess), accessExp, HashToken(newRefresh), refreshExp, nowStr, sessionID,
+	); err != nil {
+		return PairResponse{}, err
+	}
+	if clientIP != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE devices SET last_seen_at = ?, last_ip = ? WHERE device_id = ?`, nowStr, clientIP, deviceID); err != nil {
+			return PairResponse{}, err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `UPDATE devices SET last_seen_at = ? WHERE device_id = ?`, nowStr, deviceID); err != nil {
+			return PairResponse{}, err
+		}
+	}
+
+	var headSeq int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM sync_envelopes`).Scan(&headSeq); err != nil {
+		return PairResponse{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return PairResponse{}, err
+	}
+
+	return PairResponse{
+		HubID:            hubID,
+		DeviceID:         deviceID,
+		SessionID:        sessionID,
+		AccessToken:      newAccess,
+		AccessExpiresAt:  accessExp,
+		RefreshToken:     newRefresh,
+		RefreshExpiresAt: refreshExp,
+		WrappedDataKey:   curWrapped,
+		WrappedKeyNonce:  curNonce,
+		HeadSeq:          headSeq,
+	}, nil
+}
+
+// RevokeSession revokes a single session by ID.
+func (s *HubStore) RevokeSession(ctx context.Context, sessionID string) error {
+	nowStr := s.nowShanghai().Format(time.RFC3339)
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE sessions SET status = 'revoked', revoked_at = ?
+		WHERE session_id = ? AND status = 'active'`, nowStr, sessionID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		// Check if session exists at all
+		var exists int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE session_id = ?`, sessionID).Scan(&exists); err != nil {
+			return err
+		}
+		if exists == 0 {
+			return ErrNotFound
+		}
+	}
+	return nil
+}
+
+// RevokeDevice immediately marks a device and all its sessions as revoked.
+func (s *HubStore) RevokeDevice(ctx context.Context, deviceID string) error {
+	id := strings.TrimSpace(deviceID)
+	if id == "" {
+		return fmt.Errorf("%w: device_id is required", ErrInvalidArgument)
+	}
+	nowStr := s.nowShanghai().Format(time.RFC3339)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx, `
+		UPDATE devices
+		SET status = 'revoked', revoked_at = CASE WHEN revoked_at = '' THEN ? ELSE revoked_at END
+		WHERE device_id = ?`, nowStr, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE sessions
+		SET status = 'revoked', revoked_at = CASE WHEN revoked_at = '' THEN ? ELSE revoked_at END
+		WHERE device_id = ? AND status = 'active'`, nowStr, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ListDevices lists all registered devices ordered by most recently seen.
+func (s *HubStore) ListDevices(ctx context.Context, currentDeviceID string) ([]DeviceRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT device_id, device_name, platform, status, created_at, last_seen_at, last_ip, revoked_at
+		FROM devices
+		ORDER BY created_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []DeviceRecord{}
+	for rows.Next() {
+		var d DeviceRecord
+		if err := rows.Scan(&d.DeviceID, &d.DeviceName, &d.Platform, &d.Status, &d.CreatedAt, &d.LastSeenAt, &d.LastIP, &d.RevokedAt); err != nil {
+			return nil, err
+		}
+		d.Current = currentDeviceID != "" && d.DeviceID == currentDeviceID
+		out = append(out, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// CountDevices returns total and active device counts.
+func (s *HubStore) CountDevices(ctx context.Context) (total int, active int, err error) {
+	err = s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*), COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0)
+		FROM devices`).Scan(&total, &active)
+	return total, active, err
+}
+
+// ValidateProfileID checks that a sync profile ID is safe for both SQL and filesystem paths.
+func ValidateProfileID(profileID string) (string, error) {
+	p := strings.TrimSpace(profileID)
+	if p == "" {
+		p = DefaultProfileID
+	}
+	if !profileIDPattern.MatchString(p) {
+		return "", fmt.Errorf("%w: invalid profile_id", ErrInvalidArgument)
+	}
+	return p, nil
+}
+
+// PushEnvelopes inserts encrypted envelopes idempotently on change_id.
+func (s *HubStore) PushEnvelopes(ctx context.Context, deviceID, profileID string, envelopes []PushEnvelope) (PushResponse, error) {
+	prof, err := ValidateProfileID(profileID)
+	if err != nil {
+		return PushResponse{}, err
+	}
+	for i, env := range envelopes {
+		if strings.TrimSpace(env.ChangeID) == "" ||
+			strings.TrimSpace(env.EntityType) == "" ||
+			strings.TrimSpace(env.EntityID) == "" ||
+			strings.TrimSpace(env.Op) == "" ||
+			strings.TrimSpace(env.Nonce) == "" ||
+			strings.TrimSpace(env.Ciphertext) == "" ||
+			strings.TrimSpace(env.OccurredAt) == "" {
+			return PushResponse{}, fmt.Errorf("%w: envelope[%d] missing required fields", ErrInvalidArgument, i)
+		}
+		if env.EnvelopeVer != 0 && env.EnvelopeVer != 2 {
+			return PushResponse{}, fmt.Errorf("%w: envelope[%d] unsupported envelope_ver %d", ErrInvalidArgument, i, env.EnvelopeVer)
+		}
+		if nb, err := base64.RawURLEncoding.DecodeString(env.Nonce); err != nil || len(nb) != 12 {
+			return PushResponse{}, fmt.Errorf("%w: envelope[%d] nonce must be 12-byte base64url", ErrInvalidArgument, i)
+		}
+		if _, err := base64.RawURLEncoding.DecodeString(env.Ciphertext); err != nil {
+			return PushResponse{}, fmt.Errorf("%w: envelope[%d] ciphertext must be base64url", ErrInvalidArgument, i)
+		}
+	}
+
+	nowStr := s.nowShanghai().Format(time.RFC3339Nano)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return PushResponse{}, err
+	}
+	defer tx.Rollback()
+
+	accepted := make([]AcceptedEnvelope, 0, len(envelopes))
+	duplicates := make([]string, 0)
+
+	for _, env := range envelopes {
+		ver := env.EnvelopeVer
+		if ver == 0 {
+			ver = 2
+		}
+		var existingSeq int64
+		err := tx.QueryRowContext(ctx, `SELECT seq FROM sync_envelopes WHERE change_id = ?`, env.ChangeID).Scan(&existingSeq)
+		if err == nil {
+			duplicates = append(duplicates, env.ChangeID)
+			continue
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return PushResponse{}, err
+		}
+
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO sync_envelopes (change_id, device_id, profile_id, entity_type, entity_id, op, client_rev, envelope_ver, nonce, ciphertext, occurred_at, received_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			env.ChangeID, deviceID, prof, env.EntityType, env.EntityID, env.Op, env.ClientRev, ver, env.Nonce, env.Ciphertext, env.OccurredAt, nowStr,
+		)
+		if err != nil {
+			return PushResponse{}, err
+		}
+		seq, err := res.LastInsertId()
+		if err != nil {
+			return PushResponse{}, err
+		}
+		accepted = append(accepted, AcceptedEnvelope{ChangeID: env.ChangeID, Seq: seq})
+	}
+
+	var headSeq int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM sync_envelopes WHERE profile_id = ?`, prof).Scan(&headSeq); err != nil {
+		return PushResponse{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return PushResponse{}, err
+	}
+
+	return PushResponse{
+		Accepted:     accepted,
+		DuplicateIDs: duplicates,
+		HeadSeq:      headSeq,
+	}, nil
+}
+
+// PullEnvelopes returns envelopes ordered by seq ASC strictly after sinceSeq, clamped to 1..500.
+func (s *HubStore) PullEnvelopes(ctx context.Context, profileID string, sinceSeq int64, limit int) (PullResponse, error) {
+	prof, err := ValidateProfileID(profileID)
+	if err != nil {
+		return PullResponse{}, err
+	}
+	if sinceSeq < 0 {
+		sinceSeq = 0
+	}
+	if limit <= 0 || limit > MaxPullLimit {
+		limit = MaxPullLimit
+	}
+
+	var headSeq int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM sync_envelopes WHERE profile_id = ?`, prof).Scan(&headSeq); err != nil {
+		return PullResponse{}, err
+	}
+
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT seq, change_id, device_id, profile_id, entity_type, entity_id, op, client_rev, envelope_ver, nonce, ciphertext, occurred_at
+		FROM sync_envelopes
+		WHERE profile_id = ? AND seq > ?
+		ORDER BY seq ASC
+		LIMIT ?`, prof, sinceSeq, limit+1)
+	if err != nil {
+		return PullResponse{}, err
+	}
+	defer rows.Close()
+
+	envelopes := make([]PullEnvelope, 0)
+	for rows.Next() {
+		var e PullEnvelope
+		if err := rows.Scan(&e.Seq, &e.ChangeID, &e.DeviceID, &e.ProfileID, &e.EntityType, &e.EntityID, &e.Op, &e.ClientRev, &e.EnvelopeVer, &e.Nonce, &e.Ciphertext, &e.OccurredAt); err != nil {
+			return PullResponse{}, err
+		}
+		envelopes = append(envelopes, e)
+	}
+	if err := rows.Err(); err != nil {
+		return PullResponse{}, err
+	}
+
+	hasMore := false
+	if len(envelopes) > limit {
+		hasMore = true
+		envelopes = envelopes[:limit]
+	}
+
+	nextSeq := sinceSeq
+	if len(envelopes) > 0 {
+		nextSeq = envelopes[len(envelopes)-1].Seq
+	}
+
+	return PullResponse{
+		Envelopes: envelopes,
+		NextSeq:   nextSeq,
+		HeadSeq:   headSeq,
+		HasMore:   hasMore,
+	}, nil
+}
+
+func (s *HubStore) safeBlobPath(profileID, sha string) (string, string, error) {
+	prof, err := ValidateProfileID(profileID)
+	if err != nil {
+		return "", "", err
+	}
+	cleanSHA := strings.TrimSpace(sha)
+	if !sha256HexPattern.MatchString(cleanSHA) {
+		return "", "", fmt.Errorf("%w: blob id must be 64 lowercase hex chars", ErrInvalidArgument)
+	}
+	baseDir := filepath.Join(s.dataDir, "blobs")
+	target := filepath.Join(baseDir, prof, cleanSHA+".enc")
+	rel, err := filepath.Rel(baseDir, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", "", fmt.Errorf("%w: invalid blob path", ErrInvalidArgument)
+	}
+	return prof, target, nil
+}
+
+// PutBlob persists an opaque encrypted blob atomically and records its metadata.
+func (s *HubStore) PutBlob(ctx context.Context, deviceID, profileID, sha string, data []byte) (BlobUploadResponse, error) {
+	if int64(len(data)) > MaxBlobBytes {
+		return BlobUploadResponse{}, ErrPayloadTooLarge
+	}
+	prof, target, err := s.safeBlobPath(profileID, sha)
+	if err != nil {
+		return BlobUploadResponse{}, err
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return BlobUploadResponse{}, err
+	}
+
+	var existingSize int64
+	err = s.db.QueryRowContext(ctx, `SELECT size_bytes FROM sync_blobs WHERE profile_id = ? AND sha256 = ?`, prof, sha).Scan(&existingSize)
+	if err == nil {
+		if _, statErr := os.Stat(target); statErr == nil {
+			return BlobUploadResponse{SHA256: sha, SizeBytes: existingSize, Created: false}, nil
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return BlobUploadResponse{}, err
+	}
+
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".tmp-blob-*")
+	if err != nil {
+		return BlobUploadResponse{}, err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		return BlobUploadResponse{}, err
+	}
+	if err := tmp.Close(); err != nil {
+		return BlobUploadResponse{}, err
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		return BlobUploadResponse{}, err
+	}
+	cleanup = false
+
+	nowStr := s.nowShanghai().Format(time.RFC3339)
+	sizeBytes := int64(len(data))
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO sync_blobs (profile_id, sha256, size_bytes, device_id, created_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(profile_id, sha256) DO UPDATE SET size_bytes = excluded.size_bytes`,
+		prof, sha, sizeBytes, deviceID, nowStr,
+	); err != nil {
+		return BlobUploadResponse{}, err
+	}
+
+	return BlobUploadResponse{
+		SHA256:    sha,
+		SizeBytes: sizeBytes,
+		Created:   true,
+	}, nil
+}
+
+// GetBlob reads an encrypted blob from disk after verifying profile and SHA-256 hex path safety.
+func (s *HubStore) GetBlob(ctx context.Context, profileID, sha string) ([]byte, error) {
+	prof, target, err := s.safeBlobPath(profileID, sha)
+	if err != nil {
+		return nil, err
+	}
+	var sizeBytes int64
+	err = s.db.QueryRowContext(ctx, `SELECT size_bytes FROM sync_blobs WHERE profile_id = ? AND sha256 = ?`, prof, sha).Scan(&sizeBytes)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// HasBlob checks whether an encrypted blob exists.
+func (s *HubStore) HasBlob(ctx context.Context, profileID, sha string) (int64, bool, error) {
+	prof, target, err := s.safeBlobPath(profileID, sha)
+	if err != nil {
+		return 0, false, err
+	}
+	var sizeBytes int64
+	err = s.db.QueryRowContext(ctx, `SELECT size_bytes FROM sync_blobs WHERE profile_id = ? AND sha256 = ?`, prof, sha).Scan(&sizeBytes)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if _, err := os.Stat(target); errors.Is(err, os.ErrNotExist) {
+		return 0, false, nil
+	}
+	return sizeBytes, true, nil
+}
+
+// SyncState returns the sync state summary for the authenticated device.
+func (s *HubStore) SyncState(ctx context.Context, deviceID string) (SyncStateResponse, error) {
+	meta, err := s.GetMeta(ctx)
+	if err != nil {
+		return SyncStateResponse{}, err
+	}
+	var headSeq, envCount, blobCount int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0), COUNT(*) FROM sync_envelopes`).Scan(&headSeq, &envCount); err != nil {
+		return SyncStateResponse{}, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_blobs`).Scan(&blobCount); err != nil {
+		return SyncStateResponse{}, err
+	}
+	resp := SyncStateResponse{
+		HubID:           meta.HubID,
+		HeadSeq:         headSeq,
+		EnvelopeCount:   envCount,
+		BlobCount:       blobCount,
+		WrappedDataKey:  meta.WrappedDataKey,
+		WrappedKeyNonce: meta.WrappedKeyNonce,
+		KDFSalt:         base64.RawURLEncoding.EncodeToString(meta.KDFSalt),
+		KDFParams:       meta.KDFParams,
+		DeviceID:        deviceID,
+	}
+	if len(meta.E2EEKDFSalt) > 0 {
+		resp.E2EEKDFSalt = base64.RawURLEncoding.EncodeToString(meta.E2EEKDFSalt)
+	}
+	return resp, nil
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
