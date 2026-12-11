@@ -277,12 +277,14 @@ func (m *Manager) Stop(ctx context.Context) error {
 	m.mu.Unlock()
 
 	var errs []error
+	// Close the EventBroker before srv.Shutdown so active SSE streams unblock immediately.
+	m.broker.Close()
 	if wasRunning && srv != nil {
 		if err := srv.Shutdown(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			_ = srv.Close()
 			errs = append(errs, err)
 		}
 	}
-	m.broker.Close()
 	if m.store != nil {
 		if err := m.store.Close(); err != nil {
 			errs = append(errs, err)
