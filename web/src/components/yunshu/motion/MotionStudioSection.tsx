@@ -70,6 +70,12 @@ const STUDIO_TABS = [
   { value: "nav", label: "导航浮层 (8)" },
 ] as const;
 
+const PILL_DEMO_OPTIONS = [
+  { value: "day", label: "日" },
+  { value: "week", label: "周" },
+  { value: "month", label: "月" },
+] as const;
+
 export interface MotionStudioSectionProps {
   extraTextDemo?: React.ReactNode;
   extraListDemo?: React.ReactNode;
@@ -143,7 +149,8 @@ export function MotionStudioSection({
         </Button>
       </div>
 
-      <ExpandableSurface open={expanded} className="mt-4">
+      <ExpandableSurface open={expanded} className={expanded ? "mt-4" : undefined}>
+        {expanded && (
         <div className="flex flex-col gap-4 border-t border-border pt-4">
           <SpatialSegmentedControl
             ariaLabel="动效分类"
@@ -218,11 +225,7 @@ export function MotionStudioSection({
                   ariaLabel="胶囊切换"
                   value={pillVal}
                   onChange={setPillVal}
-                  options={[
-                    { value: "day", label: "日" },
-                    { value: "week", label: "周" },
-                    { value: "month", label: "月" },
-                  ]}
+                  options={PILL_DEMO_OPTIONS}
                 />
               </div>
 
@@ -496,6 +499,7 @@ export function MotionStudioSection({
             </div>
           )}
         </div>
+        )}
       </ExpandableSurface>
     </SpatialCard>
   );

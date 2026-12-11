@@ -432,15 +432,18 @@ export function SharedPillIndicator<T extends string>({
     const wrap = wrapRef.current;
     const activeEl = itemRefs.current.get(value);
     if (!wrap || !activeEl) return;
-    setRect({
-      left: activeEl.offsetLeft,
-      width: activeEl.offsetWidth,
-    });
+    const nextLeft = activeEl.offsetLeft;
+    const nextWidth = activeEl.offsetWidth;
+    setRect((prev) =>
+      prev && prev.left === nextLeft && prev.width === nextWidth
+        ? prev
+        : { left: nextLeft, width: nextWidth },
+    );
   }, [value]);
 
   useLayoutEffect(() => {
     measure();
-  }, [measure, options]);
+  }, [measure, options.length]);
 
   useEffect(() => {
     window.addEventListener("resize", measure);
