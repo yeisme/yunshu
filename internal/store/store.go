@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	_ "modernc.org/sqlite"
 	"yunshu/internal/ledger"
 	"yunshu/internal/model"
 )
@@ -194,11 +193,19 @@ func (s *Store) bumpWriteEpoch() {
 
 // UserDBPath deliberately uses the legacy web app name for both executables.
 func UserDBPath() (string, error) {
-	dir, err := mygo.App.Path(mygo.PathUserData)
+	if dir, err := mygo.App.Path(mygo.PathUserData); err == nil && strings.TrimSpace(dir) != "" {
+		return filepath.Join(dir, "yunshu.db"), nil
+	}
+	dir, err := defaultMobileSafeUserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "yunshu.db"), nil
+	return filepath.Join(dir, AppName, "yunshu.db"), nil
+}
+
+// UserConfigDir returns the platform-safe per-user application config directory.
+func UserConfigDir() (string, error) {
+	return defaultMobileSafeUserConfigDir()
 }
 
 // OpenStore("") uses MyGo's per-user application directory, never the repository.
@@ -224,7 +231,7 @@ func OpenStore(path string) (*Store, error) {
 		}
 		dsn = sqliteFileURI(path, "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(1)&_pragma=temp_store(2)&_pragma=cache_size(-65536)&_pragma=mmap_size(268435456)&_txlock=immediate")
 	}
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open(sqliteDriverName, dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +269,7 @@ func OpenMaintenance(path string) (*Store, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("not a regular database file: %s", path)
 	}
-	db, err := sql.Open("sqlite", sqliteFileURI(path, "mode=rw&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"))
+	db, err := sql.Open(sqliteDriverName, sqliteFileURI(path, "mode=rw&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"))
 	if err != nil {
 		return nil, err
 	}

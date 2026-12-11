@@ -1,6 +1,13 @@
 import { resetCategoryCatalogue, syncCategoriesFromBackend } from "@/lib/categories";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Profiles, Workspace, type WorkspaceInfo } from "@/mygo";
+import {
+  EVENT_PWA_AUTH_READY,
+  EVENT_PWA_AUTH_REQUIRED,
+  getRpcAccessToken,
+  isHttpRpcRuntime,
+  subscribeWorkspaceEvents,
+} from "@/lib/go-rpc";
 import { logger } from "@/lib/logger";
 import {
   buildQueryKey,
@@ -252,6 +259,32 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void update().catch(() => {});
     return () => { generation.current++; };
+  }, [update]);
+  useEffect(() => {
+    if (!isHttpRpcRuntime() || typeof window === "undefined") return;
+    let unsubscribe: (() => void) | null = null;
+    const startStream = () => {
+      if (unsubscribe) return;
+      unsubscribe = subscribeWorkspaceEvents(() => {
+        void update().catch(() => {});
+      });
+    };
+    const stopStream = () => {
+      if (unsubscribe) {
+        unsubscribe();
+        unsubscribe = null;
+      }
+    };
+    if (getRpcAccessToken()) {
+      startStream();
+    }
+    window.addEventListener(EVENT_PWA_AUTH_READY, startStream);
+    window.addEventListener(EVENT_PWA_AUTH_REQUIRED, stopStream);
+    return () => {
+      window.removeEventListener(EVENT_PWA_AUTH_READY, startStream);
+      window.removeEventListener(EVENT_PWA_AUTH_REQUIRED, stopStream);
+      stopStream();
+    };
   }, [update]);
   const refresh = useCallback(() => update().catch(() => {}), [update]);
   const value = useMemo(() => ({ ...state, refresh }), [state, update, refresh]);

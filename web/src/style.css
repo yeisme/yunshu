@@ -513,6 +513,21 @@ html[data-density="compact"] {
   padding-top: max(1rem, env(safe-area-inset-top), calc(var(--mygo-titlebar-inset-top, 0px) + 12px), var(--mygo-titlebar-height, 0px));
 }
 
+/* macOS 原生窗口缩窄至移动断点 (<768px) 时左侧边栏隐藏，顶栏自动避让左上角红绿灯安全区；浏览器 / iOS / Android 不受影响 */
+@media (max-width: 767px) {
+  html[data-platform="macos"][data-runtime="native"] .yunshu-topbar {
+    padding-left: max(5.5rem, calc(var(--mygo-titlebar-inset-left, 0px) + 5rem), env(safe-area-inset-left, 0px));
+  }
+}
+
+.ys-scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.ys-scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 /* Wave 14A: 滚动感知毛玻璃顶栏 + 顶部 2px 阅读进度发丝线 */
 .ys-topbar-scrolled {
   background-color: color-mix(in oklab, var(--background) 82%, transparent);
@@ -1581,6 +1596,116 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: 2px;
 }
+@media (max-width: 639px) {
+  .ys-deck-nav-btn {
+    display: none;
+  }
+}
+
+/* —— 移动端大画幅沉浸订阅卡舞台 + 全屏沉浸 3D 翻转卡片模式（v2.3） —— */
+.ys-deck[data-mobile-stage="true"] {
+  perspective: 1100px;
+}
+.ys-deck[data-mobile-stage="true"] .ys-deck-fan {
+  top: 0.75rem;
+}
+.ys-deck[data-mobile-stage="true"] .ys-ticket-pass {
+  --ticket-radius: 22px;
+  --notch-r: 10px;
+}
+.ys-deck[data-mobile-stage="true"] .ys-ticket-merchant {
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+.ys-deck[data-mobile-stage="true"] .ys-ticket-amount {
+  font-size: 1.875rem;
+}
+.ys-ticket-watermark {
+  transform: translate3d(calc(var(--drag-offset, 0) * -18px), 0, 0);
+  transition: transform 140ms var(--ease-out-quart);
+}
+.ys-ticket-stage[data-dragging="true"] .ys-ticket-watermark,
+.ys-fullscreen-deck-stage[data-dragging="true"] .ys-ticket-watermark {
+  transition: none;
+}
+
+.ys-fullscreen-deck-backdrop {
+  animation: ys-fullscreen-in 240ms var(--ease-out-quart) both;
+}
+@keyframes ys-fullscreen-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.ys-fullscreen-deck-stage {
+  perspective: 1200px;
+  transition: transform 220ms var(--ease-out-quart);
+}
+.ys-fullscreen-deck-fan {
+  position: relative;
+  width: var(--card-w, 320px);
+  height: var(--card-h, 430px);
+  transform-style: preserve-3d;
+}
+.ys-fullscreen-card-slot {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 112%;
+  will-change: transform, opacity, filter;
+  backface-visibility: hidden;
+  cursor: pointer;
+}
+.ys-ticket-pass-fullscreen {
+  --ticket-radius: 24px;
+  --notch-r: 11px;
+  width: 100%;
+  height: 100%;
+}
+
+/* 3D 正反面翻转卡片 */
+.ys-flip-scene {
+  perspective: 1400px;
+}
+.ys-flip-inner {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform var(--m-snap) var(--ease-spring-snap);
+}
+.ys-flip-inner[data-flipped="true"] {
+  transform: rotateY(180deg);
+}
+.ys-flip-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.ys-flip-front {
+  transform: rotateY(0deg);
+}
+.ys-flip-back {
+  transform: rotateY(180deg);
+}
+
+html[data-motion="reduced"] .ys-fullscreen-deck-backdrop,
+html[data-motion="reduced"] .ys-flip-inner,
+html[data-motion="reduced"] .ys-ticket-watermark {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ys-fullscreen-deck-backdrop,
+  .ys-flip-inner,
+  .ys-ticket-watermark {
+    animation: none !important;
+    transition: none !important;
+  }
+}
 
 /* —— 目标悬浮 3D 展示舞台与悬浮愿景卡（v2.1） —— */
 .ys-goal-stage {
@@ -2164,8 +2289,12 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
 
 /* 窄屏液态胶囊坞：[data-testid="mobile-tabbar"] 是全宽贴底透明容器（满足 mobile-audit fixedBottom），胶囊在内悬浮 */
 @media (max-width: 767px) {
+  html {
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+  }
   :root {
-    --mobile-tabbar-h: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+    --mobile-tabbar-h: calc(4.75rem + env(safe-area-inset-bottom, 0px));
   }
   .ys-dock {
     position: fixed;
@@ -2180,6 +2309,20 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
       calc(0.5rem + env(safe-area-inset-bottom, 0px))
       max(0.75rem, env(safe-area-inset-left, 0px));
     pointer-events: none;
+  }
+  /* 柔和底衬渐隐，防止底层卡片文字在半透明胶囊边缘生硬截断 */
+  .ys-dock::before {
+    content: "";
+    position: absolute;
+    inset: -1.75rem 0 0 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(
+      to top,
+      color-mix(in oklab, var(--background) 92%, transparent) 0%,
+      color-mix(in oklab, var(--background) 68%, transparent) 52%,
+      transparent 100%
+    );
   }
   .ys-dock > * { pointer-events: auto; }
 }
@@ -2272,7 +2415,7 @@ input[type="number"] {
   border-bottom: 1px solid var(--border-hairline);
 }
 
-/* 顶栏中央命令与一句话快记触发胶囊 */
+/* 顶栏中央全局命令与搜索触发胶囊 */
 .ys-spatial-command-pill {
   background-color: color-mix(in oklab, var(--card) 78%, var(--muted));
   border: 1px solid var(--border);

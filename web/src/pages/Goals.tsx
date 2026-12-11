@@ -38,6 +38,7 @@ import {
   type SimulateResult,
 } from "@/mygo";
 import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
+import { useIsMobile } from "@/lib/use-mobile";
 import { ICONS } from "@/lib/icons";
 import { daysBetween, money, percent } from "@/lib/format";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
@@ -908,6 +909,7 @@ function GoalFloatingStage({
   onFocusGoal: (goalId: string) => void;
   onEditGoal: (goal: Goal) => void;
 }) {
+  const isMobile = useIsMobile();
   const [activeIdx, setActiveIdx] = useState(0);
   const safeIdx = Math.min(activeIdx, Math.max(0, goals.length - 1));
 
@@ -956,10 +958,11 @@ function GoalFloatingStage({
           const currency = g.currency || "CNY";
           const hasTarget = g.target_amount_minor != null;
           const daysLeft = daysBetween(asOf, g.funds_needed_by);
-          const tx = offset * 124;
+          const tx = isMobile ? 0 : offset * 124;
+          const ty = isMobile ? abs * 10 : abs * 8;
           const tz = -abs * 68;
-          const rotY = -offset * 7;
-          const scale = Math.max(0.82, 1 - abs * 0.085);
+          const rotY = isMobile ? 0 : -offset * 7;
+          const scale = isMobile ? Math.max(0.88, 1 - abs * 0.055) : Math.max(0.82, 1 - abs * 0.085);
           const opacity = Math.max(0.35, 1 - abs * 0.28);
           const blurPx = abs === 0 ? 0 : abs === 1 ? 0.8 : 1.8;
 
@@ -972,7 +975,7 @@ function GoalFloatingStage({
               onClick={!isActive ? () => goTo(idx) : undefined}
               aria-hidden={!isActive || undefined}
               style={{
-                transform: `translate3d(calc(-50% + ${tx}px), ${abs * 8}px, ${tz}px) rotateY(${rotY}deg) scale(${scale})`,
+                transform: `translate3d(calc(-50% + ${tx}px), ${ty}px, ${tz}px) rotateY(${rotY}deg) scale(${scale})`,
                 opacity,
                 zIndex: 30 - abs * 8,
                 filter: blurPx > 0 ? `blur(${blurPx}px)` : undefined,

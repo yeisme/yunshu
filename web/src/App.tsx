@@ -84,11 +84,18 @@ import {
   type KeymapPlatform,
 } from "@/lib/keymap";
 import { useWorkspace } from "@/lib/go";
+import { isNativeMyGo } from "@/lib/go-rpc";
 import { cn } from "@/lib/utils";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
+import { MobileInstallPromptCard } from "@/components/yunshu/mobile/InstallGuideSheet";
+import { MobilePullToRefresh } from "@/components/yunshu/mobile/MobilePullToRefresh";
+import type { MobileQuickEntryPrefill } from "@/components/yunshu/mobile/MobileQuickEntrySheet";
+import { SyncStatusPill, useSyncOverview } from "@/components/yunshu/sync/SyncStatusPill";
 
 const GlobalSearchPalette = lazy(() => import("@/components/yunshu/search/GlobalSearchPalette").then(m => ({ default: m.GlobalSearchPalette })));
 const ShortcutHelpDialog = lazy(() => import("@/components/yunshu/ShortcutHelpDialog").then(m => ({ default: m.ShortcutHelpDialog })));
+const MobileQuickEntrySheet = lazy(() => import("@/components/yunshu/mobile/MobileQuickEntrySheet").then(m => ({ default: m.MobileQuickEntrySheet })));
+const PwaAuthGate = lazy(() => import("@/components/yunshu/sync/PwaAuthGate").then(m => ({ default: m.PwaAuthGate })));
 
 const TodayPage = lazy(() => import("@/pages/Today"));
 const AssetsPage = lazy(() => import("@/pages/AssetsLiabilities"));
@@ -101,15 +108,15 @@ const SettingsPage = lazy(() => import("@/pages/Settings"));
 
 type Route = "overview" | "ledger" | "accounts" | "investments" | "recurring" | "planning" | "agents" | "settings";
 
-const NAV: { route: Route; label: string; icon: LucideIcon; group: string }[] = [
-  { route: "overview", label: "总览", icon: LayoutGrid, group: "主视图" },
-  { route: "ledger", label: "流水", icon: ReceiptText, group: "主视图" },
-  { route: "accounts", label: "账户与净值", icon: WalletCards, group: "主视图" },
-  { route: "investments", label: "投资", icon: TrendingUp, group: "主视图" },
-  { route: "recurring", label: "周期与目标", icon: CalendarClock, group: "主视图" },
-  { route: "planning", label: "规划与工具", icon: Compass, group: "主视图" },
-  { route: "agents", label: "Agent 与连接", icon: Bot, group: "连接" },
-  { route: "settings", label: "设置", icon: Settings2, group: "系统" },
+const NAV: { route: Route; label: string; shortLabel: string; icon: LucideIcon; group: string }[] = [
+  { route: "overview", label: "总览", shortLabel: "总览", icon: LayoutGrid, group: "主视图" },
+  { route: "ledger", label: "流水", shortLabel: "流水", icon: ReceiptText, group: "主视图" },
+  { route: "accounts", label: "账户与净值", shortLabel: "账户", icon: WalletCards, group: "主视图" },
+  { route: "investments", label: "投资", shortLabel: "投资", icon: TrendingUp, group: "主视图" },
+  { route: "recurring", label: "周期与目标", shortLabel: "周期", icon: CalendarClock, group: "主视图" },
+  { route: "planning", label: "规划与工具", shortLabel: "规划", icon: Compass, group: "主视图" },
+  { route: "agents", label: "Agent 与连接", shortLabel: "Agent", icon: Bot, group: "连接" },
+  { route: "settings", label: "设置", shortLabel: "设置", icon: Settings2, group: "系统" },
 ];
 
 const TITLE: Record<Route, string> = {
@@ -192,6 +199,30 @@ function handleRadioGroupKeyDown<T extends string>(
   radios?.[nextIdx]?.focus();
 }
 
+export type DeviceShellPlatform = KeymapPlatform | "ios" | "android";
+
+/**
+ * 解析完整设备平台（区分 macos / windows / linux / ios / android），用于原生壳安全区与移动适配。
+ */
+export function detectDeviceShellPlatform(
+  infoPlatform?: string | null,
+  navPlatform?: string,
+  navUserAgent?: string,
+): DeviceShellPlatform {
+  const raw = (infoPlatform ?? "").trim().toLowerCase();
+  if (raw) {
+    if (raw.includes("ios") || raw.includes("iphone") || raw.includes("ipad")) return "ios";
+    if (raw.includes("android")) return "android";
+    if (raw.includes("mac") || raw.includes("darwin")) return "macos";
+    if (raw.includes("win")) return "windows";
+    return "linux";
+  }
+  const ua = (navUserAgent ?? (typeof navigator !== "undefined" ? navigator.userAgent : "")).toLowerCase();
+  if (/iphone|ipad|ipod/.test(ua)) return "ios";
+  if (/android/.test(ua)) return "android";
+  return detectKeymapPlatform(navUserAgent, navPlatform);
+}
+
 /**
  * 解析当前桌面壳层平台：优先采用 Go 后端 `Workspace.Info().platform`（darwin / windows / linux），
  * 未就绪时回退至浏览器 `navigator.platform` / `navigator.userAgent`。
@@ -201,13 +232,9 @@ export function detectShellPlatform(
   navPlatform?: string,
   navUserAgent?: string,
 ): KeymapPlatform {
-  const raw = (infoPlatform ?? "").trim().toLowerCase();
-  if (raw) {
-    if (raw.includes("mac") || raw.includes("darwin")) return "macos";
-    if (raw.includes("win")) return "windows";
-    return "linux";
-  }
-  return detectKeymapPlatform(navUserAgent, navPlatform);
+  const device = detectDeviceShellPlatform(infoPlatform, navPlatform, navUserAgent);
+  if (device === "ios" || device === "android") return "linux";
+  return device;
 }
 
 /** 顶栏全局搜索键帽文案：macOS 为 `⌘K`，Windows / Linux 为 `Ctrl K` */
@@ -668,7 +695,7 @@ function MobilePrivacyDrawerButton() {
       onClick={toggle}
       aria-pressed={masked}
       data-testid="mobile-privacy-toggle-btn"
-      className="mt-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/50"
+      className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-border-hairline bg-card px-3 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
       <span className="flex items-center gap-2">
         {masked ? (
@@ -676,9 +703,9 @@ function MobilePrivacyDrawerButton() {
         ) : (
           <Eye className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
         )}
-        <span>隐私金额遮罩</span>
+        <span>隐私遮罩</span>
       </span>
-      <span className="text-[11px] text-muted-foreground">{masked ? "已开启 · 点按恢复" : "已关闭"}</span>
+      <span className="text-[11px] text-muted-foreground">{masked ? "已开启" : "已关闭"}</span>
     </button>
   );
 }
@@ -689,10 +716,14 @@ export default function App() {
   const previousRoute = useRef(route);
 
   const { info, scopeKey } = useWorkspace();
+  const { syncStatus, hostStatus, openConflictsCount, syncing, triggerPushPull } = useSyncOverview();
+  const { resolved: resolvedTheme } = useTheme();
   const [layoutPrefs, updateLayoutPrefs] = useWorkspaceLayoutPrefs();
   const { platform: keymapPlatform, config: keymapConfig, bindings: keyBindings } = useKeymapConfig();
+  const devicePlatform = detectDeviceShellPlatform(info?.platform);
   const shellPlatform = detectShellPlatform(info?.platform);
-  const isMac = shellPlatform === "macos";
+  const isMac = devicePlatform === "macos";
+  const runtimeKind = isNativeMyGo() ? "native" : "web";
   const effectiveBindings =
     shellPlatform === keymapPlatform
       ? keyBindings
@@ -745,8 +776,83 @@ export default function App() {
   }, [route]);
 
   useEffect(() => {
-    document.documentElement.dataset.platform = shellPlatform;
-  }, [shellPlatform]);
+    document.documentElement.dataset.platform = devicePlatform;
+    document.documentElement.dataset.runtime = runtimeKind;
+  }, [devicePlatform, runtimeKind]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const meta = document.querySelector?.('meta[name="theme-color"]');
+    if (!meta) return;
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
+    if (bg) meta.setAttribute("content", bg);
+  }, [resolvedTheme]);
+
+  const [mobileQuickEntryOpen, setMobileQuickEntryOpen] = useState(false);
+  const [mobileQuickPrefill, setMobileQuickPrefill] = useState<MobileQuickEntryPrefill | null>(null);
+
+  useEffect(() => {
+    const parseQuickHash = () => {
+      const qIdx = location.hash.indexOf("?");
+      if (qIdx < 0) return;
+      const params = new URLSearchParams(location.hash.slice(qIdx + 1));
+      if (params.get("quick") === "1") {
+        const dir = params.get("direction");
+        setMobileQuickPrefill({
+          direction: dir === "income" || dir === "refund" || dir === "transfer" ? dir : "expense",
+          categoryId: params.get("category") || undefined,
+          amountStr: params.get("amount") || undefined,
+        });
+        setMobileQuickEntryOpen(true);
+        const base = location.hash.slice(0, qIdx);
+        history.replaceState(null, "", base || "#/overview");
+      }
+      const section = params.get("section");
+      if (section && location.hash.startsWith("#/settings")) {
+        sessionStorage.setItem("yunshu.settingsScrollTarget", section);
+        if (
+          section === "appearance" ||
+          section === "profiles" ||
+          section === "sync" ||
+          section === "keymap" ||
+          section === "accounts" ||
+          section === "data" ||
+          section === "advanced"
+        ) {
+          window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: section } }));
+        }
+      }
+    };
+    const onOpenMobileQuick = (ev: Event) => {
+      const detail = (ev as CustomEvent<MobileQuickEntryPrefill | undefined>).detail;
+      setMobileQuickPrefill(detail ?? null);
+      setMobileQuickEntryOpen(true);
+    };
+    const onOpenSyncPair = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ uri?: string } | undefined>).detail;
+      if (detail?.uri) {
+        try {
+          sessionStorage.setItem("yunshu.pendingSyncPair", JSON.stringify(detail));
+        } catch {
+          // ignore storage errors
+        }
+      }
+      sessionStorage.setItem("yunshu.settingsScrollTarget", "sync");
+      window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: "sync" } }));
+      if (!location.hash.startsWith("#/settings")) {
+        location.hash = "#/settings?section=sync";
+      }
+    };
+    parseQuickHash();
+    window.addEventListener("hashchange", parseQuickHash);
+    window.addEventListener("yunshu:open-mobile-quick-entry", onOpenMobileQuick);
+    window.addEventListener("yunshu:open-sync-pair", onOpenSyncPair);
+    return () => {
+      window.removeEventListener("hashchange", parseQuickHash);
+      window.removeEventListener("yunshu:open-mobile-quick-entry", onOpenMobileQuick);
+      window.removeEventListener("yunshu:open-sync-pair", onOpenSyncPair);
+    };
+  }, []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchMounted, setSearchMounted] = useState(false);
   if (searchOpen && !searchMounted) setSearchMounted(true);
@@ -839,12 +945,41 @@ export default function App() {
 
   const navigateSettingsSection = useCallback(
     (sectionId?: string) => {
+      const directCategory =
+        sectionId === "appearance" ||
+        sectionId === "profiles" ||
+        sectionId === "sync" ||
+        sectionId === "keymap" ||
+        sectionId === "accounts" ||
+        sectionId === "data" ||
+        sectionId === "advanced"
+          ? sectionId
+          : sectionId === "settings-accounts" || sectionId === "settings-sources"
+            ? "accounts"
+            : sectionId === "settings-backup" || sectionId === "settings-export"
+              ? "data"
+              : sectionId === "settings-panel-general"
+                ? "appearance"
+                : null;
       if (sectionId) {
         sessionStorage.setItem("yunshu.settingsScrollTarget", sectionId);
       }
+      if (directCategory) {
+        window.dispatchEvent(
+          new CustomEvent("yunshu:select-settings-category", { detail: { category: directCategory } }),
+        );
+      }
       if (route !== "settings") {
-        go("settings");
+        if (directCategory) {
+          location.hash = `#/settings?section=${directCategory}`;
+        } else {
+          go("settings");
+        }
       } else if (sectionId) {
+        if (directCategory) {
+          const desired = `#/settings?section=${directCategory}`;
+          if (location.hash !== desired) history.replaceState(null, "", desired);
+        }
         requestAnimationFrame(() => {
           const el = document.getElementById(sectionId);
           if (el) {
@@ -1108,8 +1243,9 @@ export default function App() {
     <PrivacyProvider>
     <PageAnchorProvider>
     <TopbarSubnavProvider>
-    <div className="yunshu-shell flex min-h-svh bg-background" data-platform={shellPlatform}>
+    <div className="yunshu-shell flex min-h-svh bg-background" data-platform={devicePlatform} data-runtime={runtimeKind}>
       <ThemeStatusLive themeShortcutLabel={themeShortcutLabel} />
+      <MobilePullToRefresh />
       {/* 只在键盘聚焦时显示的「跳到正文」链接：阻止默认 hash 跳转以免覆盖路由，直接将焦点移至 #main */}
       <a
         href="#main"
@@ -1260,18 +1396,19 @@ export default function App() {
               />
               {!sidebarCollapsed && <span className="truncate">设置</span>}
             </button>
-            {!sidebarCollapsed && (
-              <div className="px-0.5 pt-1">
-                <WorkspaceAccountMenu
-                  open={accountMenuOpen}
-                  onOpenChange={setAccountMenuOpen}
-                  onNavigateSettings={navigateSettingsSection}
-                  onOpenAppearance={() => setAppearanceOpen(true)}
-                  onOpenShortcuts={() => setShortcutHelpOpen(true)}
-                  data-testid="sidebar-runtime-status"
-                />
-              </div>
-            )}
+            <WorkspaceAccountMenu
+              collapsed={sidebarCollapsed}
+              open={accountMenuOpen}
+              onOpenChange={setAccountMenuOpen}
+              onNavigateSettings={navigateSettingsSection}
+              onOpenAppearance={() => setAppearanceOpen(true)}
+              onOpenShortcuts={() => setShortcutHelpOpen(true)}
+              syncStatus={syncStatus}
+              hostStatus={hostStatus}
+              syncing={syncing}
+              onTriggerSync={() => void triggerPushPull()}
+              data-testid="sidebar-runtime-status"
+            />
           </div>
         </div>
       </aside>
@@ -1329,7 +1466,7 @@ export default function App() {
           </div>
 
           <div className="app-titlebar-no-drag ml-auto flex shrink-0 items-center gap-1.5 md:ml-0 md:gap-2">
-            {topbarCta && (
+            {topbarCta ? (
               <Button
                 type="button"
                 size="sm"
@@ -1340,7 +1477,34 @@ export default function App() {
                 <Plus className="size-3.5" strokeWidth={2} aria-hidden="true" />
                 <span className="max-sm:hidden">{topbarCta.label}</span>
               </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                data-testid="mobile-topbar-quick-capture"
+                aria-label="记一笔"
+                onClick={() => {
+                  setMobileQuickPrefill(null);
+                  setMobileQuickEntryOpen(true);
+                }}
+                className="md:hidden"
+              >
+                <Plus className="size-3.5" strokeWidth={2} aria-hidden="true" />
+              </Button>
             )}
+            <span className="hidden xl:inline-flex">
+              <SyncStatusPill
+                syncStatus={syncStatus}
+                hostStatus={hostStatus}
+                syncing={syncing}
+                variant="topbar"
+                onOpenSyncSettings={() => {
+                  sessionStorage.setItem("yunshu.settingsScrollTarget", "sync");
+                  window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: "sync" } }));
+                  location.hash = "#/settings?section=sync";
+                }}
+              />
+            </span>
             <PrivacyToggleButton shortcutLabel={privacyShortcutLabel} />
             <AppearanceMenu
               open={appearanceOpen}
@@ -1354,7 +1518,7 @@ export default function App() {
           tabIndex={-1}
           data-canvas-mode={layoutPrefs.wideCanvasMode}
           className={cn(
-            "mx-auto w-full flex-1 rounded-sm p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(5.5rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] md:p-[var(--density-main-pad)] md:pr-[max(var(--density-main-pad),env(safe-area-inset-right))] md:pb-[max(var(--density-main-pad),env(safe-area-inset-bottom))]",
+            "mx-auto w-full flex-1 rounded-sm p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(var(--mobile-tabbar-h)+1.75rem)] pl-[max(1rem,env(safe-area-inset-left))] md:p-[var(--density-main-pad)] md:pr-[max(var(--density-main-pad),env(safe-area-inset-right))] md:pb-[max(var(--density-main-pad),env(safe-area-inset-bottom))]",
             layoutPrefs.wideCanvasMode === "full" ? "max-w-none" : "max-w-[1880px]",
           )}
         >
@@ -1392,6 +1556,7 @@ export default function App() {
         primary={MOBILE_PRIMARY}
         route={route}
         moreOpen={moreOpen}
+        moreBadge={openConflictsCount}
         onNavigate={goMobile}
         onOpenMore={() => setMoreOpen(true)}
         onOpenSearch={() => setSearchOpen(true)}
@@ -1401,12 +1566,30 @@ export default function App() {
         onOpenChange={setMoreOpen}
         items={NAV}
         route={route}
+        badges={openConflictsCount > 0 ? { settings: openConflictsCount } : undefined}
         onNavigate={goMobile}
       >
-        <MobilePrivacyDrawerButton />
-        <div className="mt-5 border-t border-border pt-3 text-xs text-muted-foreground">
+        <div className="mt-4 flex flex-col gap-2">
+          <SyncStatusPill
+            syncStatus={syncStatus}
+            hostStatus={hostStatus}
+            syncing={syncing}
+            variant="drawer"
+            onOpenSyncSettings={() => {
+              setMoreOpen(false);
+              navigateSettingsSection("sync");
+            }}
+          />
+          <MobilePrivacyDrawerButton />
+          <MobileInstallPromptCard />
+        </div>
+        <div className="mt-4 border-t border-border-hairline pt-3">
           <WorkspaceAccountMenu
             compact
+            syncStatus={syncStatus}
+            hostStatus={hostStatus}
+            syncing={syncing}
+            onTriggerSync={() => void triggerPushPull()}
             onNavigateSettings={(sectionId) => {
               setMoreOpen(false);
               navigateSettingsSection(sectionId);
@@ -1424,10 +1607,18 @@ export default function App() {
         </div>
       </MobileMoreDrawer>
       <Suspense fallback={null}>
+        {runtimeKind === "web" && <PwaAuthGate />}
         {searchMounted && scopeKey && <GlobalSearchPalette key={scopeKey} open={searchOpen}
           onOpenChange={setSearchOpen} onNavigate={path => { location.hash = path; }} />}
         {shortcutHelpOpen && <ShortcutHelpDialog open onOpenChange={setShortcutHelpOpen}
           currentRoute={route} pendingChord={pendingChord} />}
+        {mobileQuickEntryOpen && (
+          <MobileQuickEntrySheet
+            open={mobileQuickEntryOpen}
+            onOpenChange={setMobileQuickEntryOpen}
+            prefill={mobileQuickPrefill}
+          />
+        )}
       </Suspense>
       {pendingChord && (
         <div

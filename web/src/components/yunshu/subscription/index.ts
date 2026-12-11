@@ -18,6 +18,7 @@ export {
 } from "./subscription-service";
 export { SubscriptionTicketHero } from "./SubscriptionTicketHero";
 export { SubscriptionTicketDeck } from "./SubscriptionTicketDeck";
+export { SubscriptionFullscreenDeck } from "./SubscriptionFullscreenDeck";
 export { DateRulerScrubber } from "./DateRulerScrubber";
 export { SubscriptionTicketStubRow } from "./SubscriptionTicketStubRow";
 export { AccountCoverageStrip } from "./AccountCoverageStrip";

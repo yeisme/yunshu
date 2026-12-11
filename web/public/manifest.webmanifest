@@ -1,0 +1,57 @@
+{
+  "name": "云枢 · 个人本地账本",
+  "short_name": "云枢",
+  "description": "本地优先的个人收支、订阅、预算与资产净值工作台",
+  "start_url": "/#/overview",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f6f5f1",
+  "theme_color": "#f6f5f1",
+  "lang": "zh-CN",
+  "categories": ["finance", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "快速记一笔",
+      "short_name": "记一笔",
+      "description": "立即打开极速记账面板",
+      "url": "/#/ledger?quick=1",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "今日总览",
+      "short_name": "总览",
+      "description": "查看本月支出与可支配余额",
+      "url": "/#/overview",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "周期与目标",
+      "short_name": "周期",
+      "description": "查看订阅扣款与储蓄目标",
+      "url": "/#/recurring",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "多端同步",
+      "short_name": "同步",
+      "description": "管理同步连接与已配对设备",
+      "url": "/#/settings?section=sync",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

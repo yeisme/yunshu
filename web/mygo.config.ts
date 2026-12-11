@@ -19,6 +19,7 @@ export default defineConfig({
   // 打包离线字体第三方开源许可证声明至各平台的应用资源目录。
   resources: ["../THIRD_PARTY_FONT_LICENSES.md"],
   resourcesExclude: ["icon-dev.png", "icons"],
+  urlSchemes: ["yunshu"],
   license: "MIT",
   linux: {
     formats: ["deb", "rpm", "pkgbuild"],
@@ -42,5 +43,29 @@ export default defineConfig({
       CFBundleLocalizations: ["zh_CN", "en"],
       CFBundleDevelopmentRegion: "zh_CN",
     },
+  },
+  ios: {
+    minimumSystemVersion: "17.0",
+    orientations: ["portrait", "landscape"],
+    launchScreen: {
+      background: "#f6f5f1",
+      image: "resources/icon.png",
+    },
+    backgroundModes: ["fetch"],
+    infoPlist: {
+      CFBundleDisplayName: "云枢",
+      NSCameraUsageDescription: "云枢需要使用相机扫描多端同步配对二维码或拍摄票据附件。",
+      NSFaceIDUsageDescription: "云枢使用面容 ID 保护您的本地财务数据与同步密钥。",
+      NSLocalNetworkUsageDescription: "云枢需要访问本地局域网以连接您的个人同步主机。",
+    },
+  },
+  android: {
+    minSdk: 26,
+    permissions: ["CAMERA", "USE_BIOMETRIC"],
+    adaptiveIcon: {
+      foreground: "resources/icon.png",
+      background: "#f6f5f1",
+    },
+    splash: "#f6f5f1",
   },
 });

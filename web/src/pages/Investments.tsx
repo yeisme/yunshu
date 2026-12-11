@@ -266,22 +266,22 @@ export default function InvestmentsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 border-t border-border-hairline pt-4">
-            <div className="flex flex-col gap-0.5">
+          <div className="grid grid-cols-1 gap-3 border-t border-border-hairline pt-4 min-[380px]:grid-cols-3">
+            <div className="flex min-w-0 flex-col gap-0.5">
               <span className="text-xs text-muted-foreground">累计投入成本</span>
-              <span className="num text-base font-semibold text-foreground">
+              <span className="num truncate text-base font-semibold text-foreground">
                 {summary.totalCost != null ? money(summary.totalCost, "CNY") : "待录入"}
               </span>
             </div>
-            <div className="flex flex-col gap-0.5">
+            <div className="flex min-w-0 flex-col gap-0.5">
               <span className="text-xs text-muted-foreground">持仓标的数</span>
-              <span className="num text-base font-semibold text-foreground">
+              <span className="num truncate text-base font-semibold text-foreground">
                 {holdings.length} 项
               </span>
             </div>
-            <div className="flex flex-col gap-0.5">
+            <div className="flex min-w-0 flex-col gap-0.5">
               <span className="text-xs text-muted-foreground">估值新鲜度</span>
-              <span className={cn("num text-base font-semibold", summary.staleCount > 0 ? "text-warning" : "text-positive")}>
+              <span className={cn("num truncate text-base font-semibold", summary.staleCount > 0 ? "text-warning" : "text-positive")}>
                 {summary.staleCount > 0 ? `${summary.staleCount} 项待盘点` : "全部最新"}
               </span>
             </div>

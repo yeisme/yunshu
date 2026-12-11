@@ -27,7 +27,32 @@ window.addEventListener("unhandledrejection", (event) => {
 });
 
 // 在 MyGo 桌面窗口里 window.mygo 由 Go 注入；纯浏览器开发/预览/CDP 审计模式经 /api/rpc/* 直连真实 Go SQLite 服务。
-installHttpRpcRuntime();
+const installedHttpRpc = installHttpRpcRuntime();
+
+// 移动端软键盘高度感知：同步 visualViewport 可视高度至 --vv-height，避免底部抽屉提交栏被软键盘遮挡。
+if (typeof window !== "undefined" && window.visualViewport) {
+  const syncVisualViewport = () => {
+    const h = Math.round(window.visualViewport?.height ?? window.innerHeight);
+    if (h > 0) {
+      document.documentElement.style.setProperty("--vv-height", `${h}px`);
+    }
+  };
+  syncVisualViewport();
+  window.visualViewport.addEventListener("resize", syncVisualViewport);
+}
+
+// 仅在浏览器 HTTP/HTTPS 模式注册静态壳 Service Worker（原生 MyGo WebView 绝不注册）。
+if (
+  installedHttpRpc &&
+  typeof window !== "undefined" &&
+  typeof navigator !== "undefined" &&
+  "serviceWorker" in navigator &&
+  (window.location.protocol === "https:" || window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
+) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+  });
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

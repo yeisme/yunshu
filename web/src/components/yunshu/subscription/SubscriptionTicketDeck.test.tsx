@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { Children, isValidElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { resolveBrandCardTheme } from "@/lib/brand-cards";
+import type { Subscription } from "@/lib/derive/subscriptions";
+import { PrivacyProvider } from "@/lib/privacy";
 import { ThemeProvider } from "@/lib/theme";
 import type { DeckTicket } from "@/lib/derive/subscription-deck";
 import { createScrubChannel, type ScrubFrame } from "./scrub-channel";
+import { SubscriptionFullscreenDeck } from "./SubscriptionFullscreenDeck";
 import {
   cadenceShortLabel,
   stubMicroLabel,
@@ -586,4 +591,129 @@ test("3D subscription pass renders cadence pill, annualized & price-delta stub m
   expect(heroHtml.includes('title="中国联通 · 12月1日 周二 · ¥59.00"')).toBe(true);
   expect(heroHtml.includes('title="Netflix · 12月12日 周六 · ¥78.00"')).toBe(true);
   expect(heroHtml.includes('title="RackNerd VPS · 12月15日 周二 · ¥138.00"')).toBe(true);
+  expect(heroHtml.includes('data-testid="subs-fullscreen-trigger"')).toBe(true);
+});
+
+test("SubscriptionFullscreenDeck renders 3D flippable pass, account/history back face, ruler, and obeys visual contracts", () => {
+  const sampleTicket: DeckTicketFace = {
+    key: "sub_netflix:2026-12-12",
+    dayOffset: 2,
+    subscription_id: "sub_netflix",
+    currency: "CNY",
+    merchant_name: "Netflix",
+    plan_name: "标准方案",
+    billing_period: "monthly",
+    date: "2026-12-12",
+    amount_minor: 7800,
+    previous_amount_minor: 6800,
+    kind: "renewal",
+    price_up: true,
+    account_id: "acc_cmb",
+    is_forecast: true,
+  };
+  const sampleSub: Subscription = {
+    subscription_id: "sub_netflix",
+    merchant_name: "Netflix",
+    plan_name: "标准方案",
+    category_id: "cat_subscription",
+    kind: "subscription",
+    currency: "CNY",
+    price_minor: 7800,
+    billing_period: "monthly",
+    period_days: 30,
+    started_on: "2026-06-12",
+    started_at_earliest_record: false,
+    trial_until: null,
+    next_renewal_at: "2026-12-12",
+    next_amount_minor: 7800,
+    cancel_effective_at: null,
+    lifecycle_status: "active",
+    renewal: "auto",
+    charges: [
+      { entry_id: "e1", date: "2026-11-12", amount_minor: 7800, status: "confirmed", after_cancel: false, price_up: true },
+      { entry_id: "e2", date: "2026-10-12", amount_minor: 6800, status: "confirmed", after_cancel: false, price_up: false },
+    ],
+    price_changes: [],
+    forecasts: [],
+    annualized_minor: 93600,
+    monthly_minor: 7800,
+    variable: null,
+    missed: 0,
+    declared: true,
+    note: null,
+  };
+  const channel = createScrubChannel([sampleTicket.dayOffset]);
+  const subsMap = new Map([[sampleSub.subscription_id, sampleSub]]);
+  const accMap = new Map([["acc_cmb", "招商银行信用卡"]]);
+
+  const closedHtml = renderToStaticMarkup(
+    <ThemeProvider>
+      <PrivacyProvider>
+        <SubscriptionFullscreenDeck
+          open={false}
+          onClose={() => {}}
+          asOf="2026-12-10"
+          tickets={[sampleTicket]}
+          selected={0}
+          channel={channel}
+          onCommit={() => {}}
+          subscriptionsById={subsMap}
+          accountNames={accMap}
+          onOpenDetail={() => {}}
+        />
+      </PrivacyProvider>
+    </ThemeProvider>,
+  );
+  expect(closedHtml).toBe("");
+
+  const openHtml = renderToStaticMarkup(
+    <ThemeProvider>
+      <PrivacyProvider>
+        <SubscriptionFullscreenDeck
+          open
+          onClose={() => {}}
+          asOf="2026-12-10"
+          tickets={[sampleTicket]}
+          selected={0}
+          channel={channel}
+          onCommit={() => {}}
+          subscriptionsById={subsMap}
+          accountNames={accMap}
+          onOpenDetail={() => {}}
+          onBook={() => {}}
+          onEdit={() => {}}
+          onPause={() => {}}
+        />
+      </PrivacyProvider>
+    </ThemeProvider>,
+  );
+
+  expect(openHtml.includes('role="dialog"')).toBe(true);
+  expect(openHtml.includes('aria-modal="true"')).toBe(true);
+  expect(openHtml.includes('data-testid="subs-fullscreen-deck"')).toBe(true);
+  expect(openHtml.includes('data-testid="subs-fullscreen-ambient"')).toBe(true);
+  expect(openHtml.includes('data-testid="subs-fullscreen-flip-btn"')).toBe(true);
+  expect(openHtml.includes('data-testid="subs-fullscreen-close-btn"')).toBe(true);
+  expect(openHtml.includes('data-testid="subs-fullscreen-card-back"')).toBe(true);
+  expect(openHtml.includes('data-testid="subs-date-ruler"')).toBe(true);
+  expect(openHtml.includes("招商银行信用卡")).toBe(true);
+  expect(openHtml.includes("2026-11-12")).toBe(true);
+  expect(openHtml.includes("¥936.00")).toBe(true);
+  expect(openHtml.includes(">入账<")).toBe(true);
+  expect(openHtml.includes(">编辑<")).toBe(true);
+  expect(openHtml.includes(">暂停<")).toBe(true);
+  expect(openHtml.includes(">详情<")).toBe(true);
+
+  const fsSrc = readFileSync(
+    fileURLToPath(new URL("./SubscriptionFullscreenDeck.tsx", import.meta.url)),
+    "utf8",
+  );
+  expect(/#[\da-f]{3,8}\b/i.test(fsSrc)).toBe(false);
+  expect(/\bbg-gradient|linear-gradient\(/i.test(fsSrc)).toBe(false);
+  expect(fsSrc.includes("animate-" + "spin")).toBe(false);
+  const bareToken = ["outline", "none"].join("-");
+  const bareLines = fsSrc
+    .split(/\r?\n/)
+    .filter((line) => line.includes(bareToken) && !line.includes("focus-visible:"));
+  expect(bareLines).toEqual([]);
 });

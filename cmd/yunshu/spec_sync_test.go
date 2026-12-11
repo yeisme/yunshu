@@ -44,8 +44,8 @@ func TestSpecCLICommandTreeMatchesCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read agent spec: %v", err)
 	}
-	// Retired groups absent from the CLI: conflicts, render, serve, settlement, sync.
-	retired := map[string]bool{"conflicts": true, "render": true, "serve": true, "settlement": true, "sync": true}
+	// Retired groups absent from the CLI: conflicts, render, serve, settlement.
+	retired := map[string]bool{"conflicts": true, "render": true, "serve": true, "settlement": true}
 	var specGroups []string
 	for _, g := range commandGroups(string(raw)) {
 		if !retired[g] {
@@ -58,7 +58,7 @@ func TestSpecCLICommandTreeMatchesCode(t *testing.T) {
 	if strings.Join(specGroups, ",") != strings.Join(codeGroups, ",") {
 		t.Fatalf("spec/code CLI command groups differ: spec=%v code=%v", specGroups, codeGroups)
 	}
-	for _, required := range []string{"auth", "backup", "balance", "goals", "shock", "attachments", "archive", "profile", "budget", "annual", "ledger", "account", "invest", "tags"} {
+	for _, required := range []string{"auth", "backup", "balance", "goals", "shock", "attachments", "archive", "profile", "budget", "annual", "ledger", "account", "invest", "tags", "sync"} {
 		found := false
 		for _, group := range codeGroups {
 			if group == required {
