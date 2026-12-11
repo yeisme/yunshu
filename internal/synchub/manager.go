@@ -280,9 +280,15 @@ func (m *Manager) Stop(ctx context.Context) error {
 	// Close the EventBroker before srv.Shutdown so active SSE streams unblock immediately.
 	m.broker.Close()
 	if wasRunning && srv != nil {
-		if err := srv.Shutdown(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			_ = srv.Close()
-			errs = append(errs, err)
+		shutCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		err := srv.Shutdown(shutCtx)
+		cancel()
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if closeErr := srv.Close(); closeErr != nil && !errors.Is(closeErr, http.ErrServerClosed) {
+				errs = append(errs, closeErr)
+			} else if !errors.Is(err, context.DeadlineExceeded) {
+				errs = append(errs, err)
+			}
 		}
 	}
 	if m.store != nil {

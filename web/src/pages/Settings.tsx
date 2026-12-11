@@ -22,6 +22,7 @@ import { AboutLicenseCard } from "@/components/yunshu/settings/AboutLicenseCard"
 import { DiagnosticsSection } from "@/components/yunshu/settings/DiagnosticsSection";
 import { ExportSection } from "@/components/yunshu/settings/ExportSection";
 import { FontSettingsCard } from "@/components/yunshu/settings/FontSettingsCard";
+import { MotionStudioSection } from "@/components/yunshu/motion/MotionStudioSection";
 import { FxSnapshotsSection } from "@/components/yunshu/settings/FxSnapshotsSection";
 import { CoverageSection, HistorySection } from "@/components/yunshu/settings/HistorySection";
 import { KeymapSection } from "@/components/yunshu/settings/KeymapSection";
@@ -540,6 +541,7 @@ function SettingsContent({
                 <AppearanceSection onAnnounce={setLiveAnnouncement} />
               </SpatialCard>
               <FontSettingsCard value={rawTheme.fontFamily} onChange={rawTheme.setFontFamily} className="ys-spatial-card p-5" />
+              <MotionStudioSection />
               <AgentsHubCalloutCard />
             </div>
           )}

@@ -32,8 +32,8 @@ export function GoalProgressRing({ pct, paidPct = 0, size = 96, stroke = 9, tone
         {done < 1 && (
           <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--muted-foreground)" strokeOpacity={0.45} strokeWidth={1.5} strokeDasharray="3 4" style={{ strokeDashoffset: -done * c }} />
         )}
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={TONE[tone]} strokeWidth={stroke} strokeLinecap="butt" style={arc(paid, done - paid)} opacity={0.55} />
-        {paid > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={TONE[tone]} strokeWidth={stroke} style={arc(0, paid)} />}
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={TONE[tone]} strokeWidth={stroke} strokeLinecap="butt" className="ys-svg-transition" style={arc(paid, done - paid)} opacity={0.55} />
+        {paid > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={TONE[tone]} strokeWidth={stroke} className="ys-svg-transition" style={arc(0, paid)} />}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center leading-tight">
         <span className="num text-base font-semibold">{label ?? `${Math.round(done * 100)}%`}</span>
