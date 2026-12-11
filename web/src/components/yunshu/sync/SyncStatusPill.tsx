@@ -3,6 +3,7 @@ import { AlertTriangle, Cloud, CloudOff, Radio, RefreshCw } from "lucide-react";
 import { Sync, SyncHost, type HostStatus, type SyncStatus } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { EVENT_MOBILE_PULL_REFRESH } from "@/components/yunshu/mobile/MobilePullToRefresh";
+import { MorphingStatusDot, type StatusDotState } from "@/components/yunshu/motion/FeedbackMotion";
 import { cn } from "@/lib/utils";
 
 export const EVENT_SYNC_STATE_CHANGED = "yunshu:sync-state-changed";
@@ -192,6 +193,15 @@ export function SyncStatusPill({
     );
   }
 
+  const dotState: StatusDotState =
+    conflicts > 0
+      ? "warn"
+      : syncing
+        ? "syncing"
+        : isPaired || isHosting
+          ? "ok"
+          : "idle";
+
   return (
     <button
       type="button"
@@ -204,6 +214,7 @@ export function SyncStatusPill({
         tone === "warning" ? "border-warning/40 text-warning" : "border-border text-foreground",
       )}
     >
+      <MorphingStatusDot status={dotState} size={6} />
       <Icon className={cn("size-3.5 shrink-0", toneIconClass)} strokeWidth={1.75} aria-hidden="true" />
       <span className="num max-w-[9rem] truncate">{label}</span>
     </button>

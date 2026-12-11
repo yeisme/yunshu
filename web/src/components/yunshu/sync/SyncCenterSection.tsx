@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PulseWaveBeacon } from "@/components/yunshu/motion/FeedbackMotion";
 import {
   AlertTriangle,
   Camera,
@@ -906,7 +907,11 @@ export function SyncCenterSection({
                   : "bg-muted text-muted-foreground",
               )}
             >
-              <Radio className="size-3.5 shrink-0" aria-hidden="true" />
+              {hostStatus?.running ? (
+                <PulseWaveBeacon active size={16} tone="positive" />
+              ) : (
+                <Radio className="size-3.5 shrink-0" aria-hidden="true" />
+              )}
               <span>
                 {hostStatus?.running
                   ? `宿主机运行中 · ${hostStatus.device_count} 台设备`

@@ -2741,3 +2741,399 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
   flex-shrink: 0;
   background-color: var(--border);
 }
+
+/* ---------------- Open-Source Motion Kit Keyframes ---------------- */
+
+@keyframes ys-ripple-expand {
+  0% {
+    transform: scale(0.08);
+    opacity: 0.28;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+.ys-ripple-wave {
+  background: radial-gradient(circle, color-mix(in oklab, var(--primary) 26%, transparent) 0%, transparent 70%);
+  animation: ys-ripple-expand 500ms var(--ease-out-quart) forwards;
+}
+
+.ys-tilt-glare {
+  background: radial-gradient(
+    circle 220px at var(--glare-x, 50%) var(--glare-y, 50%),
+    color-mix(in oklab, var(--foreground) 11%, transparent),
+    transparent 72%
+  );
+}
+
+.ys-spotlight-glow {
+  background: radial-gradient(
+    var(--spot-r, 240px) circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    color-mix(in oklab, var(--primary) 13%, transparent),
+    transparent 70%
+  );
+}
+
+.ys-tm-shimmer[data-active="true"] {
+  background-image: linear-gradient(
+    110deg,
+    var(--primary) 0%,
+    var(--primary) 38%,
+    var(--foreground) 50%,
+    var(--primary) 62%,
+    var(--primary) 100%
+  );
+  background-size: 260% 100%;
+  -webkit-text-fill-color: transparent;
+  animation: ys-tm-shimmer 3.2s var(--m-ease) infinite;
+}
+
+.ys-tm-sweep {
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in oklab, var(--state-warning) 34%, transparent),
+    color-mix(in oklab, var(--state-warning) 34%, transparent)
+  );
+  background-repeat: no-repeat;
+  background-size: 100% 0.52em;
+  background-position: 0 88%;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  padding-inline: 0.1em;
+}
+
+.ys-nm-edge[data-orientation="vertical"] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--fade-top, 0px),
+    black calc(100% - var(--fade-bottom, 0px)),
+    transparent
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--fade-top, 0px),
+    black calc(100% - var(--fade-bottom, 0px)),
+    transparent
+  );
+}
+
+.ys-nm-edge[data-orientation="horizontal"] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fade-left, 0px),
+    black calc(100% - var(--fade-right, 0px)),
+    transparent
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fade-left, 0px),
+    black calc(100% - var(--fade-right, 0px)),
+    transparent
+  );
+}
+
+@keyframes ys-lm-stagger-in {
+  from {
+    opacity: 0;
+    transform: var(--lm-from, translate3d(0, 10px, 0));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ys-lm-stagger-item {
+  animation: ys-lm-stagger-in 320ms var(--ease-out-quart) both;
+}
+
+@keyframes ys-lm-marquee-scroll {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.ys-lm-marquee-track {
+  animation: ys-lm-marquee-scroll 14s linear infinite;
+}
+
+:root[data-motion="reduced"] .ys-lm-stagger-item,
+:root[data-motion="reduced"] .ys-lm-marquee-track {
+  animation: none !important;
+  transform: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ys-lm-stagger-item,
+  .ys-lm-marquee-track {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
+@keyframes ys-glass-sheen-sweep {
+  0% {
+    transform: translate3d(-120%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(220%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+.ys-glass-sheen {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklab, var(--foreground) 12%, transparent) 50%,
+    transparent 100%
+  );
+  width: 45%;
+  transform: translate3d(-120%, 0, 0) skewX(-20deg);
+  opacity: 0;
+}
+
+.group:hover .ys-glass-sheen,
+.ys-glass-sheen-active {
+  animation: ys-glass-sheen-sweep 760ms var(--ease-out-quart) forwards;
+}
+
+@keyframes ys-breathing-halo-kf {
+  0%, 100% {
+    transform: scale(0.95);
+    opacity: 0.28;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 0.06;
+  }
+}
+
+.ys-breathing-halo {
+  border: 1.5px solid var(--ys-halo-color, var(--primary));
+  animation: ys-breathing-halo-kf 2.4s ease-in-out infinite;
+}
+
+@keyframes ys-svg-draw {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.ys-svg-draw-check {
+  stroke-dasharray: 32;
+  stroke-dashoffset: 32;
+  animation: ys-svg-draw 340ms var(--ease-out-quart) 60ms forwards;
+}
+
+.ys-svg-draw-cross-1 {
+  stroke-dasharray: 20;
+  stroke-dashoffset: 20;
+  animation: ys-svg-draw 220ms var(--ease-out-quart) 40ms forwards;
+}
+
+.ys-svg-draw-cross-2 {
+  stroke-dasharray: 20;
+  stroke-dashoffset: 20;
+  animation: ys-svg-draw 220ms var(--ease-out-quart) 140ms forwards;
+}
+
+@keyframes ys-check-pop-kf {
+  0% {
+    transform: scale(0.86);
+  }
+  55% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.ys-check-pop {
+  animation: ys-check-pop-kf 360ms var(--ease-spring-pop) forwards;
+}
+
+@keyframes ys-dot-ping-kf {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+.ys-dot-ping {
+  animation: ys-dot-ping-kf 1.6s var(--ease-out-quart) infinite;
+}
+
+@keyframes ys-progress-glint-kf {
+  0% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0.25;
+  }
+}
+
+.ys-progress-glint {
+  background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--background) 55%, transparent));
+  animation: ys-progress-glint-kf 1.4s ease-in-out infinite;
+}
+
+@keyframes ys-confetti-kf {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(0.8);
+    opacity: 1;
+  }
+  80% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(var(--tx, 0px), var(--ty, -32px), 0) rotate(var(--rot, 90deg)) scale(0.4);
+    opacity: 0;
+  }
+}
+
+.ys-confetti-piece {
+  animation: ys-confetti-kf 780ms var(--ease-out-quart) forwards;
+}
+
+@keyframes ys-beacon-kf {
+  0% {
+    transform: scale(0.35);
+    opacity: 0.6;
+  }
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+
+.ys-beacon-ring {
+  border: 1.5px solid var(--ys-beacon-color, var(--primary));
+  animation: ys-beacon-kf 1.8s var(--ease-out-quart) infinite;
+}
+
+.ys-beacon-ring-delayed {
+  animation-delay: 0.75s;
+}
+
+@keyframes ys-skeleton-wave-kf {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+.ys-skeleton-wave::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklab, var(--foreground) 7%, transparent) 50%,
+    transparent 100%
+  );
+  animation: ys-skeleton-wave-kf 1.5s ease-in-out infinite;
+}
+
+@keyframes ys-shake-error-kf {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  18% {
+    transform: translate3d(-6px, 0, 0);
+  }
+  36% {
+    transform: translate3d(5px, 0, 0);
+  }
+  54% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  72% {
+    transform: translate3d(2px, 0, 0);
+  }
+}
+
+.ys-shake-error {
+  animation: ys-shake-error-kf 360ms var(--ease-out-quart);
+}
+
+@keyframes ys-success-flash-kf {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--state-positive) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in oklab, var(--state-positive) 22%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.ys-success-flash {
+  animation: ys-success-flash-kf 660ms var(--ease-out-quart);
+}
+
+:root[data-motion="reduced"] .ys-ripple-wave,
+:root[data-motion="reduced"] .ys-glass-sheen,
+:root[data-motion="reduced"] .ys-breathing-halo,
+:root[data-motion="reduced"] .ys-svg-draw-check,
+:root[data-motion="reduced"] .ys-svg-draw-cross-1,
+:root[data-motion="reduced"] .ys-svg-draw-cross-2,
+:root[data-motion="reduced"] .ys-check-pop,
+:root[data-motion="reduced"] .ys-dot-ping,
+:root[data-motion="reduced"] .ys-progress-glint,
+:root[data-motion="reduced"] .ys-confetti-piece,
+:root[data-motion="reduced"] .ys-beacon-ring,
+:root[data-motion="reduced"] .ys-skeleton-wave::after,
+:root[data-motion="reduced"] .ys-shake-error,
+:root[data-motion="reduced"] .ys-success-flash {
+  animation: none !important;
+  stroke-dashoffset: 0 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ys-ripple-wave,
+  .ys-glass-sheen,
+  .ys-breathing-halo,
+  .ys-svg-draw-check,
+  .ys-svg-draw-cross-1,
+  .ys-svg-draw-cross-2,
+  .ys-check-pop,
+  .ys-dot-ping,
+  .ys-progress-glint,
+  .ys-confetti-piece,
+  .ys-beacon-ring,
+  .ys-skeleton-wave::after,
+  .ys-shake-error,
+  .ys-success-flash {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+}

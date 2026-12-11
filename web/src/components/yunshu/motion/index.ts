@@ -1,5 +1,11 @@
 export * from "./MotionPrimitives";
 export { DetentRuler, type DetentRulerProps } from "./DetentRuler";
 export { useExitGhosts } from "./ExitGhost";
+export * from "./TextMotion";
+export * from "./SurfaceMotion";
+export * from "./ListMotion";
+export * from "./FeedbackMotion";
+export * from "./NavigationMotion";
+export { MotionStudioSection, type MotionStudioSectionProps } from "./MotionStudioSection";
 export * from "@/lib/motion/physics";
 export * from "@/lib/motion/use-motion";

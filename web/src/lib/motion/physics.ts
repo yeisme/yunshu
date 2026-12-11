@@ -12,6 +12,17 @@ export const SPRINGS = {
   lift: { zeta: 0.68, omega: 18.3 }, // 500ms，过冲 5.4%：卡包抽卡
 } as const satisfies Record<string, SpringConfig>;
 
+/** 扩展弹簧预设（供新开源动效组件与 Motion Studio 使用，保持附录 B SPRINGS 契约不变）。 */
+export const EXTENDED_SPRINGS = {
+  ...SPRINGS,
+  gentle: { zeta: 0.9, omega: 12.5 }, // 550ms，近无过冲：页面切入、手风琴展开
+  snappy: { zeta: 0.78, omega: 26.0 }, // 300ms，干脆回弹：按钮按压、Tooltip、标签切换
+  bouncy: { zeta: 0.45, omega: 22.0 }, // 620ms，活泼过冲：徽章弹出、图标微交互
+  velvet: { zeta: 0.96, omega: 15.0 }, // 430ms，临界阻尼顺滑：模态框、抽屉
+  taut: { zeta: 0.88, omega: 32.0 }, // 220ms，极快响应：Hover 指示器、快捷键反馈
+  elasticSoft: { zeta: 0.58, omega: 16.4 }, // 650ms，柔和弹性：卡片翻转、3D 落位
+} as const satisfies Record<string, SpringConfig>;
+
 /** 半隐式欧拉单步；返回 [x, v]。 */
 export function stepSpring(x: number, v: number, target: number, cfg: SpringConfig, dt: number): [number, number] {
   const a = -2 * cfg.zeta * cfg.omega * v - cfg.omega * cfg.omega * (x - target);
@@ -255,9 +266,82 @@ export function dayToIndex(day: number, days: readonly number[]): number {
 }
 
 export const easeOutQuart = (t: number): number => 1 - (1 - t) ** 4;
+export const easeOutExpo = (t: number): number => (t >= 1 ? 1 : t <= 0 ? 0 : 1 - 2 ** (-10 * t));
+export const easeInOutCubic = (t: number): number => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+export const easeOutBack = (t: number, s = 1.70158): number => 1 + (s + 1) * (t - 1) ** 3 + s * (t - 1) ** 2;
+export const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
 
 /** 整数分插值：每一帧都是安全整数（money-frontend 契约精神）。 */
 export function lerpMinor(from: number, to: number, t: number): number {
   // Work from the nearer endpoint to preserve exact cents across large sign changes.
   return Math.round(t <= 0.5 ? from + (to - from) * t : to + (from - to) * (1 - t));
+}
+
+export type StaggerPattern = "linear" | "reverse" | "center-out" | "radial";
+
+export interface StaggerDelayOptions {
+  baseMs?: number;
+  stepMs?: number;
+  maxMs?: number;
+  pattern?: StaggerPattern;
+  columns?: number;
+}
+
+/** 计算列表或 2D 网格元素的交错延迟（ms），带上限封顶防止长列表拖沓。 */
+export function computeStaggerDelay(index: number, count: number, opts: StaggerDelayOptions = {}): number {
+  const { baseMs = 0, stepMs = 36, maxMs = 420, pattern = "linear", columns = 1 } = opts;
+  if (count <= 1 || index < 0) return baseMs;
+  const safeIdx = Math.min(index, count - 1);
+  let rank = safeIdx;
+  if (pattern === "reverse") {
+    rank = count - 1 - safeIdx;
+  } else if (pattern === "center-out") {
+    const mid = (count - 1) / 2;
+    rank = Math.abs(safeIdx - mid);
+  } else if (pattern === "radial" && columns > 1) {
+    const rows = Math.ceil(count / columns);
+    const r = Math.floor(safeIdx / columns);
+    const c = safeIdx % columns;
+    const midR = (rows - 1) / 2;
+    const midC = (columns - 1) / 2;
+    rank = Math.hypot(r - midR, c - midC);
+  }
+  return Math.round(baseMs + Math.min(maxMs, rank * stepMs));
+}
+
+/** 2D 磁吸位移：指针进入半径内时返回平滑偏移量（px）。 */
+export function computeMagneticPull2D(
+  dx: number,
+  dy: number,
+  radius = 64,
+  strength = 0.35,
+): { x: number; y: number; active: boolean } {
+  const dist = Math.hypot(dx, dy);
+  if (dist >= radius || radius <= 0) return { x: 0, y: 0, active: false };
+  const falloff = (1 - dist / radius) * strength;
+  return { x: dx * falloff, y: dy * falloff, active: true };
+}
+
+/** 归一化坐标 [-1, 1] → 3D 卡片倾角与高光坐标（百分比 0..100）。 */
+export function computeTilt3D(
+  normX: number,
+  normY: number,
+  maxDeg = 10,
+): { rotateX: number; rotateY: number; glareX: number; glareY: number } {
+  const nx = Math.max(-1, Math.min(1, normX));
+  const ny = Math.max(-1, Math.min(1, normY));
+  return {
+    rotateX: Number((-ny * maxDeg).toFixed(2)),
+    rotateY: Number((nx * maxDeg).toFixed(2)),
+    glareX: Number(((nx + 1) * 50).toFixed(1)),
+    glareY: Number(((ny + 1) * 50).toFixed(1)),
+  };
+}
+
+/** macOS Dock 邻近余弦放大曲线：距离中心越近缩放越大，超出半径回落为 1。 */
+export function computeDockScale(distancePx: number, maxScale = 1.45, radiusPx = 120): number {
+  const d = Math.abs(distancePx);
+  if (d >= radiusPx || radiusPx <= 0 || maxScale <= 1) return 1;
+  const wave = 0.5 * (1 + Math.cos((Math.PI * d) / radiusPx));
+  return Number((1 + (maxScale - 1) * wave).toFixed(4));
 }
