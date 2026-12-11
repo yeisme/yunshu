@@ -95,12 +95,7 @@ func OpenHubStore(dataDir string, clock func() time.Time, opts ...StoreOption) (
 	}
 
 	dbPath := filepath.Join(absDir, "hub.db")
-	u := url.URL{
-		Scheme:   "file",
-		Path:     filepath.ToSlash(dbPath),
-		RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(2)&_txlock=immediate",
-	}
-	db, err := sql.Open("sqlite", u.String())
+	db, err := sql.Open("sqlite", sqliteFileURI(dbPath, "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(2)&_txlock=immediate"))
 	if err != nil {
 		return nil, err
 	}
@@ -129,6 +124,15 @@ func OpenHubStore(dataDir string, clock func() time.Time, opts ...StoreOption) (
 		return nil, err
 	}
 	return st, nil
+}
+
+func sqliteFileURI(path, query string) string {
+	p := filepath.ToSlash(path)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	u := url.URL{Scheme: "file", Path: p, RawQuery: query}
+	return u.String()
 }
 
 // Close closes the underlying SQLite connection.
