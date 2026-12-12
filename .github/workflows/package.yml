@@ -13,7 +13,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify-release-meta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify release tag matches web/mygo.config.ts version
+        shell: bash
+        run: |
+          set -euo pipefail
+          config_version=$(sed -n 's/^[[:space:]]*version:[[:space:]]*"\([^"]*\)".*/\1/p' web/mygo.config.ts | head -n 1)
+          test -n "$config_version"
+          echo "web/mygo.config.ts version=$config_version"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag_version="${GITHUB_REF_NAME#v}"
+            if [[ "$tag_version" != "$config_version" ]]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} does not match web/mygo.config.ts version (${config_version}). Bump web/mygo.config.ts before tagging."
+              exit 1
+            fi
+            echo "Verified tag ${GITHUB_REF_NAME} == ${config_version}"
+          else
+            echo "Non-tag dispatch (${GITHUB_REF}); skipping strict tag-to-config equality check."
+          fi
+
   package-macos:
+    needs: [verify-release-meta]
     runs-on: macos-latest
     timeout-minutes: 25
     env:
@@ -35,6 +61,8 @@ jobs:
             cmd/yunshu/go.sum
             cmd/yunshu-mcp/go.mod
             cmd/yunshu-mcp/go.sum
+            server/go.mod
+            server/go.sum
       - &setup-node
         uses: actions/setup-node@v7
         with:
@@ -105,6 +133,7 @@ jobs:
           retention-days: 7
 
   package-linux:
+    needs: [verify-release-meta]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -123,6 +152,10 @@ jobs:
           cache-dependency-path: *go-dependencies
       - *setup-node
       - *setup-bun
+      - uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('web/bun.lock') }}
       - name: Build and stage Linux packages and tools
         working-directory: web
         shell: bash
@@ -149,6 +182,7 @@ jobs:
           retention-days: 7
 
   package-windows:
+    needs: [verify-release-meta]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -227,8 +261,59 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  package-yunshud:
+    needs: [verify-release-meta]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache: true
+          cache-dependency-path: *go-dependencies
+      - name: Test and cross-compile yunshud sync server binaries
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test ./...
+
+          dist="$RUNNER_TEMP/yunshu-yunshud"
+          mkdir -p "$dist"
+
+          targets=(
+            "linux amd64 yunshud-linux-amd64"
+            "linux arm64 yunshud-linux-arm64"
+            "darwin arm64 yunshud-darwin-arm64"
+            "darwin amd64 yunshud-darwin-amd64"
+            "windows amd64 yunshud-windows-amd64.exe"
+          )
+          for target in "${targets[@]}"; do
+            read -r goos goarch out <<< "$target"
+            GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
+              go build -trimpath -ldflags="-s -w" -o "$dist/$out" ./cmd/yunshud
+          done
+
+          (
+            cd "$dist"
+            sha256sum yunshud-* > SHA256SUMS-yunshud.txt
+            sha256sum -c SHA256SUMS-yunshud.txt
+          )
+      - uses: actions/upload-artifact@v7
+        with:
+          name: yunshu-yunshud
+          path: ${{ runner.temp }}/yunshu-yunshud/
+          if-no-files-found: error
+          retention-days: 7
+
   release:
-    needs: [package-macos, package-linux, package-windows]
+    needs: [verify-release-meta, package-macos, package-linux, package-windows, package-yunshud]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -252,7 +337,7 @@ jobs:
 
           dist="$RUNNER_TEMP/release-dist"
           mkdir -p "$dist"
-          for platform in macos linux-amd64 linux-arm64 windows; do
+          for platform in macos linux-amd64 linux-arm64 windows yunshud; do
             src="$RUNNER_TEMP/release-in/yunshu-$platform"
             (cd "$src" && sha256sum -c "SHA256SUMS-$platform.txt")
             for file in "$src"/*; do

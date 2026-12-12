@@ -4,7 +4,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
 import { ThemeProvider } from "@/lib/theme";
 import { WorkspaceProvider } from "@/lib/go";
-import { AuthProvider } from "@/lib/auth-context";
 import { installHttpRpcRuntime } from "@/lib/go-rpc";
 import { logger } from "@/lib/logger";
 import App from "./App";
@@ -60,9 +59,7 @@ createRoot(document.getElementById("root")!).render(
       <ThemeProvider>
         <TooltipProvider delayDuration={200}>
           <WorkspaceProvider>
-            <AuthProvider>
-              <App />
-            </AuthProvider>
+            <App />
           </WorkspaceProvider>
         </TooltipProvider>
       </ThemeProvider>

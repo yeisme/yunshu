@@ -199,7 +199,7 @@ export function GoalVisionCover({ dataset, goalId, goalName, category }: GoalVis
           data-testid={`goal-vision-trigger-${goalId}`}
           aria-label={`为「${goalName}」更换画面或打开灵感图集`}
           className={cn(
-            "absolute top-2.5 right-2.5 h-8 gap-1.5 border-border bg-card px-2.5 text-xs font-medium text-foreground shadow-sm hover:bg-accent",
+            "absolute top-2.5 right-2.5 h-8 gap-1.5 border-border bg-card px-2.5 text-xs font-medium text-foreground shadow-sm hover:bg-accent dark:bg-card dark:hover:bg-accent",
             "opacity-0 transition-opacity duration-150 group-hover/cover:opacity-100 group-focus-within/cover:opacity-100 focus-visible:opacity-100",
             "max-md:h-9 max-md:opacity-100 motion-reduce:transition-none",
           )}

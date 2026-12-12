@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [web, internal, cmd/yunshu, cmd/yunshu-mcp]
+        module: [web, internal, cmd/yunshu, cmd/yunshu-mcp, server]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,9 +39,20 @@ jobs:
             cmd/yunshu/go.sum
             cmd/yunshu-mcp/go.mod
             cmd/yunshu-mcp/go.sum
-      - name: Build, vet, and test (CGO_ENABLED=0)
+            server/go.mod
+            server/go.sum
+      - name: Format, build, vet, and test (CGO_ENABLED=0)
         working-directory: ${{ matrix.module }}
-        run: go build ./... && go vet ./... && go test ./...
+        shell: bash
+        run: |
+          set -euo pipefail
+          unformatted=$(gofmt -l . | grep -Ev '(^|/)node_modules(/|$)' || true)
+          if [[ -n "$unformatted" ]]; then
+            echo "::error::Unformatted Go files in ${{ matrix.module }}:"
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
+          go build ./... && go vet ./... && go test ./...
 
   fe:
     runs-on: ubuntu-latest
@@ -68,6 +79,10 @@ jobs:
       - run: bun run typecheck
       - run: bun test
       - run: bun run build:web
+      - name: Verify GitHub Pages showcase typecheck & build
+        run: |
+          bunx tsc -p showcase/tsconfig.json
+          bun run build:pages
       - uses: actions/upload-artifact@v7
         with:
           name: web-dist
@@ -117,14 +132,10 @@ jobs:
           fi
       - name: Run four dark-mode CDP audits with Chrome
         shell: bash
-        working-directory: web
         run: |
-          if ! (node tools/a11y-audit.mjs --dark && node tools/layout-audit.mjs --dark && node tools/mobile-audit.mjs --dark && node tools/m4-interaction-audit.mjs --dark); then
+          if ! ./tools/gate/run.sh --only audits --dark; then
             echo "Retrying dark-mode CDP audits once"
-            node tools/a11y-audit.mjs --dark
-            node tools/layout-audit.mjs --dark
-            node tools/mobile-audit.mjs --dark
-            node tools/m4-interaction-audit.mjs --dark
+            ./tools/gate/run.sh --only audits --dark
           fi
 
   contracts:
@@ -142,13 +153,17 @@ jobs:
           cache: true
           cache-dependency-path: *go-dependencies
       - *setup-node
-      - name: Check packaging scripts and workflows
+      - name: Check packaging scripts, git hooks, and workflows
         shell: bash
         run: |
-          for script in web/build-macos.sh web/build-linux.sh web/build-windows.sh; do
+          for script in web/build-macos.sh web/build-linux.sh web/build-windows.sh .githooks/pre-commit .githooks/pre-push; do
             bash -n "$script"
           done
-          ruby -ryaml -e 'ARGV.each { |file| YAML.parse_file(file) }' .github/workflows/ci.yml .github/workflows/package.yml
+          ruby -ryaml -e 'ARGV.each { |file| YAML.parse_file(file) }' \
+            .github/workflows/ci.yml \
+            .github/workflows/package.yml \
+            .github/workflows/pages.yml \
+            deploy/docker-compose.yml
       - name: Run contract checks
         shell: bash
         run: ./tools/gate/run.sh --only contracts
@@ -161,7 +176,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [internal, web, cmd/yunshu, cmd/yunshu-mcp]
+        module: [internal, web, cmd/yunshu, cmd/yunshu-mcp, server]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -171,14 +186,40 @@ jobs:
           go-version-file: ${{ matrix.module }}/go.mod
           cache: true
           cache-dependency-path: *go-dependencies
-      - name: Build, vet, and test on Windows (CGO_ENABLED=0)
+      - name: Format, build, vet, and test on Windows (CGO_ENABLED=0)
         working-directory: ${{ matrix.module }}
         shell: pwsh
-        run: go build ./... && go vet ./... && go test ./...
+        run: |
+          $unformatted = @(gofmt -l . | Where-Object { $_ -and $_ -notmatch '(^|[\\/])node_modules([\\/]|$)' })
+          if ($unformatted.Count -gt 0) {
+            Write-Error ("Unformatted Go files:`n" + ($unformatted -join "`n"))
+            exit 1
+          }
+          go build ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build yunshud Docker image and verify binary + web dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -f deploy/Dockerfile -t yunshu-smoke:ci .
+          docker run --rm --entrypoint /usr/local/bin/yunshud yunshu-smoke:ci version
+          docker run --rm --entrypoint /bin/sh yunshu-smoke:ci -c 'test -s /opt/yunshu/web/dist/index.html'
 
   gate:
     name: gate
-    needs: [go, fe, audits, contracts, windows-go]
+    needs: [go, fe, audits, contracts, windows-go, docker-smoke]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -191,6 +232,7 @@ jobs:
           AUDITS_RESULT: ${{ needs.audits.result }}
           CONTRACTS_RESULT: ${{ needs.contracts.result }}
           WINDOWS_GO_RESULT: ${{ needs.windows-go.result }}
+          DOCKER_SMOKE_RESULT: ${{ needs.docker-smoke.result }}
         run: |
           failed=0
           summary_rows=""
@@ -199,7 +241,8 @@ jobs:
             "fe:${FE_RESULT}" \
             "audits:${AUDITS_RESULT}" \
             "contracts:${CONTRACTS_RESULT}" \
-            "windows-go:${WINDOWS_GO_RESULT}"; do
+            "windows-go:${WINDOWS_GO_RESULT}" \
+            "docker-smoke:${DOCKER_SMOKE_RESULT}"; do
             job="${pair%%:*}"
             res="${pair#*:}"
             echo "gate check: ${job}=${res}"
@@ -219,7 +262,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           if [[ "$failed" -ne 0 ]]; then
-            echo "::error::All prerequisite jobs (go, fe, audits, contracts, windows-go) must succeed."
+            echo "::error::All prerequisite jobs (go, fe, audits, contracts, windows-go, docker-smoke) must succeed."
             exit 1
           fi
-          echo "All prerequisite jobs succeeded: go, fe, audits, contracts, windows-go."
+          echo "All prerequisite jobs succeeded: go, fe, audits, contracts, windows-go, docker-smoke."

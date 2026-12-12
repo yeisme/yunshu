@@ -1,0 +1,50 @@
+# Keep Docker build context small, reproducible, and free of host binaries or personal data.
+.git
+.github
+.githooks
+.gate
+.pi
+.pi-bg
+.firecrawl
+.DS_Store
+**/.DS_Store
+.env
+.env.*
+!.env.example
+
+# Host JS dependencies & build outputs
+node_modules
+web/node_modules
+web/build
+web/dist
+web/dist-pages
+dist
+
+# Local Go binaries, test artifacts & runtime state
+*.test
+*.tmp
+server/yunshud
+server/yunshud.exe
+server/yunshu-hub-data
+cmd/yunshu/yunshu
+cmd/yunshu/yunshu.exe
+cmd/yunshu/yunshu-cli.exe
+cmd/yunshu-mcp/yunshu-mcp
+cmd/yunshu-mcp/yunshu-mcp.exe
+yunshu-preview
+yunshu-preview.exe
+spike/native/yunshu-native-spike
+
+# Personal SQLite ledgers & backups
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.ysarchive.zip
+internal/backup/testdata
+
+# Docs & repo automation not needed to build yunshud or web/dist
+docs
+tools
+spike

@@ -70,8 +70,8 @@ func main() {
 		os.Exit(2)
 	}
 	c := check{positions: token.NewFileSet()}
-	modules := []string{"internal"}
-	optional := map[string]bool{"app": true, "server": true}
+	modules := []string{"internal", "server"}
+	optional := map[string]bool{"app": true}
 	if os.Args[1] == "money" {
 		modules = []string{"app", "cmd/yunshu", "cmd/yunshu-mcp", "internal", "server", "web"}
 	}

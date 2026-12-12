@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -63,6 +63,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { GoalProgressRing, type RingTone } from "@/components/yunshu/GoalProgressRing";
+import { clampWithRubber, estimateVelocity, projectRelease } from "@/lib/motion/physics";
+import { readMotionMode } from "@/lib/motion/use-motion";
 import { formatUserError, LoadError } from "@/components/yunshu/EmptyState";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { RubberStamp } from "@/components/yunshu/motion/MotionPrimitives";
@@ -892,11 +894,74 @@ function GoalCard({
   );
 }
 
+export interface GoalStageCardPose {
+  tx: number;
+  ty: number;
+  tz: number;
+  rotY: number;
+  scale: number;
+  opacity: number;
+  blurPx: number;
+  zIndex: number;
+}
+
+/** 计算目标愿景舞台单卡 3D 姿态：桌面端扇形叠放，移动端 88% 宽卡 + 两侧露边横滑。 */
+export function computeGoalStageCardPose(
+  offset: number,
+  isMobile: boolean,
+  stageWidth = 360,
+): GoalStageCardPose {
+  const abs = Math.abs(offset);
+  if (isMobile) {
+    const clamped = Math.min(abs, 2.2);
+    const step = Math.round(Math.max(244, Math.min(330, stageWidth * 0.86)));
+    const tx = offset === 0 ? 0 : Number((offset * step).toFixed(1));
+    const ty = clamped === 0 ? 0 : Number((Math.min(abs, 1.8) * 8).toFixed(1));
+    const tz = clamped === 0 ? 0 : -Math.round(clamped * 44);
+    const rotY = offset === 0 ? 0 : Number(Math.max(-12, Math.min(12, -offset * 9)).toFixed(2));
+    const scale = Number(Math.max(0.86, 1 - Math.min(abs, 1.8) * 0.08).toFixed(4));
+    const opacity = Number((abs <= 0.05 ? 1 : Math.max(0.28, 1 - Math.min(abs, 2) * 0.34)).toFixed(3));
+    const blurPx = abs <= 0.65 ? 0 : Number(Math.min(1.4, (abs - 0.65) * 1.1).toFixed(2));
+    return { tx, ty, tz, rotY, scale, opacity, blurPx, zIndex: 30 - Math.round(abs * 8) };
+  }
+  const tx = offset === 0 ? 0 : Number((offset * 124).toFixed(1));
+  const ty = abs === 0 ? 0 : Number((abs * 8).toFixed(1));
+  const tz = abs === 0 ? 0 : -Math.round(abs * 68);
+  const rotY = offset === 0 ? 0 : Number((-offset * 7).toFixed(2));
+  const scale = Number(Math.max(0.82, 1 - abs * 0.085).toFixed(4));
+  const opacity = Number(Math.max(0.35, 1 - abs * 0.28).toFixed(3));
+  const blurPx = abs <= 0.15 ? 0 : abs <= 1.2 ? 0.8 : 1.8;
+  return { tx, ty, tz, rotY, scale, opacity, blurPx, zIndex: 30 - Math.round(abs * 8) };
+}
+
+/** 结合水平拖拽位移与末速度投射目标落点索引（单次手势按 ±1 翻页夹紧，避免宽卡快滑误过冲）。 */
+export function resolveGoalSwipeTarget(
+  startIdx: number,
+  count: number,
+  dragDeltaPx: number,
+  velocityIndexPerSec: number,
+  stepPx = 300,
+): number {
+  if (count <= 1) return 0;
+  const safeStep = Math.max(120, stepPx);
+  const rawIdx = startIdx - dragDeltaPx / safeStep;
+  const projected = projectRelease(rawIdx, velocityIndexPerSec, 0.16);
+  let target = Math.round(projected);
+  if (Math.abs(dragDeltaPx) >= 42 || Math.abs(velocityIndexPerSec) >= 0.85) {
+    const dir = Math.sign(Math.abs(dragDeltaPx) >= 42 ? -dragDeltaPx : velocityIndexPerSec);
+    const next = startIdx + dir;
+    target = dir > 0 ? Math.max(next, target) : Math.min(next, target);
+  }
+  const paged = Math.max(startIdx - 1, Math.min(startIdx + 1, target));
+  return Math.max(0, Math.min(count - 1, paged));
+}
+
 /**
- * 目标悬浮 3D 愿景舞台（v2.1）：
- * 放大呈现当前聚焦目标，后方隐约露出的相邻目标卡片支持悬停微清晰探头与点击切换。
+ * 目标悬浮 3D 愿景舞台（v2.4）：
+ * 桌面端放大呈现当前聚焦目标并支持两侧露边点击/箭头/方向键切换；
+ * 移动端升级为 88% 宽卡 3D 露边手势滑切（含橡皮筋阻尼与惯性落位）。
  */
-function GoalFloatingStage({
+export function GoalFloatingStage({
   goals,
   asOf,
   dataset,
@@ -910,7 +975,21 @@ function GoalFloatingStage({
   onEditGoal: (goal: Goal) => void;
 }) {
   const isMobile = useIsMobile();
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageWidth, setStageWidth] = useState(360);
   const [activeIdx, setActiveIdx] = useState(0);
+  const [dragOffsetIdx, setDragOffsetIdx] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{
+    id: number;
+    startX: number;
+    startY: number;
+    startIdx: number;
+    stepPx: number;
+    captured: boolean;
+    samples: { t: number; x: number }[];
+  } | null>(null);
+  const suppressClickRef = useRef(false);
   const safeIdx = Math.min(activeIdx, Math.max(0, goals.length - 1));
 
   useEffect(() => {
@@ -919,15 +998,115 @@ function GoalFloatingStage({
     }
   }, [activeIdx, goals.length]);
 
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const sync = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setStageWidth(w);
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   const activeGoal = goals[safeIdx];
   if (!activeGoal || goals.length < 2) return null;
 
   const goTo = (next: number) => {
     const clamped = Math.max(0, Math.min(goals.length - 1, next));
     setActiveIdx(clamped);
+    setDragOffsetIdx(0);
     const target = goals[clamped];
     if (target) onFocusGoal(target.goal_id);
   };
+
+  const handleStageKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      goTo(safeIdx - 1);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      goTo(safeIdx + 1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      goTo(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      goTo(goals.length - 1);
+    }
+  };
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input, select, textarea")) return;
+    const stepPx = isMobile ? Math.max(244, Math.min(330, stageWidth * 0.86)) : 240;
+    dragRef.current = {
+      id: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startIdx: safeIdx,
+      stepPx,
+      captured: false,
+      samples: [{ t: e.timeStamp, x: safeIdx }],
+    };
+    suppressClickRef.current = false;
+  };
+
+  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d || d.id !== e.pointerId) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (!d.captured) {
+      if (Math.abs(dx) <= 8 || Math.abs(dx) <= 1.2 * Math.abs(dy)) return;
+      d.captured = true;
+      suppressClickRef.current = true;
+      setDragging(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic pointer events in tests may not hold active capture
+      }
+    }
+    const rawIdx = d.startIdx - dx / d.stepPx;
+    const bounded =
+      readMotionMode() === "reduced"
+        ? Math.max(0, Math.min(goals.length - 1, rawIdx))
+        : clampWithRubber(rawIdx, 0, goals.length - 1, 0.35);
+    d.samples = d.samples.filter((s) => e.timeStamp - s.t <= 80);
+    d.samples.push({ t: e.timeStamp, x: bounded });
+    setDragOffsetIdx(bounded - d.startIdx);
+  };
+
+  const finishDrag = (e: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const d = dragRef.current;
+    if (!d || d.id !== e.pointerId) return;
+    dragRef.current = null;
+    if (d.captured) {
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore capture release errors on detached pointers
+      }
+    }
+    setDragging(false);
+    if (!d.captured || cancelled) {
+      setDragOffsetIdx(0);
+      return;
+    }
+    const dx = e.clientX - d.startX;
+    const velocity = estimateVelocity(d.samples, 80);
+    const next = resolveGoalSwipeTarget(d.startIdx, goals.length, dx, velocity, d.stepPx);
+    goTo(next);
+  };
+
+  const visualIndex = safeIdx + dragOffsetIdx;
 
   return (
     <section
@@ -938,33 +1117,46 @@ function GoalFloatingStage({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="text-sm font-semibold text-foreground">愿景聚焦卡组</span>
-          <span className="num rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+          <span
+            data-testid="goals-stage-counter"
+            className="num rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
+          >
             {safeIdx + 1} / {goals.length}
           </span>
         </div>
-        <span className="text-xs text-muted-foreground">点击两侧悬浮卡片或左右箭头切换，快速检视目标达成节奏</span>
+        <span className="text-xs text-muted-foreground">
+          {isMobile ? "左右滑动切换目标，轻点按钮展开试算" : "点击两侧悬浮卡片或左右箭头切换，快速检视目标达成节奏"}
+        </span>
       </div>
 
-      <div className="ys-goal-stage relative min-h-[16.5rem] overflow-x-clip py-2 max-md:min-h-[18.5rem]">
+      <div
+        ref={stageRef}
+        role="region"
+        aria-roledescription="carousel"
+        aria-label="目标愿景轮播"
+        tabIndex={0}
+        data-mobile-scroll="goals-floating-stage"
+        data-dragging={dragging ? "true" : undefined}
+        onKeyDown={handleStageKeyDown}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={(e) => finishDrag(e, false)}
+        onPointerCancel={(e) => finishDrag(e, true)}
+        className="ys-goal-stage relative min-h-[16.5rem] overflow-x-clip rounded-2xl py-2 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-[17.5rem]"
+      >
         {goals.map((g, idx) => {
-          const offset = idx - safeIdx;
+          const offset = idx - visualIndex;
           const abs = Math.abs(offset);
-          if (abs > 2) return null;
-          const isActive = offset === 0;
-          const isPeek = abs >= 1 && abs <= 2;
+          if (abs > 2.2) return null;
+          const isActive = idx === safeIdx;
+          const isPeek = !isActive && abs <= 2.2;
           const tier = TIER[g.feasibility.tier] ?? TIER.insufficient_data!;
           const Icon = CAT_ICON[g.category as keyof typeof CAT_ICON] ?? Target;
           const p = g.progress;
           const currency = g.currency || "CNY";
           const hasTarget = g.target_amount_minor != null;
           const daysLeft = daysBetween(asOf, g.funds_needed_by);
-          const tx = isMobile ? 0 : offset * 124;
-          const ty = isMobile ? abs * 10 : abs * 8;
-          const tz = -abs * 68;
-          const rotY = isMobile ? 0 : -offset * 7;
-          const scale = isMobile ? Math.max(0.88, 1 - abs * 0.055) : Math.max(0.82, 1 - abs * 0.085);
-          const opacity = Math.max(0.35, 1 - abs * 0.28);
-          const blurPx = abs === 0 ? 0 : abs === 1 ? 0.8 : 1.8;
+          const pose = computeGoalStageCardPose(offset, isMobile, stageWidth);
 
           return (
             <div
@@ -972,13 +1164,23 @@ function GoalFloatingStage({
               data-active={isActive ? "true" : "false"}
               data-peek={isPeek ? "true" : "false"}
               data-testid={isActive ? "goals-stage-active" : `goals-stage-peek-${g.goal_id}`}
-              onClick={!isActive ? () => goTo(idx) : undefined}
+              onClick={
+                !isActive
+                  ? () => {
+                      if (suppressClickRef.current) {
+                        suppressClickRef.current = false;
+                        return;
+                      }
+                      goTo(idx);
+                    }
+                  : undefined
+              }
               aria-hidden={!isActive || undefined}
               style={{
-                transform: `translate3d(calc(-50% + ${tx}px), ${ty}px, ${tz}px) rotateY(${rotY}deg) scale(${scale})`,
-                opacity,
-                zIndex: 30 - abs * 8,
-                filter: blurPx > 0 ? `blur(${blurPx}px)` : undefined,
+                transform: `translate3d(calc(-50% + ${pose.tx}px), ${pose.ty}px, ${pose.tz}px) rotateY(${pose.rotY}deg) scale(${pose.scale})`,
+                opacity: pose.opacity,
+                zIndex: pose.zIndex,
+                filter: pose.blurPx > 0 ? `blur(${pose.blurPx}px)` : undefined,
               }}
               className="ys-goal-deck-card overflow-hidden p-6 max-md:p-4"
             >
@@ -1163,6 +1365,7 @@ export default function GoalsPage() {
   const [archivingGoal, setArchivingGoal] = useState<GoalSnapshot | null>(null);
   const [baselineDialogOpen, setBaselineDialogOpen] = useState(false);
   const [liveMsg, setLiveMsg] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
   const [highlightedGoalId, setHighlightedGoalId] = useState<string | null>(null);
   const [visibleTimelineBuckets, setVisibleTimelineBuckets] = useState<readonly TimelineBucketId[]>([]);
 
@@ -1315,10 +1518,18 @@ export default function GoalsPage() {
   );
 
   const handleRefreshAll = () => {
+    if (refreshing) return;
+    setRefreshing(true);
     invalidateQueryCache();
     goals.reload();
     persisted.reload();
   };
+
+  useEffect(() => {
+    if (!refreshing || goals.loading) return;
+    const timer = window.setTimeout(() => setRefreshing(false), 240);
+    return () => window.clearTimeout(timer);
+  }, [goals.loading, refreshing]);
 
   const openCreate = () => {
     setFormMode("create");
@@ -1377,6 +1588,19 @@ export default function GoalsPage() {
 
         {activeTab === "planner" && s && !isRealEmpty && (
           <div className="flex items-center gap-2 pb-1.5 max-md:pt-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-8 gap-1.5 text-xs text-muted-foreground transition-[color,opacity] duration-200 ease-out hover:text-foreground max-md:h-9"
+              onClick={handleRefreshAll}
+              disabled={refreshing}
+              aria-busy={refreshing}
+              data-testid="goals-refresh-btn"
+            >
+              <RotateCcw className={cn("size-3.5", refreshing && "ys-refreshing-icon")} strokeWidth={1.75} aria-hidden="true" />
+              {refreshing ? "正在更新" : "刷新数据"}
+            </Button>
             <Button
               type="button"
               size="sm"

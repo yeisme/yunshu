@@ -2,6 +2,7 @@
 *.test
 web/build/
 web/dist/
+web/dist-pages/
 spike/native/yunshu-native-spike
 yunshu-preview
 yunshu-preview.exe
@@ -34,12 +35,15 @@ dist/
 *.sqlite3
 *.ysarchive.zip
 
-# CLI / MCP 本地构建产物
+# CLI / MCP / Sync Server 本地构建与运行产物
 cmd/yunshu/yunshu
 cmd/yunshu/yunshu.exe
 cmd/yunshu/yunshu-cli.exe
 cmd/yunshu-mcp/yunshu-mcp
 cmd/yunshu-mcp/yunshu-mcp.exe
+server/yunshud
+server/yunshud.exe
+server/yunshu-hub-data/
 
 # Runtime backup test artifact inspected by backup-plaintext-check.sh
 internal/backup/testdata/

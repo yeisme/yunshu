@@ -41,19 +41,31 @@ export async function run(ctx) {
   }
 
   const scripts = activeScripts(ctx.root);
+  const themes = ctx.args.bothThemes
+    ? ["light", "dark"]
+    : ctx.args.dark
+      ? ["dark"]
+      : ["light"];
   try {
-    const items = await Promise.all(scripts.map(async (script) => {
-      const command = [process.execPath, `tools/${script}`];
-      const executed = await ctx.run(command, { cwd: "web", env, timeoutMs: 180_000 });
-      return {
-        name: script,
-        ok: executed.code === 0,
-        ms: executed.ms,
-        output: commandOutput(`node tools/${script}`, executed),
-      };
-    }));
+    const items = [];
+    for (const theme of themes) {
+      const themeArgs = theme === "dark" ? ["--dark"] : [];
+      const batch = await Promise.all(scripts.map(async (script) => {
+        const command = [process.execPath, `tools/${script}`, ...themeArgs];
+        const executed = await ctx.run(command, { cwd: "web", env, timeoutMs: 180_000 });
+        const displayName = theme === "dark" ? `${script} --dark` : script;
+        return {
+          name: displayName,
+          ok: executed.code === 0,
+          ms: executed.ms,
+          output: commandOutput(`node tools/${script}${theme === "dark" ? " --dark" : ""}`, executed),
+        };
+      }));
+      items.push(...batch);
+    }
     const passed = items.filter((item) => item.ok).length;
-    return { ok: passed === scripts.length, detail: `${passed}/${scripts.length} CDP 审计通过`, items };
+    const themeLabel = themes.length === 2 ? "亮+暗双主题" : themes[0] === "dark" ? "暗色主题" : "浅色主题";
+    return { ok: passed === items.length, detail: `${passed}/${items.length} CDP 审计通过（${themeLabel}）`, items };
   } finally {
     if (previewServer) await previewServer.close();
   }

@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { AuthProvider } from "@/lib/auth-context";
 import { getDefaultKeyBindings } from "@/lib/keymap";
 import { WorkspaceProvider } from "@/lib/go";
 import { ThemeProvider } from "@/lib/theme";
@@ -50,9 +49,7 @@ function renderAppForPlatform(navPlatform: string, navUserAgent: string): string
       <ThemeProvider>
         <TooltipProvider delayDuration={200}>
           <WorkspaceProvider>
-            <AuthProvider>
-              <App />
-            </AuthProvider>
+            <App />
           </WorkspaceProvider>
         </TooltipProvider>
       </ThemeProvider>,

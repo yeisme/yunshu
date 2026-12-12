@@ -38,6 +38,10 @@ var clockExceptions = []clockUse{
 
 	// CLI clock already normalizes to the shared Shanghai zone.
 	{"internal/cli/cli.go", "Run", "clock = func() time.Time { return time.Now().In(model.Shanghai) }"},
+
+	// Sync hub server default DI clocks normalize to model.Shanghai.
+	{"server/cmd/yunshud/main.go", "defaultRunConfig", "clock:  func() time.Time { return time.Now().In(model.Shanghai) },"},
+	{"server/cmd/yunshud/main.go", "runWithConfig", "cfg.clock = func() time.Time { return time.Now().In(model.Shanghai) }"},
 }
 
 func timeImports(f *ast.File) map[string]bool {

@@ -6,8 +6,8 @@ export const name = "go";
 export const parallelGroup = 1;
 export const needsBuild = false;
 
-const coreModules = ["web", "internal", "cmd/yunshu", "cmd/yunshu-mcp"];
-const optionalRetiredModules = ["app", "server"];
+const coreModules = ["web", "internal", "cmd/yunshu", "cmd/yunshu-mcp", "server"];
+const optionalRetiredModules = ["app"];
 
 function activeModules(root) {
   const mods = [...coreModules];

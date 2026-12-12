@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { Landmark, TriangleAlert } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { ChevronUp, Landmark, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CardNetworkBadge } from "@/components/yunshu/CardNetworkBadge";
 import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
@@ -80,6 +80,27 @@ function WalletFace({ card, appearance, index, active, afterActive, last, onClic
   );
 }
 
+export function resolveNextWalletCardId(
+  cards: readonly WalletCard[],
+  activeId: string | null,
+  key: string,
+): string | null | undefined {
+  if (!cards.length) return undefined;
+  const idx = cards.findIndex((card) => card.account.account_id === activeId);
+  if (key === "Escape") return activeId ? null : undefined;
+  if (key === "Home") return cards[0]!.account.account_id;
+  if (key === "End") return cards[cards.length - 1]!.account.account_id;
+  if (key === "ArrowDown") {
+    const nextIdx = idx < 0 ? 0 : Math.min(cards.length - 1, idx + 1);
+    return cards[nextIdx]!.account.account_id;
+  }
+  if (key === "ArrowUp") {
+    const nextIdx = idx < 0 ? cards.length - 1 : Math.max(0, idx - 1);
+    return cards[nextIdx]!.account.account_id;
+  }
+  return undefined;
+}
+
 export function InteractiveCardWallet({ cards, appearances, onViewAsset }: {
   cards: readonly WalletCard[];
   appearances: ReadonlyMap<string, EntityAppearance>;
@@ -100,24 +121,60 @@ export function InteractiveCardWallet({ cards, appearances, onViewAsset }: {
       root.style.setProperty("--card-h", height + "px");
     };
     measure();
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     for (const face of faces) observer.observe(face);
     return () => observer.disconnect();
   }, [cards]);
 
+  const handleStackKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const next = resolveNextWalletCardId(cards, activeId, e.key);
+    if (next === undefined) return;
+    e.preventDefault();
+    setActiveId(next);
+    if (next) {
+      const btn = stack.current?.querySelector<HTMLButtonElement>(
+        `[data-testid="wallet-card-${next}"]`,
+      );
+      btn?.focus();
+    }
+  };
+
   if (!cards.length) return <p className="text-sm text-muted-foreground">暂无启用的账户</p>;
   return (
-    <div className="grid min-w-0 max-w-lg gap-4 px-1.5 pt-1.5">
-      <div ref={stack} className="ys-wallet [--wallet-min-height:12rem] max-md:[--wallet-min-height:11rem]"
-        style={{ "--n": cards.length, "--wallet-extra": active && activeIndex < cards.length - 1 ? "calc(var(--card-h) - var(--peek) + 0.75rem)" : "0px" } as CSSProperties}>
+    <div className="grid min-w-0 max-w-lg gap-4 px-1.5 pt-1.5" data-testid="interactive-card-wallet">
+      <div
+        ref={stack}
+        role="group"
+        aria-label="账户卡包栈，使用上下方向键切换卡片，Esc 收起"
+        onKeyDown={handleStackKeyDown}
+        className="ys-wallet [--wallet-min-height:12rem] max-md:[--wallet-min-height:11rem]"
+        style={{ "--n": cards.length, "--wallet-extra": active && activeIndex < cards.length - 1 ? "calc(var(--card-h) - var(--peek) + 0.75rem)" : "0px" } as CSSProperties}
+      >
         {cards.map((card, index) => <WalletFace key={card.account.account_id} card={card} index={index}
           appearance={appearances.get(card.account.account_id)} active={index === activeIndex} last={index === cards.length - 1}
           afterActive={activeIndex >= 0 && index > activeIndex}
           onClick={() => setActiveId(index === activeIndex ? null : card.account.account_id)} />)}
       </div>
+      <span className="sr-only" role="status" aria-live="polite">
+        {active ? `已展开账户卡 ${active.account.name}` : "卡片栈已收起"}
+      </span>
       {active && <div id={`wallet-detail-${active.account.account_id}`} data-testid={`wallet-card-detail-${active.account.account_id}`}
         className="grid gap-2 border-t border-border pt-3 text-xs">
-        <p className="font-medium">{active.account.name} · 关联资产 {active.assets.length} 项</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-medium">{active.account.name} · 关联资产 {active.assets.length} 项</p>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            data-testid="wallet-card-collapse-btn"
+            onClick={() => setActiveId(null)}
+            className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <ChevronUp className="size-3.5" aria-hidden="true" />
+            收起
+          </Button>
+        </div>
         {active.assets.map((asset) => <div key={asset.asset_id} className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="break-words text-sm">{asset.name}</p>

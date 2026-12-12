@@ -2,18 +2,24 @@
 FROM golang:1.27-alpine AS go-builder
 
 WORKDIR /src
+COPY internal/go.mod internal/go.sum internal/
+COPY server/go.mod server/go.sum server/
+WORKDIR /src/server
+RUN go mod download
+
+WORKDIR /src
 COPY internal/ internal/
 COPY server/ server/
-
 WORKDIR /src/server
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/yunshud ./cmd/yunshud
 
 FROM oven/bun:1-alpine AS web-builder
+
 WORKDIR /src/web
-COPY web/package.json web/bun.lock* ./
-RUN if [ -f package.json ]; then bun install --frozen-lockfile || bun install; fi
+COPY web/package.json web/bun.lock ./
+RUN bun install --frozen-lockfile
 COPY web/ ./
-RUN if [ -f package.json ]; then bun run build || mkdir -p /src/web/dist; else mkdir -p /src/web/dist; fi
+RUN bun run build:web && test -s /src/web/dist/index.html
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata wget \
