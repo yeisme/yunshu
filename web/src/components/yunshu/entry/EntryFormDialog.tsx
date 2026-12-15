@@ -29,8 +29,9 @@ import {
   upsertEntityMemo, validateEvidenceFile, type EntityMemoDraft, type QueuedEvidenceFile, type QueuedEvidenceInput,
 } from "@/components/yunshu/evidence";
 import { cn } from "@/lib/utils";
+import { readDesktopConfirmOnSave, writeDesktopConfirmOnSave } from "@/lib/quick-entry-prefs";
 import {
-  categoryNameById, createEntry, DEFAULT_MANUAL_ACCOUNT, deriveAccountOptions, deriveTopMerchants,
+  categoryNameById, createEntry, createEntryConfirmed, DEFAULT_MANUAL_ACCOUNT, deriveAccountOptions, deriveTopMerchants,
   DIRECTION_OPTIONS, directionLabel, formatMinorForInput, generateIdempotencyKey,
   isValidYmd, parseEntryApiError, resolveAccountIdFromName, resolveAccountNameFromId,
   todayInShanghai, UNCATEGORIZED_VALUE, updateEntry, type EntryDirection, type ParsedEntryError,
@@ -377,15 +378,18 @@ export function EntryFormDialog({
   const [apiError, setApiError] = useState<ParsedEntryError | null>(null);
   const [busyIntent, setBusyIntent] = useState<"primary" | "continue" | null>(null);
   const [savedState, setSavedState] = useState({ banner: "", count: 0 });
+  const [confirmOnSave, setConfirmOnSave] = useState(false);
 
   const busy = busyIntent !== null;
   const isEdit = mode === "edit";
   const isConfirmedEdit = isEdit && entry?.status === "confirmed";
+  useEffect(() => { if (open && !isEdit) setConfirmOnSave(readDesktopConfirmOnSave()); }, [open, isEdit]);
   const initialEditNote = "";
 
   const resetIdempotency = () => {
     idempotencyKeyRef.current = generateIdempotencyKey(isEdit ? "edit" : "create");
   };
+  useEffect(() => { if (open && !isEdit) { try { setConfirmOnSave(localStorage.getItem("yunshu.desktop.confirmOnSave.v1") === "1"); } catch { setConfirmOnSave(false); } } }, [open, isEdit]);
 
   const patchForm = (patch: Partial<FormState>, clearErrors?: readonly FieldErrorKey[]) => {
     setForm((prev) => ({ ...prev, ...patch }));
@@ -705,6 +709,8 @@ export function EntryFormDialog({
   }, [parsedAmount, parsedSettlementCny, form.currency]);
 
   const hasFreshLookupSnapshot = Boolean(fxLookup.result?.found && !fxLookup.result.stale && fxLookup.result.snapshot);
+  const confirmFxUnavailable = !isEdit && form.currency !== "CNY" && !hasFreshLookupSnapshot;
+  useEffect(() => { if (confirmFxUnavailable && confirmOnSave) setConfirmOnSave(false); }, [confirmFxUnavailable, confirmOnSave]);
   const fxPreviewCnyMinor = useMemo(() => {
     if (!parsedAmount.ok || form.currency === "CNY") return null;
     if (hasFreshLookupSnapshot && fxLookup.result?.snapshot) {
@@ -864,7 +870,9 @@ export function EntryFormDialog({
           ...(trimmedSource ? { reason: trimmedSource, evidence_refs: [`manual:${trimmedSource}`] } : {}),
           ...(settlement ? { settlement } : {}),
         };
-        const res = await createEntry(req, { dataset: info?.dataset, accountOptions, accounts: allAccounts, allRows: existingRows });
+        const res = await (confirmOnSave ? createEntryConfirmed(req, { dataset: info?.dataset, accountOptions, accounts: allAccounts, allRows: existingRows }) : createEntry(req, { dataset: info?.dataset, accountOptions, accounts: allAccounts, allRows: existingRows }));
+        writeDesktopConfirmOnSave(confirmOnSave);
+        try { localStorage.setItem("yunshu.desktop.confirmOnSave.v1", confirmOnSave ? "1" : "0"); } catch { /* storage unavailable */ }
         let attachedCount = 0;
         let vaultWarning = "";
         for (let i = 0; i < queuedFiles.length; i += 1) {
@@ -889,7 +897,7 @@ export function EntryFormDialog({
 
         const formatted = formatCurrencyAmount(check.minor, form.currency, { symbol: true });
         onSuccess(
-          res,
+          res as WriteResult,
           `已记一笔 ${formatted} ${trimmedMerchant}（已加入待确认，确认后才计入合计${settlement ? "，已同步锁定人民币结算" : ""}${attachedCount > 0 ? `，已归档 ${attachedCount} 份凭证` : ""}）${vaultWarning ? `（凭证/备注提示：${vaultWarning}）` : ""}`,
         );
 
@@ -1819,6 +1827,7 @@ export function EntryFormDialog({
               <span>快速保存</span>
             </span>
             <div className="flex items-center gap-2 max-md:w-full">
+              {!isEdit && <label className="mr-auto flex min-h-11 items-center gap-2 text-xs"><span>保存并直接确认入账</span><button type="button" role="switch" aria-checked={confirmOnSave} data-testid="entry-confirm-on-save" onClick={() => setConfirmOnSave((v) => !v)} className={cn("h-6 w-11 rounded-full border", confirmOnSave ? "bg-primary" : "bg-muted")}><span className="sr-only">确认开关</span></button></label>}
               <Button type="button" variant="outline" size="sm" className="max-md:h-11 max-md:min-w-0 max-md:flex-1 max-md:px-1.5" disabled={busy} onClick={handleClose}>
                 取消
               </Button>
@@ -1837,6 +1846,7 @@ export function EntryFormDialog({
                   {busyIntent === "continue" ? "正在保存…" : "保存并继续"}
                 </Button>
               )}
+              {!isEdit && <label className="mr-auto flex min-h-11 items-center gap-2 text-xs"><span>保存并直接确认入账</span><button type="button" role="switch" aria-checked={confirmOnSave} disabled={confirmFxUnavailable} data-testid="entry-confirm-on-save" onClick={() => setConfirmOnSave((v) => !v)} className={cn("h-6 w-11 rounded-full border", confirmOnSave ? "bg-primary" : "bg-muted")}><span className="sr-only">确认开关</span></button>{confirmFxUnavailable && <span data-testid="entry-fx-hint" className="text-warning">暂无可用汇率，确认入账已关闭</span>}</label>}
               <Button
                 type="submit"
                 size="sm"
@@ -1846,7 +1856,7 @@ export function EntryFormDialog({
                 data-testid="entry-form-submit"
               >
                 {busyIntent === "primary" && <Clock className="size-3.5" aria-hidden="true" />}
-                {busyIntent === "primary" ? "正在保存…" : isEdit ? "保存修改" : "记一笔"}
+                {busyIntent === "primary" ? "正在保存…" : isEdit ? "保存修改" : confirmOnSave ? "保存并入账" : "保存为待确认"}
               </Button>
             </div>
           </DialogFooter>
