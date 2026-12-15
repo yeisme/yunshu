@@ -63,8 +63,10 @@ export function ledgerFreshness(sources: Source[], asOf: string): FreshnessRow[]
     const p = SOURCE_POLICY[s.source_type] ?? DEFAULT_POLICY;
     const threshold = p.cycle_days + p.grace_days;
     const age = s.last_success_at ? Math.max(0, days(s.last_success_at, asOf)) : null;
-    const gapDays = s.coverage_end ? Math.max(0, dayDiff(s.coverage_end, asOf.slice(0, 10))) : 0;
-    const isCoverageLag = s.status === "stale" || gapDays > 0;
+    // 事件型来源（source_type === "manual"）：记录「某天记过账」，不声明馈送覆盖到哪天，永远不存在覆盖滞后。
+    const isEventSource = s.source_type === "manual";
+    const gapDays = isEventSource || !s.coverage_end ? 0 : Math.max(0, dayDiff(s.coverage_end, asOf.slice(0, 10)));
+    const isCoverageLag = isEventSource ? false : s.status === "stale" || gapDays > 0;
     const tier: FreshTier = s.status === "failed" || isCoverageLag ? "stale" : tierOf(age, threshold);
     const computedLevel = isCoverageLag ? Math.min(0.45, level(age, threshold)) : level(age, threshold);
     return {
@@ -74,7 +76,7 @@ export function ledgerFreshness(sources: Source[], asOf: string): FreshnessRow[]
       last_at: s.last_success_at,
       age_days: age,
       threshold_days: threshold,
-      threshold_why: p.why,
+      threshold_why: isEventSource ? "事件型来源：按最近记账时间提示，不判覆盖滞后" : p.why,
       tier,
       level: computedLevel,
       tier_label: s.status === "failed" ? "失败" : isCoverageLag ? "覆盖滞后" : undefined,
