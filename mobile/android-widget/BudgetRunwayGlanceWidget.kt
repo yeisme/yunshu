@@ -13,6 +13,7 @@ import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.LinearProgressIndicator
 import androidx.glance.appwidget.SizeMode
+import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
@@ -55,7 +56,7 @@ private fun BudgetRunwayContent(snap: WidgetSnapshotV1, showRecentEntries: Boole
 
     Column(
         modifier = GlanceModifier
-            .fillMaxSize()
+            .fillMaxSize().appWidgetBackground()
             .background(YunshuGlanceColors.surface)
             .cornerRadius(20.dp)
             .padding(14.dp)

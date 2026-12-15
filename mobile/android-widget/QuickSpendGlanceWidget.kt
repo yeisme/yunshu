@@ -12,6 +12,7 @@ import androidx.glance.LocalSize
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
+import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
@@ -57,7 +58,7 @@ private fun SmallQuickSpendContent(snap: WidgetSnapshotV1) {
 
     Column(
         modifier = GlanceModifier
-            .fillMaxSize()
+            .fillMaxSize().appWidgetBackground()
             .background(YunshuGlanceColors.surface)
             .cornerRadius(20.dp)
             .padding(14.dp)
@@ -107,7 +108,7 @@ private fun MediumQuickSpendContent(snap: WidgetSnapshotV1) {
 
     Row(
         modifier = GlanceModifier
-            .fillMaxSize()
+            .fillMaxSize().appWidgetBackground()
             .background(YunshuGlanceColors.surface)
             .cornerRadius(20.dp)
             .padding(14.dp),

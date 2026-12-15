@@ -81,6 +81,7 @@ object WidgetDisplayLogic {
         budgetState != "complete" || usedBp == null -> "未设预算"
         else -> "预算 ${usedBp.coerceIn(0, 10000) / 100}% · ${when (pace) { "ahead" -> "快于时间"; "over" -> "已超预算"; "on_track" -> "进度良好"; else -> "进度未知" }}"
     }
+    fun qsTileSubtitle(usedBp: Int?, monthElapsedBp: Int?, budgetState: String): String = if (budgetState != "complete" || usedBp == null) "快速记一笔" else "预算 ${usedBp.coerceIn(0, 10000) / 100}% · 时间 ${(monthElapsedBp ?: 0).coerceIn(0, 10000) / 100}%"
 
     fun lockScreenRatioText(usedBp: Int?, monthElapsedBp: Int?, pace: String, budgetState: String): String = when {
         budgetState != "complete" || usedBp == null -> "今日速记"

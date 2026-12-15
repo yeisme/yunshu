@@ -24,7 +24,7 @@ data class WidgetSnapshotV1(
     val syncSummary: WidgetSyncSummary = WidgetSyncSummary()
     ,val contentRev: String = ""
     ,val lockScreenAmounts: Boolean = false
-    ,val snapshotPresent: Boolean = true
+    ,val snapshotPresent: Boolean = true, val timezone: String = "Asia/Shanghai", val producer: String = "", val upcomingHorizonDays: Int = 14
 )
 
 data class WidgetTodayCard(
@@ -38,7 +38,7 @@ data class WidgetTodayCard(
     val pendingCount: Int = 0,
     val dailyAllowanceMinor: Long? = null,
     val dailyAllowanceText: String = "—",
-    val todayDeltaPct: Int? = null
+    val todayDeltaPct: Int? = null, val dailySafeMinor: Long? = null, val dailySafeText: String = "—", val dailySafeState: String = "unknown", val todayEntryCount: Int = 0, val excludedCount: Int = 0, val lastAccountId: String = "", val lastAccountName: String = ""
 )
 
 data class WidgetBudgetCard(
@@ -53,7 +53,7 @@ data class WidgetBudgetCard(
     val pace: String = "unknown",
     val daysLeft: Int = 0,
     val dailyAllowanceMinor: Long? = null,
-    val dailyAllowanceText: String = "—"
+    val dailyAllowanceText: String = "—", val monthElapsedPct: Int = 0, val dayOfMonth: Int = 0, val daysInMonth: Int = 0, val remainingMinor: Long? = null
 )
 
 data class WidgetCategoryProgress(
@@ -73,7 +73,7 @@ data class WidgetUpcomingItem(
     val daysLeft: Int,
     val amountMinor: Long?,
     val amountText: String,
-    val currency: String
+    val currency: String, val deepLink: String = "", val urgency: String = ""
 )
 
 data class WidgetEntryItem(
@@ -84,7 +84,7 @@ data class WidgetEntryItem(
     val amountMinor: Long?,
     val amountText: String,
     val status: String,
-    val businessDate: String
+    val businessDate: String, val categoryId: String = "", val categoryTone: Int = 0, val occurredAt: String = ""
 )
 
 data class WidgetQuickPreset(
@@ -116,6 +116,7 @@ fun defaultQuickPresets(): List<WidgetQuickPreset> = listOf(
 )
 
 object YunshuWidgetState {
+    fun nowShanghaiIso(): String = java.time.OffsetDateTime.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
     private const val SNAPSHOT_RELATIVE_PATH = "widgets/widget_snapshot.json"
 
     fun load(context: Context): WidgetSnapshotV1 {
@@ -154,7 +155,7 @@ object YunshuWidgetState {
                 daysLeft = o.optInt("days_left", 0),
                 amountMinor = if (privacyMasked) null else o.optNullableLong("amount_minor"),
                 amountText = o.optString("amount_text", "金额待定"),
-                currency = o.optString("currency", "CNY")
+                currency = o.optString("currency", "CNY"), deepLink = o.optString("deep_link", "yunshu://subscriptions"), urgency = o.optString("urgency", "")
             )
         }
         val entries = parseArray(root.optJSONArray("recent_entries")) { o ->
@@ -166,7 +167,7 @@ object YunshuWidgetState {
                 amountMinor = if (privacyMasked) null else o.optNullableLong("amount_minor"),
                 amountText = o.optString("amount_text", "—"),
                 status = o.optString("status", "confirmed"),
-                businessDate = o.optString("business_date")
+                businessDate = o.optString("business_date"), categoryId = o.optString("category_id"), categoryTone = o.optInt("category_tone", 0), occurredAt = o.optString("occurred_at")
             )
         }
         val presets = parseArray(root.optJSONArray("quick_presets")) { o ->
@@ -217,7 +218,7 @@ object YunshuWidgetState {
                 pendingPushCount = syncObj.optInt("pending_push_count", 0),
                 openConflictsCount = syncObj.optInt("open_conflicts_count", 0)
                 ,degraded = syncObj.optBoolean("degraded", false)
-            ), contentRev = root.optString("content_rev", ""), lockScreenAmounts = root.optBoolean("lock_screen_amounts", false), snapshotPresent = true
+            ), contentRev = root.optString("content_rev", ""), lockScreenAmounts = root.optBoolean("lock_screen_amounts", false), snapshotPresent = true, timezone = root.optString("timezone", "Asia/Shanghai"), producer = root.optString("producer", ""), upcomingHorizonDays = root.optInt("upcoming_horizon_days", 14)
         )
     }
 
