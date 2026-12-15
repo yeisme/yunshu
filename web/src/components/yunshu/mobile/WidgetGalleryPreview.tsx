@@ -34,11 +34,25 @@ export interface WidgetSnapshotPreviewData {
     limit_minor?: number | null;
     spent_minor?: number | null;
     used_percent: number;
+    used_bp?: number;
+    month_elapsed_pct?: number;
+    month_elapsed_bp?: number;
+    pace?: string;
+    days_left?: number;
+    daily_safe_text?: string;
+    excluded_count?: number;
     remaining_text: string;
     top_categories: Array<{
       category_id: string;
       name: string;
       used_percent: number;
+      used_bp?: number;
+      month_elapsed_pct?: number;
+      month_elapsed_bp?: number;
+      pace?: string;
+      days_left?: number;
+      daily_safe_text?: string;
+      excluded_count?: number;
       spent_text: string;
       status: string;
     }>;
@@ -152,6 +166,10 @@ export function WidgetGalleryPreview({
   const [copied, setCopied] = useState("");
   const view = applyWidgetPrivacyMask(snapshot, privacyMasked);
   const masked = privacyMasked || state === "masked";
+  const empty = state === "empty";
+  const stale = state === "stale";
+  const over = state === "over";
+  const conflict = state === "conflict";
   const c = view.currency;
   const endpoint = shortcutsEndpointUrl || "https://<mac>.<tailnet>.ts.net";
   const copy = async (name: string, value: string) => {
@@ -177,6 +195,16 @@ export function WidgetGalleryPreview({
           )}
           桌面组件隐私遮罩
         </span>
+        {stale && (
+          <span className="text-xs text-[var(--w-ink2)]">
+            ○ 数据截至 {view.as_of_date || "—"}
+          </span>
+        )}
+        {conflict && (
+          <span className="text-xs text-[var(--w-negative)]">
+            ▲ 冲突 {view.sync_summary.open_conflicts_count || 2}
+          </span>
+        )}
         {onTogglePrivacyMask && (
           <Switch
             checked={privacyMasked}
@@ -215,9 +243,11 @@ export function WidgetGalleryPreview({
           <div className="flex items-center justify-between">
             <Amount
               text={
-                masked
-                  ? maskCurrencyText(view.today.today_expense_text, c)
-                  : view.today.today_expense_text
+                empty
+                  ? "待记账"
+                  : masked
+                    ? maskCurrencyText(view.today.today_expense_text, c)
+                    : view.today.today_expense_text
               }
               masked={masked}
             />
@@ -238,9 +268,11 @@ export function WidgetGalleryPreview({
               今日{" "}
               <Amount
                 text={
-                  masked
-                    ? maskCurrencyText(view.today.today_expense_text, c)
-                    : view.today.today_expense_text
+                  empty
+                    ? "待记账"
+                    : masked
+                      ? maskCurrencyText(view.today.today_expense_text, c)
+                      : view.today.today_expense_text
                 }
                 masked={masked}
               />
@@ -249,9 +281,11 @@ export function WidgetGalleryPreview({
               本月{" "}
               <Amount
                 text={
-                  masked
-                    ? maskCurrencyText(view.today.month_expense_text, c)
-                    : view.today.month_expense_text
+                  empty
+                    ? "待记账"
+                    : masked
+                      ? maskCurrencyText(view.today.month_expense_text, c)
+                      : view.today.month_expense_text
                 }
                 masked={masked}
               />
@@ -264,17 +298,18 @@ export function WidgetGalleryPreview({
               className="ys-w-runway-fill"
               style={{
                 width: `${Math.min(100, Math.max(1, view.budget.used_percent))}%`,
+                background: over ? "var(--w-negative)" : undefined,
               }}
             />
             <i
               className="ys-w-cursor"
               style={{
-                left: `${Math.min(100, Math.max(0, view.budget.used_percent))}%`,
+                left: `${Math.min(100, Math.max(0, view.budget.month_elapsed_pct ?? (view.budget.month_elapsed_bp ?? 0) / 100))}%`,
               }}
             />
           </div>
           <span className="text-xs">
-            {state === "over" ? "超支" : view.budget.remaining_text}
+            {empty ? "还没有流水" : over ? "超支" : view.budget.remaining_text}
           </span>
         </Frame>
         <Frame title="即将扣款倒计时">
@@ -295,7 +330,27 @@ export function WidgetGalleryPreview({
         <Frame title="锁屏微件">
           <div className="flex items-center justify-between">
             <span>预算进度</span>
-            <span className="num text-lg">{view.budget.used_percent}%</span>
+            <svg aria-hidden="true" viewBox="0 0 40 40" className="size-12">
+              <circle
+                cx="20"
+                cy="20"
+                r="16"
+                fill="none"
+                stroke="var(--w-track)"
+                strokeWidth="4"
+              />
+              <circle
+                cx="20"
+                cy="20"
+                r="16"
+                fill="none"
+                stroke="var(--w-accent)"
+                strokeWidth="4"
+                strokeDasharray="100"
+                strokeDashoffset={`${100 - Math.min(100, Math.max(0, view.budget.used_percent))}`}
+                transform="rotate(-90 20 20)"
+              />
+            </svg>
           </div>
           <p className="text-xs text-[var(--w-ink2)]">锁屏不显示金额</p>
         </Frame>
