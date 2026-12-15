@@ -2,6 +2,7 @@
 *.test
 web/build/
 web/dist/
+web/.mygo/
 spike/native/yunshu-native-spike
 yunshu-preview
 yunshu-preview.exe
@@ -40,6 +41,8 @@ cmd/yunshu/yunshu.exe
 cmd/yunshu/yunshu-cli.exe
 cmd/yunshu-mcp/yunshu-mcp
 cmd/yunshu-mcp/yunshu-mcp.exe
+server/yunshud
+server/yunshud.exe
 
 # Runtime backup test artifact inspected by backup-plaintext-check.sh
 internal/backup/testdata/

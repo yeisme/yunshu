@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [web, internal, cmd/yunshu, cmd/yunshu-mcp]
+        module: [web, internal, cmd/yunshu, cmd/yunshu-mcp, server]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,6 +39,8 @@ jobs:
             cmd/yunshu/go.sum
             cmd/yunshu-mcp/go.mod
             cmd/yunshu-mcp/go.sum
+            server/go.mod
+            server/go.sum
       - name: Build, vet, and test (CGO_ENABLED=0)
         working-directory: ${{ matrix.module }}
         run: go build ./... && go vet ./... && go test ./...
@@ -148,7 +150,7 @@ jobs:
           for script in web/build-macos.sh web/build-linux.sh web/build-windows.sh; do
             bash -n "$script"
           done
-          ruby -ryaml -e 'ARGV.each { |file| YAML.parse_file(file) }' .github/workflows/ci.yml .github/workflows/package.yml
+          ruby -ryaml -e 'ARGV.each { |file| YAML.parse_file(file) }' .github/workflows/ci.yml .github/workflows/package.yml .github/workflows/mobile-android.yml .github/workflows/mobile-ios-check.yml
       - name: Run contract checks
         shell: bash
         run: ./tools/gate/run.sh --only contracts
@@ -161,7 +163,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [internal, web, cmd/yunshu, cmd/yunshu-mcp]
+        module: [internal, web, cmd/yunshu, cmd/yunshu-mcp, server]
     steps:
       - uses: actions/checkout@v7
         with:
