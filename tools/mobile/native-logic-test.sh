@@ -145,7 +145,11 @@ run_kotlin() {
   [[ -f "${jar}" ]] || fail "kotlinc did not produce ${jar}"
 
   log "running Kotlin widget logic tests"
-  java -jar "${jar}"
+  if grep -q 'package app\.yunshu\.widgets\.test' ${test_files} 2>/dev/null; then
+    java -cp "${jar}" app.yunshu.widgets.test.DisplayLogicTestKt
+  else
+    java -jar "${jar}"
+  fi
 }
 
 run_swift() {
