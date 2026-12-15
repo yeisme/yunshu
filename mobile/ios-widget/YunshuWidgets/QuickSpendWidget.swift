@@ -64,7 +64,7 @@ struct QuickSpendWidgetView: View {
                 .font(.system(size: 22, weight: .bold))
                 .monospacedDigit()
                 .lineLimit(1)
-                .minimumScaleFactor(0.72)
+                .minimumScaleFactor(0.55)
 
             Spacer(minLength: 2)
 
@@ -109,7 +109,7 @@ struct QuickSpendWidgetView: View {
                     .font(.system(size: 24, weight: .bold))
                     .monospacedDigit()
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.55)
 
                 Spacer(minLength: 2)
 

@@ -41,7 +41,7 @@ struct LockScreenSummaryView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            .widgetURL(URL(string: "yunshu://quick-add"))
+            .widgetURL(URL(string: "yunshu://quick-add?source=lock"))
 
         case .accessoryInline:
             Text("云枢 预算 \(snap.budget.state == "complete" ? "\(snap.budget.usedPercent)%" : "—")｜时间 \(Int(elapsed * 100))%").monospacedDigit().widgetURL(URL(string: "yunshu://quick-add?source=lock"))

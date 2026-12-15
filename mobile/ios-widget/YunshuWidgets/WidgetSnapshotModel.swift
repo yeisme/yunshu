@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 import WidgetKit
 
 struct WidgetSnapshotV1: Codable, Sendable {
@@ -8,7 +9,8 @@ struct WidgetSnapshotV1: Codable, Sendable {
  let today:WidgetTodayCard; let budget:WidgetBudgetCard; let upcomingBills:[WidgetUpcomingItem]; let recentEntries:[WidgetEntryItem]; let quickPresets:[WidgetQuickPreset]; let syncSummary:WidgetSyncSummary; let lockScreenAmounts:Bool?
  enum CodingKeys:String,CodingKey { case schemaVersion="schema_version",generatedAt="generated_at",asOfDate="as_of_date",staleAfterSec="stale_after_sec",currency,privacyMasked="privacy_masked",contentRev="content_rev",timezone,producer,upcomingHorizonDays="upcoming_horizon_days",today,budget,upcomingBills="upcoming_bills",recentEntries="recent_entries",quickPresets="quick_presets",syncSummary="sync_summary",lockScreenAmounts="lock_screen_amounts" }
  var generatedDate:Date? { let f=ISO8601DateFormatter(); f.formatOptions=[.withInternetDateTime,.withFractionalSeconds]; return f.date(from:generatedAt) ?? { f.formatOptions=[.withInternetDateTime]; return f.date(from:generatedAt) }() }
- func isStale(referenceDate:Date=Date())->Bool { resolveDisplayState(DisplayStateInput(present:true,schemaVersion:schemaVersion,asOfDate:asOfDate,generatedAt:generatedAt,staleAfterSec:staleAfterSec,todayState:today.state,budgetState:budget.state,usedBp:budget.usedBp ?? budget.usedPercent * 100,pace:budget.pace ?? "unknown",pendingCount:today.pendingCount,privacyMasked:privacyMasked,syncMode:syncSummary.mode,syncStatus:syncSummary.status,pendingPush:syncSummary.pendingPushCount,openConflicts:syncSummary.openConflictsCount,now:referenceDate)).stale }
+ func displayState(referenceDate:Date=Date())->DisplayStateResult { resolveDisplayState(DisplayStateInput(present:true,schemaVersion:schemaVersion,asOfDate:asOfDate,generatedAt:generatedAt,staleAfterSec:staleAfterSec,todayState:today.state,budgetState:budget.state,usedBp:budget.usedBp ?? budget.usedPercent * 100,pace:budget.pace ?? "unknown",pendingCount:today.pendingCount,privacyMasked:privacyMasked,syncMode:syncSummary.mode,syncStatus:syncSummary.status,pendingPush:syncSummary.pendingPushCount,openConflicts:syncSummary.openConflictsCount,now:referenceDate)) }
+ func isStale(referenceDate:Date=Date())->Bool { displayState(referenceDate:referenceDate).stale }
  static let emptyPlaceholder=WidgetSnapshotV1(schemaVersion:1,generatedAt:"",asOfDate:"",staleAfterSec:3600,currency:"CNY",privacyMasked:false,contentRev:nil,timezone:nil,producer:nil,upcomingHorizonDays:nil,today:WidgetTodayCard(state:"empty",monthExpenseMinor:nil,monthExpenseText:"—",todayExpenseMinor:nil,todayExpenseText:"—",safeToSpendMinor:nil,safeToSpendText:"—",pendingCount:0,dailyAllowanceMinor:nil,dailyAllowanceText:nil,dailySafeMinor:nil,dailySafeText:nil,dailySafeState:nil,todayEntryCount:nil,excludedCount:nil,lastAccountId:nil,lastAccountName:nil),budget:WidgetBudgetCard(state:"empty",limitMinor:nil,spentMinor:nil,usedPercent:0,remainingText:"未设预算",topCategories:[],usedBp:nil,monthElapsedBp:nil,monthElapsedPct:nil,dayOfMonth:nil,daysInMonth:nil,daysLeft:nil,pace:nil,remainingMinor:nil),upcomingBills:[],recentEntries:[],quickPresets:[],syncSummary:WidgetSyncSummary(mode:"local_only",status:"idle",lastSyncedAt:"",pendingPushCount:0,openConflictsCount:0,degraded:nil),lockScreenAmounts:false)
 }
 

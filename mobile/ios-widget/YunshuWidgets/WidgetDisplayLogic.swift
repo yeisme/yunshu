@@ -60,14 +60,15 @@ func resolveDisplayState(_ input: DisplayStateInput) -> DisplayStateResult {
     else if input.syncStatus == "error" { status = "sync_error" }
     else if stale { status = "stale" }
     else if input.syncStatus == "syncing" || input.pendingPush > 0 { status = "syncing" }
-    else if input.syncMode == "paired" && input.syncStatus == "idle" { status = "ok" }
+    else if input.syncMode == "paired" { status = "ok" }
     else { status = "none" }
     let tone: String
     if input.budgetState != "complete" { tone = "neutral" }
     else if input.usedBp >= 10000 || input.pace == "over" { tone = "over" }
     else if input.pace == "ahead" { tone = "warning" }
     else { tone = "accent" }
-    return DisplayStateResult(base: input.todayState == "empty" ? "empty" : "normal", rolledOver: rolled, aged: aged, stale: stale, statusSlot: status, runwayTone: tone, masked: input.privacyMasked, showPendingBadge: input.pendingCount > 0)
+    let base = (input.todayState == "empty" && input.budgetState == "empty") ? "empty" : "normal"
+    return DisplayStateResult(base: base, rolledOver: rolled, aged: aged, stale: stale, statusSlot: status, runwayTone: tone, masked: input.privacyMasked, showPendingBadge: input.pendingCount > 0)
 }
 
 struct AmountTierResult: Equatable {
@@ -92,9 +93,19 @@ struct LockScreenLines: Equatable {
 }
 
 func lockScreenLines(usedBp: Int?, monthElapsedBp: Int?, budgetState: String, pendingCount: Int, statusSlot: String, lockScreenAmounts: Bool, privacyMasked: Bool, dailySafeText: String) -> LockScreenLines {
-    let ratio = budgetState == "complete" ? "预算与时间" : "未设预算"
-    let state = statusSlot == "none" ? (pendingCount > 0 ? "有待确认" : "同步正常") : "状态需查看"
-    let amount = lockScreenAmounts && !privacyMasked && budgetState == "complete" ? "今日可花 \(dailySafeText)" : nil
+    let usedPct = max(0, min(100, (usedBp ?? 0) / 100))
+    let elapsedPct = max(0, min(100, (monthElapsedBp ?? 0) / 100))
+    let ratio = budgetState == "complete" ? "预算 \(usedPct)% · 时间 \(elapsedPct)%" : "未设预算 · 记一笔"
+    let state: String
+    switch statusSlot {
+    case "conflict": state = "同步冲突 · 需处理"
+    case "revoked": state = "设备已撤销"
+    case "sync_error": state = "同步异常"
+    case "stale": state = "数据待刷新"
+    case "syncing": state = "同步中"
+    default: state = pendingCount > 0 ? "待确认 \(pendingCount) · 同步正常" : "同步正常"
+    }
+    let amount = (lockScreenAmounts && !privacyMasked && budgetState == "complete" && !dailySafeText.isEmpty) ? "今日可花 \(dailySafeText)" : nil
     return LockScreenLines(ratioText: ratio, statusText: state, sensitiveAmountLine: amount)
 }
 
