@@ -1,21 +1,593 @@
-import { useEffect, useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, X } from "lucide-react";
 import { Accounts } from "@/mygo";
 import { Button } from "@/components/ui/button";
-import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
+import {
+  Drawer,
+  DrawerContent,
+  DrawerHeader,
+  DrawerTitle,
+} from "@/components/ui/drawer";
 import { Input } from "@/components/ui/input";
-import { formatMinorDecimal, parseMinorAmount } from "@/lib/fx";
-import { submitCapture } from "@/lib/offline-queue";
-import { readQuickEntryAccounts, readQuickEntryPrefs, writeQuickEntryAccounts, writeQuickEntryPrefs } from "@/lib/quick-entry-prefs";
-import { SYSTEM_CATEGORIES, type EntryDirection } from "@/components/yunshu/entry/entry-service";
+import {
+  ENTRY_CURRENCY_OPTIONS,
+  formatCurrencyAmount,
+  formatMinorDecimal,
+  parseMinorAmount,
+} from "@/lib/fx";
+import { submitCapture, useOfflineQueueSummary } from "@/lib/offline-queue";
+import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
+import {
+  readQuickEntryAccounts,
+  readQuickEntryPrefs,
+  writeQuickEntryAccounts,
+  writeQuickEntryPrefs,
+  type CachedQuickAccount,
+  type QuickEntryPrefs,
+} from "@/lib/quick-entry-prefs";
+import {
+  SYSTEM_CATEGORIES,
+  type EntryDirection,
+} from "@/components/yunshu/entry/entry-service";
 import { cn } from "@/lib/utils";
-export interface MobileQuickEntryPrefill { direction?: EntryDirection; categoryId?: string; amountStr?: string; amountMinor?: number; merchant?: string; note?: string; accountId?: string; currency?: string; confirmOnSave?: boolean; date?: string }
-const uuid = () => `mqe_${typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : `${Date.now()}${Math.random().toString(16).slice(2)}`}`;
-export function MobileQuickEntrySheet({ open, onOpenChange, prefill, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; prefill?: MobileQuickEntryPrefill | null; onCreated?: (id: string) => void }) {
- const [prefs,setPrefs]=useState(readQuickEntryPrefs); const [direction,setDirection]=useState<EntryDirection>("expense"); const [currency,setCurrency]=useState("CNY"); const [accountId,setAccountId]=useState(""); const [accounts,setAccounts]=useState<{id:string;name:string;currency:string}[]>([]); const [categoryId,setCategoryId]=useState("cat_food"); const [amount,setAmount]=useState(""); const [merchant,setMerchant]=useState(""); const [note,setNote]=useState(""); const [confirm,setConfirm]=useState(true); const [error,setError]=useState<string|null>(null); const [feedback,setFeedback]=useState<string|null>(null); const [busy,setBusy]=useState(false); const [key,setKey]=useState(uuid);
- const selected=accounts.find(a=>a.id===accountId); const chips=useMemo(()=>prefs.amountChips[currency]??prefs.amountChips.CNY??[],[prefs.amountChips,currency]);
- useEffect(()=>{if(!open)return; const p=prefill??{}; const next=readQuickEntryPrefs(); setPrefs(next); setDirection(p.direction === "income" || p.direction === "refund" ? p.direction : "expense"); setCategoryId(p.categoryId??next.lastCategory.expense??"cat_food"); setAccountId(p.accountId??next.lastAccountId); setCurrency(p.currency?.toUpperCase()??next.lastCurrency); setAmount(p.amountMinor!==undefined?formatMinorDecimal(p.amountMinor,p.currency??"CNY",true):p.amountStr??""); setMerchant(p.merchant??""); setNote(p.note??""); setConfirm(p.confirmOnSave??next.confirmOnSave); setKey(uuid); setFeedback(null); setError(null); setAccounts(readQuickEntryAccounts()); void Accounts.listAccounts({status:"active",limit:30}).then(res=>{const items=res.items.map(a=>({id:a.account_id,name:a.name,currency:a.currency}));setAccounts(items);writeQuickEntryAccounts(items);}).catch(()=>undefined);},[open,prefill]);
- useEffect(()=>{if(selected)setCurrency(selected.currency.toUpperCase())},[selected]);
- const save=async(keep:boolean)=>{setError(null); const parsed=parseMinorAmount(amount,currency); if(!parsed.ok)return setError(parsed.error); setBusy(true); const req={idempotency_key:key,entrypoint:"ui",occurred_at:prefill?.date?`${prefill.date}T12:00:00+08:00`:new Date().toLocaleString("sv-SE",{timeZone:"Asia/Shanghai",hour12:false}).replace(" ","T")+"+08:00",amount_minor:parsed.minor,currency,direction,is_refund:direction==="refund",merchant_name:merchant.trim()||undefined,category_id:direction==="expense"?categoryId:undefined,account_id:accountId||undefined,note:note.trim()||undefined,status:"pending" as const,pending_reason:"missing_evidence" as const}; const outcome=await submitCapture(confirm?"Ledger.CreateEntryConfirmed":"Ledger.CreateEntry",req,{waitMs:1500}); setBusy(false); if(outcome.kind==="rejected")return setError(outcome.message); if(outcome.kind==="committed"&&outcome.entry_id)onCreated?.(outcome.entry_id); setFeedback(outcome.kind==="queued"?"已离线暂存":confirm?"已入账":"已存为待确认"); const next={...prefs,confirmOnSave:confirm,lastAccountId:accountId,lastCurrency:currency,lastCategory:{...prefs.lastCategory,[direction]:categoryId}};setPrefs(next);writeQuickEntryPrefs(next);if(keep){setAmount("");setMerchant("");setNote("");setKey(uuid())}else onOpenChange(false)};
- return <Drawer open={open} onOpenChange={onOpenChange}><DrawerContent data-testid="mobile-quick-entry-sheet" className="max-h-[92dvh]"><DrawerHeader className="flex flex-row items-center justify-between"><DrawerTitle>快速记一笔</DrawerTitle><button type="button" aria-label="关闭" onClick={()=>onOpenChange(false)} className="inline-flex size-11 items-center justify-center rounded-full text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"><X className="size-4"/></button></DrawerHeader><div className="space-y-3 overflow-y-auto px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"><div role="radiogroup" aria-label="交易方向" className="grid grid-cols-3 gap-2">{([['expense','支出'],['income','收入'],['refund','退款']] as const).map(([d,label])=><button key={d} type="button" role="radio" aria-checked={direction===d} data-testid={`mqe-direction-${d}`} onClick={()=>setDirection(d)} className={cn("min-h-11 rounded-lg border",direction===d?"border-primary bg-primary/10":"border-border")}>{label}</button>)}</div><div className="flex gap-2"><Input data-testid="mqe-amount-input" inputMode="decimal" aria-label="金额" value={amount} onChange={e=>setAmount(e.target.value)} className="text-right text-3xl tabular-nums"/><button type="button" data-testid="mqe-currency-chip" disabled={!!selected} onClick={()=>setCurrency(currency==="CNY"?"USD":"CNY")} className="min-h-11 rounded-full border px-3">{currency}{selected?" · 跟随账户币种":""}</button></div><div className="flex gap-2 overflow-x-auto">{chips.map(minor=><button type="button" key={minor} data-testid={`mqe-amount-chip-${minor}`} onClick={()=>setAmount(formatMinorDecimal(minor,currency,true))} className="min-h-11 shrink-0 rounded-full border px-3 tabular-nums">{formatMinorDecimal(minor,currency,true)}</button>)}</div><div role="radiogroup" aria-label="账户" className="flex gap-2 overflow-x-auto"><button type="button" role="radio" aria-checked={!accountId} data-testid="mqe-account-chip-default" onClick={()=>setAccountId("")} className="min-h-11 shrink-0 rounded-full border px-3">{!accountId?"● ":""}默认账户</button>{accounts.slice(0,5).map(a=><button type="button" role="radio" aria-checked={accountId===a.id} key={a.id} data-testid={`mqe-account-chip-${a.id}`} onClick={()=>setAccountId(a.id)} className="min-h-11 shrink-0 rounded-full border px-3">{accountId===a.id?"● ":""}{a.name}</button>)}</div>{direction==="expense"&&<div className="grid grid-cols-4 gap-2">{SYSTEM_CATEGORIES.slice(0,8).map(cat=><button type="button" key={cat.id} data-testid={`mqe-category-${cat.id}`} onClick={()=>setCategoryId(cat.id)} className={cn("min-h-11 rounded-lg border text-xs",categoryId===cat.id?"border-primary bg-primary/10":"border-border")}>{cat.name}</button>)}</div>}<Input data-testid="mqe-merchant-input" value={merchant} maxLength={80} onChange={e=>setMerchant(e.target.value)} placeholder="商户 / 对方"/><Input data-testid="mqe-note-input" value={note} maxLength={200} onChange={e=>setNote(e.target.value)} placeholder="备注（可选）"/><label className="flex min-h-11 items-center justify-between"><span>保存并确认入账</span><button type="button" role="switch" aria-checked={confirm} data-testid="mqe-confirm-switch" onClick={()=>setConfirm(v=>!v)} className={cn("h-6 w-11 rounded-full border",confirm?"bg-primary":"bg-muted")}><span className="sr-only">切换确认</span></button></label>{!confirm&&currency!=="CNY"&&<p data-testid="mqe-fx-hint" className="text-xs text-warning">暂无汇率时只能保存为待确认</p>}{feedback&&<p role="status" className="text-sm text-positive">{feedback}</p>}{error&&<p role="alert" className="text-sm text-negative">{error}</p>}<p data-testid="mqe-queue-hint" className="text-xs text-muted-foreground">离线时会安全暂存，联网后自动回传</p><div className="grid grid-cols-2 gap-2"><Button type="button" variant="outline" disabled={busy} data-testid="mqe-save-continue" onClick={()=>void save(true)} className="min-h-11">再记一笔</Button><Button type="button" disabled={busy} data-testid="mqe-submit" onClick={()=>void save(false)} className="min-h-11">{busy?"保存中…":confirm?"保存并入账":"保存为待确认"}</Button></div></div></DrawerContent></Drawer>;
+
+export interface MobileQuickEntryPrefill {
+  direction?: EntryDirection;
+  categoryId?: string;
+  amountStr?: string;
+  amountMinor?: number;
+  merchant?: string;
+  note?: string;
+  accountId?: string;
+  currency?: string;
+  confirmOnSave?: boolean;
+  date?: string;
+}
+
+type Account = CachedQuickAccount;
+type Direction = "expense" | "income" | "refund";
+
+const DIRECTIONS: readonly { value: Direction; label: string }[] = [
+  { value: "expense", label: "支出" },
+  { value: "income", label: "收入" },
+  { value: "refund", label: "退款" },
+];
+
+function makeIdempotencyKey(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return `mqe_${crypto.randomUUID().replace(/-/g, "")}`;
+  }
+  return `mqe_${Date.now().toString(36)}_${Math.random().toString(16).slice(2)}`;
+}
+
+function clickedAtShanghai(): string {
+  const now = new Date();
+  const local = now.toLocaleString("sv-SE", {
+    timeZone: "Asia/Shanghai",
+    hour12: false,
+  });
+  return `${local.replace(" ", "T")}+08:00`;
+}
+
+function moveRadio<T extends string>(
+  values: readonly T[],
+  current: T,
+  key: string,
+): T | null {
+  const index = values.indexOf(current);
+  if (index < 0) return null;
+  if (key === "ArrowRight" || key === "ArrowDown")
+    return values[(index + 1) % values.length] ?? null;
+  if (key === "ArrowLeft" || key === "ArrowUp")
+    return values[(index - 1 + values.length) % values.length] ?? null;
+  return null;
+}
+
+export function shouldForceUnconfirmed(
+  currency: string,
+  hasUsableRate = false,
+): boolean {
+  return currency.toUpperCase() !== "CNY" && !hasUsableRate;
+}
+
+export function resolveQuickQueueHint(online: boolean, queued: number): string {
+  return !online || queued > 0
+    ? `离线 · 已暂存 ${queued} 笔，联网后自动回传`
+    : "在线 · 新记录会立即提交";
+}
+
+export function formatQuickSuccessAmount(
+  minor: number,
+  currency: string,
+  masked: boolean,
+): string {
+  return masked
+    ? `${currency.toUpperCase() === "CNY" ? "¥" : currency.toUpperCase()}${PRIVACY_MASK_TEXT}`
+    : formatCurrencyAmount(minor, currency, { symbol: true });
+}
+
+export function MobileQuickEntrySheet({
+  open,
+  onOpenChange,
+  prefill,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  prefill?: MobileQuickEntryPrefill | null;
+  onCreated?: (entryId: string) => void;
+}) {
+  const { masked } = usePrivacy();
+  const queue = useOfflineQueueSummary();
+  const [prefs, setPrefs] = useState<QuickEntryPrefs>(() =>
+    readQuickEntryPrefs(),
+  );
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [direction, setDirection] = useState<Direction>("expense");
+  const [accountId, setAccountId] = useState("");
+  const [currency, setCurrency] = useState("CNY");
+  const [categoryId, setCategoryId] = useState("cat_food");
+  const [amount, setAmount] = useState("");
+  const [merchant, setMerchant] = useState("");
+  const [note, setNote] = useState("");
+  const [confirmOnSave, setConfirmOnSave] = useState(true);
+  const [moreAccountsOpen, setMoreAccountsOpen] = useState(false);
+  const [accountSearch, setAccountSearch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [idempotencyKey, setIdempotencyKey] = useState(makeIdempotencyKey);
+  const directionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const accountRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const categoryRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const selectedAccount = accounts.find((account) => account.id === accountId);
+  const fxUnavailable = shouldForceUnconfirmed(currency);
+  const displayedAccounts = useMemo(() => {
+    const normalizedSearch = accountSearch.trim().toLocaleLowerCase();
+    return accounts
+      .filter(
+        (account) =>
+          !normalizedSearch ||
+          account.name.toLocaleLowerCase().includes(normalizedSearch),
+      )
+      .sort((left, right) => {
+        if (left.id === prefs.lastAccountId) return -1;
+        if (right.id === prefs.lastAccountId) return 1;
+        return left.name.localeCompare(right.name, "zh-CN");
+      });
+  }, [accountSearch, accounts, prefs.lastAccountId]);
+  const chips = prefs.amountChips[currency] ?? prefs.amountChips.CNY ?? [];
+
+  useEffect(() => {
+    if (!open) return;
+    const nextPrefs = readQuickEntryPrefs();
+    const next = prefill ?? {};
+    setPrefs(nextPrefs);
+    setDirection(
+      next.direction === "income" || next.direction === "refund"
+        ? next.direction
+        : "expense",
+    );
+    setCategoryId(
+      next.categoryId ?? nextPrefs.lastCategory.expense ?? "cat_food",
+    );
+    setAccountId(next.accountId ?? nextPrefs.lastAccountId);
+    setCurrency(next.currency?.toUpperCase() ?? nextPrefs.lastCurrency);
+    setAmount(
+      next.amountMinor === undefined
+        ? (next.amountStr ?? "")
+        : formatMinorDecimal(next.amountMinor, next.currency ?? "CNY", true),
+    );
+    setMerchant(next.merchant ?? "");
+    setNote(next.note ?? "");
+    setConfirmOnSave(next.confirmOnSave ?? nextPrefs.confirmOnSave);
+    setError(null);
+    setFeedback(null);
+    setMoreAccountsOpen(false);
+    setAccountSearch("");
+    setIdempotencyKey(makeIdempotencyKey());
+    setAccounts(readQuickEntryAccounts());
+    void Accounts.listAccounts({ status: "active", limit: 30 })
+      .then((response) => {
+        const fresh = response.items.map((account) => ({
+          id: account.account_id,
+          name: account.name,
+          currency: account.currency,
+        }));
+        setAccounts(fresh);
+        writeQuickEntryAccounts(fresh);
+      })
+      .catch(() => undefined);
+  }, [open, prefill]);
+
+  useEffect(() => {
+    if (selectedAccount) setCurrency(selectedAccount.currency.toUpperCase());
+  }, [selectedAccount]);
+
+  useEffect(() => {
+    if (fxUnavailable && confirmOnSave) setConfirmOnSave(false);
+  }, [confirmOnSave, fxUnavailable]);
+
+  const vibrateOnSuccess = () => {
+    if (
+      typeof window === "undefined" ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
+    navigator.vibrate?.(10);
+  };
+
+  const save = async (keepOpen: boolean) => {
+    setError(null);
+    const parsed = parseMinorAmount(amount, currency);
+    if (!parsed.ok) {
+      setError(parsed.error);
+      return;
+    }
+    setBusy(true);
+    const request = {
+      idempotency_key: idempotencyKey,
+      entrypoint: "ui",
+      occurred_at: prefill?.date
+        ? `${prefill.date}T12:00:00+08:00`
+        : clickedAtShanghai(),
+      amount_minor: parsed.minor,
+      currency,
+      direction,
+      is_refund: direction === "refund",
+      merchant_name: merchant.trim() || undefined,
+      category_id: direction === "expense" ? categoryId : undefined,
+      account_id: accountId || undefined,
+      note: note.trim() || undefined,
+      status: "pending" as const,
+      pending_reason: "missing_evidence" as const,
+    };
+    const outcome = await submitCapture(
+      confirmOnSave ? "Ledger.CreateEntryConfirmed" : "Ledger.CreateEntry",
+      request,
+      { waitMs: 1500 },
+    );
+    setBusy(false);
+    if (outcome.kind === "rejected") {
+      setError(outcome.message);
+      return;
+    }
+    if (outcome.kind === "committed" && outcome.entry_id)
+      onCreated?.(outcome.entry_id);
+    vibrateOnSuccess();
+    const visibleAmount = formatQuickSuccessAmount(
+      parsed.minor,
+      currency,
+      masked,
+    );
+    setFeedback(
+      outcome.kind === "queued"
+        ? "已离线暂存"
+        : `${confirmOnSave ? "已入账" : "已存为待确认"} ${visibleAmount}`,
+    );
+    const nextPrefs: QuickEntryPrefs = {
+      ...prefs,
+      confirmOnSave,
+      lastAccountId: accountId,
+      lastCurrency: currency,
+      lastCategory: { ...prefs.lastCategory, [direction]: categoryId },
+    };
+    setPrefs(nextPrefs);
+    writeQuickEntryPrefs(nextPrefs);
+    if (keepOpen) {
+      setAmount("");
+      setMerchant("");
+      setNote("");
+      setIdempotencyKey(makeIdempotencyKey());
+    } else {
+      onOpenChange(false);
+    }
+  };
+
+  const queueText = resolveQuickQueueHint(queue.online, queue.queued);
+  const currencyOptions = ENTRY_CURRENCY_OPTIONS;
+
+  return (
+    <Drawer open={open} onOpenChange={onOpenChange}>
+      <DrawerContent
+        data-testid="mobile-quick-entry-sheet"
+        className="max-h-[92dvh]"
+      >
+        <DrawerHeader className="flex flex-row items-center justify-between">
+          <DrawerTitle>快速记一笔</DrawerTitle>
+          <button
+            type="button"
+            aria-label="关闭"
+            onClick={() => onOpenChange(false)}
+            className="inline-flex size-11 items-center justify-center rounded-full text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        </DrawerHeader>
+        <div className="space-y-3 overflow-y-auto px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+          <p
+            data-testid="mqe-queue-hint"
+            className="rounded-lg border border-border bg-muted px-3 py-2 text-xs text-muted-foreground"
+          >
+            {queueText}
+          </p>
+          <div
+            role="radiogroup"
+            aria-label="交易方向"
+            className="grid grid-cols-3 gap-2"
+          >
+            {DIRECTIONS.map((item, index) => (
+              <button
+                key={item.value}
+                ref={(element) => {
+                  directionRefs.current[index] = element;
+                }}
+                type="button"
+                role="radio"
+                aria-checked={direction === item.value}
+                data-testid={`mqe-direction-${item.value}`}
+                onClick={() => setDirection(item.value)}
+                onKeyDown={(event) => {
+                  const next = moveRadio(
+                    DIRECTIONS.map((entry) => entry.value),
+                    direction,
+                    event.key,
+                  );
+                  if (!next) return;
+                  event.preventDefault();
+                  setDirection(next);
+                  directionRefs.current[
+                    DIRECTIONS.findIndex((entry) => entry.value === next)
+                  ]?.focus();
+                }}
+                className={cn(
+                  "min-h-11 rounded-lg border",
+                  direction === item.value
+                    ? "border-primary bg-primary/10"
+                    : "border-border",
+                )}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <Input
+              data-testid="mqe-amount-input"
+              inputMode="decimal"
+              aria-label="金额"
+              value={amount}
+              onChange={(event) => setAmount(event.target.value)}
+              className="text-right text-3xl tabular-nums"
+            />
+            <select
+              data-testid="mqe-currency-chip"
+              aria-label="币种"
+              disabled={Boolean(selectedAccount)}
+              value={currency}
+              onChange={(event) => setCurrency(event.target.value)}
+              className="min-h-11 rounded-full border border-border bg-background px-3 text-sm"
+            >
+              {currencyOptions.map((option) => (
+                <option key={option.code} value={option.code}>
+                  {option.code}
+                  {selectedAccount ? " · 跟随账户币种" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex gap-2 overflow-x-auto">
+            {chips.map((minor) => (
+              <button
+                key={minor}
+                type="button"
+                data-testid={`mqe-amount-chip-${minor}`}
+                onClick={() =>
+                  setAmount(formatMinorDecimal(minor, currency, true))
+                }
+                className="min-h-11 shrink-0 rounded-full border border-border px-3 tabular-nums"
+              >
+                {formatMinorDecimal(minor, currency, true)}
+              </button>
+            ))}
+          </div>
+          <div
+            role="radiogroup"
+            aria-label="账户"
+            className="flex gap-2 overflow-x-auto"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!accountId}
+              data-testid="mqe-account-chip-default"
+              onClick={() => setAccountId("")}
+              className="min-h-11 shrink-0 rounded-full border border-border px-3"
+            >
+              {!accountId ? "● " : ""}默认账户
+            </button>
+            {displayedAccounts.slice(0, 5).map((account, index) => (
+              <button
+                key={account.id}
+                ref={(element) => {
+                  accountRefs.current[index] = element;
+                }}
+                type="button"
+                role="radio"
+                aria-checked={accountId === account.id}
+                data-testid={`mqe-account-chip-${account.id}`}
+                onClick={() => setAccountId(account.id)}
+                onKeyDown={(event) => {
+                  const next = moveRadio(
+                    displayedAccounts.map((item) => item.id),
+                    accountId,
+                    event.key,
+                  );
+                  if (!next) return;
+                  event.preventDefault();
+                  setAccountId(next);
+                  accountRefs.current[
+                    displayedAccounts.findIndex((item) => item.id === next)
+                  ]?.focus();
+                }}
+                className="min-h-11 shrink-0 rounded-full border border-border px-3"
+              >
+                {accountId === account.id ? "● " : ""}
+                {account.name}
+              </button>
+            ))}
+            {accounts.length > 5 && (
+              <button
+                type="button"
+                onClick={() => setMoreAccountsOpen((value) => !value)}
+                className="min-h-11 shrink-0 rounded-full border border-border px-3"
+              >
+                更多{" "}
+                <ChevronDown className="inline size-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          {moreAccountsOpen && (
+            <div className="rounded-lg border border-border p-2">
+              <Input
+                aria-label="搜索账户"
+                value={accountSearch}
+                onChange={(event) => setAccountSearch(event.target.value)}
+                placeholder="搜索账户"
+              />
+              <div className="mt-2 grid gap-1">
+                {displayedAccounts.map((account) => (
+                  <button
+                    key={account.id}
+                    type="button"
+                    onClick={() => {
+                      setAccountId(account.id);
+                      setMoreAccountsOpen(false);
+                    }}
+                    className="min-h-11 rounded-md px-2 text-left hover:bg-muted"
+                  >
+                    {account.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {direction === "expense" && (
+            <div
+              role="radiogroup"
+              aria-label="分类"
+              className="grid grid-cols-4 gap-2"
+            >
+              {SYSTEM_CATEGORIES.slice(0, 8).map((category, index) => (
+                <button
+                  key={category.id}
+                  ref={(element) => {
+                    categoryRefs.current[index] = element;
+                  }}
+                  type="button"
+                  role="radio"
+                  aria-checked={categoryId === category.id}
+                  data-testid={`mqe-category-${category.id}`}
+                  onClick={() => setCategoryId(category.id)}
+                  onKeyDown={(event) => {
+                    const next = moveRadio(
+                      SYSTEM_CATEGORIES.slice(0, 8).map((item) => item.id),
+                      categoryId,
+                      event.key,
+                    );
+                    if (!next) return;
+                    event.preventDefault();
+                    setCategoryId(next);
+                  }}
+                  className={cn(
+                    "min-h-11 rounded-lg border text-xs",
+                    categoryId === category.id
+                      ? "border-primary bg-primary/10"
+                      : "border-border",
+                  )}
+                >
+                  {category.name}
+                </button>
+              ))}
+            </div>
+          )}
+          <Input
+            data-testid="mqe-merchant-input"
+            value={merchant}
+            maxLength={80}
+            onChange={(event) => setMerchant(event.target.value)}
+            placeholder="商户 / 对方"
+          />
+          <Input
+            data-testid="mqe-note-input"
+            value={note}
+            maxLength={200}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder="备注（可选）"
+          />
+          {fxUnavailable && (
+            <p data-testid="mqe-fx-hint" className="text-xs text-warning">
+              暂无可用汇率，已关闭保存并确认
+            </p>
+          )}
+          <label className="flex min-h-11 items-center justify-between">
+            <span>保存并确认入账</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={confirmOnSave}
+              disabled={fxUnavailable}
+              data-testid="mqe-confirm-switch"
+              onClick={() => setConfirmOnSave((value) => !value)}
+              className={cn(
+                "h-6 w-11 rounded-full border",
+                confirmOnSave ? "bg-primary" : "bg-muted",
+              )}
+            >
+              <span className="sr-only">切换确认</span>
+            </button>
+          </label>
+          {feedback && (
+            <p
+              role="status"
+              className="flex items-center gap-1.5 text-sm text-positive"
+            >
+              <Check className="size-4" aria-hidden="true" />
+              {feedback}
+            </p>
+          )}
+          {error && (
+            <p role="alert" className="text-sm text-negative">
+              {error}
+            </p>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              data-testid="mqe-save-continue"
+              onClick={() => void save(true)}
+              className="min-h-11"
+            >
+              再记一笔
+            </Button>
+            <Button
+              type="button"
+              disabled={busy}
+              data-testid="mqe-submit"
+              onClick={() => void save(false)}
+              className="min-h-11"
+            >
+              {busy ? "保存中…" : confirmOnSave ? "保存并入账" : "保存为待确认"}
+            </Button>
+          </div>
+        </div>
+      </DrawerContent>
+    </Drawer>
+  );
 }

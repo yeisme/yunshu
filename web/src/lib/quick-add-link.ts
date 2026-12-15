@@ -1,5 +1,62 @@
 import { parseMinorAmount } from "./fx";
-export type QuickAddPrefill = { direction?: "expense" | "income" | "refund"; categoryId?: string; accountId?: string; amountMinor?: number; currency?: string; merchant?: string; note?: string; confirmOnSave?: boolean; source?: "widget" | "tile" | "control" | "shortcut" | "pwa"; date?: string };
-function paramsFromUrl(input: string | URL): URLSearchParams | null { const u = typeof input === "string" ? input : input.toString(); if (u.startsWith("yunshu://quick-add?")) return new URLSearchParams(u.slice("yunshu://quick-add?".length)); const hash = u.includes("#") ? u.slice(u.indexOf("#") + 1) : u; const q = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : (u.includes("?quick=") ? u.slice(u.indexOf("?") + 1) : ""); const p = new URLSearchParams(q); return p.get("quick") === "1" ? p : null; }
-export function parseQuickAddLink(input: string | URL = typeof location === "undefined" ? "" : location.href): QuickAddPrefill | null { const p = paramsFromUrl(input); if (!p) return null; const direction = p.get("direction"); const result: QuickAddPrefill = { direction: direction === "income" || direction === "refund" ? direction : "expense", categoryId: p.get("category") || undefined, accountId: p.get("account") || undefined, currency: p.get("currency")?.toUpperCase() || undefined, merchant: p.get("merchant")?.slice(0, 80) || undefined, note: p.get("note")?.slice(0, 200) || undefined, confirmOnSave: p.has("confirm") ? p.get("confirm") === "1" : undefined, source: ["widget", "tile", "control", "shortcut", "pwa"].includes(p.get("source") ?? "") ? p.get("source") as QuickAddPrefill["source"] : undefined, date: p.get("date") || undefined };
- const minor = p.get("amount_minor"); if (minor && /^\d+$/.test(minor) && Number.isSafeInteger(Number(minor))) result.amountMinor = Number(minor); else if (p.get("amount")) { const parsed = parseMinorAmount(p.get("amount")!, result.currency || "CNY"); if (parsed.ok) result.amountMinor = parsed.minor; } return result; }
+
+export type QuickAddPrefill = {
+  direction?: "expense" | "income" | "refund";
+  categoryId?: string;
+  accountId?: string;
+  amountMinor?: number;
+  currency?: string;
+  merchant?: string;
+  note?: string;
+  confirmOnSave?: boolean;
+  source?: "widget" | "tile" | "control" | "shortcut" | "pwa";
+  date?: string;
+};
+
+const SOURCES = new Set(["widget", "tile", "control", "shortcut", "pwa"]);
+
+function getParams(input: string | URL): URLSearchParams | null {
+  const value = String(input);
+  if (value.startsWith("yunshu://quick-add?"))
+    return new URLSearchParams(value.slice("yunshu://quick-add?".length));
+  const queryStart = value.indexOf("?");
+  if (queryStart < 0) return null;
+  const params = new URLSearchParams(value.slice(queryStart + 1));
+  return params.get("quick") === "1" ? params : null;
+}
+
+export function parseQuickAddLink(
+  input = typeof location === "undefined" ? "" : location.href,
+): QuickAddPrefill | null {
+  const params = getParams(input);
+  if (!params) return null;
+  const direction = params.get("direction");
+  const currency = params.get("currency")?.trim().toUpperCase() || undefined;
+  const result: QuickAddPrefill = {
+    direction:
+      direction === "income" || direction === "refund" ? direction : "expense",
+    categoryId: params.get("category") || undefined,
+    accountId: params.get("account") || undefined,
+    currency,
+    merchant: params.get("merchant")?.slice(0, 80) || undefined,
+    note: params.get("note")?.slice(0, 200) || undefined,
+    confirmOnSave: params.has("confirm")
+      ? params.get("confirm") === "1"
+      : undefined,
+    source: SOURCES.has(params.get("source") ?? "")
+      ? (params.get("source") as QuickAddPrefill["source"])
+      : undefined,
+    date: params.get("date") || undefined,
+  };
+  const minor = params.get("amount_minor");
+  if (minor && /^\d+$/.test(minor) && Number.isSafeInteger(Number(minor))) {
+    result.amountMinor = Number(minor);
+  } else if (params.has("amount")) {
+    const parsed = parseMinorAmount(
+      params.get("amount") ?? "",
+      currency ?? "CNY",
+    );
+    if (parsed.ok) result.amountMinor = parsed.minor;
+  }
+  return result;
+}

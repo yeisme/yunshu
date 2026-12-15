@@ -1603,6 +1603,7 @@ export default function App() {
       </MobileMoreDrawer>
       <Suspense fallback={null}>
         {runtimeKind === "web" && <OfflineQueueBar />}
+        {runtimeKind === "web" && <OfflineQueueBar />}
         {runtimeKind === "web" && <PwaAuthGate />}
         {searchMounted && scopeKey && <GlobalSearchPalette key={scopeKey} open={searchOpen}
           onOpenChange={setSearchOpen} onNavigate={path => { location.hash = path; }} />}
