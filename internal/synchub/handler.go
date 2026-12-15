@@ -224,6 +224,9 @@ type Handler struct {
 	keepAliveInterval       time.Duration
 	certFP                  string
 	onShortcutsQuickCapture ShortcutsQuickCaptureFunc
+	quickCaptureStructured  QuickCaptureStructuredFunc
+	widgetSnapshotProvider  WidgetSnapshotFunc
+	requestLimiter          *requestRateLimiter
 }
 
 // NewHandler constructs an HTTP Handler backed by store and broker.
@@ -254,7 +257,12 @@ func NewHandler(store *HubStore, broker *EventBroker, clock func() time.Time, op
 		keepAliveInterval:       keepAlive,
 		certFP:                  opts.CertFP,
 		onShortcutsQuickCapture: opts.OnShortcutsQuickCapture,
+		requestLimiter:          newRequestRateLimiter(clock),
 	}, nil
+}
+
+func (h *Handler) SetQuickCaptureStructured(fn QuickCaptureStructuredFunc) {
+	h.quickCaptureStructured = fn
 }
 
 // Approval returns the optional LAN pairing approval controller.
@@ -280,6 +288,12 @@ func (h *Handler) AuthenticateRequest(r *http.Request) (*Principal, error) {
 			return nil, ErrAuthInvalid
 		}
 		token := strings.TrimSpace(authHeader[7:])
+		// Automation tokens (`yst_`) are only valid on the snapshot and
+		// quick-capture endpoints, via authenticateCaller. Everything else —
+		// including rpcgateway's AuthFunc and /v1/sync/* — must reject them.
+		if strings.HasPrefix(token, AutomationTokenPrefix) {
+			return nil, ErrAuthInvalid
+		}
 		return h.store.AuthenticateAccessToken(r.Context(), token, ClientIP(r))
 	}
 	cookie, err := r.Cookie(SessionCookieName)
@@ -343,6 +357,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleSyncPull(rw, r)
 	case path == "/v1/shortcuts/quick-capture":
 		h.handleShortcutsQuickCapture(rw, r)
+	case path == "/v1/widgets/snapshot":
+		h.handleWidgetsSnapshot(rw, r)
+	case path == "/v1/automation/tokens":
+		h.handleAutomationTokens(rw, r)
+	case strings.HasPrefix(path, "/v1/automation/tokens/") && strings.HasSuffix(path, "/revoke"):
+		h.handleRevokeAutomationToken(rw, r)
 	default:
 		WriteError(rw, http.StatusNotFound, CodeNotFound, "unknown endpoint")
 	}
@@ -357,6 +377,13 @@ func (h *Handler) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	if h.onShortcutsQuickCapture != nil {
 		caps = append(caps, "shortcuts.v1")
 	}
+	if h.quickCaptureStructured != nil {
+		caps = append(caps, "shortcuts.v2")
+	}
+	if h.widgetSnapshotProvider != nil {
+		caps = append(caps, "widgets.v1")
+	}
+	caps = append(caps, "automation_tokens.v1")
 	meta, err := h.store.GetMeta(r.Context())
 	if errors.Is(err, ErrVaultNotInit) {
 		WriteJSON(w, http.StatusOK, HealthResponse{
@@ -861,19 +888,40 @@ func (h *Handler) handleShortcutsQuickCapture(w http.ResponseWriter, r *http.Req
 		WriteError(w, http.StatusMethodNotAllowed, CodeInvalidArgument, "method not allowed")
 		return
 	}
-	p, err := h.AuthenticateRequest(r)
+	caller, err := h.authenticateCaller(r, ScopeCapturePending)
 	if err != nil {
-		writeAuthError(w, err)
+		writeCallerError(w, err)
 		return
 	}
-	var req ShortcutsQuickCaptureRequest
-	if !decodeStrictJSON(w, r, &req, MaxJSONBodyBytes) {
+
+	var raw QuickCaptureV2Request
+	if !decodeStrictJSON(w, r, &raw, MaxJSONBodyBytes) {
 		return
 	}
-	if strings.TrimSpace(req.Text) == "" || strings.TrimSpace(req.IdempotencyKey) == "" {
-		WriteError(w, http.StatusBadRequest, CodeInvalidArgument, "text and idempotency_key are required")
+	if err := validateQuickCaptureV2(raw); err != nil {
+		WriteError(w, http.StatusBadRequest, CodeInvalidArgument, err.Error())
 		return
 	}
+
+	p := &Principal{DeviceID: caller.DeviceID}
+	if raw.AmountMinor != nil {
+		if raw.Confirm && !ScopeSatisfied(caller.Scopes, ScopeCaptureConfirm) {
+			WriteError(w, http.StatusForbidden, CodeScopeDenied, "scope denied")
+			return
+		}
+		if h.quickCaptureStructured == nil {
+			WriteError(w, http.StatusNotFound, CodeNotFound, "host does not support structured capture")
+			return
+		}
+		resp, e := h.quickCaptureStructured(r.Context(), raw, caller)
+		if e != nil {
+			writeMappedError(w, e)
+			return
+		}
+		WriteJSON(w, http.StatusOK, resp)
+		return
+	}
+	req := ShortcutsQuickCaptureRequest{Text: raw.Text, IdempotencyKey: raw.IdempotencyKey}
 	if h.onShortcutsQuickCapture == nil {
 		WriteError(w, http.StatusNotFound, CodeNotFound, "host ledger is not attached for quick capture")
 		return
@@ -893,6 +941,52 @@ func (h *Handler) handleShortcutsQuickCapture(w http.ResponseWriter, r *http.Req
 		},
 	})
 	WriteJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) handleAutomationTokens(w http.ResponseWriter, r *http.Request) {
+	p, err := h.AuthenticateRequest(r)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		list, e := h.store.ListAutomationTokens(r.Context())
+		if e != nil {
+			writeMappedError(w, e)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"tokens": list})
+	case http.MethodPost:
+		var req CreateAutomationTokenRequest
+		if !decodeStrictJSON(w, r, &req, MaxJSONBodyBytes) {
+			return
+		}
+		out, e := h.store.CreateAutomationToken(r.Context(), req, p.DeviceID)
+		if e != nil {
+			writeMappedError(w, e)
+			return
+		}
+		WriteJSON(w, http.StatusCreated, out)
+	default:
+		WriteError(w, http.StatusMethodNotAllowed, CodeInvalidArgument, "method not allowed")
+	}
+}
+func (h *Handler) handleRevokeAutomationToken(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, CodeInvalidArgument, "method not allowed")
+		return
+	}
+	if _, e := h.AuthenticateRequest(r); e != nil {
+		writeAuthError(w, e)
+		return
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/automation/tokens/"), "/revoke")
+	if e := h.store.RevokeAutomationToken(r.Context(), id); e != nil {
+		writeMappedError(w, e)
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "token_id": id, "status": "revoked"})
 }
 
 // WriteJSON serializes payload as UTF-8 JSON with the given HTTP status.
