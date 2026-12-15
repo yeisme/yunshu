@@ -364,6 +364,10 @@ export async function createEntry(req: WriteRequest, _ctx: WriteCallContext): Pr
   return Ledger.createEntry(req);
 }
 
+export async function createEntryConfirmed(req: WriteRequest, _ctx: WriteCallContext): Promise<WriteResult> {
+  return Ledger.createEntryConfirmed(req) as unknown as Promise<WriteResult>;
+}
+
 export async function updateEntry(entryId: string, req: WriteRequest, _ctx: WriteCallContext): Promise<WriteResult> {
   return Ledger.updateEntry(entryId, req);
 }

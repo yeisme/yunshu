@@ -91,6 +91,8 @@ import { MobileInstallPromptCard } from "@/components/yunshu/mobile/InstallGuide
 import { MobilePullToRefresh } from "@/components/yunshu/mobile/MobilePullToRefresh";
 import type { MobileQuickEntryPrefill } from "@/components/yunshu/mobile/MobileQuickEntrySheet";
 import { SyncStatusPill, useSyncOverview } from "@/components/yunshu/sync/SyncStatusPill";
+import { OfflineQueueBar } from "@/components/yunshu/mobile/OfflineQueueBar";
+import { parseQuickAddLink } from "@/lib/quick-add-link";
 
 const GlobalSearchPalette = lazy(() => import("@/components/yunshu/search/GlobalSearchPalette").then(m => ({ default: m.GlobalSearchPalette })));
 const ShortcutHelpDialog = lazy(() => import("@/components/yunshu/ShortcutHelpDialog").then(m => ({ default: m.ShortcutHelpDialog })));
@@ -793,20 +795,13 @@ export default function App() {
 
   useEffect(() => {
     const parseQuickHash = () => {
-      const qIdx = location.hash.indexOf("?");
-      if (qIdx < 0) return;
-      const params = new URLSearchParams(location.hash.slice(qIdx + 1));
-      if (params.get("quick") === "1") {
-        const dir = params.get("direction");
-        setMobileQuickPrefill({
-          direction: dir === "income" || dir === "refund" || dir === "transfer" ? dir : "expense",
-          categoryId: params.get("category") || undefined,
-          amountStr: params.get("amount") || undefined,
-        });
+      const parsed = parseQuickAddLink(location.href);
+      if (parsed) {
+        setMobileQuickPrefill({ direction: parsed.direction, categoryId: parsed.categoryId, accountId: parsed.accountId, amountMinor: parsed.amountMinor, currency: parsed.currency, merchant: parsed.merchant, note: parsed.note, confirmOnSave: parsed.confirmOnSave, date: parsed.date });
         setMobileQuickEntryOpen(true);
-        const base = location.hash.slice(0, qIdx);
-        history.replaceState(null, "", base || "#/overview");
+        history.replaceState(null, "", location.hash.split("?")[0] || "#/overview");
       }
+      const params = new URLSearchParams(location.hash.includes("?") ? location.hash.slice(location.hash.indexOf("?") + 1) : "");
       const section = params.get("section");
       if (section && location.hash.startsWith("#/settings")) {
         sessionStorage.setItem("yunshu.settingsScrollTarget", section);
@@ -1607,6 +1602,7 @@ export default function App() {
         </div>
       </MobileMoreDrawer>
       <Suspense fallback={null}>
+        {runtimeKind === "web" && <OfflineQueueBar />}
         {runtimeKind === "web" && <PwaAuthGate />}
         {searchMounted && scopeKey && <GlobalSearchPalette key={scopeKey} open={searchOpen}
           onOpenChange={setSearchOpen} onNavigate={path => { location.hash = path; }} />}
