@@ -24,44 +24,27 @@ struct LockScreenSummaryView: View {
     var body: some View {
         let snap = entry.snapshot
         let pct = Double(max(0, min(100, snap.budget.usedPercent))) / 100.0
+        let elapsed = Double(max(0, min(10000, snap.budget.monthElapsedBp ?? 0))) / 10000.0
+        let lines = lockScreenLines(usedBp: snap.budget.usedBp, monthElapsedBp: snap.budget.monthElapsedBp, budgetState: snap.budget.state, pendingCount: snap.today.pendingCount, statusSlot: entry.isStale ? "stale" : "none", lockScreenAmounts: snap.lockScreenAmounts ?? false, privacyMasked: snap.privacyMasked, dailySafeText: snap.today.dailySafeText ?? snap.today.safeToSpendText)
 
         switch family {
         case .accessoryCircular:
-            Gauge(value: pct) {
-                Image(systemName: "yen.circle")
-            } currentValueLabel: {
-                Text("\(snap.budget.usedPercent)%")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-            }
-            .gaugeStyle(.accessoryCircular)
-            .widgetURL(URL(string: "yunshu://quick-add"))
+            ZStack { Circle().stroke(.secondary.opacity(0.3), lineWidth: 4); Circle().trim(from: 0, to: pct).stroke(.tint, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90)); Text(snap.budget.state == "complete" ? "\(snap.budget.usedPercent)%" : "—").font(.caption2).monospacedDigit() }.widgetAccentable().widgetURL(URL(string: "yunshu://quick-add?source=lock"))
 
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
-                    Image(systemName: snap.privacyMasked ? "eye.slash" : "wallet.pass")
-                        .font(.caption2)
-                    Text("可支配 \(snap.today.safeToSpendText)")
-                        .font(.caption.weight(.semibold))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                }
-                Gauge(value: pct) {
-                    EmptyView()
-                }
-                .gaugeStyle(.accessoryLinear)
-                Text("预算 \(snap.budget.usedPercent)% · \(snap.today.pendingCount) 待核")
+                Text(snap.budget.state == "complete" ? "预算 \(snap.budget.usedPercent)% · 时间 \(Int(elapsed * 100))%" : "未设预算 · 记一笔").font(.caption.weight(.semibold)).monospacedDigit().lineLimit(1)
+                GeometryReader { geo in ZStack(alignment: .leading) { Capsule().fill(.secondary.opacity(0.25)); Capsule().fill(.tint).frame(width: geo.size.width * pct); Rectangle().fill(.primary).frame(width: 2, height: 12).offset(x: geo.size.width * elapsed) } }.frame(height: 6).widgetAccentable()
+                if let amount = lines.sensitiveAmountLine { Text(amount).font(.caption2).privacySensitive() }
+                Text(lines.statusText)
                     .font(.caption2)
-                    .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             .widgetURL(URL(string: "yunshu://quick-add"))
 
         case .accessoryInline:
-            Label("可支配 \(snap.today.safeToSpendText) · 预算 \(snap.budget.usedPercent)%", systemImage: "wallet.pass")
-                .widgetURL(URL(string: "yunshu://quick-add"))
+            Text("云枢 预算 \(snap.budget.state == "complete" ? "\(snap.budget.usedPercent)%" : "—")｜时间 \(Int(elapsed * 100))%").monospacedDigit().widgetURL(URL(string: "yunshu://quick-add?source=lock"))
 
         default:
             EmptyView()

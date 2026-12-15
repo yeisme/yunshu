@@ -48,16 +48,7 @@ struct BudgetRunwayWidgetView: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(YunshuPalette.wellBackground(for: scheme))
-                        Capsule()
-                            .fill(tint)
-                            .frame(width: geo.size.width * CGFloat(clampedPct) / 100.0)
-                    }
-                }
-                .frame(height: 8)
+                YunshuRunwayView(usedBp: budget.usedBp ?? budget.usedPercent * 100, monthElapsedBp: budget.monthElapsedBp ?? 0, height: family == .systemLarge ? 10 : 8)
 
                 HStack {
                     Text(budget.remainingText)
@@ -92,7 +83,7 @@ struct BudgetRunwayWidgetView: View {
                             }
                             .frame(height: 5)
                             Text("\(cat.spentText) · \(cat.usedPercent)%")
-                                .font(.system(size: 10, design: .rounded))
+                                .font(.system(size: 10))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
