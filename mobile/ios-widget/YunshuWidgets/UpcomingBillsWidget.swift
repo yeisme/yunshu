@@ -55,7 +55,7 @@ struct UpcomingBillsWidgetView: View {
             } else {
                 VStack(spacing: 7) {
                     ForEach(bills) { bill in
-                        HStack(alignment: .center, spacing: 6) {
+                        let row = HStack(alignment: .center, spacing: 6) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(bill.title)
                                     .font(.caption.weight(.semibold))
@@ -72,6 +72,7 @@ struct UpcomingBillsWidgetView: View {
                                 .monospacedDigit()
                                 .lineLimit(1)
                         }
+                        if let deepLink = bill.deepLink, let url = URL(string: deepLink) { Link(destination: url) { row } } else { row }
                     }
                 }
                 Spacer(minLength: 0)

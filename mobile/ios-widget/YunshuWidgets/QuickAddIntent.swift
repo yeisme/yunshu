@@ -17,14 +17,23 @@ struct QuickAddAppIntent: AppIntent {
     @Parameter(title: "金额或描述")
     var note: String?
 
+    @Parameter(title: "账户 ID")
+    var accountId: String?
+
+    @Parameter(title: "直接确认", default: true)
+    var confirm: Bool
+
     init() {
         self.direction = "expense"
+        self.confirm = true
     }
 
-    init(direction: String = "expense", categoryId: String? = nil, note: String? = nil) {
+    init(direction: String = "expense", categoryId: String? = nil, note: String? = nil, accountId: String? = nil, confirm: Bool = true) {
         self.direction = direction
         self.categoryId = categoryId
         self.note = note
+        self.accountId = accountId
+        self.confirm = confirm
     }
 
     @MainActor
@@ -41,6 +50,8 @@ struct QuickAddAppIntent: AppIntent {
         if let text = note, !text.isEmpty {
             items.append(URLQueryItem(name: "note", value: text))
         }
+        if let accountId, !accountId.isEmpty { items.append(URLQueryItem(name: "account", value: accountId)) }
+        items.append(URLQueryItem(name: "confirm", value: confirm ? "1" : "0"))
         components.queryItems = items
         let targetURL = components.url ?? URL(string: "yunshu://quick-add")!
         return .result(opensIntent: OpenURLIntent(targetURL))
