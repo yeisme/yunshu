@@ -1,0 +1,27 @@
+{
+  "schema": "yunshu.widgets.numeric_tier_vectors.v1",
+  "owner": "Lane 3",
+  "note": "Amount font tiering shared by Android Glance and the web gallery (design §5.2.3). L is the count of Unicode code points; ¥ and every thousands separator count as 1. Masks are never truncated.",
+  "rule": [
+    {"max_codepoints": 9, "tier": "kpi", "android_sp": 26, "web_px": 28},
+    {"max_codepoints": 11, "tier": "t22", "android_sp": 22, "web_px": 22},
+    {"max_codepoints": 13, "tier": "t19", "android_sp": 19, "web_px": 19},
+    {"max_codepoints": null, "tier": "t16", "android_sp": 16, "web_px": 16}
+  ],
+  "cases": [
+    {"text": "¥38.50", "codepoints": 6, "tier": "kpi", "android_sp": 26, "web_px": 28},
+    {"text": "¥3,251.40", "codepoints": 9, "tier": "kpi", "android_sp": 26, "web_px": 28},
+    {"text": "¥13,251.40", "codepoints": 10, "tier": "t22", "android_sp": 22, "web_px": 22},
+    {"text": "¥1,234,567.89", "codepoints": 13, "tier": "t19", "android_sp": 19, "web_px": 19},
+    {"text": "¥12,345,678.90", "codepoints": 14, "tier": "t16", "android_sp": 16, "web_px": 16},
+    {"text": "¥••••", "codepoints": 5, "tier": "kpi", "android_sp": 26, "web_px": 28},
+    {"text": "¥0.00", "codepoints": 5, "tier": "kpi", "android_sp": 26, "web_px": 28},
+    {"text": "-¥12.50", "codepoints": 7, "tier": "kpi", "android_sp": 26, "web_px": 28},
+    {"text": "¥12345.67", "codepoints": 9, "tier": "kpi", "android_sp": 26, "web_px": 28},
+    {"text": "¥123456.78", "codepoints": 10, "tier": "t22", "android_sp": 22, "web_px": 22},
+    {"text": "¥12,345,678", "codepoints": 11, "tier": "t22", "android_sp": 22, "web_px": 22},
+    {"text": "¥123,456,789", "codepoints": 12, "tier": "t19", "android_sp": 19, "web_px": 19},
+    {"text": "-¥1,000.00", "codepoints": 10, "tier": "t22", "android_sp": 22, "web_px": 22},
+    {"text": "$12,345.67", "codepoints": 10, "tier": "t22", "android_sp": 22, "web_px": 22}
+  ]
+}
