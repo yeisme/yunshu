@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -35,6 +34,15 @@ func WithManagerHandlerOptions(opts HandlerOptions) ManagerOption {
 	}
 }
 
+// WithManagerIfaceEnumerator injects the interface enumerator used for hub URL
+// candidate discovery. Tests use it to model Tailscale/LAN/virtual hosts;
+// production leaves it nil so DiscoverInterfaceAddrs is used.
+func WithManagerIfaceEnumerator(fn IfaceEnumerator) ManagerOption {
+	return func(m *Manager) {
+		m.ifaces = fn
+	}
+}
+
 // Manager owns the in-process lifecycle of the Sync Hub + optional RPC Gateway host.
 type Manager struct {
 	mu          sync.RWMutex
@@ -47,6 +55,7 @@ type Manager struct {
 	broker  *EventBroker
 	handler *Handler
 	gateway http.Handler
+	ifaces  IfaceEnumerator
 
 	server    *http.Server
 	listener  net.Listener
@@ -306,12 +315,16 @@ func (m *Manager) BoundAddr() string {
 	return m.boundAddr
 }
 
-// URLs returns the ordered public/LAN connection URLs for the hub.
-func (m *Manager) URLs() []string {
+// URLCandidates returns every discovered hub connection URL with its
+// classification, rank, and pairing-URI eligibility, best first (design doc
+// §4.4.2). Virtual interface addresses are listed with InPairingURI=false so the
+// sync center can show them folded under "ignored".
+func (m *Manager) URLCandidates() []HubURLCandidate {
 	m.mu.RLock()
 	cfg := m.cfg
 	bound := m.boundAddr
 	hasTLS := m.certFP != ""
+	ifaces := m.ifaces
 	m.mu.RUnlock()
 
 	scheme := "http"
@@ -332,38 +345,21 @@ func (m *Manager) URLs() []string {
 		}
 	}
 
-	seen := map[string]struct{}{}
-	var out []string
-	add := func(u string) {
-		u = strings.TrimRight(strings.TrimSpace(u), "/")
-		if u == "" {
-			return
-		}
-		if _, ok := seen[u]; ok {
-			return
-		}
-		seen[u] = struct{}{}
-		out = append(out, u)
-	}
+	return BuildHubURLCandidates(CandidateOptions{
+		Scheme:     scheme,
+		Port:       port,
+		PublicURL:  cfg.PublicURL,
+		BoundAddr:  bound,
+		ListenAddr: cfg.ListenAddr,
+		Ifaces:     ifaces,
+	})
+}
 
-	if cfg.PublicURL != "" {
-		add(cfg.PublicURL)
-	}
-	if bound != "" {
-		if host, _, err := net.SplitHostPort(bound); err == nil {
-			if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-				add(fmt.Sprintf("%s://%s", scheme, bound))
-				return out
-			}
-		}
-	}
-	for _, u := range DiscoverLANURLs(scheme, port) {
-		add(u)
-	}
-	if len(out) == 0 {
-		add(fmt.Sprintf("%s://127.0.0.1:%d", scheme, port))
-	}
-	return out
+// URLs returns the ordered public/LAN connection URLs for the hub. It is exactly
+// the `urls` array of the pairing payload: candidates with InPairingURI, best
+// rank first, at most MaxPairingURLCandidates.
+func (m *Manager) URLs() []string {
+	return PairingURLs(m.URLCandidates())
 }
 
 // PairingInfo constructs public PairingPayload, yunshu-sync://v2 URI, SVG QR, and terminal ASCII QR.
@@ -372,6 +368,7 @@ func (m *Manager) PairingInfo(ctx context.Context) (PairingInfo, error) {
 	if err != nil {
 		return PairingInfo{}, err
 	}
+
 	m.mu.RLock()
 	certFP := m.certFP
 	m.mu.RUnlock()
@@ -386,11 +383,15 @@ func (m *Manager) PairingInfo(ctx context.Context) (PairingInfo, error) {
 		}
 	}
 
+	// One enumeration feeds both the payload and the candidate list.
+	candidates := m.URLCandidates()
+	urls := PairingURLs(candidates)
+
 	payload := PairingPayload{
 		V:          2,
 		HubID:      meta.HubID,
 		HubName:    meta.HubName,
-		URLs:       m.URLs(),
+		URLs:       urls,
 		CertFP:     certFP,
 		WebEnabled: meta.WebEnabled,
 		IssuedAt:   m.clock().In(model.Shanghai).Format(time.RFC3339),
@@ -408,10 +409,11 @@ func (m *Manager) PairingInfo(ctx context.Context) (PairingInfo, error) {
 		return PairingInfo{}, err
 	}
 	info := PairingInfo{
-		Payload: payload,
-		URI:     uri,
-		QRSVG:   svg,
-		QRASCII: ascii,
+		Payload:       payload,
+		URI:           uri,
+		QRSVG:         svg,
+		QRASCII:       ascii,
+		URLCandidates: candidates,
 	}
 	if m.handler.Approval().Required() {
 		code, exp, cerr := m.handler.Approval().CurrentCode()
@@ -456,6 +458,10 @@ func (m *Manager) Status(ctx context.Context) (HostStatus, error) {
 		caps = append(caps, "shortcuts.v1")
 	}
 
+	// One enumeration feeds both fields so URLs always mirrors the pairing URI.
+	candidates := m.URLCandidates()
+	urls := PairingURLs(candidates)
+
 	meta, err := m.store.GetMeta(ctx)
 	if errors.Is(err, ErrVaultNotInit) {
 		return HostStatus{
@@ -463,7 +469,8 @@ func (m *Manager) Status(ctx context.Context) (HostStatus, error) {
 			Initialized:     false,
 			ListenAddr:      listenAddr,
 			BoundAddr:       boundAddr,
-			URLs:            m.URLs(),
+			URLs:            urls,
+			URLCandidates:   candidates,
 			CertFP:          certFP,
 			Capabilities:    caps,
 			PairingRequired: m.handler.Approval().Required(),
@@ -489,7 +496,8 @@ func (m *Manager) Status(ctx context.Context) (HostStatus, error) {
 		SeparateE2EE:    meta.SeparateE2EE,
 		ListenAddr:      listenAddr,
 		BoundAddr:       boundAddr,
-		URLs:            m.URLs(),
+		URLs:            urls,
+		URLCandidates:   candidates,
 		CertFP:          certFP,
 		DeviceCount:     activeCount,
 		HeadSeq:         state.HeadSeq,
