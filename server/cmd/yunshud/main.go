@@ -312,8 +312,13 @@ func cmdServe(ctx context.Context, args []string, cfg runConfig) int {
 		mgr.AttachShortcutsQuickCapture(qcFn)
 		mgr.HubHandler().SetWidgetSnapshotProvider(ledgerProv.desktop.WidgetsHTTPSnapshot)
 		if structured, serr := rpcgateway.NewQuickCaptureStructuredHandler(st, cfg.clock); serr == nil {
-			mgr.HubHandler().SetQuickCaptureStructured(structured)
-			ledgerProv.desktop.WidgetsInvalidate("shortcuts")
+			mgr.HubHandler().SetQuickCaptureStructured(func(callCtx context.Context, req synchub.QuickCaptureV2Request, caller synchub.CallerIdentity) (synchub.QuickCaptureV2Response, error) {
+				resp, herr := structured(callCtx, req, caller)
+				if herr == nil {
+					ledgerProv.desktop.WidgetsInvalidate("shortcuts")
+				}
+				return resp, herr
+			})
 		}
 
 		if *enableWeb {
