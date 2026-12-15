@@ -4,7 +4,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WEB_DIR="${ROOT_DIR}/web"
 WIDGET_SRC_DIR="${ROOT_DIR}/mobile/android-widget"
-OUT_DIR="${ROOT_DIR}/dist/mobile/android"
+STAGE_SCRIPT="${ROOT_DIR}/tools/mobile/stage-android-widgets.sh"
+HOST_MAIN="${ROOT_DIR}/web/.mygo/android/mygo/src/main"
+# MyGo writes APKs to <web>/build/android/<slug>-<version>.apk (mygo.config.ts out: "build").
+OUT_DIR="${ROOT_DIR}/web/build/android"
 ARTIFACT_TYPE="apk"
 CHECK_ONLY=0
 DRY_RUN=0
@@ -16,9 +19,9 @@ Usage: tools/mobile/build-android.sh [options]
 Options:
   --apk           Build Android APK package (default)
   --aab           Build Android App Bundle (.aab) for Play Store
-  --out <dir>     Output directory (default: dist/mobile/android)
-  --check-only    Verify toolchain, SDK/NDK, and Glance widget sources without compiling
-  --dry-run       Print planned commands without executing build steps
+  --out <dir>     Expected MyGo output directory (default: web/build/android)
+  --check-only    Verify toolchain, SDK/NDK, widget sources, and staging target writability
+  --dry-run       Print planned commands (including the staging plan) without building
   -h, --help      Show this help message
 EOF
 }
@@ -46,6 +49,19 @@ log() {
 fail() {
   printf '[yunshu-android] ERROR: %s\n' "$*" >&2
   exit 1
+}
+
+resolve_mygo() {
+  if command -v mygo >/dev/null 2>&1; then
+    command -v mygo
+    return 0
+  fi
+  # web/node_modules/.bin/mygo comes from the pinned mygo-cli dev dependency.
+  if [[ -x "${WEB_DIR}/node_modules/.bin/mygo" ]]; then
+    printf '%s\n' "${WEB_DIR}/node_modules/.bin/mygo"
+    return 0
+  fi
+  return 1
 }
 
 resolve_android_sdk() {
@@ -83,6 +99,8 @@ resolve_android_ndk() {
   return 1
 }
 
+MISSING_PREREQS=0
+
 check_prereqs() {
   local missing=0
 
@@ -95,8 +113,8 @@ check_prereqs() {
     fi
   done
 
-  if command -v mygo >/dev/null 2>&1; then
-    log "Found mygo: $(command -v mygo)"
+  if resolve_mygo >/dev/null 2>&1; then
+    log "Found mygo: $(resolve_mygo)"
   else
     echo "  [MISS] mygo CLI not found (install via: go install github.com/egoist/mygo/cmd/mygo@v0.10.0)" >&2
     missing=1
@@ -118,6 +136,11 @@ check_prereqs() {
     missing=1
   fi
 
+  if [[ ! -f "${STAGE_SCRIPT}" ]]; then
+    echo "  [MISS] widget staging script missing at ${STAGE_SCRIPT}" >&2
+    missing=1
+  fi
+
   if [[ ! -d "${WIDGET_SRC_DIR}" ]]; then
     echo "  [MISS] Android Glance widget sources missing at ${WIDGET_SRC_DIR}" >&2
     missing=1
@@ -128,8 +151,13 @@ check_prereqs() {
     log "Found Android Glance widgets (${kt_count} Kotlin files, ${xml_count} XML resources) at ${WIDGET_SRC_DIR}"
   fi
 
+  MISSING_PREREQS="${missing}"
   if [[ "${missing}" -ne 0 ]]; then
-    fail "Android build prerequisites are incomplete. See mobile/README.md for setup instructions."
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+      log "WARN: prerequisites incomplete (dry-run continues; a real build would abort)"
+    else
+      fail "Android build prerequisites are incomplete. See mobile/README.md for setup instructions."
+    fi
   fi
 }
 
@@ -145,13 +173,15 @@ main() {
   check_prereqs
 
   if [[ "${CHECK_ONLY}" -eq 1 ]]; then
+    log "Checking widget staging target writability..."
+    if [[ "${DRY_RUN}" -eq 0 ]]; then
+      "${STAGE_SCRIPT}" --check-only
+    else
+      log "(dry-run) ${STAGE_SCRIPT} --check-only"
+    fi
     log "Prerequisite check passed."
     exit 0
   fi
-
-  local overlay_kotlin="${OUT_DIR}/overlay/src/main/kotlin/app/yunshu/widgets"
-  local overlay_res="${OUT_DIR}/overlay/src/main/res"
-  run_cmd mkdir -p "${overlay_kotlin}" "${overlay_res}"
 
   log "Step 1/3: Building web frontend assets..."
   if [[ "${DRY_RUN}" -eq 0 ]]; then
@@ -160,26 +190,39 @@ main() {
     log "(dry-run) (cd ${WEB_DIR} && bun run build)"
   fi
 
-  log "Step 2/3: Staging Android Jetpack Glance widget sources and XML metadata overlay..."
+  # MyGo's project() writer only creates template files at build start and never
+  # deletes ours, so staging into the generated :mygo module before `mygo build`
+  # is enough (replaces the removed dist/mobile/android/overlay copy step).
+  log "Step 2/3: Staging Jetpack Glance widgets into the MyGo :mygo module..."
   if [[ "${DRY_RUN}" -eq 0 ]]; then
-    cp "${WIDGET_SRC_DIR}"/*.kt "${overlay_kotlin}/"
-    cp -R "${WIDGET_SRC_DIR}/res/." "${overlay_res}/"
+    "${STAGE_SCRIPT}" --src "${WIDGET_SRC_DIR}" --host "${HOST_MAIN}"
   else
-    log "(dry-run) copy ${WIDGET_SRC_DIR}/*.kt -> ${overlay_kotlin}/ and res/ -> ${overlay_res}/"
+    "${STAGE_SCRIPT}" --src "${WIDGET_SRC_DIR}" --host "${HOST_MAIN}" --dry-run
   fi
 
   log "Step 3/3: Building MyGo Android package (platform=android, format=${ARTIFACT_TYPE})..."
+  local mygo_bin
+  mygo_bin="$(resolve_mygo)" || fail "mygo CLI not found (run: cd web && bun install)"
   local mygo_args=(build -platform android)
   if [[ "${ARTIFACT_TYPE}" == "aab" ]]; then
     mygo_args+=(-aab)
   fi
   if [[ "${DRY_RUN}" -eq 0 ]]; then
-    (cd "${WEB_DIR}" && mygo "${mygo_args[@]}")
+    (cd "${WEB_DIR}" && "${mygo_bin}" "${mygo_args[@]}")
   else
-    log "(dry-run) (cd ${WEB_DIR} && mygo ${mygo_args[*]})"
+    log "(dry-run) (cd ${WEB_DIR} && ${mygo_bin} ${mygo_args[*]})"
   fi
 
-  log "Android build & Glance widget overlay staging complete -> ${OUT_DIR}"
+  log "Android build complete. Expected artifact: ${OUT_DIR}/yunshu-<version>.${ARTIFACT_TYPE}"
+  if [[ "${DRY_RUN}" -eq 0 ]]; then
+    local found
+    found="$(find "${OUT_DIR}" -maxdepth 1 -name "*.${ARTIFACT_TYPE}" -print 2>/dev/null | head -n 1 || true)"
+    if [[ -n "${found}" ]]; then
+      log "Artifact: ${found}"
+    else
+      fail "no .${ARTIFACT_TYPE} produced under ${OUT_DIR}"
+    fi
+  fi
 }
 
 main

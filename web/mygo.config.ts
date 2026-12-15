@@ -60,6 +60,8 @@ export default defineConfig({
     },
   },
   android: {
+    // applicationId 来自 identifier（app.yunshu.desktop）。首次分发前已冻结：
+    // 改动等同于换一个新 App，本机账本无法迁移。
     minSdk: 26,
     permissions: ["CAMERA", "USE_BIOMETRIC"],
     adaptiveIcon: {
@@ -67,5 +69,17 @@ export default defineConfig({
       background: "#f6f5f1",
     },
     splash: "#f6f5f1",
+    // 发布签名由 CI 注入（mobile-android.yml 解码 keystore 后设置 YUNSHU_ANDROID_KEYSTORE）；
+    // 未设置时退回 MyGo 默认调试签名（不可覆盖升级）。
+    ...(process.env.YUNSHU_ANDROID_KEYSTORE
+      ? {
+          keystore: process.env.YUNSHU_ANDROID_KEYSTORE,
+          keyAlias: process.env.YUNSHU_ANDROID_KEY_ALIAS ?? "yunshu",
+        }
+      : {}),
+    // 1_000_000 + github.run_number，保证单调递增且不回到 1；本地构建不带此变量。
+    ...(process.env.YUNSHU_ANDROID_VERSION_CODE
+      ? { versionCode: 1_000_000 + Number(process.env.YUNSHU_ANDROID_VERSION_CODE) }
+      : {}),
   },
 });
