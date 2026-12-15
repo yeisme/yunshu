@@ -1,11 +1,17 @@
-import { useState } from "react";
-import { CalendarClock, Check, Copy, Eye, EyeOff, Lock, Plus, Smartphone, Sparkles, Wallet } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Copy, Eye, EyeOff, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { SpatialCard } from "@/components/yunshu/spatial";
-import { cn } from "@/lib/utils";
+import {
+  buildHttpShortcutsConfig,
+  buildIosShortcutsGuide,
+  buildScriptableWidgetScript,
+} from "@/lib/automation-templates";
+import {
+  maskCurrencyText,
+  resolveAmountTier,
+} from "@/lib/widget-display-state";
 
-/** 与 CONTRACT.md §3 及 internal/widgets.WidgetSnapshotV1 逐字段对齐 */
 export interface WidgetSnapshotPreviewData {
   schema_version: number;
   generated_at: string;
@@ -72,50 +78,63 @@ export interface WidgetSnapshotPreviewData {
     open_conflicts_count: number;
   };
 }
-
 export function applyWidgetPrivacyMask(
   snap: WidgetSnapshotPreviewData,
   masked: boolean,
 ): WidgetSnapshotPreviewData {
   if (!masked || snap.privacy_masked) return snap;
+  const c = snap.currency;
   return {
     ...snap,
     privacy_masked: true,
     today: {
       ...snap.today,
       month_expense_minor: null,
-      month_expense_text: "¥••••",
+      month_expense_text: maskCurrencyText(snap.today.month_expense_text, c),
       today_expense_minor: null,
-      today_expense_text: "¥••••",
+      today_expense_text: maskCurrencyText(snap.today.today_expense_text, c),
       safe_to_spend_minor: null,
-      safe_to_spend_text: "¥••••",
+      safe_to_spend_text: maskCurrencyText(snap.today.safe_to_spend_text, c),
     },
     budget: {
       ...snap.budget,
       limit_minor: null,
       spent_minor: null,
-      remaining_text: "剩余 ¥••••",
-      top_categories: snap.budget.top_categories.map((c) => ({
-        ...c,
-        spent_text: "¥••••",
+      remaining_text: maskCurrencyText(snap.budget.remaining_text, c),
+      top_categories: snap.budget.top_categories.map((x) => ({
+        ...x,
+        spent_text: maskCurrencyText(x.spent_text, c),
       })),
     },
-    upcoming_bills: snap.upcoming_bills.map((b) => ({
-      ...b,
+    upcoming_bills: snap.upcoming_bills.map((x) => ({
+      ...x,
       amount_minor: null,
-      amount_text: "¥••••",
+      amount_text: maskCurrencyText(x.amount_text, x.currency || c),
     })),
-    recent_entries: snap.recent_entries.map((e) => ({
-      ...e,
+    recent_entries: snap.recent_entries.map((x) => ({
+      ...x,
       amount_minor: null,
-      amount_text: "¥••••",
+      amount_text: maskCurrencyText(x.amount_text, c),
     })),
   };
 }
-
-/**
- * 手机桌面与锁屏小组件实时画廊（支持 iOS WidgetKit / Android Glance / iOS 快捷指令配置预览）。
- */
+function Amount({ text, masked }: { text: string; masked?: boolean }) {
+  const tier = resolveAmountTier(text);
+  return (
+    <strong className="num" style={{ fontSize: `${tier.webPx}px` }}>
+      {masked && <Lock aria-hidden="true" className="mr-1 inline size-3" />}
+      {text}
+    </strong>
+  );
+}
+function Frame({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="ys-w-frame flex min-h-32 flex-col gap-3 p-4">
+      <h3 className="text-sm font-semibold">{title}</h3>
+      {children}
+    </section>
+  );
+}
 export function WidgetGalleryPreview({
   snapshot,
   privacyMasked,
@@ -126,235 +145,193 @@ export function WidgetGalleryPreview({
   snapshot: WidgetSnapshotPreviewData;
   privacyMasked: boolean;
   onTogglePrivacyMask?: (next: boolean) => void;
-  onQuickAddDeepLink?: (deepLink: string) => void;
+  onQuickAddDeepLink?: (link: string) => void;
   shortcutsEndpointUrl?: string;
 }) {
-  const [copiedShortcut, setCopiedShortcut] = useState(false);
+  const [state, setState] = useState("normal");
+  const [copied, setCopied] = useState("");
   const view = applyWidgetPrivacyMask(snapshot, privacyMasked);
-  const pct = Math.max(0, Math.min(100, Math.round(view.budget.used_percent || 0)));
-
-  const handleCopyShortcut = async () => {
-    const endpoint = shortcutsEndpointUrl || "https://<你的服务地址>/v1/shortcuts/quick-capture";
-    const snippet = [
-      `URL: ${endpoint}`,
-      "Method: POST",
-      "Headers: Authorization: Bearer <设备令牌>, Content-Type: application/json",
-      'Body: {"text": "<快捷指令听写或输入内容>", "idempotency_key": "sc_<当前时间戳>"}',
-    ].join("\n");
+  const masked = privacyMasked || state === "masked";
+  const c = view.currency;
+  const endpoint = shortcutsEndpointUrl || "https://<mac>.<tailnet>.ts.net";
+  const copy = async (name: string, value: string) => {
     try {
-      await navigator.clipboard.writeText(snippet);
-      setCopiedShortcut(true);
-      window.setTimeout(() => setCopiedShortcut(false), 1800);
+      await navigator.clipboard.writeText(value);
+      setCopied(name);
+      window.setTimeout(() => setCopied(""), 1600);
     } catch {
-      // clipboard unavailable
+      setCopied("");
     }
   };
-
   return (
-    <div className="flex min-w-0 flex-col gap-4" data-testid="widget-gallery-preview">
-      {/* 顶部控制条：组件隐私遮罩 */}
-      <div className="ys-spatial-well flex flex-wrap items-center justify-between gap-3 rounded-xl p-3.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary">
-            {privacyMasked ? (
-              <EyeOff className="size-4" aria-hidden="true" />
-            ) : (
-              <Eye className="size-4" aria-hidden="true" />
-            )}
-          </span>
-          <div className="min-w-0">
-            <div className="text-sm font-semibold text-foreground">桌面组件隐私遮罩</div>
-            <p className="text-xs text-muted-foreground">
-              开启后共享快照{" "}
-              <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
-                widget_snapshot.json
-              </code>{" "}
-              仅写入脱敏文本与进度环，不暴露具体余额。
-            </p>
-          </div>
-        </div>
+    <div
+      className="flex min-w-0 flex-col gap-4"
+      data-testid="widget-gallery-preview"
+    >
+      <div className="ys-w-well flex flex-wrap items-center justify-between gap-3 p-3">
+        <span className="flex items-center gap-2 text-sm font-semibold">
+          {privacyMasked ? (
+            <EyeOff className="size-4" />
+          ) : (
+            <Eye className="size-4" />
+          )}
+          桌面组件隐私遮罩
+        </span>
         {onTogglePrivacyMask && (
           <Switch
-            aria-label="开启桌面组件隐私遮罩"
-            data-testid="widget-privacy-switch"
             checked={privacyMasked}
             onCheckedChange={onTogglePrivacyMask}
+            aria-label="开启桌面组件隐私遮罩"
           />
         )}
       </div>
-
-      {/* 4 套小组件真机形态预览 */}
-      <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
-        {/* 1. 今日速记与月度概览（4×2 Medium） */}
-        <SpatialCard variant="hero" padding="default" className="flex min-w-0 flex-col justify-between gap-3.5">
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-              <Wallet className="size-3.5 text-primary" aria-hidden="true" />
-              今日速记与月度概览
-            </span>
-            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px]">2×2 / 4×2</span>
-          </div>
-
-          <div className="grid min-w-0 grid-cols-1 gap-3 min-[420px]:grid-cols-2">
-            <div className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-border-hairline bg-card/80 p-3">
-              <div className="flex flex-col gap-0.5">
-                <span className="text-[11px] text-muted-foreground">本月已支</span>
-                <span data-testid="widget-preview-month-spend" className="num truncate text-xl font-semibold text-foreground">
-                  {view.today.state === "empty" ? "待记账" : view.today.month_expense_text}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                <span className="truncate">可支配 {view.today.safe_to_spend_text}</span>
-                {view.today.pending_count > 0 && (
-                  <span className="num shrink-0 rounded-full bg-warning-bg px-1.5 py-0.5 font-medium text-warning">
-                    {view.today.pending_count} 待核
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="flex min-w-0 flex-col justify-between gap-2">
-              <span className="text-[11px] font-medium text-muted-foreground">快捷场景（点击预填分类）</span>
-              <div className="grid grid-cols-2 gap-1.5">
-                {(view.quick_presets.length > 0
-                  ? view.quick_presets.slice(0, 4)
-                  : [
-                      { id: "p_food", label: "餐饮", direction: "expense", category_id: "cat_food", deep_link: "yunshu://quick-add?category=cat_food" },
-                      { id: "p_tr", label: "交通", direction: "expense", category_id: "cat_transport", deep_link: "yunshu://quick-add?category=cat_transport" },
-                      { id: "p_sh", label: "购物", direction: "expense", category_id: "cat_shopping", deep_link: "yunshu://quick-add?category=cat_shopping" },
-                      { id: "p_in", label: "记收入", direction: "income", category_id: "", deep_link: "yunshu://quick-add?direction=income" },
-                    ]
-                ).map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => onQuickAddDeepLink?.(preset.deep_link)}
-                    className="flex min-h-9 items-center justify-center gap-1 rounded-lg border border-border bg-background px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-                  >
-                    <Plus className="size-3 shrink-0 text-primary" aria-hidden="true" />
-                    <span className="truncate">{preset.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </SpatialCard>
-
-        {/* 2. 预算与现金流跑道（4×2 / 4×4） */}
-        <SpatialCard variant="default" padding="default" className="flex min-w-0 flex-col justify-between gap-3">
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-              <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
-              预算与现金流跑道
-            </span>
-            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px]">4×2 / 4×4</span>
-          </div>
-
-          <div className="flex flex-col gap-2">
-            <div className="flex items-baseline justify-between gap-2 text-xs">
-              <span className="num font-semibold text-foreground">
-                {view.budget.state === "empty" ? "未设预算" : `已用 ${pct}%`}
-              </span>
-              <span className="num truncate text-muted-foreground">{view.budget.remaining_text}</span>
-            </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
-              <div
-                className={cn(
-                  "h-full rounded-full transition-all",
-                  pct >= 100 ? "bg-negative" : pct >= 80 ? "bg-warning" : "bg-primary",
-                )}
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-            <ul className="mt-1 flex flex-col gap-1.5 text-xs">
-              {view.budget.top_categories.slice(0, 3).map((cat) => (
-                <li key={cat.category_id} className="flex items-center justify-between gap-2">
-                  <span className="truncate text-foreground">{cat.name}</span>
-                  <span className="num shrink-0 text-muted-foreground">
-                    {cat.spent_text} · {Math.round(cat.used_percent)}%
-                  </span>
-                </li>
-              ))}
-              {view.budget.top_categories.length === 0 && (
-                <li className="text-muted-foreground">在「设置 → 预算」配置分类预算后自动展示 Top 3 进度。</li>
-              )}
-            </ul>
-          </div>
-        </SpatialCard>
-
-        {/* 3. 近期订阅与账单倒计时（2×2 / 4×2） */}
-        <SpatialCard variant="default" padding="default" className="flex min-w-0 flex-col justify-between gap-3">
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-              <CalendarClock className="size-3.5 text-primary" aria-hidden="true" />
-              近期订阅与账单倒计时
-            </span>
-            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px]">未来 14 天</span>
-          </div>
-
-          <ul className="divide-y divide-border-hairline text-xs">
-            {view.upcoming_bills.slice(0, 3).map((bill) => (
-              <li key={bill.id} className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
-                <div className="min-w-0">
-                  <div className="truncate font-medium text-foreground">{bill.title}</div>
-                  <div className="num text-[11px] text-muted-foreground">
-                    {bill.due_date} · {bill.days_left === 0 ? "今日到期" : `${bill.days_left} 天后`}
-                  </div>
-                </div>
-                <span className="num shrink-0 font-semibold text-foreground">{bill.amount_text}</span>
-              </li>
-            ))}
-            {view.upcoming_bills.length === 0 && (
-              <li className="py-3 text-muted-foreground">未来 14 天暂无即将扣款的订阅或分期账单。</li>
-            )}
-          </ul>
-        </SpatialCard>
-
-        {/* 4. 锁屏组件、控制中心与 iOS 快捷指令 */}
-        <SpatialCard variant="default" padding="default" className="flex min-w-0 flex-col justify-between gap-3">
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-              <Lock className="size-3.5 text-primary" aria-hidden="true" />
-              锁屏组件 · 控制中心 · 快捷指令
-            </span>
-            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px]">iOS / Android</span>
-          </div>
-
-          <div className="flex flex-col gap-2.5 text-xs">
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-border-hairline bg-muted/30 px-3 py-2">
-              <span className="flex min-w-0 items-center gap-2">
-                <Smartphone className="size-4 shrink-0 text-primary" aria-hidden="true" />
-                <span className="truncate font-medium text-foreground">
-                  可支配 {view.today.safe_to_spend_text} · 预算 {pct}%
-                </span>
-              </span>
-              <span className="num shrink-0 text-[11px] text-muted-foreground">锁屏预览</span>
-            </div>
-            <p className="leading-relaxed text-muted-foreground">
-              原生包内置 iOS WidgetKit / Android Glance 小组件与下拉磁贴；也可通过 iOS「快捷指令」接入快速记账接口。
-            </p>
-            <Button
+      <div
+        className="flex flex-wrap gap-2"
+        role="tablist"
+        aria-label="状态预览"
+      >
+        {[
+          ["normal", "正常"],
+          ["empty", "空态"],
+          ["masked", "隐私遮罩"],
+          ["stale", "陈旧"],
+          ["over", "超支"],
+          ["conflict", "同步冲突"],
+        ].map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={state === key}
+            className="ys-w-well rounded-lg px-3 py-2 text-xs"
+            onClick={() => setState(key as string)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="grid gap-4 md:grid-cols-2">
+        <Frame title="极速记账胶囊">
+          <div className="flex items-center justify-between">
+            <Amount
+              text={
+                masked
+                  ? maskCurrencyText(view.today.today_expense_text, c)
+                  : view.today.today_expense_text
+              }
+              masked={masked}
+            />
+            <button
               type="button"
-              size="sm"
-              variant="outline"
-              data-testid="copy-ios-shortcut-btn"
-              onClick={() => void handleCopyShortcut()}
-              className="min-h-9 w-full justify-center"
+              className="ys-w-well rounded-lg px-3 py-2 text-xs"
+              onClick={() =>
+                onQuickAddDeepLink?.("yunshu://quick-add?source=widget")
+              }
             >
-              {copiedShortcut ? (
-                <>
-                  <Check className="size-3.5 text-positive" aria-hidden="true" />
-                  已复制快捷指令配置
-                </>
-              ) : (
-                <>
-                  <Copy className="size-3.5" aria-hidden="true" />
-                  复制快捷指令配置
-                </>
-              )}
-            </Button>
+              记一笔
+            </button>
           </div>
-        </SpatialCard>
+        </Frame>
+        <Frame title="今日与月度脉搏">
+          <div className="flex justify-between gap-3">
+            <span>
+              今日{" "}
+              <Amount
+                text={
+                  masked
+                    ? maskCurrencyText(view.today.today_expense_text, c)
+                    : view.today.today_expense_text
+                }
+                masked={masked}
+              />
+            </span>
+            <span>
+              本月{" "}
+              <Amount
+                text={
+                  masked
+                    ? maskCurrencyText(view.today.month_expense_text, c)
+                    : view.today.month_expense_text
+                }
+                masked={masked}
+              />
+            </span>
+          </div>
+        </Frame>
+        <Frame title="预算跑道与时间游标">
+          <div className="ys-w-runway">
+            <div
+              className="ys-w-runway-fill"
+              style={{
+                width: `${Math.min(100, Math.max(1, view.budget.used_percent))}%`,
+              }}
+            />
+            <i
+              className="ys-w-cursor"
+              style={{
+                left: `${Math.min(100, Math.max(0, view.budget.used_percent))}%`,
+              }}
+            />
+          </div>
+          <span className="text-xs">
+            {state === "over" ? "超支" : view.budget.remaining_text}
+          </span>
+        </Frame>
+        <Frame title="即将扣款倒计时">
+          <div className="flex items-center justify-between">
+            <span>{view.upcoming_bills[0]?.title || "暂无扣款"}</span>
+            <span className="num text-sm">
+              {view.upcoming_bills[0]?.days_left ?? "—"} 天
+            </span>
+          </div>
+        </Frame>
+        <Frame title="账本全景卡">
+          <div className="grid grid-cols-3 gap-2 text-center text-xs">
+            <span>待核 {view.today.pending_count}</span>
+            <span>同步 {view.sync_summary.status}</span>
+            <span>分类 {view.budget.top_categories.length}</span>
+          </div>
+        </Frame>
+        <Frame title="锁屏微件">
+          <div className="flex items-center justify-between">
+            <span>预算进度</span>
+            <span className="num text-lg">{view.budget.used_percent}%</span>
+          </div>
+          <p className="text-xs text-[var(--w-ink2)]">锁屏不显示金额</p>
+        </Frame>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() =>
+            void copy("scriptable", buildScriptableWidgetScript(endpoint))
+          }
+        >
+          <Copy className="size-4" />
+          复制 Scriptable 脚本
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => void copy("http", buildHttpShortcutsConfig(endpoint))}
+        >
+          <Copy className="size-4" />
+          复制 HTTP Shortcuts 配置
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => void copy("ios", buildIosShortcutsGuide(endpoint))}
+        >
+          <Copy className="size-4" />
+          复制快捷指令步骤
+        </Button>
+        {copied && (
+          <span role="status" className="text-xs text-[var(--w-positive)]">
+            已复制
+          </span>
+        )}
       </div>
     </div>
   );

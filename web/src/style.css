@@ -76,6 +76,24 @@
 
 :root {
     color-scheme: light;
+    --w-surface: #FAF9F6;
+    --w-well: #F0EFE9;
+    --w-ink: #141519;
+    --w-ink2: #61646F;
+    --w-hairline: #E6E6E3;
+    --w-track: #E6E4DC;
+    --w-accent: #0066E6;
+    --w-accent-text: #0058C7;
+    --w-positive: #127A43;
+    --w-negative: #C83232;
+    --w-warning: #B45309;
+    --w-warning-text: #9A4708;
+    --w-cursor: var(--w-ink);
+    --w-cursor-halo: var(--w-surface);
+    --w-radius-frame: 22px;
+    --w-num-hero: 34px;
+    --w-num-kpi: 28px;
+    --w-num-sub: 17px;
     /* 浅色画布：Copilot × Apple 温润宣纸空间 */
     --background: #f6f5f1;
     --foreground: #141519;
@@ -225,6 +243,30 @@
     --brand-bar-2: color-mix(in oklab, var(--primary-foreground) 72%, transparent);
     --brand-bar-3: color-mix(in oklab, var(--primary-foreground) 46%, transparent);
 }
+
+.dark {
+    --w-surface: #151922;
+    --w-well: #1E2431;
+    --w-ink: #F4F5F7;
+    --w-ink2: #969EAE;
+    --w-hairline: #2A2D35;
+    --w-track: #2A3140;
+    --w-accent: #4DA3FF;
+    --w-accent-text: #4DA3FF;
+    --w-positive: #34D399;
+    --w-negative: #FB7185;
+    --w-warning: #FBBF24;
+    --w-warning-text: #FBBF24;
+}
+
+.ys-w-frame { background: var(--w-surface); border: 1px solid var(--w-hairline); border-radius: var(--w-radius-frame); color: var(--w-ink); }
+.ys-w-well { background: var(--w-well); border-radius: 12px; }
+.ys-w-runway { position: relative; height: 10px; overflow: visible; border-radius: 999px; background: var(--w-track); }
+.ys-w-runway-fill { height: 100%; min-width: 10px; border-radius: inherit; background: var(--w-accent); transition: width 160ms ease-out; }
+.ys-w-cursor { position: absolute; top: -4px; width: 2px; height: 18px; background: var(--w-cursor); box-shadow: 0 0 0 1.5px var(--w-cursor-halo); }
+.ys-w-cursor-halo { position: absolute; inset: -4px 0; border-radius: inherit; background: var(--w-cursor-halo); pointer-events: none; }
+.ys-w-tick { position: absolute; top: 3px; width: 1px; height: 5px; background: var(--w-hairline); }
+@media (prefers-reduced-motion: reduce) { .ys-w-runway-fill { transition: none; } }
 
 .dark {
     color-scheme: dark;

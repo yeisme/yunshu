@@ -52,6 +52,7 @@ import { dispatchSyncStateChanged, isSyncPaired } from "@/components/yunshu/sync
 import { useWorkspace } from "@/lib/go";
 import { decodePairingURI, validateHubUrl } from "@/lib/pairing-uri";
 import { cn } from "@/lib/utils";
+import { parseQuickAddLink } from "@/lib/quick-add-link";
 
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -192,23 +193,11 @@ export function parseQuickAddDeepLink(deepLink: string): {
   amountStr?: string;
   text?: string;
 } {
-  try {
-    const qIdx = deepLink.indexOf("?");
-    if (qIdx < 0) return {};
-    const params = new URLSearchParams(deepLink.slice(qIdx + 1));
-    const dir = params.get("direction");
-    return {
-      direction:
-        dir === "income" || dir === "refund" || dir === "transfer" || dir === "expense"
-          ? dir
-          : undefined,
-      categoryId: params.get("category") || undefined,
-      amountStr: params.get("amount") || undefined,
-      text: params.get("text") || undefined,
-    };
-  } catch {
-    return {};
-  }
+  const parsed = parseQuickAddLink(deepLink);
+  if (!parsed) return {};
+  const query = deepLink.includes("?") ? new URLSearchParams(deepLink.slice(deepLink.indexOf("?") + 1)) : null;
+  const rawDirection = query?.get("direction");
+  return { direction: rawDirection && !["income", "refund", "transfer", "expense"].includes(rawDirection) ? undefined : parsed.direction, categoryId: parsed.categoryId, amountStr: query?.get("amount") || (parsed.amountMinor === undefined ? undefined : String(parsed.amountMinor)), text: query?.get("text") || parsed.note || parsed.merchant };
 }
 
 export function coerceWidgetSnapshot(raw: unknown): WidgetSnapshotPreviewData {

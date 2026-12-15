@@ -14,6 +14,7 @@ import {
 import { decodePairingURI, validateHubUrl } from "@/lib/pairing-uri";
 import { useWorkspace } from "@/lib/go";
 import { cn } from "@/lib/utils";
+import { isSameOriginCandidate, type HubCandidate } from "@/lib/hub-candidates";
 
 interface HealthzInfo {
   ok: boolean;
@@ -59,6 +60,7 @@ export function PwaAuthGate() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [candidateUrls, setCandidateUrls] = useState<HubCandidate[]>([]);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
@@ -110,7 +112,17 @@ export function PwaAuthGate() {
     async (raw: string) => {
       try {
         const parsed = decodePairingURI(raw);
-        const primary = parsed.urls[0] ?? "";
+        const candidates = parsed.urls.map((url) => ({ url, kind: url.includes("ts.net") ? "tailscale" : "lan" }));
+        setCandidateUrls(candidates);
+        const current = typeof window !== "undefined" ? window.location.origin : "";
+        const primary = candidates.find((candidate) => isSameOriginCandidate(current, [candidate]))?.url ?? "";
+        if (!primary) {
+          setServerUrl("");
+          setTab("password");
+          setError("配对地址与当前 PWA 来源不同。请在候选地址打开此页面。不同地址是不同的 PWA，会话和离线暂存不共享。");
+          stopCamera();
+          return;
+        }
         setServerUrl(primary);
         setCertFp(parsed.cert_fp ?? "");
         setTab("password");
@@ -336,6 +348,14 @@ export function PwaAuthGate() {
               <p role="alert" className="rounded-lg border border-negative/30 bg-negative-bg px-3 py-2 text-xs text-negative">
                 {error}
               </p>
+            )}
+
+            {candidateUrls.length > 0 && !serverUrl && (
+              <div className="flex flex-col gap-1 rounded-lg border border-border p-3 text-xs">
+                <strong>在此地址打开</strong>
+                {candidateUrls.map((candidate) => <a className="text-primary underline" href={candidate.url} key={candidate.url}>{candidate.url}</a>)}
+                <span>不同地址是不同的 PWA，会话和离线暂存不共享。</span>
+              </div>
             )}
 
             <Button type="button" disabled={busy} onClick={() => void handlePair()} className="min-h-11 w-full">
