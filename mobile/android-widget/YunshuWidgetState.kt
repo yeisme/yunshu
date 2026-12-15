@@ -22,6 +22,9 @@ data class WidgetSnapshotV1(
     val recentEntries: List<WidgetEntryItem> = emptyList(),
     val quickPresets: List<WidgetQuickPreset> = defaultQuickPresets(),
     val syncSummary: WidgetSyncSummary = WidgetSyncSummary()
+    ,val contentRev: String = ""
+    ,val lockScreenAmounts: Boolean = false
+    ,val snapshotPresent: Boolean = true
 )
 
 data class WidgetTodayCard(
@@ -32,7 +35,10 @@ data class WidgetTodayCard(
     val todayExpenseText: String = "—",
     val safeToSpendMinor: Long? = null,
     val safeToSpendText: String = "—",
-    val pendingCount: Int = 0
+    val pendingCount: Int = 0,
+    val dailyAllowanceMinor: Long? = null,
+    val dailyAllowanceText: String = "—",
+    val todayDeltaPct: Int? = null
 )
 
 data class WidgetBudgetCard(
@@ -41,13 +47,20 @@ data class WidgetBudgetCard(
     val spentMinor: Long? = null,
     val usedPercent: Int = 0,
     val remainingText: String = "未设预算",
-    val topCategories: List<WidgetCategoryProgress> = emptyList()
+    val topCategories: List<WidgetCategoryProgress> = emptyList(),
+    val usedBp: Int = 0,
+    val monthElapsedBp: Int = 0,
+    val pace: String = "unknown",
+    val daysLeft: Int = 0,
+    val dailyAllowanceMinor: Long? = null,
+    val dailyAllowanceText: String = "—"
 )
 
 data class WidgetCategoryProgress(
     val categoryId: String,
     val name: String,
     val usedPercent: Int,
+    val usedBp: Int = 0,
     val spentText: String,
     val status: String
 )
@@ -80,6 +93,10 @@ data class WidgetQuickPreset(
     val direction: String,
     val categoryId: String,
     val deepLink: String
+    ,val accountId: String = ""
+    ,val confirm: Boolean = false
+    ,val tone: Int = 0
+    ,val icon: String = ""
 )
 
 data class WidgetSyncSummary(
@@ -88,6 +105,7 @@ data class WidgetSyncSummary(
     val lastSyncedAt: String = "",
     val pendingPushCount: Int = 0,
     val openConflictsCount: Int = 0
+    ,val degraded: Boolean = false
 )
 
 fun defaultQuickPresets(): List<WidgetQuickPreset> = listOf(
@@ -102,16 +120,17 @@ object YunshuWidgetState {
 
     fun load(context: Context): WidgetSnapshotV1 {
         val file = File(context.filesDir, SNAPSHOT_RELATIVE_PATH)
-        if (!file.isFile) return WidgetSnapshotV1()
+        if (!file.isFile) return WidgetSnapshotV1(snapshotPresent = false)
         return try {
             parse(file.readText(Charsets.UTF_8))
         } catch (_: Throwable) {
-            WidgetSnapshotV1()
+            WidgetSnapshotV1(snapshotPresent = false)
         }
     }
 
     fun parse(rawJson: String): WidgetSnapshotV1 {
         val root = JSONObject(rawJson)
+        val privacyMasked = root.optBoolean("privacy_masked", false)
         val todayObj = root.optJSONObject("today") ?: JSONObject()
         val budgetObj = root.optJSONObject("budget") ?: JSONObject()
         val syncObj = root.optJSONObject("sync_summary") ?: JSONObject()
@@ -121,6 +140,7 @@ object YunshuWidgetState {
                 categoryId = o.optString("category_id"),
                 name = o.optString("name"),
                 usedPercent = o.optInt("used_percent", 0),
+                usedBp = o.optInt("used_bp", o.optInt("used_percent", 0) * 100),
                 spentText = o.optString("spent_text", "—"),
                 status = o.optString("status", "ok")
             )
@@ -132,7 +152,7 @@ object YunshuWidgetState {
                 title = o.optString("title"),
                 dueDate = o.optString("due_date"),
                 daysLeft = o.optInt("days_left", 0),
-                amountMinor = o.optNullableLong("amount_minor"),
+                amountMinor = if (privacyMasked) null else o.optNullableLong("amount_minor"),
                 amountText = o.optString("amount_text", "金额待定"),
                 currency = o.optString("currency", "CNY")
             )
@@ -143,7 +163,7 @@ object YunshuWidgetState {
                 merchant = o.optString("merchant"),
                 categoryName = o.optString("category_name"),
                 direction = o.optString("direction", "expense"),
-                amountMinor = o.optNullableLong("amount_minor"),
+                amountMinor = if (privacyMasked) null else o.optNullableLong("amount_minor"),
                 amountText = o.optString("amount_text", "—"),
                 status = o.optString("status", "confirmed"),
                 businessDate = o.optString("business_date")
@@ -156,6 +176,7 @@ object YunshuWidgetState {
                 direction = o.optString("direction", "expense"),
                 categoryId = o.optString("category_id"),
                 deepLink = o.optString("deep_link", "yunshu://quick-add")
+                ,accountId = o.optString("account_id"), confirm = o.optBoolean("confirm", false), tone = o.optInt("tone", o.optInt("category_tone", 0)), icon = o.optString("icon")
             )
         }.ifEmpty { defaultQuickPresets() }
 
@@ -165,24 +186,26 @@ object YunshuWidgetState {
             asOfDate = root.optString("as_of_date"),
             staleAfterSec = root.optInt("stale_after_sec", 3600),
             currency = root.optString("currency", "CNY"),
-            privacyMasked = root.optBoolean("privacy_masked", false),
+                privacyMasked = privacyMasked,
             today = WidgetTodayCard(
                 state = todayObj.optString("state", "empty"),
-                monthExpenseMinor = todayObj.optNullableLong("month_expense_minor"),
+                monthExpenseMinor = if (privacyMasked) null else todayObj.optNullableLong("month_expense_minor"),
                 monthExpenseText = todayObj.optString("month_expense_text", "—"),
-                todayExpenseMinor = todayObj.optNullableLong("today_expense_minor"),
+                todayExpenseMinor = if (privacyMasked) null else todayObj.optNullableLong("today_expense_minor"),
                 todayExpenseText = todayObj.optString("today_expense_text", "—"),
-                safeToSpendMinor = todayObj.optNullableLong("safe_to_spend_minor"),
+                safeToSpendMinor = if (privacyMasked) null else todayObj.optNullableLong("safe_to_spend_minor"),
                 safeToSpendText = todayObj.optString("safe_to_spend_text", "—"),
                 pendingCount = todayObj.optInt("pending_count", 0)
+                ,dailyAllowanceMinor = if (privacyMasked) null else todayObj.optNullableLong("daily_allowance_minor"), dailyAllowanceText = todayObj.optString("daily_allowance_text", "—"), todayDeltaPct = if (todayObj.has("today_delta_pct") && !todayObj.isNull("today_delta_pct")) todayObj.optInt("today_delta_pct") else null
             ),
             budget = WidgetBudgetCard(
                 state = budgetObj.optString("state", "empty"),
-                limitMinor = budgetObj.optNullableLong("limit_minor"),
-                spentMinor = budgetObj.optNullableLong("spent_minor"),
+                limitMinor = if (privacyMasked) null else budgetObj.optNullableLong("limit_minor"),
+                spentMinor = if (privacyMasked) null else budgetObj.optNullableLong("spent_minor"),
                 usedPercent = budgetObj.optInt("used_percent", 0),
                 remainingText = budgetObj.optString("remaining_text", "未设预算"),
                 topCategories = topCats
+                ,usedBp = budgetObj.optInt("used_bp", budgetObj.optInt("used_percent", 0) * 100), monthElapsedBp = budgetObj.optInt("month_elapsed_bp", 0), pace = budgetObj.optString("pace", "unknown"), daysLeft = budgetObj.optInt("days_left", 0), dailyAllowanceMinor = if (privacyMasked) null else budgetObj.optNullableLong("daily_allowance_minor"), dailyAllowanceText = budgetObj.optString("daily_allowance_text", "—")
             ),
             upcomingBills = bills,
             recentEntries = entries,
@@ -193,7 +216,8 @@ object YunshuWidgetState {
                 lastSyncedAt = syncObj.optString("last_synced_at"),
                 pendingPushCount = syncObj.optInt("pending_push_count", 0),
                 openConflictsCount = syncObj.optInt("open_conflicts_count", 0)
-            )
+                ,degraded = syncObj.optBoolean("degraded", false)
+            ), contentRev = root.optString("content_rev", ""), lockScreenAmounts = root.optBoolean("lock_screen_amounts", false), snapshotPresent = true
         )
     }
 
@@ -217,21 +241,5 @@ object YunshuWidgetState {
         }
         return out
     }
-}
-
-object YunshuGlanceColors {
-    val surface = ColorProvider(day = Color(0xFFFAFBFD), night = Color(0xFF1C1E24))
-    val well = ColorProvider(day = Color(0xFFF0F3F8), night = Color(0xFF282B33))
-    val primaryText = ColorProvider(day = Color(0xFF111827), night = Color(0xFFF3F4F6))
-    val secondaryText = ColorProvider(day = Color(0xFF6B7280), night = Color(0xFF9CA3AF))
-    val accent = ColorProvider(day = Color(0xFF1E70EB), night = Color(0xFF5A9BFF))
-    val positive = ColorProvider(day = Color(0xFF1E9E6B), night = Color(0xFF34D399))
-    val warning = ColorProvider(day = Color(0xFFD98A1A), night = Color(0xFFFBBF24))
-    val negative = ColorProvider(day = Color(0xFFD64040), night = Color(0xFFF87171))
-
-    fun progressTint(percent: Int) = when {
-        percent >= 100 -> negative
-        percent >= 80 -> warning
-        else -> accent
-    }
+    fun displayInput(snapshot: WidgetSnapshotV1, now: String): DisplayStateInput = DisplayStateInput(snapshot.snapshotPresent, snapshot.schemaVersion, snapshot.asOfDate, snapshot.generatedAt, snapshot.staleAfterSec, snapshot.today.state, snapshot.budget.state, snapshot.budget.usedBp, snapshot.budget.pace, snapshot.today.pendingCount, snapshot.privacyMasked, snapshot.syncSummary.mode, snapshot.syncSummary.status, snapshot.syncSummary.pendingPushCount, snapshot.syncSummary.openConflictsCount, now)
 }

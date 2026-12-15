@@ -18,7 +18,8 @@ class QuickEntryTileService : TileService() {
             tile.state = Tile.STATE_INACTIVE
             tile.label = "云枢速记"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                tile.subtitle = "快速记一笔"
+                val snapshot = YunshuWidgetState.load(this)
+                tile.subtitle = WidgetDisplayLogic.qsTileSubtitle(snapshot.budget.usedBp, snapshot.budget.pace, snapshot.budget.state, snapshot.privacyMasked)
             }
             tile.updateTile()
         }
