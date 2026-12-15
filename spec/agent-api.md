@@ -116,7 +116,7 @@ ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。
 
 - auth init|status|pair|pause|resume|rotate|revoke|policy|scopes|export-config
 - import statement <file> --format auto|csv|ofx|pdf --dry-run
-- ledger list、draft <json>、confirm <draft-id> --confirm <token>、reverse <entry-id> --dry-run
+- ledger list、add --amount <YUAN> [--confirm] [--yes]、draft <json>、confirm <draft-id> --confirm <token>、reverse <entry-id> --dry-run。`ledger add --confirm` 是布尔开关，直接确认仅限本机用户 CLI。MCP 没有直接确认能力；agent key 下的 CLI 使用 `--confirm` 会返回退出码 3。误传 token 返回退出码 2。
 - subscription list、inspect <id>、change <id> --operation <op> --dry-run、confirm-change <draft-id> --confirm <token>
 - anomaly list、show <id>、triage <id> --disposition <op> --dry-run、confirm <draft-id> --confirm <token>
 - amortization preview <entry-id> --from <date> --to <date>、apply <preview-hash> --dry-run
@@ -143,6 +143,7 @@ ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。
 - sync status|push-pull|pair --uri <yunshu-sync://v1...>
 - today
 - version
+- widgets refresh [--force] [--timeout <duration>]、status [--check]
 
 profile create、profile switch、budget set 直接保存。CLI 与桌面端共享同一份账本清单。新建账本后，使用 profile switch 选中它。后续 CLI 账本命令使用选中的数据库，显式 --db 或 YUNSHU_DB 优先。backup restore 仍需指定 --db。MCP 会话绑定启动时打开的数据库，可用 --db 指定账本。
 
