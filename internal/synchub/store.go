@@ -204,6 +204,22 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE INDEX IF NOT EXISTS idx_sessions_device_status ON sessions(device_id, status);
 
+CREATE TABLE IF NOT EXISTS automation_tokens (
+	token_id TEXT PRIMARY KEY CHECK (token_id GLOB 'atk_?*'),
+	label TEXT NOT NULL CHECK (length(trim(label)) BETWEEN 1 AND 64),
+	token_hash TEXT NOT NULL UNIQUE,
+	scopes_json TEXT NOT NULL CHECK (json_valid(scopes_json)),
+	force_masked INTEGER NOT NULL DEFAULT 0 CHECK (force_masked IN (0,1)),
+	created_by_device_id TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL CHECK (status IN ('active','revoked')),
+	created_at TEXT NOT NULL,
+	expires_at TEXT NOT NULL DEFAULT '',
+	last_used_at TEXT NOT NULL DEFAULT '',
+	last_ip TEXT NOT NULL DEFAULT '',
+	revoked_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_automation_tokens_status ON automation_tokens(status, created_at);
+
 CREATE TABLE IF NOT EXISTS sync_envelopes (
 	seq INTEGER PRIMARY KEY AUTOINCREMENT,
 	change_id TEXT NOT NULL UNIQUE,
@@ -793,6 +809,11 @@ func (s *HubStore) RevokeDevice(ctx context.Context, deviceID string) error {
 		UPDATE sessions
 		SET status = 'revoked', revoked_at = CASE WHEN revoked_at = '' THEN ? ELSE revoked_at END
 		WHERE device_id = ? AND status = 'active'`, nowStr, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE automation_tokens SET status = 'revoked', revoked_at = CASE WHEN revoked_at = '' THEN ? ELSE revoked_at END
+		WHERE created_by_device_id = ? AND status = 'active'`, nowStr, id); err != nil {
 		return err
 	}
 	return tx.Commit()
