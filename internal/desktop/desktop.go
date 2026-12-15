@@ -255,7 +255,8 @@ func Query[A, R any](s *Service, method func(*app.App, context.Context, A) (R, e
 		var zero R
 		return zero, err
 	}
-	return method(a, context.Background(), arg)
+	r, err := method(a, context.Background(), arg)
+	return r, err
 }
 
 // Command runs an app.App write method such as (*app.App).RecordEntry with
@@ -266,7 +267,11 @@ func Command[A, R any](s *Service, method func(*app.App, context.Context, A) (R,
 		var zero R
 		return zero, err
 	}
-	return method(a, context.Background(), arg)
+	r, err := method(a, context.Background(), arg)
+	if err == nil {
+		s.notifyWrite("command")
+	}
+	return r, err
 }
 
 // CommandOn is Command for write methods addressed to existing records, such
@@ -277,5 +282,17 @@ func CommandOn[K, A, R any](s *Service, method func(*app.App, context.Context, K
 		var zero R
 		return zero, err
 	}
-	return method(a, context.Background(), key, arg)
+	r, err := method(a, context.Background(), key, arg)
+	if err == nil {
+		s.notifyWrite("command")
+	}
+	return r, err
+}
+
+func (s *Service) notifyWrite(reason string) {
+	go func() {
+		if mgr, err := s.getWidgetsManager(); err == nil {
+			mgr.Invalidate(reason)
+		}
+	}()
 }

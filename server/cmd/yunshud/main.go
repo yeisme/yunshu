@@ -81,6 +81,8 @@ func runWithConfig(ctx context.Context, args []string, cfg runConfig) int {
 		return cmdDevices(ctx, args[1:], cfg)
 	case "passwd":
 		return cmdPasswd(ctx, args[1:], cfg)
+	case "tokens":
+		return cmdTokens(ctx, args[1:], cfg)
 	case "version":
 		fmt.Fprintf(cfg.stdout, "yunshud %s\n", synchub.ServiceVersion)
 		return 0
@@ -103,6 +105,7 @@ Usage:
   yunshud qr      [--data-dir DIR] [--public-url URL] [--listen :8787]
   yunshud devices list|revoke [--data-dir DIR] [--json] [<device_id>]
   yunshud passwd  [--data-dir DIR] [--password-file FILE]
+	  yunshud tokens create|list|revoke [options]
   yunshud version`)
 }
 
@@ -307,6 +310,10 @@ func cmdServe(ctx context.Context, args []string, cfg runConfig) int {
 			return 1
 		}
 		mgr.AttachShortcutsQuickCapture(qcFn)
+		mgr.HubHandler().SetWidgetSnapshotProvider(ledgerProv.desktop.WidgetsHTTPSnapshot)
+		if structured, serr := rpcgateway.NewQuickCaptureStructuredHandler(st, cfg.clock); serr == nil {
+			mgr.HubHandler().SetQuickCaptureStructured(structured)
+		}
 
 		if *enableWeb {
 			gw, gerr := rpcgateway.New(ledgerProv, rpcgateway.GatewayOptions{
@@ -487,6 +494,81 @@ func cmdPasswd(ctx context.Context, args []string, cfg runConfig) int {
 	}
 	fmt.Fprintln(cfg.stdout, "Vault password updated and active sessions revoked.")
 	return 0
+}
+
+func cmdTokens(ctx context.Context, args []string, cfg runConfig) int {
+	if len(args) == 0 {
+		fmt.Fprintln(cfg.stderr, "usage: yunshud tokens create|list|revoke")
+		return 2
+	}
+	fs := flag.NewFlagSet("tokens", flag.ContinueOnError)
+	fs.SetOutput(cfg.stderr)
+	dataDir := fs.String("data-dir", defaultDataDir(cfg.getenv), "hub data directory")
+	switch args[0] {
+	case "create":
+		label := fs.String("label", "", "token label")
+		scopes := fs.String("scope", "", "comma-separated scopes")
+		force := fs.Bool("force-masked", false, "force masking")
+		ttl := fs.Int("ttl-days", 180, "TTL days")
+		if err := fs.Parse(append(args[1:], "--data-dir", *dataDir)); err != nil {
+			return 2
+		}
+		if strings.TrimSpace(*label) == "" {
+			fmt.Fprintln(cfg.stderr, "error: --label is required")
+			return 2
+		}
+		mgr, err := synchub.NewManager(synchub.HostConfig{DataDir: *dataDir}, cfg.clock, synchub.WithManagerStoreOptions(cfg.storeOpts...))
+		if err != nil {
+			fmt.Fprintf(cfg.stderr, "error: %v\n", err)
+			return 1
+		}
+		defer mgr.Stop(context.Background())
+		var requestedScopes []string
+		if strings.TrimSpace(*scopes) != "" {
+			requestedScopes = strings.Split(*scopes, ",")
+		}
+		out, err := mgr.Store().CreateAutomationToken(ctx, synchub.CreateAutomationTokenRequest{Label: *label, Scopes: requestedScopes, ForceMasked: *force, TTLDays: func() *int { v := *ttl; return &v }()}, "")
+		if err != nil {
+			fmt.Fprintf(cfg.stderr, "error: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(cfg.stdout, out.Token)
+		fmt.Fprintln(cfg.stderr, "请立即保存令牌（明文只显示一次）")
+		return 0
+	case "list":
+		if err := fs.Parse(append(args[1:], "--data-dir", *dataDir)); err != nil {
+			return 2
+		}
+		mgr, err := synchub.NewManager(synchub.HostConfig{DataDir: *dataDir}, cfg.clock, synchub.WithManagerStoreOptions(cfg.storeOpts...))
+		if err != nil {
+			return 1
+		}
+		defer mgr.Stop(context.Background())
+		list, err := mgr.Store().ListAutomationTokens(ctx)
+		if err != nil {
+			return 1
+		}
+		if err := json.NewEncoder(cfg.stdout).Encode(list); err != nil {
+			return 1
+		}
+		return 0
+	case "revoke":
+		if len(args) < 2 {
+			return 2
+		}
+		mgr, err := synchub.NewManager(synchub.HostConfig{DataDir: *dataDir}, cfg.clock, synchub.WithManagerStoreOptions(cfg.storeOpts...))
+		if err != nil {
+			return 1
+		}
+		defer mgr.Stop(context.Background())
+		if err := mgr.Store().RevokeAutomationToken(ctx, args[1]); err != nil {
+			fmt.Fprintf(cfg.stderr, "error: %v\n", err)
+			return 1
+		}
+		return 0
+	default:
+		return 2
+	}
 }
 
 type ledgerHostProvider struct {

@@ -3,10 +3,12 @@ package desktop
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 
 	"yunshu/internal/app"
 	"yunshu/internal/mobilebridge"
+	"yunshu/internal/synchub"
 	"yunshu/internal/widgets"
 )
 
@@ -54,6 +56,12 @@ func (s *Service) getWidgetsManager() (*widgets.Manager, error) {
 	}
 
 	mgr, err := widgets.NewManager(st, widgets.ManagerOptions{
+		Producer: func() string {
+			if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+				return widgets.ProducerMobile
+			}
+			return widgets.ProducerDesktop
+		}(),
 		ProfileID:    profileID,
 		Clock:        s.rt.Clock(),
 		NotifyBridge: bridge.NotifyHook(),
@@ -79,6 +87,25 @@ func (s *Service) getWidgetsManager() (*widgets.Manager, error) {
 	s.widgetsProfile = profileID
 	s.widgetsMgr = mgr
 	return mgr, nil
+}
+
+// WidgetsInvalidate schedules a non-blocking widget snapshot refresh.
+func (s *Service) WidgetsInvalidate(reason string) { s.notifyWrite(reason) }
+
+// WidgetsHTTPSnapshot returns the compact widget payload for the Sync Hub HTTP endpoint.
+func (s *Service) WidgetsHTTPSnapshot(ctx context.Context, req synchub.WidgetSnapshotRequest) (synchub.WidgetSnapshotPayload, error) {
+	mgr, err := s.getWidgetsManager()
+	if err != nil {
+		return synchub.WidgetSnapshotPayload{}, err
+	}
+	if req.Caller.ForceMasked {
+		req.Masked = true
+	}
+	snap, err := mgr.SnapshotForHTTP(ctx, req.Masked)
+	if err != nil {
+		return synchub.WidgetSnapshotPayload{}, err
+	}
+	return synchub.WidgetSnapshotPayload{Body: snap.Body, ContentRev: snap.ContentRev, PrivacyMasked: snap.PrivacyMasked, GeneratedAt: snap.GeneratedAt}, nil
 }
 
 // WidgetsGetSnapshot returns the current cached or freshly materialized WidgetSnapshotV1.
