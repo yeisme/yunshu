@@ -266,6 +266,8 @@ export function SyncCenterSection({
   const [widgetPrefs, setWidgetPrefs] = useState<WidgetPrefs>({
     privacy_masked: false,
     quick_presets: [],
+    lock_screen_amounts: false,
+    upcoming_horizon_days: 14,
   });
   const [widgetBusy, setWidgetBusy] = useState(false);
 
