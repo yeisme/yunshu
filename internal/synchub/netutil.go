@@ -6,27 +6,28 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+
+	"yunshu/internal/netclass"
 )
 
-var tailscaleCGNAT = net.IPNet{
-	IP:   net.IPv4(100, 64, 0, 0),
-	Mask: net.CIDRMask(10, 32),
+// IfaceAddr pairs a network interface name with one of its active IPv4 addresses.
+type IfaceAddr struct {
+	Name string
+	IP   net.IP
 }
 
-// DiscoverLANIPs returns active non-loopback IPv4 addresses sorted deterministically:
-// private LAN (RFC 1918) first, then Tailscale CGNAT (100.64.0.0/10), then other unicast IPs.
-func DiscoverLANIPs() []net.IP {
+// DiscoverInterfaceAddrs enumerates active IPv4 interface addresses
+// (design doc §4.4.3). Interfaces that are down, loopback, link-local, or
+// multicast are skipped, and IPv6 is never returned. Addresses are deduplicated
+// by IP in first-seen interface order; callers that need priority ordering use
+// HubCandidates/PairingURLs.
+func DiscoverInterfaceAddrs() []IfaceAddr {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
-	type candidate struct {
-		ip   net.IP
-		tier int
-		str  string
-	}
 	seen := make(map[string]struct{})
-	var list []candidate
+	var out []IfaceAddr
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
@@ -52,18 +53,32 @@ func DiscoverLANIPs() []net.IP {
 				continue
 			}
 			seen[s] = struct{}{}
-			tier := 2
-			if ip4.IsPrivate() {
-				tier = 0
-			} else if tailscaleCGNAT.Contains(ip4) {
-				tier = 1
-			}
-			list = append(list, candidate{ip: ip4, tier: tier, str: s})
+			out = append(out, IfaceAddr{Name: iface.Name, IP: ip4})
 		}
 	}
+	return out
+}
+
+// DiscoverLANIPs returns active non-loopback IPv4 addresses ordered by
+// netclass.PairingRank: Tailscale interface addresses first, then plain LAN,
+// then suspected carrier CGNAT, then everything else, and virtual interface
+// addresses last. The signature is frozen for compatibility (it also feeds the
+// TLS SAN list, which must stay complete).
+func DiscoverLANIPs() []net.IP {
+	type candidate struct {
+		ip   net.IP
+		rank int
+		str  string
+	}
+	list := make([]candidate, 0, 8)
+	for _, ia := range DiscoverInterfaceAddrs() {
+		kind := netclass.ClassifyHost(ia.IP.String(), ia.Name)
+		rank := netclass.PairingRank(kind, false, netclass.IsTailscaleInterface(ia.Name))
+		list = append(list, candidate{ip: ia.IP, rank: rank, str: ia.IP.String()})
+	}
 	sort.Slice(list, func(i, j int) bool {
-		if list[i].tier != list[j].tier {
-			return list[i].tier < list[j].tier
+		if list[i].rank != list[j].rank {
+			return list[i].rank < list[j].rank
 		}
 		return list[i].str < list[j].str
 	})
