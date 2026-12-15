@@ -102,6 +102,12 @@ func (Ledger) CreateEntry(req app.WriteRequest) (app.WriteResult, error) {
 	return desktop.Command(shared, (*app.App).RecordEntry, req)
 }
 
+// CreateEntryConfirmed 保存并直接确认：同一事务写入 entry.record 与 entry.confirm 两条审计事件；外部 Agent、MCP、导入渠道不可用。
+func (Ledger) CreateEntryConfirmed(req app.WriteRequest) (app.RecordConfirmResult, error) {
+	logCall("Ledger.CreateEntryConfirmed")
+	return desktop.Command(shared, (*app.App).RecordAndConfirmEntry, req)
+}
+
 // UpdateEntry edits an existing non-voided entry using optimistic revision locking
 // and records before/after snapshot hashes in the audit chain.
 func (Ledger) UpdateEntry(entryID string, req app.WriteRequest) (app.WriteResult, error) {

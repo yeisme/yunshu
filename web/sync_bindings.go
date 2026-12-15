@@ -63,6 +63,24 @@ func (SyncHost) RevokeDevice(deviceID string) error {
 	return shared.SyncHostRevokeDevice(context.Background(), deviceID)
 }
 
+// CreateAutomationToken creates a host automation token and returns its plaintext once.
+func (SyncHost) CreateAutomationToken(req synchub.CreateAutomationTokenRequest) (synchub.CreateAutomationTokenResponse, error) {
+	logCall("SyncHost.CreateAutomationToken")
+	return shared.SyncHostCreateAutomationToken(context.Background(), req)
+}
+
+// ListAutomationTokens lists host automation token metadata without secrets.
+func (SyncHost) ListAutomationTokens() ([]synchub.AutomationToken, error) {
+	logCall("SyncHost.ListAutomationTokens")
+	return shared.SyncHostListAutomationTokens(context.Background())
+}
+
+// RevokeAutomationToken revokes a host automation token by id.
+func (SyncHost) RevokeAutomationToken(tokenID string) error {
+	logCall("SyncHost.RevokeAutomationToken")
+	return shared.SyncHostRevokeAutomationToken(context.Background(), tokenID)
+}
+
 // SetWebEnabled toggles the authenticated Web/PWA RPC gateway on the embedded Sync Hub.
 func (SyncHost) SetWebEnabled(enabled bool) (synchub.HostStatus, error) {
 	logCall("SyncHost.SetWebEnabled")
