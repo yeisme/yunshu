@@ -70,13 +70,14 @@ type Service struct {
 	logs          func() *obs.Manager
 	clientLog     clientLogLimiter
 
-	syncHostMu      sync.Mutex
-	syncHostMgr     *synchub.Manager
-	syncHostCfg     synchub.HostConfig
-	syncHostDataDir func() (string, error)
-	syncHostOpts    []synchub.ManagerOption
-	syncHostGW      SyncHostGatewayFactory
-	syncHostGWBound bool
+	syncHostMu          sync.Mutex
+	syncHostMgr         *synchub.Manager
+	syncHostCfg         synchub.HostConfig
+	syncHostDataDir     func() (string, error)
+	syncHostOpts        []synchub.ManagerOption
+	syncHostGW          SyncHostGatewayFactory
+	syncHostGWBound     bool
+	syncHostBrokerUnsub func()
 
 	syncClientMu      sync.Mutex
 	syncClientStore   *store.Store
@@ -174,6 +175,10 @@ func (s *Service) Close() error {
 	mgr := s.syncHostMgr
 	s.syncHostMgr = nil
 	s.syncHostGWBound = false
+	if s.syncHostBrokerUnsub != nil {
+		s.syncHostBrokerUnsub()
+		s.syncHostBrokerUnsub = nil
+	}
 	s.syncHostMu.Unlock()
 
 	if mgr != nil {

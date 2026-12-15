@@ -78,13 +78,13 @@ func (s *Service) openSyncHostManagerLocked(cfg synchub.HostConfig) (*synchub.Ma
 		mgr.HubHandler().SetQuickCaptureStructured(fn)
 	}
 	sub, unsub := mgr.Broker().Subscribe("")
+	s.syncHostBrokerUnsub = unsub
 	go func() {
 		for ev := range sub {
 			if ev.Type == synchub.EventWorkspaceChanged {
 				s.WidgetsInvalidate("hub:" + fmt.Sprint(ev.Payload))
 			}
 		}
-		_ = unsub
 	}()
 	s.syncHostMgr = mgr
 	s.syncHostCfg = cfg
@@ -109,6 +109,10 @@ func (s *Service) ensureSyncHostManager(createIfMissing bool) (*synchub.Manager,
 		old := s.syncHostMgr
 		s.syncHostMgr = nil
 		s.syncHostGWBound = false
+		if s.syncHostBrokerUnsub != nil {
+			s.syncHostBrokerUnsub()
+			s.syncHostBrokerUnsub = nil
+		}
 		s.syncHostMu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = old.Stop(ctx)
@@ -244,6 +248,10 @@ func (s *Service) SyncHostStart(ctx context.Context, req SyncHostStartRequest) (
 	if needRecreate {
 		s.syncHostMgr = nil
 		s.syncHostGWBound = false
+		if s.syncHostBrokerUnsub != nil {
+			s.syncHostBrokerUnsub()
+			s.syncHostBrokerUnsub = nil
+		}
 	}
 	s.syncHostMu.Unlock()
 
@@ -349,6 +357,10 @@ func (s *Service) SyncHostStop(ctx context.Context) (synchub.HostStatus, error) 
 	mgr := s.syncHostMgr
 	s.syncHostMgr = nil
 	s.syncHostGWBound = false
+	if s.syncHostBrokerUnsub != nil {
+		s.syncHostBrokerUnsub()
+		s.syncHostBrokerUnsub = nil
+	}
 	s.syncHostMu.Unlock()
 
 	if mgr != nil {
@@ -605,7 +617,8 @@ func (s *Service) structuredQuickCaptureHandler() (synchub.QuickCaptureStructure
 			if e != nil {
 				return synchub.QuickCaptureV2Response{}, mapAppErrToSyncHub(e)
 			}
-			return synchub.QuickCaptureV2Response{ShortcutsQuickCaptureResponse: synchub.ShortcutsQuickCaptureResponse{EntryID: r.EntryID, BusinessDate: r.Entry.BusinessDate, AmountMinor: r.Entry.AmountMinor, Currency: r.Entry.Currency, Direction: r.Entry.Direction, MerchantName: req.MerchantName, Status: r.Status}, Confirmed: true, Revision: r.Revision, IdempotentReplay: r.IdempotentReplay}, nil
+			s.WidgetsInvalidate("shortcuts")
+			return synchub.QuickCaptureV2Response{ShortcutsQuickCaptureResponse: synchub.ShortcutsQuickCaptureResponse{EntryID: r.EntryID, BusinessDate: r.Entry.BusinessDate, AmountMinor: r.Entry.AmountMinor, Currency: r.Entry.Currency, Direction: r.Entry.Direction, MerchantName: req.MerchantName, Status: r.Status}, Confirmed: true, Revision: r.Revision, AuditIDs: []string{r.Record.AuditID, r.Confirm.AuditID}, IdempotentReplay: r.IdempotentReplay}, nil
 		}
 		wr.Status = "pending"
 		wr.PendingReason = "missing_evidence"
@@ -613,6 +626,7 @@ func (s *Service) structuredQuickCaptureHandler() (synchub.QuickCaptureStructure
 		if e != nil {
 			return synchub.QuickCaptureV2Response{}, mapAppErrToSyncHub(e)
 		}
+		s.WidgetsInvalidate("shortcuts")
 		return synchub.QuickCaptureV2Response{ShortcutsQuickCaptureResponse: synchub.ShortcutsQuickCaptureResponse{EntryID: r.EntryID, BusinessDate: r.Entry.BusinessDate, AmountMinor: r.Entry.AmountMinor, Currency: r.Entry.Currency, Direction: r.Entry.Direction, MerchantName: req.MerchantName, Status: r.Status}}, nil
 	}, nil
 }

@@ -313,6 +313,7 @@ func cmdServe(ctx context.Context, args []string, cfg runConfig) int {
 		mgr.HubHandler().SetWidgetSnapshotProvider(ledgerProv.desktop.WidgetsHTTPSnapshot)
 		if structured, serr := rpcgateway.NewQuickCaptureStructuredHandler(st, cfg.clock); serr == nil {
 			mgr.HubHandler().SetQuickCaptureStructured(structured)
+			ledgerProv.desktop.WidgetsInvalidate("shortcuts")
 		}
 
 		if *enableWeb {
@@ -510,7 +511,7 @@ func cmdTokens(ctx context.Context, args []string, cfg runConfig) int {
 		scopes := fs.String("scope", "", "comma-separated scopes")
 		force := fs.Bool("force-masked", false, "force masking")
 		ttl := fs.Int("ttl-days", 180, "TTL days")
-		if err := fs.Parse(append(args[1:], "--data-dir", *dataDir)); err != nil {
+		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
 		if strings.TrimSpace(*label) == "" {
@@ -526,6 +527,11 @@ func cmdTokens(ctx context.Context, args []string, cfg runConfig) int {
 		var requestedScopes []string
 		if strings.TrimSpace(*scopes) != "" {
 			requestedScopes = strings.Split(*scopes, ",")
+			for i, scope := range requestedScopes {
+				if strings.TrimSpace(scope) == "quick-capture:write" {
+					requestedScopes[i] = synchub.ScopeCaptureConfirm
+				}
+			}
 		}
 		out, err := mgr.Store().CreateAutomationToken(ctx, synchub.CreateAutomationTokenRequest{Label: *label, Scopes: requestedScopes, ForceMasked: *force, TTLDays: func() *int { v := *ttl; return &v }()}, "")
 		if err != nil {
@@ -536,7 +542,7 @@ func cmdTokens(ctx context.Context, args []string, cfg runConfig) int {
 		fmt.Fprintln(cfg.stderr, "请立即保存令牌（明文只显示一次）")
 		return 0
 	case "list":
-		if err := fs.Parse(append(args[1:], "--data-dir", *dataDir)); err != nil {
+		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
 		mgr, err := synchub.NewManager(synchub.HostConfig{DataDir: *dataDir}, cfg.clock, synchub.WithManagerStoreOptions(cfg.storeOpts...))
@@ -553,7 +559,11 @@ func cmdTokens(ctx context.Context, args []string, cfg runConfig) int {
 		}
 		return 0
 	case "revoke":
-		if len(args) < 2 {
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		tokenID := strings.TrimSpace(fs.Arg(0))
+		if tokenID == "" {
 			return 2
 		}
 		mgr, err := synchub.NewManager(synchub.HostConfig{DataDir: *dataDir}, cfg.clock, synchub.WithManagerStoreOptions(cfg.storeOpts...))
@@ -561,7 +571,7 @@ func cmdTokens(ctx context.Context, args []string, cfg runConfig) int {
 			return 1
 		}
 		defer mgr.Stop(context.Background())
-		if err := mgr.Store().RevokeAutomationToken(ctx, args[1]); err != nil {
+		if err := mgr.Store().RevokeAutomationToken(ctx, tokenID); err != nil {
 			fmt.Fprintf(cfg.stderr, "error: %v\n", err)
 			return 1
 		}
