@@ -11,10 +11,9 @@ import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
-import androidx.glance.appwidget.LinearProgressIndicator
 import androidx.glance.appwidget.SizeMode
-import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
@@ -26,143 +25,132 @@ import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
+import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 
 class BudgetRunwayGlanceWidget : GlanceAppWidget() {
     companion object {
-        private val MEDIUM = DpSize(270.dp, 130.dp)
-        private val LARGE = DpSize(270.dp, 260.dp)
+        private val MEDIUM = DpSize(270.dp, 110.dp)
+        private val LARGE = DpSize(270.dp, 250.dp)
     }
 
     override val sizeMode: SizeMode = SizeMode.Responsive(setOf(MEDIUM, LARGE))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snap = YunshuWidgetState.load(context)
+        val state = WidgetDisplayLogic.computeDisplayState(
+            YunshuWidgetState.displayInput(snap, YunshuWidgetState.nowShanghaiIso())
+        )
         provideContent {
-            val isLarge = LocalSize.current.height >= 220.dp
-            BudgetRunwayContent(snap = snap, showRecentEntries = isLarge)
+            if (LocalSize.current.height >= 220.dp) {
+                PanoramaContent(snap = snap, state = state)
+            } else {
+                BudgetRunwayMediumContent(snap = snap, state = state)
+            }
         }
     }
 }
 
 @Composable
-private fun BudgetRunwayContent(snap: WidgetSnapshotV1, showRecentEntries: Boolean) {
+private fun BudgetRunwayMediumContent(snap: WidgetSnapshotV1, state: DisplayStateResult) {
     val ctx = LocalContext.current
     val budget = snap.budget
-    val progress = (budget.usedPercent.coerceIn(0, 100)) / 100f
-    val tint = YunshuGlanceColors.progressTint(budget.usedPercent)
+    val hasBudget = budget.state == "complete"
+    val toneColor = when (state.runwayTone) {
+        "over" -> YunshuGlanceTheme.negative
+        "warning" -> YunshuGlanceTheme.warningText
+        "accent" -> YunshuGlanceTheme.accentText
+        else -> YunshuGlanceTheme.inkSecondary
+    }
+    val runwayWidth = (LocalSize.current.width.value - 32f).coerceAtLeast(140f)
 
     Column(
         modifier = GlanceModifier
-            .fillMaxSize().appWidgetBackground()
-            .background(YunshuGlanceColors.surface)
+            .fillMaxSize()
+            .appWidgetBackground()
+            .background(YunshuGlanceTheme.surface)
             .cornerRadius(20.dp)
-            .padding(14.dp)
+            .padding(16.dp)
             .clickable(actionStartActivity(YunshuWidgetState.deepLinkIntent(ctx, "yunshu://budgets")))
     ) {
         Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
             Text(
-                text = "预算与现金流跑道",
-                style = TextStyle(color = YunshuGlanceColors.primaryText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                text = if (state.masked) "预算跑道 · 隐私" else "预算跑道",
+                style = TextStyle(color = YunshuGlanceTheme.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                maxLines = 1
             )
+            Spacer(modifier = GlanceModifier.width(6.dp))
+            WidgetStatusBadge(state, snap.asOfDate, snap.syncSummary.openConflictsCount)
             Spacer(modifier = GlanceModifier.defaultWeight())
             Text(
-                text = if (budget.state == "empty") "未设预算" else "已用 ${budget.usedPercent}%",
-                style = TextStyle(color = if (budget.state == "empty") YunshuGlanceColors.secondaryText else tint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                text = if (!hasBudget) "未设预算" else "已用 ${budget.usedBp / 100}%",
+                style = TextStyle(color = toneColor, fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                maxLines = 1
             )
         }
 
         Spacer(modifier = GlanceModifier.height(6.dp))
-        LinearProgressIndicator(
-            progress = progress,
-            modifier = GlanceModifier.fillMaxWidth().height(7.dp),
-            color = tint,
-            backgroundColor = YunshuGlanceColors.well
+        YunshuRunway(
+            usedBp = budget.usedBp,
+            monthElapsedBp = budget.monthElapsedBp,
+            tone = state.runwayTone,
+            empty = !hasBudget,
+            masked = state.masked,
+            trackHeightDp = 8,
+            availableWidthDp = runwayWidth
         )
         Spacer(modifier = GlanceModifier.height(4.dp))
-        Text(
-            text = budget.remainingText,
-            style = TextStyle(color = YunshuGlanceColors.secondaryText, fontSize = 11.sp),
-            maxLines = 1
-        )
 
-        Spacer(modifier = GlanceModifier.height(8.dp))
+        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
+            Text(
+                text = budget.remainingText,
+                style = TextStyle(color = YunshuGlanceTheme.inkSecondary, fontSize = 11.sp),
+                maxLines = 1
+            )
+            Spacer(modifier = GlanceModifier.defaultWeight())
+            if (snap.today.dailySafeText.isNotBlank() && snap.today.dailySafeText != "—") {
+                Text(
+                    text = "今日可花 ${snap.today.dailySafeText}",
+                    style = TextStyle(color = YunshuGlanceTheme.inkPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                    maxLines = 1
+                )
+            }
+        }
+
+        Spacer(modifier = GlanceModifier.height(6.dp))
         if (budget.topCategories.isEmpty()) {
             Text(
                 text = "在云枢配置分类预算后展示 Top 3 进度",
-                style = TextStyle(color = YunshuGlanceColors.secondaryText, fontSize = 11.sp)
+                style = TextStyle(color = YunshuGlanceTheme.inkSecondary, fontSize = 11.sp),
+                maxLines = 1
             )
         } else {
             budget.topCategories.take(3).forEach { cat ->
                 Row(
-                    modifier = GlanceModifier.fillMaxWidth().padding(vertical = 2.dp),
+                    modifier = GlanceModifier.fillMaxWidth().padding(vertical = 1.dp),
                     verticalAlignment = Alignment.Vertical.CenterVertically
                 ) {
+                    Spacer(
+                        modifier = GlanceModifier
+                            .width(6.dp)
+                            .height(6.dp)
+                            .cornerRadius(6.dp)
+                            .background(YunshuGlanceTheme.categoryToneColor(cat.categoryTone))
+                    )
+                    Spacer(modifier = GlanceModifier.width(6.dp))
                     Text(
                         text = cat.name,
-                        style = TextStyle(color = YunshuGlanceColors.primaryText, fontSize = 11.sp),
+                        style = TextStyle(color = YunshuGlanceTheme.inkPrimary, fontSize = 11.sp),
                         maxLines = 1
                     )
                     Spacer(modifier = GlanceModifier.defaultWeight())
                     Text(
                         text = "${cat.spentText} · ${cat.usedPercent}%",
-                        style = TextStyle(color = YunshuGlanceColors.secondaryText, fontSize = 11.sp),
+                        style = TextStyle(color = YunshuGlanceTheme.inkSecondary, fontSize = 11.sp),
                         maxLines = 1
                     )
-                }
-            }
-        }
-
-        if (showRecentEntries) {
-            Spacer(modifier = GlanceModifier.height(10.dp))
-            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
-                Text(
-                    text = "最近流水",
-                    style = TextStyle(color = YunshuGlanceColors.secondaryText, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                )
-                Spacer(modifier = GlanceModifier.defaultWeight())
-                Text(
-                    text = "+ 快记",
-                    modifier = GlanceModifier.clickable(actionStartActivity(YunshuWidgetState.deepLinkIntent(ctx, "yunshu://quick-add"))),
-                    style = TextStyle(color = YunshuGlanceColors.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                )
-            }
-            Spacer(modifier = GlanceModifier.height(4.dp))
-            if (snap.recentEntries.isEmpty()) {
-                Text(
-                    text = "暂无近期流水记录",
-                    style = TextStyle(color = YunshuGlanceColors.secondaryText, fontSize = 11.sp)
-                )
-            } else {
-                snap.recentEntries.take(3).forEach { entry ->
-                    Row(
-                        modifier = GlanceModifier.fillMaxWidth().padding(vertical = 3.dp),
-                        verticalAlignment = Alignment.Vertical.CenterVertically
-                    ) {
-                        Column(modifier = GlanceModifier.defaultWeight()) {
-                            Text(
-                                text = entry.merchant,
-                                style = TextStyle(color = YunshuGlanceColors.primaryText, fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                                maxLines = 1
-                            )
-                            Text(
-                                text = "${entry.categoryName} · ${entry.businessDate}",
-                                style = TextStyle(color = YunshuGlanceColors.secondaryText, fontSize = 10.sp),
-                                maxLines = 1
-                            )
-                        }
-                        Text(
-                            text = entry.amountText,
-                            style = TextStyle(
-                                color = if (entry.direction == "income") YunshuGlanceColors.positive else YunshuGlanceColors.primaryText,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            maxLines = 1
-                        )
-                    }
                 }
             }
         }

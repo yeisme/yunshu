@@ -3,8 +3,6 @@ package app.yunshu.widgets
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.ui.graphics.Color
-import androidx.glance.color.ColorProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -61,6 +59,7 @@ data class WidgetCategoryProgress(
     val name: String,
     val usedPercent: Int,
     val usedBp: Int = 0,
+    val categoryTone: Int = 0,
     val spentText: String,
     val status: String
 )
@@ -142,6 +141,7 @@ object YunshuWidgetState {
                 name = o.optString("name"),
                 usedPercent = o.optInt("used_percent", 0),
                 usedBp = o.optInt("used_bp", o.optInt("used_percent", 0) * 100),
+                categoryTone = o.optInt("category_tone", 0),
                 spentText = o.optString("spent_text", "—"),
                 status = o.optString("status", "ok")
             )
@@ -196,8 +196,17 @@ object YunshuWidgetState {
                 todayExpenseText = todayObj.optString("today_expense_text", "—"),
                 safeToSpendMinor = if (privacyMasked) null else todayObj.optNullableLong("safe_to_spend_minor"),
                 safeToSpendText = todayObj.optString("safe_to_spend_text", "—"),
-                pendingCount = todayObj.optInt("pending_count", 0)
-                ,dailyAllowanceMinor = if (privacyMasked) null else todayObj.optNullableLong("daily_allowance_minor"), dailyAllowanceText = todayObj.optString("daily_allowance_text", "—"), todayDeltaPct = if (todayObj.has("today_delta_pct") && !todayObj.isNull("today_delta_pct")) todayObj.optInt("today_delta_pct") else null
+                pendingCount = todayObj.optInt("pending_count", 0),
+                dailyAllowanceMinor = if (privacyMasked) null else todayObj.optNullableLong("daily_allowance_minor"),
+                dailyAllowanceText = todayObj.optString("daily_allowance_text", "—"),
+                todayDeltaPct = if (todayObj.has("today_delta_pct") && !todayObj.isNull("today_delta_pct")) todayObj.optInt("today_delta_pct") else null,
+                dailySafeMinor = if (privacyMasked) null else todayObj.optNullableLong("daily_safe_minor"),
+                dailySafeText = todayObj.optString("daily_safe_text", "—"),
+                dailySafeState = todayObj.optString("daily_safe_state", "unknown"),
+                todayEntryCount = todayObj.optInt("today_entry_count", 0),
+                excludedCount = todayObj.optInt("excluded_count", 0),
+                lastAccountId = todayObj.optString("last_account_id"),
+                lastAccountName = todayObj.optString("last_account_name")
             ),
             budget = WidgetBudgetCard(
                 state = budgetObj.optString("state", "empty"),
@@ -205,8 +214,17 @@ object YunshuWidgetState {
                 spentMinor = if (privacyMasked) null else budgetObj.optNullableLong("spent_minor"),
                 usedPercent = budgetObj.optInt("used_percent", 0),
                 remainingText = budgetObj.optString("remaining_text", "未设预算"),
-                topCategories = topCats
-                ,usedBp = budgetObj.optInt("used_bp", budgetObj.optInt("used_percent", 0) * 100), monthElapsedBp = budgetObj.optInt("month_elapsed_bp", 0), pace = budgetObj.optString("pace", "unknown"), daysLeft = budgetObj.optInt("days_left", 0), dailyAllowanceMinor = if (privacyMasked) null else budgetObj.optNullableLong("daily_allowance_minor"), dailyAllowanceText = budgetObj.optString("daily_allowance_text", "—")
+                topCategories = topCats,
+                usedBp = budgetObj.optInt("used_bp", budgetObj.optInt("used_percent", 0) * 100),
+                monthElapsedBp = budgetObj.optInt("month_elapsed_bp", 0),
+                pace = budgetObj.optString("pace", "unknown"),
+                daysLeft = budgetObj.optInt("days_left", 0),
+                dailyAllowanceMinor = if (privacyMasked) null else budgetObj.optNullableLong("daily_allowance_minor"),
+                dailyAllowanceText = budgetObj.optString("daily_allowance_text", "—"),
+                monthElapsedPct = budgetObj.optInt("month_elapsed_pct", 0),
+                dayOfMonth = budgetObj.optInt("day_of_month", 0),
+                daysInMonth = budgetObj.optInt("days_in_month", 0),
+                remainingMinor = if (privacyMasked) null else budgetObj.optNullableLong("remaining_minor")
             ),
             upcomingBills = bills,
             recentEntries = entries,
