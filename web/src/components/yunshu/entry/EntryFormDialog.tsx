@@ -1821,43 +1821,71 @@ export function EntryFormDialog({
             )}
           </div>
 
-          <DialogFooter className="shrink-0 flex-row items-center justify-between gap-2 border-t bg-popover px-6 py-3 max-md:px-4 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:justify-between">
-            <span className="hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:inline-flex">
-              <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">⌘↵</kbd>
-              <span>快速保存</span>
-            </span>
-            <div className="flex items-center gap-2 max-md:w-full">
-              {!isEdit && <label className="mr-auto flex min-h-11 items-center gap-2 text-xs"><span>保存并直接确认入账</span><button type="button" role="switch" aria-checked={confirmOnSave} data-testid="entry-confirm-on-save" onClick={() => setConfirmOnSave((v) => !v)} className={cn("h-6 w-11 rounded-full border", confirmOnSave ? "bg-primary" : "bg-muted")}><span className="sr-only">确认开关</span></button></label>}
-              <Button type="button" variant="outline" size="sm" className="max-md:h-11 max-md:min-w-0 max-md:flex-1 max-md:px-1.5" disabled={busy} onClick={handleClose}>
-                取消
-              </Button>
-              {!isEdit && (
+          <DialogFooter className="shrink-0 flex-col gap-2.5 border-t bg-popover px-6 py-3 max-md:px-4 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {!isEdit && (
+              <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                <label className="flex min-h-8 items-center gap-2 text-xs text-foreground">
+                  <span>保存并直接确认入账</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={confirmOnSave}
+                    disabled={confirmFxUnavailable}
+                    data-testid="entry-confirm-on-save"
+                    onClick={() => setConfirmOnSave((v) => !v)}
+                    className={cn(
+                      "inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-border p-0.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                      confirmOnSave ? "bg-primary justify-end" : "bg-muted justify-start",
+                      confirmFxUnavailable && "opacity-50",
+                    )}
+                  >
+                    <span className="block size-4 rounded-full bg-background" aria-hidden="true" />
+                    <span className="sr-only">切换保存并直接确认入账</span>
+                  </button>
+                </label>
+                {confirmFxUnavailable && (
+                  <span data-testid="entry-fx-hint" className="text-xs text-warning">
+                    暂无可用汇率，确认入账已关闭
+                  </span>
+                )}
+              </div>
+            )}
+            <div className="flex w-full items-center justify-between gap-2">
+              <span className="hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:inline-flex">
+                <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">⌘↵</kbd>
+                <span>快速保存</span>
+              </span>
+              <div className="flex items-center gap-2 max-md:w-full">
+                <Button type="button" variant="outline" size="sm" className="max-md:h-11 max-md:min-w-0 max-md:flex-1 max-md:px-1.5" disabled={busy} onClick={handleClose}>
+                  取消
+                </Button>
+                {!isEdit && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="max-md:h-11 max-md:min-w-0 max-md:flex-1 max-md:px-1.5"
+                    disabled={busy}
+                    aria-busy={busyIntent === "continue"}
+                    data-testid="entry-form-submit-continue"
+                    onClick={() => void submitEntry(true)}
+                  >
+                    {busyIntent === "continue" && <Clock className="size-3.5" aria-hidden="true" />}
+                    {busyIntent === "continue" ? "正在保存…" : "保存并继续"}
+                  </Button>
+                )}
                 <Button
-                  type="button"
-                  variant="outline"
+                  type="submit"
                   size="sm"
                   className="max-md:h-11 max-md:min-w-0 max-md:flex-1 max-md:px-1.5"
                   disabled={busy}
-                  aria-busy={busyIntent === "continue"}
-                  data-testid="entry-form-submit-continue"
-                  onClick={() => void submitEntry(true)}
+                  aria-busy={busyIntent === "primary"}
+                  data-testid="entry-form-submit"
                 >
-                  {busyIntent === "continue" && <Clock className="size-3.5" aria-hidden="true" />}
-                  {busyIntent === "continue" ? "正在保存…" : "保存并继续"}
+                  {busyIntent === "primary" && <Clock className="size-3.5" aria-hidden="true" />}
+                  {busyIntent === "primary" ? "正在保存…" : isEdit ? "保存修改" : confirmOnSave ? "保存并入账" : "保存为待确认"}
                 </Button>
-              )}
-              {!isEdit && <label className="mr-auto flex min-h-11 items-center gap-2 text-xs"><span>保存并直接确认入账</span><button type="button" role="switch" aria-checked={confirmOnSave} disabled={confirmFxUnavailable} data-testid="entry-confirm-on-save" onClick={() => setConfirmOnSave((v) => !v)} className={cn("h-6 w-11 rounded-full border", confirmOnSave ? "bg-primary" : "bg-muted")}><span className="sr-only">确认开关</span></button>{confirmFxUnavailable && <span data-testid="entry-fx-hint" className="text-warning">暂无可用汇率，确认入账已关闭</span>}</label>}
-              <Button
-                type="submit"
-                size="sm"
-                className="max-md:h-11 max-md:min-w-0 max-md:flex-1 max-md:px-1.5"
-                disabled={busy}
-                aria-busy={busyIntent === "primary"}
-                data-testid="entry-form-submit"
-              >
-                {busyIntent === "primary" && <Clock className="size-3.5" aria-hidden="true" />}
-                {busyIntent === "primary" ? "正在保存…" : isEdit ? "保存修改" : confirmOnSave ? "保存并入账" : "保存为待确认"}
-              </Button>
+              </div>
             </div>
           </DialogFooter>
         </form>
