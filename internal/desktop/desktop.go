@@ -70,13 +70,14 @@ type Service struct {
 	logs          func() *obs.Manager
 	clientLog     clientLogLimiter
 
-	syncHostMu      sync.Mutex
-	syncHostMgr     *synchub.Manager
-	syncHostCfg     synchub.HostConfig
-	syncHostDataDir func() (string, error)
-	syncHostOpts    []synchub.ManagerOption
-	syncHostGW      SyncHostGatewayFactory
-	syncHostGWBound bool
+	syncHostMu          sync.Mutex
+	syncHostMgr         *synchub.Manager
+	syncHostCfg         synchub.HostConfig
+	syncHostDataDir     func() (string, error)
+	syncHostOpts        []synchub.ManagerOption
+	syncHostGW          SyncHostGatewayFactory
+	syncHostGWBound     bool
+	syncHostBrokerUnsub func()
 
 	syncClientMu      sync.Mutex
 	syncClientStore   *store.Store
@@ -174,6 +175,10 @@ func (s *Service) Close() error {
 	mgr := s.syncHostMgr
 	s.syncHostMgr = nil
 	s.syncHostGWBound = false
+	if s.syncHostBrokerUnsub != nil {
+		s.syncHostBrokerUnsub()
+		s.syncHostBrokerUnsub = nil
+	}
 	s.syncHostMu.Unlock()
 
 	if mgr != nil {
@@ -255,7 +260,8 @@ func Query[A, R any](s *Service, method func(*app.App, context.Context, A) (R, e
 		var zero R
 		return zero, err
 	}
-	return method(a, context.Background(), arg)
+	r, err := method(a, context.Background(), arg)
+	return r, err
 }
 
 // Command runs an app.App write method such as (*app.App).RecordEntry with
@@ -266,7 +272,11 @@ func Command[A, R any](s *Service, method func(*app.App, context.Context, A) (R,
 		var zero R
 		return zero, err
 	}
-	return method(a, context.Background(), arg)
+	r, err := method(a, context.Background(), arg)
+	if err == nil {
+		s.notifyWrite("command")
+	}
+	return r, err
 }
 
 // CommandOn is Command for write methods addressed to existing records, such
@@ -277,5 +287,17 @@ func CommandOn[K, A, R any](s *Service, method func(*app.App, context.Context, K
 		var zero R
 		return zero, err
 	}
-	return method(a, context.Background(), key, arg)
+	r, err := method(a, context.Background(), key, arg)
+	if err == nil {
+		s.notifyWrite("command")
+	}
+	return r, err
+}
+
+func (s *Service) notifyWrite(reason string) {
+	go func() {
+		if mgr, err := s.getWidgetsManager(); err == nil {
+			mgr.Invalidate(reason)
+		}
+	}()
 }

@@ -13,6 +13,58 @@ import (
 	"yunshu/internal/synchub"
 )
 
+// NewQuickCaptureStructuredHandler wires v2 structured quick capture to the ledger.
+func NewQuickCaptureStructuredHandler(st *store.Store, clock func() time.Time) (synchub.QuickCaptureStructuredFunc, error) {
+	if st == nil {
+		return nil, fmt.Errorf("%w: store is required", synchub.ErrInvalidArgument)
+	}
+	if clock == nil {
+		return nil, synchub.ErrClockRequired
+	}
+	a := app.New(st, app.WithClock(clock), app.WithConfig(app.Config{DefaultCurrency: "CNY", DefaultEntrypoint: "native", DefaultActorType: "user", DefaultActorID: "shortcuts"}))
+	return func(ctx context.Context, req synchub.QuickCaptureV2Request, caller synchub.CallerIdentity) (synchub.QuickCaptureV2Response, error) {
+		cat, merchant, note, account := optionalString(req.CategoryID), optionalString(req.MerchantName), optionalString(req.Note), optionalString(req.AccountID)
+		wr := app.WriteRequest{IdempotencyKey: req.IdempotencyKey, ActorType: "user", ActorID: "shortcuts", Entrypoint: "native", OccurredAt: req.OccurredAt, AmountMinor: valueInt64(req.AmountMinor), Currency: req.Currency, Direction: req.Direction, CategoryID: cat, AccountID: valueString(account), MerchantName: merchant, Note: note, Reason: "shortcuts_quick_capture_v2"}
+		if caller.Kind == "automation" {
+			wr.ActorID = "automation:" + caller.TokenID
+		}
+		if req.Confirm {
+			res, err := a.RecordAndConfirmEntry(ctx, wr)
+			if err != nil {
+				return synchub.QuickCaptureV2Response{}, mapAppError(err)
+			}
+			return synchub.QuickCaptureV2Response{ShortcutsQuickCaptureResponse: synchub.ShortcutsQuickCaptureResponse{EntryID: res.EntryID, AmountMinor: res.Entry.AmountMinor, Currency: res.Entry.Currency, Direction: res.Entry.Direction, Status: res.Status, BusinessDate: res.Entry.BusinessDate, MerchantName: req.MerchantName}, Confirmed: true, Revision: res.Revision, AuditIDs: []string{res.Record.AuditID, res.Confirm.AuditID}, IdempotentReplay: res.IdempotentReplay}, nil
+		}
+		wr.Status = "pending"
+		wr.PendingReason = "missing_evidence"
+		res, err := a.RecordEntry(ctx, wr)
+		if err != nil {
+			return synchub.QuickCaptureV2Response{}, mapAppError(err)
+		}
+		return synchub.QuickCaptureV2Response{ShortcutsQuickCaptureResponse: synchub.ShortcutsQuickCaptureResponse{EntryID: res.EntryID, AmountMinor: res.Entry.AmountMinor, Currency: res.Entry.Currency, Direction: res.Entry.Direction, Status: res.Status, BusinessDate: res.Entry.BusinessDate, MerchantName: req.MerchantName}, Confirmed: false}, nil
+	}, nil
+}
+
+func optionalString(v string) *string {
+	if strings.TrimSpace(v) == "" {
+		return nil
+	}
+	x := strings.TrimSpace(v)
+	return &x
+}
+func valueInt64(v *int64) int64 {
+	if v == nil {
+		return 0
+	}
+	return *v
+}
+func valueString(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+
 // NewShortcutsQuickCaptureHandler wires POST /v1/shortcuts/quick-capture to Importer.ParseQuickCapture + App.RecordEntry.
 func NewShortcutsQuickCaptureHandler(st *store.Store, clock func() time.Time) (synchub.ShortcutsQuickCaptureFunc, error) {
 	if st == nil {

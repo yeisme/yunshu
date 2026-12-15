@@ -73,6 +73,19 @@ func (s *Service) openSyncHostManagerLocked(cfg synchub.HostConfig) (*synchub.Ma
 	}
 	mgr.HubHandler().Approval().SetRequired(cfg.RequirePairApproval)
 	mgr.AttachShortcutsQuickCapture(s.shortcutsQuickCaptureHandler())
+	mgr.HubHandler().SetWidgetSnapshotProvider(s.WidgetsHTTPSnapshot)
+	if fn, err := s.structuredQuickCaptureHandler(); err == nil {
+		mgr.HubHandler().SetQuickCaptureStructured(fn)
+	}
+	sub, unsub := mgr.Broker().Subscribe("")
+	s.syncHostBrokerUnsub = unsub
+	go func() {
+		for ev := range sub {
+			if ev.Type == synchub.EventWorkspaceChanged {
+				s.WidgetsInvalidate("hub:" + fmt.Sprint(ev.Payload))
+			}
+		}
+	}()
 	s.syncHostMgr = mgr
 	s.syncHostCfg = cfg
 	s.syncHostGWBound = false
@@ -96,6 +109,10 @@ func (s *Service) ensureSyncHostManager(createIfMissing bool) (*synchub.Manager,
 		old := s.syncHostMgr
 		s.syncHostMgr = nil
 		s.syncHostGWBound = false
+		if s.syncHostBrokerUnsub != nil {
+			s.syncHostBrokerUnsub()
+			s.syncHostBrokerUnsub = nil
+		}
 		s.syncHostMu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = old.Stop(ctx)
@@ -231,6 +248,10 @@ func (s *Service) SyncHostStart(ctx context.Context, req SyncHostStartRequest) (
 	if needRecreate {
 		s.syncHostMgr = nil
 		s.syncHostGWBound = false
+		if s.syncHostBrokerUnsub != nil {
+			s.syncHostBrokerUnsub()
+			s.syncHostBrokerUnsub = nil
+		}
 	}
 	s.syncHostMu.Unlock()
 
@@ -247,6 +268,10 @@ func (s *Service) SyncHostStart(ctx context.Context, req SyncHostStartRequest) (
 		s.syncHostCfg = cfg
 		mgr.HubHandler().Approval().SetRequired(cfg.RequirePairApproval)
 		mgr.AttachShortcutsQuickCapture(s.shortcutsQuickCaptureHandler())
+		mgr.HubHandler().SetWidgetSnapshotProvider(s.WidgetsHTTPSnapshot)
+		if fn, ferr := s.structuredQuickCaptureHandler(); ferr == nil {
+			mgr.HubHandler().SetQuickCaptureStructured(fn)
+		}
 	} else {
 		mgr, err = s.openSyncHostManagerLocked(cfg)
 	}
@@ -293,6 +318,36 @@ func (s *Service) SyncHostStart(ctx context.Context, req SyncHostStartRequest) (
 	return status, nil
 }
 
+// SyncHostCreateAutomationToken creates a host automation token. The plaintext is returned once.
+func (s *Service) SyncHostCreateAutomationToken(ctx context.Context, req synchub.CreateAutomationTokenRequest) (synchub.CreateAutomationTokenResponse, error) {
+	mgr, err := s.ensureSyncHostManager(true)
+	if err != nil {
+		return synchub.CreateAutomationTokenResponse{}, err
+	}
+	return mgr.Store().CreateAutomationToken(ctx, req, "")
+}
+
+// SyncHostListAutomationTokens lists host automation token metadata without secrets.
+func (s *Service) SyncHostListAutomationTokens(ctx context.Context) ([]synchub.AutomationToken, error) {
+	mgr, err := s.ensureSyncHostManager(false)
+	if err != nil || mgr == nil {
+		return nil, err
+	}
+	return mgr.Store().ListAutomationTokens(ctx)
+}
+
+// SyncHostRevokeAutomationToken revokes a host automation token by id.
+func (s *Service) SyncHostRevokeAutomationToken(ctx context.Context, id string) error {
+	mgr, err := s.ensureSyncHostManager(false)
+	if err != nil {
+		return err
+	}
+	if mgr == nil {
+		return synchub.ErrNotFound
+	}
+	return mgr.Store().RevokeAutomationToken(ctx, id)
+}
+
 // SyncHostStop gracefully stops the running embedded Sync Hub.
 func (s *Service) SyncHostStop(ctx context.Context) (synchub.HostStatus, error) {
 	if ctx == nil {
@@ -302,6 +357,10 @@ func (s *Service) SyncHostStop(ctx context.Context) (synchub.HostStatus, error) 
 	mgr := s.syncHostMgr
 	s.syncHostMgr = nil
 	s.syncHostGWBound = false
+	if s.syncHostBrokerUnsub != nil {
+		s.syncHostBrokerUnsub()
+		s.syncHostBrokerUnsub = nil
+	}
 	s.syncHostMu.Unlock()
 
 	if mgr != nil {
@@ -533,6 +592,49 @@ func (s *Service) shortcutsQuickCaptureHandler() synchub.ShortcutsQuickCaptureFu
 			Status:       res.Status,
 		}, nil
 	}
+}
+
+func (s *Service) structuredQuickCaptureHandler() (synchub.QuickCaptureStructuredFunc, error) {
+	st, err := s.rt.Store()
+	if err != nil || st == nil {
+		return nil, fmt.Errorf("%w: ledger is not attached", synchub.ErrNotFound)
+	}
+	a := app.New(st, app.WithClock(s.rt.Clock()), app.WithConfig(app.Config{DefaultCurrency: "CNY", DefaultEntrypoint: "native", DefaultActorType: "user", DefaultActorID: "shortcuts"}))
+	return func(ctx context.Context, req synchub.QuickCaptureV2Request, caller synchub.CallerIdentity) (synchub.QuickCaptureV2Response, error) {
+		ptr := func(v string) *string {
+			v = strings.TrimSpace(v)
+			if v == "" {
+				return nil
+			}
+			return &v
+		}
+		wr := app.WriteRequest{IdempotencyKey: req.IdempotencyKey, ActorType: "user", ActorID: "shortcuts", Entrypoint: "native", OccurredAt: req.OccurredAt, AmountMinor: valueInt64(req.AmountMinor), Currency: req.Currency, Direction: req.Direction, CategoryID: ptr(req.CategoryID), AccountID: req.AccountID, MerchantName: ptr(req.MerchantName), Note: ptr(req.Note), Reason: "shortcuts_quick_capture_v2"}
+		if caller.Kind == "automation" {
+			wr.ActorID = "automation:" + caller.TokenID
+		}
+		if req.Confirm {
+			r, e := a.RecordAndConfirmEntry(ctx, wr)
+			if e != nil {
+				return synchub.QuickCaptureV2Response{}, mapAppErrToSyncHub(e)
+			}
+			s.WidgetsInvalidate("shortcuts")
+			return synchub.QuickCaptureV2Response{ShortcutsQuickCaptureResponse: synchub.ShortcutsQuickCaptureResponse{EntryID: r.EntryID, BusinessDate: r.Entry.BusinessDate, AmountMinor: r.Entry.AmountMinor, Currency: r.Entry.Currency, Direction: r.Entry.Direction, MerchantName: req.MerchantName, Status: r.Status}, Confirmed: true, Revision: r.Revision, AuditIDs: []string{r.Record.AuditID, r.Confirm.AuditID}, IdempotentReplay: r.IdempotentReplay}, nil
+		}
+		wr.Status = "pending"
+		wr.PendingReason = "missing_evidence"
+		r, e := a.RecordEntry(ctx, wr)
+		if e != nil {
+			return synchub.QuickCaptureV2Response{}, mapAppErrToSyncHub(e)
+		}
+		s.WidgetsInvalidate("shortcuts")
+		return synchub.QuickCaptureV2Response{ShortcutsQuickCaptureResponse: synchub.ShortcutsQuickCaptureResponse{EntryID: r.EntryID, BusinessDate: r.Entry.BusinessDate, AmountMinor: r.Entry.AmountMinor, Currency: r.Entry.Currency, Direction: r.Entry.Direction, MerchantName: req.MerchantName, Status: r.Status}}, nil
+	}, nil
+}
+func valueInt64(v *int64) int64 {
+	if v == nil {
+		return 0
+	}
+	return *v
 }
 
 func mapAppErrToSyncHub(err error) error {
