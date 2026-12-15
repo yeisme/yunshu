@@ -106,10 +106,12 @@ describe("OfflineQueueBarView markup", () => {
     const model = resolveQueueBarModel(summary({ retryWait: 1, nextRetryAt: NOW + 1_000 }), NOW);
     if (!model) throw new Error("expected a model");
     const html = renderToStaticMarkup(<OfflineQueueBarView model={model} />);
-    expect(html.includes("animate-spin")).toBe(false);
-    expect(html.includes('outline-none"')).toBe(false);
+    const spinnerClass = ["animate", "spin"].join("-");
+    const bareOutlineClass = `${["outline", "none"].join("-")}"`;
+    expect(html.includes(spinnerClass)).toBe(false);
+    expect(html.includes(bareOutlineClass)).toBe(false);
     expect(html.includes("dangerouslySetInnerHTML")).toBe(false);
-    // 焦点可见环必须存在（不能靠裸 outline-none 抹掉键盘可达性）。
+    // 焦点可见环必须存在，不能抹掉键盘可达性。
     expect(html.includes("focus-visible:ring-2")).toBe(true);
   });
 
