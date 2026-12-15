@@ -99,6 +99,22 @@ CREATE TABLE IF NOT EXISTS sync_blob_state (
     size_bytes INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_sync_blob_profile ON sync_blob_state(profile_id, uploaded_at, downloaded_at);
+
+-- sync_hub_candidates keeps every hub address handed out by the pairing URI for
+-- the local profile, together with its roaming rank and last probe evidence, so
+-- the client can fail over between LAN and Tailscale (design v2 §4.4.5).
+CREATE TABLE IF NOT EXISTS sync_hub_candidates (
+    profile_id TEXT NOT NULL,
+    url TEXT NOT NULL CHECK (length(trim(url)) > 0),
+    kind TEXT NOT NULL DEFAULT '',
+    rank INTEGER NOT NULL DEFAULT 0,
+    last_ok_at TEXT NOT NULL DEFAULT '',
+    last_fail_at TEXT NOT NULL DEFAULT '',
+    fail_count INTEGER NOT NULL DEFAULT 0,
+    last_latency_ms INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (profile_id, url)
+);
+CREATE INDEX IF NOT EXISTS idx_sync_hub_candidates_rank ON sync_hub_candidates(profile_id, rank, url);
 `
 
 // EnsureSyncSchema idempotently installs all local sync tables on db.
