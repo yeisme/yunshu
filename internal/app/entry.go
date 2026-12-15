@@ -356,32 +356,63 @@ func (s EntrySnapshot) toModelEntry(epochMS int64) model.LedgerEntry {
 	}
 }
 
-// RecordEntry creates a new ledger entry in initial "pending" status.
-func (a *App) RecordEntry(ctx context.Context, req WriteRequest) (WriteResult, error) {
+// normalizedRecordInput is the fully validated and normalized RecordEntry payload.
+// RecordEntry and RecordAndConfirmEntry share it so both entry points run the
+// exact same validation, normalization, and transaction body.
+type normalizedRecordInput struct {
+	preparedWrite
+	amountMinor   int64
+	isRefund      bool
+	currency      string
+	direction     string
+	pendingReason string
+	merchantName  *string
+	note          *string
+	categoryID    *string
+	externalRef   *string
+	accountID     string
+	settlement    *EntrySettlementInput
+	occurredAt    string
+	occurredAtRaw string
+	occurredTime  time.Time
+	reason        string
+	evidenceRefs  []string
+}
+
+// normalizeRecordInput performs RecordEntry's complete validation and
+// normalization phase without touching the store. allowConfirmedStatus lets
+// RecordAndConfirmEntry accept status="confirmed" while RecordEntry keeps
+// rejecting any status other than "pending".
+func (a *App) normalizeRecordInput(req WriteRequest, allowConfirmedStatus bool) (normalizedRecordInput, error) {
 	w, err := a.prepareWrite(req.writeMeta(), false, "")
 	if err != nil {
-		return WriteResult{}, err
+		return normalizedRecordInput{}, err
 	}
 	if req.AmountMinor <= 0 {
-		return WriteResult{}, NewError(CodeInvalidArgument, false, "金额必须为正整数（分）").WithDetail("field", "amount_minor")
+		return normalizedRecordInput{}, NewError(CodeInvalidArgument, false, "金额必须为正整数（分）").WithDetail("field", "amount_minor")
 	}
-	if status := strings.TrimSpace(req.Status); status != "" && status != "pending" {
-		return WriteResult{}, NewError(CodeInvalidArgument, false, "新增账目初始状态必须为 pending，不能直接写入 confirmed").WithDetail("field", "status")
+	status := strings.TrimSpace(req.Status)
+	if allowConfirmedStatus {
+		if status != "" && status != "confirmed" {
+			return normalizedRecordInput{}, NewError(CodeInvalidArgument, false, "status 只能为空或 confirmed").WithDetail("field", "status")
+		}
+	} else if status != "" && status != "pending" {
+		return normalizedRecordInput{}, NewError(CodeInvalidArgument, false, "新增账目初始状态必须为 pending，不能直接写入 confirmed").WithDetail("field", "status")
 	}
 	currency, err := normalizeCurrencyOrDefault(req.Currency, a.config.DefaultCurrency)
 	if err != nil {
-		return WriteResult{}, err
+		return normalizedRecordInput{}, err
 	}
 	direction := strings.ToLower(strings.TrimSpace(req.Direction))
 	if direction != "" && !validDirection(direction) {
-		return WriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的交易方向: %q", direction)).WithDetail("field", "direction")
+		return normalizedRecordInput{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的交易方向: %q", direction)).WithDetail("field", "direction")
 	}
 	pendingReason := strings.TrimSpace(req.PendingReason)
 	if pendingReason == "" {
 		pendingReason = "missing_evidence"
 	}
 	if !validPendingReason(pendingReason) {
-		return WriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的 pending_reason: %q", pendingReason)).WithDetail("field", "pending_reason")
+		return normalizedRecordInput{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的 pending_reason: %q", pendingReason)).WithDetail("field", "pending_reason")
 	}
 	merchant, note, catID, extRef := trimOptionalString(req.MerchantName), trimOptionalString(req.Note), trimOptionalString(req.CategoryID), trimOptionalString(req.ExternalRef)
 	accountID := strings.TrimSpace(req.AccountID)
@@ -392,15 +423,41 @@ func (a *App) RecordEntry(ctx context.Context, req WriteRequest) (WriteResult, e
 	if req.Settlement != nil {
 		ns, err := normalizeEntrySettlementInput(*req.Settlement, a.config.DefaultCurrency)
 		if err != nil {
-			return WriteResult{}, err
+			return normalizedRecordInput{}, err
 		}
 		normSettlement = &ns
 	}
 	occurredTime, occurredAtStr, err := parseOccurredAt(req.OccurredAt, w.now)
 	if err != nil {
-		return WriteResult{}, err
+		return normalizedRecordInput{}, err
 	}
-	inputHash := HashSnapshot(struct {
+	return normalizedRecordInput{
+		preparedWrite: w,
+		amountMinor:   req.AmountMinor,
+		isRefund:      req.IsRefund,
+		currency:      currency,
+		direction:     direction,
+		pendingReason: pendingReason,
+		merchantName:  merchant,
+		note:          note,
+		categoryID:    catID,
+		externalRef:   extRef,
+		accountID:     accountID,
+		settlement:    normSettlement,
+		occurredAt:    occurredAtStr,
+		occurredAtRaw: strings.TrimSpace(req.OccurredAt),
+		occurredTime:  occurredTime,
+		reason:        strings.TrimSpace(req.Reason),
+		evidenceRefs:  req.EvidenceRefs,
+	}, nil
+}
+
+// recordEntryInputHash reproduces RecordEntry's persisted inputHash verbatim.
+// The field names, order, and values are frozen by design §3.2.4: existing
+// user databases already contain idempotency rows hashed with this exact
+// struct, so ordering must never change.
+func recordEntryInputHash(n normalizedRecordInput) string {
+	return HashSnapshot(struct {
 		Action        string                `json:"action"`
 		ActorType     string                `json:"actor_type"`
 		ActorID       string                `json:"actor_id"`
@@ -419,143 +476,186 @@ func (a *App) RecordEntry(ctx context.Context, req WriteRequest) (WriteResult, e
 		Reason        string                `json:"reason"`
 		EvidenceRefs  []string              `json:"evidence_refs"`
 		Settlement    *EntrySettlementInput `json:"settlement,omitempty"`
-	}{ActionEntryRecord, w.actor.Type, w.actor.ID, w.actor.Entrypoint, strings.TrimSpace(req.OccurredAt), req.AmountMinor, currency, direction, req.IsRefund, accountID, catID, merchant, note, pendingReason, extRef, strings.TrimSpace(req.Reason), req.EvidenceRefs, normSettlement})
+	}{ActionEntryRecord, n.actor.Type, n.actor.ID, n.actor.Entrypoint, n.occurredAtRaw, n.amountMinor, n.currency, n.direction, n.isRefund, n.accountID, n.categoryID, n.merchantName, n.note, n.pendingReason, n.externalRef, n.reason, n.evidenceRefs, n.settlement})
+}
 
-	return runIdempotentTx(ctx, a, ActionEntryRecord, w.key, w.actor, inputHash, w.nowStr, markEntryReplay, func(tx *sql.Tx) (WriteResult, error) {
-		resolvedDir := direction
-		if catID != nil {
-			var catKind, catStatus string
-			if err := tx.QueryRowContext(ctx, `SELECT kind, status FROM category WHERE category_id = ?`, *catID).Scan(&catKind, &catStatus); err != nil {
-				return WriteResult{}, mapNotFoundErr(err, fmt.Sprintf("分类不存在: %s", *catID), "category_id", *catID)
-			}
-			if catStatus != "active" {
-				return WriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("分类未启用: %s", *catID)).WithDetail("category_id", *catID)
-			}
-			if resolvedDir == "" {
-				if req.IsRefund {
-					resolvedDir = "refund"
-				} else {
-					resolvedDir = catKind
-				}
-			}
-			if !categoryCompatibleWithDirection(catKind, resolvedDir) {
-				return WriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("分类 %s (%s) 与交易方向 %s 不匹配", *catID, catKind, resolvedDir)).WithDetail("field", "direction")
-			}
+// rejectForeignIdempotencyKey returns YUNSHU_IDEMPOTENCY_CONFLICT when key is
+// already registered under another action namespace. It makes 「保存并直接确认」
+// and plain RecordEntry mutually exclusive for the same key, so a client bug or
+// an offline-queue mode switch can never book the same key twice.
+func rejectForeignIdempotencyKey(ctx context.Context, tx *sql.Tx, key string, foreignActions ...string) error {
+	for _, action := range foreignActions {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM app_idempotency WHERE action = ? AND idempotency_key = ?)`, action, key).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return NewError(CodeIdempotencyConflict, false, "相同 idempotency_key 已被用于另一笔不同请求").WithDetail("idempotency_key", key)
+		}
+	}
+	return nil
+}
+
+// RecordEntry creates a new ledger entry in initial "pending" status.
+func (a *App) RecordEntry(ctx context.Context, req WriteRequest) (WriteResult, error) {
+	n, err := a.normalizeRecordInput(req, false)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	inputHash := recordEntryInputHash(n)
+	return runIdempotentTx(ctx, a, ActionEntryRecord, n.key, n.actor, inputHash, n.nowStr, markEntryReplay, func(tx *sql.Tx) (WriteResult, error) {
+		if err := rejectForeignIdempotencyKey(ctx, tx, n.key, ActionEntryRecordConfirm); err != nil {
+			return WriteResult{}, err
+		}
+		return a.recordEntryTx(ctx, tx, n)
+	})
+}
+
+// recordEntryTx writes the pending entry, its lineage/metadata/review rows, the
+// entry.record audit event, the create changelog row, and the optional
+// settlement inside the caller's transaction. It is shared by RecordEntry and
+// RecordAndConfirmEntry and never touches idempotency namespaces itself.
+func (a *App) recordEntryTx(ctx context.Context, tx *sql.Tx, n normalizedRecordInput) (WriteResult, error) {
+	w := n.preparedWrite
+	currency, direction, pendingReason := n.currency, n.direction, n.pendingReason
+	merchant, note, catID, extRef := n.merchantName, n.note, n.categoryID, n.externalRef
+	accountID, normSettlement := n.accountID, n.settlement
+	occurredTime, occurredAtStr := n.occurredTime, n.occurredAt
+	evidenceRefs, reason := n.evidenceRefs, n.reason
+
+	resolvedDir := direction
+	if catID != nil {
+		var catKind, catStatus string
+		if err := tx.QueryRowContext(ctx, `SELECT kind, status FROM category WHERE category_id = ?`, *catID).Scan(&catKind, &catStatus); err != nil {
+			return WriteResult{}, mapNotFoundErr(err, fmt.Sprintf("分类不存在: %s", *catID), "category_id", *catID)
+		}
+		if catStatus != "active" {
+			return WriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("分类未启用: %s", *catID)).WithDetail("category_id", *catID)
 		}
 		if resolvedDir == "" {
-			if req.IsRefund {
+			if n.isRefund {
 				resolvedDir = "refund"
 			} else {
-				resolvedDir = "expense"
+				resolvedDir = catKind
 			}
 		}
-		businessDate := occurredTime.In(model.Shanghai).Format(time.DateOnly)
-		sourceID := "src_manual_" + businessDate
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO ledger_sources(source_id, name, source_type, last_success_at, coverage_start, coverage_end, status)
-			VALUES(?, '手工记账', 'manual', ?, ?, ?, 'active')
-			ON CONFLICT(source_id) DO UPDATE SET last_success_at = excluded.last_success_at`,
-			sourceID, w.nowStr, businessDate, businessDate); err != nil {
-			return WriteResult{}, err
+		if !categoryCompatibleWithDirection(catKind, resolvedDir) {
+			return WriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("分类 %s (%s) 与交易方向 %s 不匹配", *catID, catKind, resolvedDir)).WithDetail("field", "direction")
 		}
-		resolvedAccountID := accountID
-		if resolvedAccountID == "" {
-			resolvedAccountID = "acct_manual_" + strings.ToLower(currency)
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO ledger_accounts(account_id, name, account_type, institution, currency, status, source_id)
-				VALUES(?, ?, 'cash', NULL, ?, 'active', ?) ON CONFLICT(account_id) DO NOTHING`,
-				resolvedAccountID, fmt.Sprintf("手工记账账户 (%s)", currency), currency, sourceID); err != nil {
-				return WriteResult{}, err
-			}
+	}
+	if resolvedDir == "" {
+		if n.isRefund {
+			resolvedDir = "refund"
 		} else {
-			var acctCurrency, acctStatus string
-			if err := tx.QueryRowContext(ctx, `SELECT currency, status FROM account WHERE account_id = ?`, resolvedAccountID).Scan(&acctCurrency, &acctStatus); err != nil {
-				return WriteResult{}, mapNotFoundErr(err, fmt.Sprintf("账户不存在: %s", resolvedAccountID), "account_id", resolvedAccountID)
-			}
-			if acctStatus != "active" {
-				return WriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("账户未启用: %s", resolvedAccountID)).WithDetail("account_id", resolvedAccountID)
-			}
-			if acctCurrency != currency {
-				return WriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("账目币种 %s 与账户币种 %s 不一致", currency, acctCurrency)).WithDetail("field", "currency")
-			}
+			resolvedDir = "expense"
 		}
-		token := model.NewRequestID()
-		entryID, lineageID, epochMS := "led_"+token, "lin_"+token, occurredTime.UnixMilli()
-		snap := EntrySnapshot{
-			EntryID: entryID, OccurredAt: occurredAtStr, BusinessDate: businessDate, AmountMinor: req.AmountMinor,
-			Currency: currency, Direction: resolvedDir, AccountID: resolvedAccountID, CategoryID: catID,
-			MerchantName: merchant, Note: note, Status: "pending", PendingReason: &pendingReason,
-			LineageID: lineageID, ExternalRef: extRef, SourceID: sourceID, Revision: 1,
-			SourceRefs: []string{sourceID}, UpdatedAt: &w.nowStr,
-		}
-		me := snap.toModelEntry(epochMS)
-		snap.DedupeKey = store.DedupeKey(sourceID, me)
-		me.DedupeKey = snap.DedupeKey
-		matchFP := store.MatchFingerprint(me)
-		if extRef != nil {
-			var existingFP string
-			err := tx.QueryRowContext(ctx, `SELECT match_fingerprint FROM ledger_entries WHERE source_id = ? AND external_ref = ?`, sourceID, *extRef).Scan(&existingFP)
-			if err == nil {
-				return WriteResult{}, NewError(CodeDuplicate, false, "同来源已存在相同 external_ref 的账目").WithDetail("external_ref", *extRef)
-			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return WriteResult{}, err
-			}
-		}
-		rawRow, err := json.Marshal(snap)
-		if err != nil {
-			return WriteResult{}, err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO lineage_records(lineage_id, source_id, content_hash, locator, raw_label, imported_at, raw_row) VALUES(?,?,?,?,?,?,?)`,
-			lineageID, sourceID, HashSnapshot(snap), entryID, nullableStr(merchant), w.nowStr, string(rawRow)); err != nil {
-			return WriteResult{}, err
-		}
+	}
+	businessDate := occurredTime.In(model.Shanghai).Format(time.DateOnly)
+	sourceID := "src_manual_" + businessDate
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO ledger_sources(source_id, name, source_type, last_success_at, coverage_start, coverage_end, status)
+		VALUES(?, '手工记账', 'manual', ?, ?, ?, 'active')
+		ON CONFLICT(source_id) DO UPDATE SET last_success_at = excluded.last_success_at`,
+		sourceID, w.nowStr, businessDate, businessDate); err != nil {
+		return WriteResult{}, err
+	}
+	resolvedAccountID := accountID
+	if resolvedAccountID == "" {
+		resolvedAccountID = "acct_manual_" + strings.ToLower(currency)
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO ledger_entries(entry_id, occurred_at, business_date, amount_minor, currency, direction, account_id, category_id, merchant_name, note,
-				status, pending_reason, confirmed_at, excluded_reason, dedupe_key, import_batch_id, lineage_id, external_ref, source_id, match_fingerprint, occurred_at_epoch_ms)
-			VALUES (?,?,?,?,?,?,?,?,?,?,'pending',?,NULL,NULL,?,NULL,?,?,?,?,?)`,
-			entryID, occurredAtStr, businessDate, req.AmountMinor, currency, resolvedDir, resolvedAccountID,
-			nullableStr(catID), nullableStr(merchant), nullableStr(note), pendingReason, snap.DedupeKey, lineageID, nullableStr(extRef), sourceID, matchFP, epochMS); err != nil {
+			INSERT INTO ledger_accounts(account_id, name, account_type, institution, currency, status, source_id)
+			VALUES(?, ?, 'cash', NULL, ?, 'active', ?) ON CONFLICT(account_id) DO NOTHING`,
+			resolvedAccountID, fmt.Sprintf("手工记账账户 (%s)", currency), currency, sourceID); err != nil {
 			return WriteResult{}, err
 		}
-		refsJSON, err := json.Marshal(snap.SourceRefs)
-		if err != nil {
+	} else {
+		var acctCurrency, acctStatus string
+		if err := tx.QueryRowContext(ctx, `SELECT currency, status FROM account WHERE account_id = ?`, resolvedAccountID).Scan(&acctCurrency, &acctStatus); err != nil {
+			return WriteResult{}, mapNotFoundErr(err, fmt.Sprintf("账户不存在: %s", resolvedAccountID), "account_id", resolvedAccountID)
+		}
+		if acctStatus != "active" {
+			return WriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("账户未启用: %s", resolvedAccountID)).WithDetail("account_id", resolvedAccountID)
+		}
+		if acctCurrency != currency {
+			return WriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("账目币种 %s 与账户币种 %s 不一致", currency, acctCurrency)).WithDetail("field", "currency")
+		}
+	}
+	token := model.NewRequestID()
+	entryID, lineageID, epochMS := "led_"+token, "lin_"+token, occurredTime.UnixMilli()
+	snap := EntrySnapshot{
+		EntryID: entryID, OccurredAt: occurredAtStr, BusinessDate: businessDate, AmountMinor: n.amountMinor,
+		Currency: currency, Direction: resolvedDir, AccountID: resolvedAccountID, CategoryID: catID,
+		MerchantName: merchant, Note: note, Status: "pending", PendingReason: &pendingReason,
+		LineageID: lineageID, ExternalRef: extRef, SourceID: sourceID, Revision: 1,
+		SourceRefs: []string{sourceID}, UpdatedAt: &w.nowStr,
+	}
+	me := snap.toModelEntry(epochMS)
+	snap.DedupeKey = store.DedupeKey(sourceID, me)
+	me.DedupeKey = snap.DedupeKey
+	matchFP := store.MatchFingerprint(me)
+	if extRef != nil {
+		var existingFP string
+		err := tx.QueryRowContext(ctx, `SELECT match_fingerprint FROM ledger_entries WHERE source_id = ? AND external_ref = ?`, sourceID, *extRef).Scan(&existingFP)
+		if err == nil {
+			return WriteResult{}, NewError(CodeDuplicate, false, "同来源已存在相同 external_ref 的账目").WithDetail("external_ref", *extRef)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
 			return WriteResult{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO ledger_entry_metadata(entry_id, revision, source_refs, updated_at) VALUES(?, 1, ?, ?)`, entryID, string(refsJSON), w.nowStr); err != nil {
-			return WriteResult{}, err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO review_queue(review_id, draft_id, import_job_id, pending_reason, status, evidence_refs, revision, created_at, updated_at)
-			VALUES(?, ?, NULL, ?, 'pending', json_array(?), 1, ?, ?)`,
-			"review_"+entryID, entryID, pendingReason, lineageID, w.nowStr, w.nowStr); err != nil {
-			return WriteResult{}, err
-		}
-		ca, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
-			Action: ActionEntryRecord, Permission: "D", EntityType: "ledger_entry", EntityID: entryID, Op: "create", Revision: 1,
-			EvidenceRefs: append([]string{lineageID}, req.EvidenceRefs...), AfterHash: HashSnapshot(snap),
-			ChangePayload: struct {
-				After  EntrySnapshot `json:"after"`
-				Reason string        `json:"reason,omitempty"`
-			}{After: snap, Reason: strings.TrimSpace(req.Reason)},
-		})
-		if err != nil {
-			return WriteResult{}, err
-		}
-		if normSettlement != nil {
-			stlRes, err := a.applyEntrySettlementTx(ctx, tx, w.actor, w.key+"#settlement", w.key, w.nowStr,
-				entryID, currency, req.AmountMinor, businessDate, snap.Status, lineageID, *normSettlement, strings.TrimSpace(req.Reason), req.EvidenceRefs)
-			if err != nil {
-				return WriteResult{}, err
-			}
-			stl := stlRes.Settlement
-			snap.SettlementCurrency, snap.SettlementAmountMinor = &stl.SettlementCurrency, &stl.SettlementAmountMinor
-			snap.SettlementMode, snap.SettlementDate = &stl.SettlementMode, &stl.SettlementDate
-			snap.EffectiveRateNum, snap.EffectiveRateDen = &stl.EffectiveRateNum, &stl.EffectiveRateDen
-			snap.FXSnapshotID, snap.SettlementRateRef = stl.FXSnapshotID, stl.RateRef
-		}
-		return buildEntryWriteResult(snap, ca, w.nowStr), nil
+	}
+	rawRow, err := json.Marshal(snap)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO lineage_records(lineage_id, source_id, content_hash, locator, raw_label, imported_at, raw_row) VALUES(?,?,?,?,?,?,?)`,
+		lineageID, sourceID, HashSnapshot(snap), entryID, nullableStr(merchant), w.nowStr, string(rawRow)); err != nil {
+		return WriteResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO ledger_entries(entry_id, occurred_at, business_date, amount_minor, currency, direction, account_id, category_id, merchant_name, note,
+			status, pending_reason, confirmed_at, excluded_reason, dedupe_key, import_batch_id, lineage_id, external_ref, source_id, match_fingerprint, occurred_at_epoch_ms)
+		VALUES (?,?,?,?,?,?,?,?,?,?,'pending',?,NULL,NULL,?,NULL,?,?,?,?,?)`,
+		entryID, occurredAtStr, businessDate, n.amountMinor, currency, resolvedDir, resolvedAccountID,
+		nullableStr(catID), nullableStr(merchant), nullableStr(note), pendingReason, snap.DedupeKey, lineageID, nullableStr(extRef), sourceID, matchFP, epochMS); err != nil {
+		return WriteResult{}, err
+	}
+	refsJSON, err := json.Marshal(snap.SourceRefs)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ledger_entry_metadata(entry_id, revision, source_refs, updated_at) VALUES(?, 1, ?, ?)`, entryID, string(refsJSON), w.nowStr); err != nil {
+		return WriteResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO review_queue(review_id, draft_id, import_job_id, pending_reason, status, evidence_refs, revision, created_at, updated_at)
+		VALUES(?, ?, NULL, ?, 'pending', json_array(?), 1, ?, ?)`,
+		"review_"+entryID, entryID, pendingReason, lineageID, w.nowStr, w.nowStr); err != nil {
+		return WriteResult{}, err
+	}
+	ca, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+		Action: ActionEntryRecord, Permission: "D", EntityType: "ledger_entry", EntityID: entryID, Op: "create", Revision: 1,
+		EvidenceRefs: append([]string{lineageID}, evidenceRefs...), AfterHash: HashSnapshot(snap),
+		ChangePayload: struct {
+			After  EntrySnapshot `json:"after"`
+			Reason string        `json:"reason,omitempty"`
+		}{After: snap, Reason: reason},
 	})
+	if err != nil {
+		return WriteResult{}, err
+	}
+	if normSettlement != nil {
+		stlRes, err := a.applyEntrySettlementTx(ctx, tx, w.actor, w.key+"#settlement", w.key, w.nowStr,
+			entryID, currency, n.amountMinor, businessDate, snap.Status, lineageID, *normSettlement, reason, evidenceRefs)
+		if err != nil {
+			return WriteResult{}, err
+		}
+		stl := stlRes.Settlement
+		snap.SettlementCurrency, snap.SettlementAmountMinor = &stl.SettlementCurrency, &stl.SettlementAmountMinor
+		snap.SettlementMode, snap.SettlementDate = &stl.SettlementMode, &stl.SettlementDate
+		snap.EffectiveRateNum, snap.EffectiveRateDen = &stl.EffectiveRateNum, &stl.EffectiveRateDen
+		snap.FXSnapshotID, snap.SettlementRateRef = stl.FXSnapshotID, stl.RateRef
+	}
+	return buildEntryWriteResult(snap, ca, w.nowStr), nil
 }
 
 // EditEntry updates mutable fields of an existing non-voided entry with optimistic revision locking.
@@ -830,76 +930,101 @@ func (a *App) ConfirmEntries(ctx context.Context, entryIDs []string, req WriteRe
 		func(tx *sql.Tx) ([]WriteResult, error) {
 			batch := make([]WriteResult, 0, len(cleaned))
 			for idx, id := range cleaned {
-				before, err := loadEntrySnapshot(ctx, tx, id)
-				if err != nil {
-					return nil, err
-				}
-				if before.Status != "pending" {
-					if before.Status == "confirmed" {
-						return nil, NewError(CodeRevisionConflict, false, fmt.Sprintf("账目 %s 已确认，无法重复确认", id)).WithDetail("entry_id", id)
-					}
-					return nil, NewError(CodeInvalidArgument, false, fmt.Sprintf("账目 %s 当前状态为 %s，仅待确认账目可确认", id, before.Status)).WithDetail("entry_id", id)
-				}
-				expectedRev := before.Revision
-				if req.ExpectedRevisions != nil {
-					if want, ok := req.ExpectedRevisions[id]; ok {
-						if want <= 0 {
-							return nil, NewError(CodeInvalidArgument, false, "expected_revisions 必须为正整数").WithDetail("entry_id", id)
-						}
-						if err := checkExpectedRevision("entry_id", id, before.Revision, want); err != nil {
-							return nil, err
-						}
-						expectedRev = want
-					}
-				} else if req.ExpectedRevision > 0 {
-					if err := checkExpectedRevision("entry_id", id, before.Revision, req.ExpectedRevision); err != nil {
-						return nil, err
-					}
-					expectedRev = req.ExpectedRevision
-				}
-				after := before
-				after.Status, after.PendingReason, after.ConfirmedAt = "confirmed", nil, &w.nowStr
-				after.Revision, after.UpdatedAt = before.Revision+1, &w.nowStr
-				if _, err := tx.ExecContext(ctx, `UPDATE ledger_entries SET status='confirmed', pending_reason=NULL, confirmed_at=? WHERE entry_id=? AND status='pending'`, w.nowStr, id); err != nil {
-					return nil, err
-				}
-				res, err := tx.ExecContext(ctx, `UPDATE ledger_entry_metadata SET revision=revision+1, updated_at=? WHERE entry_id=? AND revision=?`, w.nowStr, id, expectedRev)
-				if err != nil {
-					return nil, err
-				}
-				if n, err := res.RowsAffected(); err != nil {
-					return nil, err
-				} else if n != 1 {
-					return nil, NewError(CodeRevisionConflict, false, fmt.Sprintf("账目 %s 并发版本冲突", id)).WithDetail("entry_id", id)
-				}
-				if _, err := tx.ExecContext(ctx, `UPDATE review_queue SET status='confirmed', revision=?, updated_at=? WHERE draft_id=? AND status IN ('pending','approved')`, after.Revision, w.nowStr, id); err != nil {
-					return nil, err
-				}
+				// The batch suffix keeps every per-entry audit key unique while a
+				// single-entry confirm keeps the plain request key (byte-identical
+				// to the pre-refactor behaviour).
 				auditKey := w.key
 				if len(cleaned) > 1 {
 					auditKey = fmt.Sprintf("%s#%d:%s", w.key, idx, id)
 				}
-				auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-					TraceID: w.actor.TraceID, ActorID: w.actor.ID, ActorType: w.actor.Type, Entrypoint: w.actor.Entrypoint,
-					Action: ActionEntryConfirm, PermissionUsed: "C", ResourceRefs: []string{id},
-					EvidenceRefs: append([]string{before.LineageID}, req.EvidenceRefs...), IdempotencyKey: auditKey,
-					ExpectedRevision: expectedRev, BeforeHash: HashSnapshot(before), AfterHash: HashSnapshot(after), OccurredAt: w.nowStr,
-				})
+				res, err := a.confirmEntryTx(ctx, tx, w, id, auditKey, req.ExpectedRevisions, req.ExpectedRevision, reason, req.EvidenceRefs)
 				if err != nil {
 					return nil, err
 				}
-				changeID, changeSeq, err := appendChangelog(ctx, tx, "ledger_entry", id, "confirm", after.Revision, struct {
-					Before EntrySnapshot `json:"before"`
-					After  EntrySnapshot `json:"after"`
-					Reason string        `json:"reason,omitempty"`
-				}{Before: before, After: after, Reason: reason}, auditEntry.AuditID, w.key, w.actor, w.nowStr)
-				if err != nil {
-					return nil, err
-				}
-				batch = append(batch, buildEntryWriteResult(after, committedAudit{Audit: auditEntry, ChangeID: changeID, ChangeSeq: changeSeq}, w.nowStr))
+				batch = append(batch, res)
 			}
 			return batch, nil
 		})
+}
+
+// confirmEntryTx confirms exactly one pending entry inside the caller's
+// transaction: status/revision/review_queue update, one entry.confirm audit
+// event, and one confirm changelog row. It is shared by ConfirmEntries and
+// RecordAndConfirmEntry so both paths produce byte-identical audit fields.
+func (a *App) confirmEntryTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	w preparedWrite,
+	id string,
+	auditKey string,
+	expectedRevisions map[string]int,
+	expectedRevision int,
+	reason string,
+	evidenceRefs []string,
+) (WriteResult, error) {
+	before, err := loadEntrySnapshot(ctx, tx, id)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	if before.Status != "pending" {
+		if before.Status == "confirmed" {
+			return WriteResult{}, NewError(CodeRevisionConflict, false, fmt.Sprintf("账目 %s 已确认，无法重复确认", id)).WithDetail("entry_id", id)
+		}
+		return WriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("账目 %s 当前状态为 %s，仅待确认账目可确认", id, before.Status)).WithDetail("entry_id", id)
+	}
+	expectedRev := before.Revision
+	if expectedRevisions != nil {
+		if want, ok := expectedRevisions[id]; ok {
+			if want <= 0 {
+				return WriteResult{}, NewError(CodeInvalidArgument, false, "expected_revisions 必须为正整数").WithDetail("entry_id", id)
+			}
+			if err := checkExpectedRevision("entry_id", id, before.Revision, want); err != nil {
+				return WriteResult{}, err
+			}
+			expectedRev = want
+		}
+	} else if expectedRevision > 0 {
+		if err := checkExpectedRevision("entry_id", id, before.Revision, expectedRevision); err != nil {
+			return WriteResult{}, err
+		}
+		expectedRev = expectedRevision
+	}
+	after := before
+	after.Status, after.PendingReason, after.ConfirmedAt = "confirmed", nil, &w.nowStr
+	after.Revision, after.UpdatedAt = before.Revision+1, &w.nowStr
+	if _, err := tx.ExecContext(ctx, `UPDATE ledger_entries SET status='confirmed', pending_reason=NULL, confirmed_at=? WHERE entry_id=? AND status='pending'`, w.nowStr, id); err != nil {
+		return WriteResult{}, err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE ledger_entry_metadata SET revision=revision+1, updated_at=? WHERE entry_id=? AND revision=?`, w.nowStr, id, expectedRev)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return WriteResult{}, err
+	} else if n != 1 {
+		return WriteResult{}, NewError(CodeRevisionConflict, false, fmt.Sprintf("账目 %s 并发版本冲突", id)).WithDetail("entry_id", id)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE review_queue SET status='confirmed', revision=?, updated_at=? WHERE draft_id=? AND status IN ('pending','approved')`, after.Revision, w.nowStr, id); err != nil {
+		return WriteResult{}, err
+	}
+	auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
+		TraceID: w.actor.TraceID, ActorID: w.actor.ID, ActorType: w.actor.Type, Entrypoint: w.actor.Entrypoint,
+		Action: ActionEntryConfirm, PermissionUsed: "C", ResourceRefs: []string{id},
+		EvidenceRefs: append([]string{before.LineageID}, evidenceRefs...), IdempotencyKey: auditKey,
+		ExpectedRevision: expectedRev, BeforeHash: HashSnapshot(before), AfterHash: HashSnapshot(after), OccurredAt: w.nowStr,
+	})
+	if err != nil {
+		return WriteResult{}, err
+	}
+	changeID, changeSeq, err := appendChangelog(ctx, tx, "ledger_entry", id, "confirm", after.Revision, struct {
+		Before EntrySnapshot `json:"before"`
+		After  EntrySnapshot `json:"after"`
+		Reason string        `json:"reason,omitempty"`
+	}{Before: before, After: after, Reason: reason}, auditEntry.AuditID, w.key, w.actor, w.nowStr)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	return buildEntryWriteResult(after, committedAudit{Audit: auditEntry, ChangeID: changeID, ChangeSeq: changeSeq}, w.nowStr), nil
 }
 
 // GetEntry reads the current authoritative snapshot of one entry.
