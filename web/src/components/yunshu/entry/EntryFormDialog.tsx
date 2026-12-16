@@ -979,7 +979,9 @@ export function EntryFormDialog({
             <DialogDescription className="truncate text-xs text-muted-foreground max-md:line-clamp-2 max-md:text-balance max-md:whitespace-normal">
               {isEdit && entry
                 ? `修改「${entry.merchant_name?.trim() || "未知商户"}」的记录；系统会自动保留修改历史`
-                : "手动记账会先进入待确认清单，核对后再计入本月合计"}
+                : confirmOnSave
+                  ? "保存后会直接确认并计入本月合计（同时留存记账与确认审计）"
+                  : "手动记账会先进入待确认清单，核对后再计入本月合计"}
             </DialogDescription>
           </div>
         </DialogHeader>
@@ -1821,7 +1823,7 @@ export function EntryFormDialog({
             )}
           </div>
 
-          <DialogFooter className="shrink-0 flex-col gap-2.5 border-t bg-popover px-6 py-3 max-md:px-4 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <DialogFooter className="shrink-0 flex-col sm:flex-col gap-2.5 border-t bg-popover px-6 py-3 max-md:px-4 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {!isEdit && (
               <div className="flex w-full flex-wrap items-center justify-between gap-2">
                 <label className="flex min-h-8 items-center gap-2 text-xs text-foreground">
@@ -1851,9 +1853,9 @@ export function EntryFormDialog({
               </div>
             )}
             <div className="flex w-full items-center justify-between gap-2">
-              <span className="hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:inline-flex">
+              <span className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] text-muted-foreground sm:inline-flex">
                 <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">⌘↵</kbd>
-                <span>快速保存</span>
+                <span className="whitespace-nowrap">快速保存</span>
               </span>
               <div className="flex items-center gap-2 max-md:w-full">
                 <Button type="button" variant="outline" size="sm" className="max-md:h-11 max-md:min-w-0 max-md:flex-1 max-md:px-1.5" disabled={busy} onClick={handleClose}>

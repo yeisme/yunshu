@@ -370,7 +370,7 @@ export function MobileQuickEntrySheet({
               disabled={Boolean(selectedAccount)}
               value={currency}
               onChange={(event) => setCurrency(event.target.value)}
-              className="min-h-11 rounded-full border border-border bg-background px-3 text-sm"
+              className="min-h-11 rounded-full border border-border bg-muted px-3 text-sm font-medium text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               {currencyOptions.map((option) => (
                 <option key={option.code} value={option.code}>
@@ -381,19 +381,23 @@ export function MobileQuickEntrySheet({
             </select>
           </div>
           <div className="flex gap-2 overflow-x-auto">
-            {chips.map((minor) => (
-              <button
-                key={minor}
-                type="button"
-                data-testid={`mqe-amount-chip-${minor}`}
-                onClick={() =>
-                  setAmount(formatMinorDecimal(minor, currency, true))
-                }
-                className="min-h-11 shrink-0 rounded-full border border-border px-3 tabular-nums"
-              >
-                {formatMinorDecimal(minor, currency, true)}
-              </button>
-            ))}
+            {chips.map((minor) => {
+              const dec = formatMinorDecimal(minor, currency, true);
+              const shortText = dec.endsWith(".00") ? dec.slice(0, -3) : dec;
+              const prefix = currency === "CNY" || currency === "JPY" ? "¥" : currency === "USD" ? "$" : `${currency} `;
+              return (
+                <button
+                  key={minor}
+                  type="button"
+                  data-testid={`mqe-amount-chip-${minor}`}
+                  onClick={() => setAmount(dec)}
+                  className="min-h-11 shrink-0 rounded-full border border-border bg-muted/40 px-3 text-sm font-medium text-foreground tabular-nums hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {prefix}
+                  {shortText}
+                </button>
+              );
+            })}
           </div>
           <div
             role="radiogroup"
@@ -535,7 +539,7 @@ export function MobileQuickEntrySheet({
             </p>
           )}
           <label className="flex min-h-11 items-center justify-between">
-            <span>保存并确认入账</span>
+            <span className="text-sm font-medium text-foreground">保存并确认入账</span>
             <button
               type="button"
               role="switch"
@@ -544,10 +548,12 @@ export function MobileQuickEntrySheet({
               data-testid="mqe-confirm-switch"
               onClick={() => setConfirmOnSave((value) => !value)}
               className={cn(
-                "h-6 w-11 rounded-full border",
-                confirmOnSave ? "bg-primary" : "bg-muted",
+                "inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-border p-0.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                confirmOnSave ? "justify-end bg-primary" : "justify-start bg-muted",
+                fxUnavailable && "opacity-50",
               )}
             >
+              <span className="block size-4 rounded-full bg-background" aria-hidden="true" />
               <span className="sr-only">切换确认</span>
             </button>
           </label>

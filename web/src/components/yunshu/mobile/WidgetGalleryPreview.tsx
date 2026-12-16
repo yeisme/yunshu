@@ -172,6 +172,27 @@ export function WidgetGalleryPreview({
   const conflict = state === "conflict";
   const c = view.currency;
   const endpoint = shortcutsEndpointUrl || "https://<mac>.<tailnet>.ts.net";
+  const syncStatusLabel = (raw: string, hasConflict: boolean): string => {
+    if (hasConflict) return "冲突";
+    switch (raw) {
+      case "idle":
+        return "正常";
+      case "syncing":
+        return "同步中";
+      case "error":
+        return "异常";
+      case "revoked":
+        return "已撤销";
+      default:
+        return "仅本机";
+    }
+  };
+  const effectiveUsedPct = empty ? 0 : over ? 105 : view.budget.used_percent;
+  const clampedFillPct = empty ? 0 : Math.min(100, Math.max(effectiveUsedPct > 0 ? 4 : 0, effectiveUsedPct));
+  const rawElapsedPct = view.budget.month_elapsed_pct ?? Math.round((view.budget.month_elapsed_bp ?? 0) / 100);
+  const clampedCursorPct = Math.min(98, Math.max(2, over ? 52 : rawElapsedPct));
+  const ringRatio = Math.min(100, Math.max(0, effectiveUsedPct));
+  const hasBudget = !empty && (over || view.budget.state === "complete" || view.budget.used_percent > 0);
   const copy = async (name: string, value: string) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -189,9 +210,9 @@ export function WidgetGalleryPreview({
       <div className="ys-w-well flex flex-wrap items-center justify-between gap-3 p-3">
         <span className="flex items-center gap-2 text-sm font-semibold">
           {privacyMasked ? (
-            <EyeOff className="size-4" />
+            <EyeOff className="size-4" aria-hidden="true" />
           ) : (
-            <Eye className="size-4" />
+            <Eye className="size-4" aria-hidden="true" />
           )}
           桌面组件隐私遮罩
         </span>
@@ -231,7 +252,11 @@ export function WidgetGalleryPreview({
             type="button"
             role="tab"
             aria-selected={state === key}
-            className="ys-w-well rounded-lg px-3 py-2 text-xs"
+            className={
+              state === key
+                ? "rounded-lg bg-[var(--w-accent)] px-3 py-2 text-xs font-medium text-[var(--w-surface)] focus-visible:ring-2 focus-visible:ring-ring"
+                : "ys-w-well rounded-lg px-3 py-2 text-xs text-[var(--w-ink2)] hover:text-[var(--w-ink)] focus-visible:ring-2 focus-visible:ring-ring"
+            }
             onClick={() => setState(key as string)}
           >
             {label}
@@ -294,65 +319,82 @@ export function WidgetGalleryPreview({
         </Frame>
         <Frame title="预算跑道与时间游标">
           <div className="ys-w-runway">
-            <div
-              className="ys-w-runway-fill"
-              style={{
-                width: `${Math.min(100, Math.max(1, view.budget.used_percent))}%`,
-                background: over ? "var(--w-negative)" : undefined,
-              }}
-            />
+            {clampedFillPct > 0 && (
+              <div
+                className="ys-w-runway-fill"
+                style={{
+                  width: `${clampedFillPct}%`,
+                  background: over ? "var(--w-negative)" : undefined,
+                }}
+              />
+            )}
             <i
               className="ys-w-cursor"
               style={{
-                left: `${Math.min(100, Math.max(0, view.budget.month_elapsed_pct ?? (view.budget.month_elapsed_bp ?? 0) / 100))}%`,
+                left: `${clampedCursorPct}%`,
               }}
             />
           </div>
-          <span className="text-xs">
-            {empty ? "还没有流水" : over ? "超支" : view.budget.remaining_text}
-          </span>
+          <div className="flex items-center justify-between text-xs text-[var(--w-ink2)]">
+            <span className={over ? "font-medium text-[var(--w-negative)]" : undefined}>
+              {empty ? "还没有流水" : over ? "已超预算 105%" : view.budget.remaining_text}
+            </span>
+            <span className="num">时间 {Math.round(over ? 52 : rawElapsedPct)}%</span>
+          </div>
         </Frame>
         <Frame title="即将扣款倒计时">
           <div className="flex items-center justify-between">
-            <span>{view.upcoming_bills[0]?.title || "暂无扣款"}</span>
+            <span>{empty ? "暂无扣款" : view.upcoming_bills[0]?.title || "暂无扣款"}</span>
             <span className="num text-sm">
-              {view.upcoming_bills[0]?.days_left ?? "—"} 天
+              {empty ? "— 天" : `${view.upcoming_bills[0]?.days_left ?? "—"} 天`}
             </span>
           </div>
         </Frame>
         <Frame title="账本全景卡">
           <div className="grid grid-cols-3 gap-2 text-center text-xs">
-            <span>待核 {view.today.pending_count}</span>
-            <span>同步 {view.sync_summary.status}</span>
-            <span>分类 {view.budget.top_categories.length}</span>
+            <span>待核 {empty ? 0 : view.today.pending_count}</span>
+            <span className={conflict ? "font-medium text-[var(--w-negative)]" : undefined}>
+              同步 {syncStatusLabel(view.sync_summary.status, conflict)}
+            </span>
+            <span>分类 {empty ? 0 : view.budget.top_categories.length}</span>
           </div>
         </Frame>
         <Frame title="锁屏微件">
           <div className="flex items-center justify-between">
-            <span>预算进度</span>
-            <svg aria-hidden="true" viewBox="0 0 40 40" className="size-12">
-              <circle
-                cx="20"
-                cy="20"
-                r="16"
-                fill="none"
-                stroke="var(--w-track)"
-                strokeWidth="4"
-              />
-              <circle
-                cx="20"
-                cy="20"
-                r="16"
-                fill="none"
-                stroke="var(--w-accent)"
-                strokeWidth="4"
-                strokeDasharray="100"
-                strokeDashoffset={`${100 - Math.min(100, Math.max(0, view.budget.used_percent))}`}
-                transform="rotate(-90 20 20)"
-              />
-            </svg>
+            <div className="flex flex-col gap-1">
+              <span className="text-sm font-medium">
+                {hasBudget ? `预算 ${ringRatio}% · 时间 ${Math.round(over ? 52 : rawElapsedPct)}%` : "未设预算 · 记一笔"}
+              </span>
+              <p className="text-xs text-[var(--w-ink2)]">锁屏不显示金额</p>
+            </div>
+            <div className="relative grid size-12 shrink-0 place-items-center">
+              <svg aria-hidden="true" viewBox="0 0 40 40" className="size-12">
+                <circle
+                  cx="20"
+                  cy="20"
+                  r="16"
+                  fill="none"
+                  stroke="var(--w-track)"
+                  strokeWidth="4"
+                />
+                <circle
+                  cx="20"
+                  cy="20"
+                  r="16"
+                  fill="none"
+                  stroke={over ? "var(--w-negative)" : "var(--w-accent)"}
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                  strokeDasharray="100"
+                  strokeDashoffset={`${100 - ringRatio}`}
+                  transform="rotate(-90 20 20)"
+                />
+              </svg>
+              <span className="num absolute text-[11px] font-semibold text-[var(--w-ink)]">
+                {hasBudget ? `${ringRatio}%` : "—"}
+              </span>
+            </div>
           </div>
-          <p className="text-xs text-[var(--w-ink2)]">锁屏不显示金额</p>
         </Frame>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -363,7 +405,7 @@ export function WidgetGalleryPreview({
             void copy("scriptable", buildScriptableWidgetScript(endpoint))
           }
         >
-          <Copy className="size-4" />
+          <Copy className="size-4" aria-hidden="true" />
           复制 Scriptable 脚本
         </Button>
         <Button
@@ -371,7 +413,7 @@ export function WidgetGalleryPreview({
           variant="outline"
           onClick={() => void copy("http", buildHttpShortcutsConfig(endpoint))}
         >
-          <Copy className="size-4" />
+          <Copy className="size-4" aria-hidden="true" />
           复制 HTTP Shortcuts 配置
         </Button>
         <Button
@@ -379,7 +421,7 @@ export function WidgetGalleryPreview({
           variant="outline"
           onClick={() => void copy("ios", buildIosShortcutsGuide(endpoint))}
         >
-          <Copy className="size-4" />
+          <Copy className="size-4" aria-hidden="true" />
           复制快捷指令步骤
         </Button>
         {copied && (

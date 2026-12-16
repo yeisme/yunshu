@@ -795,13 +795,32 @@ export default function App() {
 
   useEffect(() => {
     const parseQuickHash = () => {
+      const hashPath = location.hash.split("?")[0] ?? "";
+      const params = new URLSearchParams(location.hash.includes("?") ? location.hash.slice(location.hash.indexOf("?") + 1) : "");
+      if (
+        location.href.startsWith("yunshu://sync/conflicts") ||
+        hashPath === "#/sync/conflicts" ||
+        (location.hash.startsWith("#/settings") && params.get("section") === "sync" && params.get("conflicts") === "1")
+      ) {
+        try {
+          sessionStorage.setItem("yunshu.settingsScrollTarget", "sync");
+          sessionStorage.setItem("yunshu.openSyncConflicts", "1");
+        } catch {
+          // ignore storage errors
+        }
+        window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: "sync" } }));
+        window.dispatchEvent(new CustomEvent("yunshu:open-sync-conflicts"));
+        if (!location.hash.startsWith("#/settings")) {
+          location.hash = "#/settings?section=sync";
+        }
+        return;
+      }
       const parsed = parseQuickAddLink(location.href);
       if (parsed) {
         setMobileQuickPrefill({ direction: parsed.direction, categoryId: parsed.categoryId, accountId: parsed.accountId, amountMinor: parsed.amountMinor, currency: parsed.currency, merchant: parsed.merchant, note: parsed.note, confirmOnSave: parsed.confirmOnSave, date: parsed.date });
         setMobileQuickEntryOpen(true);
-        history.replaceState(null, "", location.hash.split("?")[0] || "#/overview");
+        history.replaceState(null, "", hashPath || "#/overview");
       }
-      const params = new URLSearchParams(location.hash.includes("?") ? location.hash.slice(location.hash.indexOf("?") + 1) : "");
       const section = params.get("section");
       if (section && location.hash.startsWith("#/settings")) {
         sessionStorage.setItem("yunshu.settingsScrollTarget", section);
