@@ -342,6 +342,7 @@ export function AgentVaultOnboardingCard({
 
 export interface AgentAccessSectionProps {
   onAnnounce?: (msg: string) => void;
+  onChanged?: () => void;
 }
 
 /**
@@ -350,7 +351,7 @@ export interface AgentAccessSectionProps {
  * 2. 已签发 Agent Key 列表（渠道/权限级/脱敏/账户范围/状态 + 暂停恢复、轮换、永久吊销）
  * 3. 最近 Agent 访问审计记录（agent_auth.* 与 MCP 入口审计轨迹）
  */
-export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
+export function AgentAccessSection({ onAnnounce, onChanged }: AgentAccessSectionProps) {
   const [inboxOpen, setInboxOpen] = useState(false);
   const pending = useGo(async () => {
     try {
@@ -455,6 +456,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
       const msg = "加密密钥保险箱（agent_vault.enc）已初始化";
       setNotice({ tone: "positive", text: msg });
       onAnnounce?.(msg);
+      onChanged?.();
       void refresh();
     } catch (err) {
       setInitError(formatUserError(err, "初始化密钥保险箱").inlineText);
@@ -519,6 +521,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
         const msg = `已轮换 Key「${confirmAction.key.name}」，请保存新明文`;
         setNotice({ tone: "positive", text: msg });
         onAnnounce?.(msg);
+        onChanged?.();
         void refresh();
         return;
       } else if (confirmAction.kind === "revoke") {
@@ -532,6 +535,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
       }
       setConfirmAction(null);
       setConfirmPassphrase("");
+      onChanged?.();
       void refresh();
     } catch (err) {
       setConfirmError(formatUserError(err, confirmAction.title).inlineText);
@@ -1059,6 +1063,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
           const message = "已驳回请求并记录审计";
           setNotice({ tone: "positive", text: message });
           onAnnounce?.(message);
+          onChanged?.();
         }}
       />
 
@@ -1075,6 +1080,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
           const msg = `已签发新 Agent Key「${result.key.name}」`;
           setNotice({ tone: "positive", text: msg });
           onAnnounce?.(msg);
+          onChanged?.();
           void refresh();
         }}
       />

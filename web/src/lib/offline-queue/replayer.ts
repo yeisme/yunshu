@@ -55,6 +55,8 @@ export interface ReplayerOptions {
   cancel?: (handle: unknown) => void;
   doneRetentionMs?: number;
   doneRetentionCount?: number;
+  /** 每次至少有 1 笔成功落库后回调，用于刷新账本视图缓存。 */
+  onCommitted?: (count: number) => void;
 }
 
 function defaultSchedule(fn: () => void, ms: number): unknown {
@@ -138,6 +140,7 @@ export class OfflineQueueEngine {
   private initialized = false;
   private committedInRun = 0;
   private lastCommittedCount: number | undefined;
+  private lastCommittedSeq = 0;
 
   private readonly now: () => number;
   private readonly random: () => number;
@@ -265,13 +268,24 @@ export class OfflineQueueEngine {
     await this.removeRecord(id);
   }
 
+  /** 按需解密一条队列记录的 WriteRequest 负载（供「编辑后重试」预填表单）。 */
+  async openRecordPayload(id: string): Promise<import("./types").WriteRequest | null> {
+    const old = this.records.get(id);
+    if (!old) return null;
+    const payload = (await this.opts.cipher.open(old)) as { args?: unknown[] };
+    const args = Array.isArray(payload?.args) ? payload.args : [];
+    const first = args[0];
+    if (!first || typeof first !== "object") return null;
+    return first as import("./types").WriteRequest;
+  }
+
   /**
    * 「编辑后重试」：解密负载、换新幂等键、重新加密入队，然后删除旧记录。
-   * 新记录先落库成功，旧记录才会被删除，任何时刻都不会丢单。
+   * 新记录先落库成功，旧记录才会被删除，任何时刻都不会丢单（满 500 笔替换也允许）。
    */
   async retryWithNewKey(id: string, newId: string): Promise<string | null> {
     const old = this.records.get(id);
-    if (!old) return null;
+    if (!old || old.state === "done") return null;
     const payload = (await this.opts.cipher.open(old)) as { args?: unknown[] };
     const args = Array.isArray(payload?.args) ? payload.args : [];
     const first = args[0];
@@ -300,8 +314,11 @@ export class OfflineQueueEngine {
     delete fresh.last_error_code;
     delete fresh.last_error_at;
     delete fresh.result_entry_id;
-    await this.enqueue(fresh);
+    // 替换已有记录时不触发 500 条上限误拒：先持久化新记录，再移除旧记录。
+    this.records.set(fresh.id, fresh);
+    await this.opts.store.put(fresh);
     await this.removeRecord(id);
+    this.scheduleNext();
     return newId;
   }
 
@@ -361,7 +378,9 @@ export class OfflineQueueEngine {
       }
       if (this.committedInRun > 0) {
         this.lastCommittedCount = this.committedInRun;
+        this.lastCommittedSeq += 1;
         this.emit();
+        this.opts.onCommitted?.(this.committedInRun);
       }
     });
     this.scheduleNext();
@@ -561,7 +580,10 @@ export class OfflineQueueEngine {
     };
     if (this.opts.reasonUnavailable) summary.reasonUnavailable = this.opts.reasonUnavailable;
     if (nextRetryAt !== undefined) summary.nextRetryAt = nextRetryAt;
-    if (this.lastCommittedCount !== undefined) summary.lastCommittedCount = this.lastCommittedCount;
+    if (this.lastCommittedCount !== undefined) {
+      summary.lastCommittedCount = this.lastCommittedCount;
+      summary.lastCommittedSeq = this.lastCommittedSeq;
+    }
     return summary;
   }
 }

@@ -160,10 +160,21 @@ function plannerGoalToSnapshot(g: Goal, persisted?: GoalSnapshot): GoalSnapshot 
 function useSimulate(goalId: string, pace: number) {
   const [res, setRes] = useState<SimulateResult | null>(null);
   useEffect(() => {
+    let cancelled = false;
     const t = setTimeout(() => {
-      Planner.simulate(goalId, pace, 0).then(setRes, () => setRes(null));
+      Planner.simulate(goalId, pace, 0).then(
+        (next) => {
+          if (!cancelled) setRes(next);
+        },
+        () => {
+          if (!cancelled) setRes(null);
+        },
+      );
     }, 120);
-    return () => clearTimeout(t);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
   }, [goalId, pace]);
   return res;
 }
@@ -223,6 +234,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
     Object.fromEntries(goals.map((g) => [g.goal_id, true])),
   );
   const [surplusDeltaYuan, setSurplusDeltaYuan] = useState(0);
+  const [coordRetryTick, setCoordRetryTick] = useState(0);
   const [coordState, setCoordState] = useState<
     { status: "loading" } | CoordinateSummaryViewState
   >({ status: "loading" });
@@ -280,7 +292,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
       alive = false;
       clearTimeout(timer);
     };
-  }, [order, enabled, effectiveIncomeMinor, goalById, profile.expense_minor, profile.debt_service_minor]);
+  }, [order, enabled, effectiveIncomeMinor, goalById, profile.expense_minor, profile.debt_service_minor, coordRetryTick]);
 
   const result = coordState.status === "ready" ? coordState.data : null;
   const coordErr = coordState.status === "error" ? coordState.error : null;
@@ -468,9 +480,20 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
           data-testid="coordinate-summary"
         >
           {coordErr ? (
-            <p className="text-xs text-negative" role="alert">
-              {coordErr}
-            </p>
+            <div role="alert" className="flex flex-col items-start gap-2">
+              <p className="text-xs text-negative">{coordErr}</p>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  setCoordState({ status: "loading" });
+                  setCoordRetryTick((t) => t + 1);
+                }}
+              >
+                重试试算
+              </Button>
+            </div>
           ) : coordEmptyReason ? (
             <div
               role="status"
@@ -1432,13 +1455,33 @@ export default function GoalsPage() {
                   <div
                     role="status"
                     data-testid="goals-live-feedback"
-                    className="flex items-center gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
                   >
-                    <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
-                    <span>{liveMsg}</span>
+                    <span className="flex items-center gap-2">
+                      <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+                      <span>{liveMsg}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setLiveMsg("")}
+                      className="cursor-pointer text-xs underline underline-offset-2"
+                    >
+                      关闭
+                    </button>
                   </div>
                 )}
               </div>
+              {persisted.error && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning-bg px-3 py-2 text-xs text-warning"
+                >
+                  <span>已保存目标档案读取失败，当前仅展示推算快照。</span>
+                  <Button type="button" size="xs" variant="outline" onClick={() => persisted.reload()}>
+                    重试
+                  </Button>
+                </div>
+              )}
 
               {isRealEmpty ? (
                 <section

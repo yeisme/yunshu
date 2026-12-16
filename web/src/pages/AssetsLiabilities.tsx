@@ -56,7 +56,6 @@ import {
   ASSET_CLASS_LABEL,
   AccountReconcileDialog,
   AssetFormDialog,
-  InteractiveCardWallet,
   WalletAmount,
   LIABILITY_TYPE_LABEL,
   LINK_STATUS_LABEL,
@@ -235,11 +234,15 @@ export default function AssetsLiabilitiesPage() {
   const dataset = info?.dataset;
   const [balanceTick, setBalanceTick] = useState(0);
   const sheetBundle = useGo(async () => {
+    let balancesError: string | null = null;
     const [snap, balances] = await Promise.all([
       BalanceSheet.snapshot(),
-      Accounts.listAccountBalances("").catch(() => null),
+      Accounts.listAccountBalances("").catch((err: unknown) => {
+        balancesError = err instanceof Error ? err.message : "实时账户余额读取失败";
+        return null;
+      }),
     ]);
-    return { snap, balances };
+    return { snap, balances, balancesError };
   }, [version, balanceTick], { cacheKey: "balance.bundle" });
   const sheet = {
     data: sheetBundle.data?.snap,
@@ -247,12 +250,13 @@ export default function AssetsLiabilitiesPage() {
     error: sheetBundle.error,
     reload: sheetBundle.reload,
   };
+  const balancesError = sheetBundle.data?.balancesError ?? null;
   const liveAccountBalances: SpatialAccountBalanceItem[] | null =
     sheetBundle.data?.balances?.items && sheetBundle.data.balances.items.length > 0
       ? sheetBundle.data.balances.items
       : null;
   const accounts = useAccounts(dataset, version);
-  const accountAppearances = useEntityAppearances("account", version);
+  useEntityAppearances("account", version);
   const exposures = sheet.data?.currency_exposure;
   const snapshots = useGo(() => exposures?.some((row) => row.fx_snapshot_id)
     ? FX.listSnapshots("", "CNY") : Promise.resolve([]), [exposures], { cacheKey: "balance.fx-snapshots" });
@@ -350,6 +354,7 @@ export default function AssetsLiabilitiesPage() {
     setFeedback(msg);
     setDrill(null);
     setBalanceTick((t) => t + 1);
+    accounts.reload();
     sheet.reload();
   };
 
@@ -520,7 +525,11 @@ export default function AssetsLiabilitiesPage() {
     });
   };
 
-  const isEmptyRealBook = s.assets.length === 0 && s.liabilities.length === 0;
+  const isEmptyRealBook =
+    s.assets.length === 0 &&
+    s.liabilities.length === 0 &&
+    accounts.items.length === 0 &&
+    (!liveAccountBalances || liveAccountBalances.length === 0);
 
   return (
     <div className="grid gap-4" data-testid="balance-page">
@@ -529,13 +538,33 @@ export default function AssetsLiabilitiesPage() {
           <div
             role="status"
             data-testid="balance-live-feedback"
-            className="flex items-center gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
+            className="flex items-center justify-between gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
           >
-            <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
-            <span>{feedback}</span>
+            <span className="flex items-center gap-2">
+              <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+              <span>{feedback}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setFeedback("")}
+              className="cursor-pointer text-xs underline underline-offset-2"
+            >
+              关闭
+            </button>
           </div>
         )}
       </div>
+      {balancesError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning-bg px-3 py-2 text-xs text-warning"
+        >
+          <span>实时账户余额暂时读取失败，已回退展示资产快照（{balancesError}）</span>
+          <Button type="button" size="xs" variant="outline" onClick={() => sheet.reload()}>
+            重试
+          </Button>
+        </div>
+      )}
 
       {isEmptyRealBook ? (
         <SpatialEmptyState
@@ -862,9 +891,6 @@ export default function AssetsLiabilitiesPage() {
                 onReconcile={(acct) => setReconcileTarget(acct)}
                 onAddAccount={() => setWizardState({ open: true, kind: "cash_account", presetId: null })}
               />
-              {false && (
-                <InteractiveCardWallet key={dataset} cards={wallet} appearances={accountAppearances.byId} onViewAsset={openAssetDetail} />
-              )}
             </>
           )}
       </section>
@@ -1153,7 +1179,11 @@ export default function AssetsLiabilitiesPage() {
         asOfDate={asOfDate}
         dataset={dataset}
         initialAssetId={checkinAssetId}
-        onUpdated={() => sheet.reload()}
+        onUpdated={() => {
+          invalidateQueryCache();
+          setBalanceTick((t) => t + 1);
+          sheet.reload();
+        }}
       />
 
       <UnifiedAccountWizard

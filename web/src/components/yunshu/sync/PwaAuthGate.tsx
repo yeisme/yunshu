@@ -17,13 +17,16 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
+  clearPwaAuthRequired,
   EVENT_PWA_AUTH_READY,
   EVENT_PWA_AUTH_REQUIRED,
   getRpcBaseUrl,
   isHttpRpcRuntime,
+  isPwaAuthRequired,
   setRpcAccessToken,
   setRpcBaseUrl,
 } from "@/lib/go-rpc";
+import { primeHubId } from "@/lib/offline-queue";
 import { decodePairingURI, validateHubUrl } from "@/lib/pairing-uri";
 import { useWorkspace } from "@/lib/go";
 import { cn } from "@/lib/utils";
@@ -34,6 +37,7 @@ interface HealthzInfo {
   hub_id?: string;
   hub_name?: string;
   web_enabled?: boolean;
+  pairing_required?: boolean;
   cert_fp?: string;
   version?: string;
 }
@@ -84,9 +88,13 @@ export function PwaAuthGate() {
       (typeof window !== "undefined" ? window.location.origin : ""),
   );
   const [password, setPassword] = useState("");
+  const [pairCode, setPairCode] = useState("");
+  const [showPairCodeField, setShowPairCodeField] = useState(false);
   const [deviceName, setDeviceName] = useState(defaultMobileDeviceName);
   const [pairingInput, setPairingInput] = useState("");
   const [health, setHealth] = useState<HealthzInfo | null>(null);
+  const [probeError, setProbeError] = useState<string | null>(null);
+  const [probing, setProbing] = useState(false);
   const [certFp, setCertFp] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -104,18 +112,28 @@ export function PwaAuthGate() {
   }, []);
 
   const probeServer = useCallback(async (urlToCheck: string) => {
+    setProbing(true);
+    setProbeError(null);
     try {
       const clean = urlToCheck.trim() ? validateHubUrl(urlToCheck) : "";
       const res = await fetch(`${clean}/v1/healthz`, { method: "GET" });
       if (!res.ok) {
         setHealth(null);
+        setProbeError(`服务返回异常状态（HTTP ${res.status}），请确认电脑端或 yunshud 正在运行`);
         return;
       }
       const data = (await res.json()) as HealthzInfo;
       setHealth(data);
       if (data.cert_fp) setCertFp(data.cert_fp);
+      if (data.pairing_required) setShowPairCodeField(true);
+      if (data.hub_id) {
+        void primeHubId(data.hub_id).catch(() => undefined);
+      }
     } catch {
       setHealth(null);
+      setProbeError("无法连接到该地址，请检查网络、Tailscale 状态或主机是否已启动");
+    } finally {
+      setProbing(false);
     }
   }, []);
 
@@ -129,6 +147,10 @@ export function PwaAuthGate() {
       void probeServer(base);
     };
     window.addEventListener(EVENT_PWA_AUTH_REQUIRED, onAuthRequired);
+    // 防止在懒加载挂载前已触发 401 事件导致弹窗丢失、页面一直停在空白骨架屏。
+    if (isPwaAuthRequired()) {
+      onAuthRequired();
+    }
     return () => {
       window.removeEventListener(EVENT_PWA_AUTH_REQUIRED, onAuthRequired);
       stopCamera();
@@ -257,6 +279,7 @@ export function PwaAuthGate() {
         },
         body: JSON.stringify({
           password: password.trim(),
+          pair_code: pairCode.trim() || undefined,
           device_name: deviceName.trim() || defaultMobileDeviceName(),
           platform: detectBrowserPlatform(),
           set_cookie: true,
@@ -264,9 +287,17 @@ export function PwaAuthGate() {
       });
       const payload = (await res.json().catch(() => ({}))) as {
         access_token?: string;
+        hub_id?: string;
+        code?: string;
         error?: string;
       };
       if (!res.ok) {
+        if (
+          payload.code === "YUNSHU_PAIR_APPROVAL_REQUIRED" ||
+          /pair_code|配对码|确认码|approval/i.test(payload.error || "")
+        ) {
+          setShowPairCodeField(true);
+        }
         throw new Error(payload.error || `验证失败 (HTTP ${res.status})`);
       }
       if (
@@ -279,7 +310,13 @@ export function PwaAuthGate() {
       if (payload.access_token) {
         setRpcAccessToken(payload.access_token);
       }
+      clearPwaAuthRequired();
+      const resolvedHub = payload.hub_id || health?.hub_id;
+      if (resolvedHub) {
+        void primeHubId(resolvedHub).catch(() => undefined);
+      }
       setPassword("");
+      setPairCode("");
       setOpen(false);
       window.dispatchEvent(new CustomEvent(EVENT_PWA_AUTH_READY));
       refresh();
@@ -288,7 +325,7 @@ export function PwaAuthGate() {
     } finally {
       setBusy(false);
     }
-  }, [password, serverUrl, deviceName, refresh]);
+  }, [password, pairCode, serverUrl, deviceName, health?.hub_id, refresh]);
 
   if (!open) return null;
 
@@ -348,7 +385,7 @@ export function PwaAuthGate() {
 
         {tab === "password" ? (
           <div className="flex flex-col gap-3">
-            {health?.ok && (
+            {health?.ok ? (
               <div className="flex items-center justify-between gap-2 rounded-xl border border-positive/25 bg-positive-bg px-3 py-2 text-xs text-positive">
                 <span className="flex min-w-0 items-center gap-1.5">
                   <CheckCircle2
@@ -361,7 +398,24 @@ export function PwaAuthGate() {
                 </span>
                 <span className="shrink-0 font-mono text-[11px]">已连通</span>
               </div>
-            )}
+            ) : probeError ? (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning-bg px-3 py-2 text-xs text-warning"
+              >
+                <span className="min-w-0">{probeError}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={probing}
+                  onClick={() => void probeServer(serverUrl)}
+                  className="h-7 shrink-0 px-2.5 text-[11px]"
+                >
+                  {probing ? "检测中…" : "重新检测"}
+                </Button>
+              </div>
+            ) : null}
 
             <div className="flex flex-col gap-1.5">
               <label
@@ -381,12 +435,23 @@ export function PwaAuthGate() {
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="pwa-hub-password"
-                className="text-xs font-medium text-muted-foreground"
-              >
-                连接密码
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="pwa-hub-password"
+                  className="text-xs font-medium text-muted-foreground"
+                >
+                  连接密码
+                </label>
+                {!showPairCodeField && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPairCodeField(true)}
+                    className="text-[11px] text-primary hover:underline"
+                  >
+                    宿主机开启了 6 位确认码？
+                  </button>
+                )}
+              </div>
               <Input
                 id="pwa-hub-password"
                 type="password"
@@ -402,6 +467,26 @@ export function PwaAuthGate() {
                 placeholder="输入电脑端或无头服务设置的口令"
               />
             </div>
+
+            {showPairCodeField && (
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="pwa-pair-code"
+                  className="text-xs font-medium text-muted-foreground"
+                >
+                  6 位配对确认码（宿主机开启审批时必填）
+                </label>
+                <Input
+                  id="pwa-pair-code"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={pairCode}
+                  onChange={(e) => setPairCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="例如 123456"
+                  className="font-mono tracking-widest"
+                />
+              </div>
+            )}
 
             <div className="flex flex-col gap-1.5">
               <label

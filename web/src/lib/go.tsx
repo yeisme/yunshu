@@ -4,10 +4,10 @@ import { Profiles, Workspace, type WorkspaceInfo } from "@/mygo";
 import {
   EVENT_PWA_AUTH_READY,
   EVENT_PWA_AUTH_REQUIRED,
-  getRpcAccessToken,
   isHttpRpcRuntime,
   subscribeWorkspaceEvents,
 } from "@/lib/go-rpc";
+import { primeHubId } from "@/lib/offline-queue";
 import { logger } from "@/lib/logger";
 import {
   buildQueryKey,
@@ -178,9 +178,12 @@ export function createScopedRead<T>() {
   };
 }
 
+export const EVENT_WORKSPACE_DATA_CHANGED = "yunshu:workspace-data-changed";
+
 export function useGo<T>(call: () => Promise<T>, deps: unknown[], options?: UseGoOptions): GoState<T> {
   const workspace = useContext(WorkspaceContext);
   const scope = workspace ? workspace.scopeKey : "standalone";
+  const syncRevision = workspace?.syncRevision ?? 0;
   const cacheEnabled = options?.cache !== false && (workspace !== null || Boolean(options?.cacheKey));
   const cacheNamespace = options?.cacheKey ?? (cacheEnabled ? deriveCallSignature(call) : null);
   const resolvedCacheKey = cacheEnabled && cacheNamespace
@@ -193,12 +196,15 @@ export function useGo<T>(call: () => Promise<T>, deps: unknown[], options?: UseG
   const state = useSyncExternalStore(read.subscribe, snapshot, snapshot);
   const [tick, setTick] = useState(0);
   const handledTickRef = useRef(0);
+  const handledSyncRevRef = useRef(syncRevision);
   const cacheKeyRef = useRef<string | null>(resolvedCacheKey);
   cacheKeyRef.current = resolvedCacheKey;
 
   useEffect(() => {
     if (scope === null) return;
-    const force = tick !== handledTickRef.current;
+    const syncBumped = syncRevision !== handledSyncRevRef.current;
+    handledSyncRevRef.current = syncRevision;
+    const force = tick !== handledTickRef.current || syncBumped;
     handledTickRef.current = tick;
     void read.load(scope, call, {
       cacheKey: resolvedCacheKey,
@@ -207,7 +213,7 @@ export function useGo<T>(call: () => Promise<T>, deps: unknown[], options?: UseG
     });
     return read.cancel;
     // The caller supplies the dependencies of its RPC.
-  }, [read, scope, resolvedCacheKey, revalidateOnMount, ...deps, tick]);
+  }, [read, scope, syncRevision, resolvedCacheKey, revalidateOnMount, ...deps, tick]);
 
   const reload = useCallback(() => {
     if (cacheKeyRef.current) {
@@ -223,8 +229,12 @@ interface WorkspaceState {
   scopeKey: string | null;
   profileId: string | null;
   version: number;
+  syncRevision: number;
+  loading: boolean;
+  error: string | null;
 
   refresh: () => Promise<void>;
+  notifyDataChanged: () => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceState | null>(null);
@@ -234,48 +244,110 @@ export function workspaceScopeKey(profileId: string, dataset: string, visit: num
 }
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<Pick<WorkspaceState, "info" | "scopeKey" | "version" | "profileId">>({
-    info: null, scopeKey: null, version: 0, profileId: null,
+  const [state, setState] = useState<
+    Pick<WorkspaceState, "info" | "scopeKey" | "version" | "profileId" | "syncRevision" | "loading" | "error">
+  >({
+    info: null,
+    scopeKey: null,
+    version: 0,
+    profileId: null,
+    syncRevision: 0,
+    loading: true,
+    error: null,
   });
   const generation = useRef(0);
+  const hasInfoRef = useRef(false);
+  hasInfoRef.current = state.info !== null;
+
   const update = useCallback(async () => {
     const visit = ++generation.current;
     invalidateQueryCache();
     resetCategoryCatalogue();
-    setState(last => ({ ...last, info: null, scopeKey: null, profileId: null }));
-    const [info, profiles] = await Promise.all([Workspace.info(), Profiles.listProfiles().catch(() => null)]);
-    if (visit !== generation.current) return;
-    const profileId = profiles?.active_profile_id ?? null;
-    const scopeKey = workspaceScopeKey(profileId ?? "", info.dataset, visit);
-    syncQueryCacheVersion(scopeKey);
-    setState({ info, profileId, version: visit, scopeKey });
-    void syncCategoriesFromBackend();
+    setState(last => ({ ...last, info: null, scopeKey: null, profileId: null, loading: true, error: null }));
+    try {
+      const [info, profiles] = await Promise.all([Workspace.info(), Profiles.listProfiles().catch(() => null)]);
+      if (visit !== generation.current) return;
+      const profileId = profiles?.active_profile_id ?? null;
+      const scopeKey = workspaceScopeKey(profileId ?? "", info.dataset, visit);
+      syncQueryCacheVersion(scopeKey);
+      setState(last => ({
+        ...last,
+        info,
+        profileId,
+        version: visit,
+        scopeKey,
+        loading: false,
+        error: null,
+      }));
+      void syncCategoriesFromBackend();
+      if (isHttpRpcRuntime()) {
+        void primeHubId().catch(() => undefined);
+      }
+    } catch (err) {
+      if (visit !== generation.current) return;
+      const message = err instanceof Error ? err.message : String(err || "无法连接到云枢服务");
+      setState(last => ({ ...last, loading: false, error: message }));
+    }
   }, []);
+
+  // 静默刷新：收到 SSE 变更或离线队列回传后仅失效查询缓存并递增 syncRevision，
+  // 绝不清空 info/scopeKey，从而避免卸载页面、闪烁骨架屏或打断用户当前弹窗。
+  const notifyDataChanged = useCallback(() => {
+    invalidateQueryCache();
+    setState(last => ({ ...last, syncRevision: last.syncRevision + 1 }));
+    void syncCategoriesFromBackend();
+    if (!hasInfoRef.current) {
+      void update();
+    }
+  }, [update]);
+
   useEffect(() => {
     if (state.scopeKey) {
       syncQueryCacheVersion(state.scopeKey);
     }
   }, [state.scopeKey, state.version]);
+
   useEffect(() => {
-    void update().catch(() => {});
+    void update();
     return () => { generation.current++; };
   }, [update]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onDataChanged = () => notifyDataChanged();
+    window.addEventListener(EVENT_WORKSPACE_DATA_CHANGED, onDataChanged);
+    return () => {
+      window.removeEventListener(EVENT_WORKSPACE_DATA_CHANGED, onDataChanged);
+    };
+  }, [notifyDataChanged]);
+
   useEffect(() => {
     if (!isHttpRpcRuntime() || typeof window === "undefined") return;
     let unsubscribe: (() => void) | null = null;
+    let debounceTimer: number | null = null;
+    const scheduleQuietRefresh = () => {
+      if (debounceTimer !== null) return;
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        notifyDataChanged();
+      }, 120);
+    };
     const startStream = () => {
       if (unsubscribe) return;
-      unsubscribe = subscribeWorkspaceEvents(() => {
-        void update().catch(() => {});
-      });
+      unsubscribe = subscribeWorkspaceEvents(scheduleQuietRefresh);
     };
     const stopStream = () => {
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
       if (unsubscribe) {
         unsubscribe();
         unsubscribe = null;
       }
     };
-    if (getRpcAccessToken()) {
+    // 无论内存 Bearer Token 还是 HttpOnly Cookie 刷新后免密恢复，只要 Workspace.info() 已就绪即自动连接 SSE。
+    if (state.info) {
       startStream();
     }
     window.addEventListener(EVENT_PWA_AUTH_READY, startStream);
@@ -285,9 +357,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       window.removeEventListener(EVENT_PWA_AUTH_REQUIRED, stopStream);
       stopStream();
     };
-  }, [update]);
+  }, [state.info, notifyDataChanged]);
+
   const refresh = useCallback(() => update().catch(() => {}), [update]);
-  const value = useMemo(() => ({ ...state, refresh }), [state, update, refresh]);
+  const value = useMemo(
+    () => ({ ...state, refresh, notifyDataChanged }),
+    [state, refresh, notifyDataChanged],
+  );
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
 

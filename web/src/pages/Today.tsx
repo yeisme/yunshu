@@ -1196,6 +1196,9 @@ export default function TodayPage() {
     today.reload();
     entries.reload();
     budget.reload();
+    cashflow.reload();
+    valuations.reload();
+    onboardingAccounts.reload();
     setFxReloadTick((n) => n + 1);
   };
   const handleEntryMutated = (result: WriteResult, summary: string) => {
@@ -1492,11 +1495,23 @@ export default function TodayPage() {
               onSelectDate={openDayDetail}
             />
           </section>
-          <CashflowRunwayStrip
-            envelope={cashflow.data}
-            horizonDays={cashflowHorizon}
-            onChangeHorizon={setCashflowHorizon}
-          />
+          {cashflow.error ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-3 text-xs text-muted-foreground"
+            >
+              <span>{formatUserError(cashflow.error, "读取现金流预测").title}</span>
+              <Button type="button" variant="outline" size="xs" onClick={cashflow.reload}>
+                重试
+              </Button>
+            </div>
+          ) : (
+            <CashflowRunwayStrip
+              envelope={cashflow.data}
+              horizonDays={cashflowHorizon}
+              onChangeHorizon={setCashflowHorizon}
+            />
+          )}
           <RecentEntries rows={recentRows} state={state} onSelect={openEntryDetail} />
         </div>
         {/* 分栏内边距与竖向发丝线由 .today-main / .today-side（style.css，非 layer）统一给出，此处不再叠同名工具类 */}
@@ -1509,7 +1524,7 @@ export default function TodayPage() {
       {history.error && <Button variant="outline" onClick={history.reload}>读取账本失败 · 重试</Button>}
       <EntryFormDialog
         mode="create"
-        open={createOpen && !!history.data}
+        open={createOpen}
         onClose={() => {
           setCreateOpen(false);
           setCreatePrefill(null);
@@ -1522,7 +1537,7 @@ export default function TodayPage() {
       />
       <EntryFormDialog
         mode="edit"
-        open={editTarget != null && !!history.data}
+        open={editTarget != null}
         entry={editTarget}
         onClose={() => setEditTarget(null)}
         existingRows={allEntries}

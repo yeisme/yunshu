@@ -45,7 +45,7 @@ export function navigateToPlanningTimeline(): void {
 export type TimelineModuleKind = "goal" | "venture" | "subscription" | "budget" | "standalone";
 export type TimelineBucketId = "overdue" | "today_week" | "month" | "upcoming" | "archive";
 export type TimelineStatusTone = "positive" | "warning" | "negative" | "info" | "neutral";
-export type TimelineNavigateRoute = "goals" | "ventures" | "subs" | "categories" | "ledger";
+export type TimelineNavigateRoute = "goals" | "investments" | "subs" | "categories" | "ledger";
 
 export interface TimelineNode {
   nodeId: string;
@@ -319,7 +319,7 @@ export function buildTimelineNodes(input: BuildTimelineNodesInput): TimelineNode
       amountMinor: toSafeMinor(v.revenue_target_minor),
       secondaryAmountMinor: null,
       progressPct: null,
-      navigateRoute: "ventures",
+      navigateRoute: "investments",
       tasks: nodeTasks,
       taskStats,
       isCompleted,

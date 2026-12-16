@@ -9,16 +9,23 @@ export type QuickAddPrefill = {
   merchant?: string;
   note?: string;
   confirmOnSave?: boolean;
-  source?: "widget" | "tile" | "control" | "shortcut" | "pwa";
+  source?: "widget" | "tile" | "control" | "shortcut" | "pwa" | "lock";
   date?: string;
 };
 
-const SOURCES = new Set(["widget", "tile", "control", "shortcut", "pwa"]);
+const SOURCES = new Set(["widget", "tile", "control", "shortcut", "pwa", "lock"]);
 
 function getParams(input: string | URL): URLSearchParams | null {
-  const value = String(input);
+  const value = String(input).trim();
+  if (value === "yunshu://quick-add") return new URLSearchParams();
   if (value.startsWith("yunshu://quick-add?"))
     return new URLSearchParams(value.slice("yunshu://quick-add?".length));
+  const hashIdx = value.indexOf("#/quick-add");
+  if (hashIdx >= 0) {
+    const rest = value.slice(hashIdx + "#/quick-add".length);
+    if (!rest) return new URLSearchParams();
+    if (rest.startsWith("?")) return new URLSearchParams(rest.slice(1));
+  }
   const queryStart = value.indexOf("?");
   if (queryStart < 0) return null;
   const params = new URLSearchParams(value.slice(queryStart + 1));

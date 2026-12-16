@@ -1,5 +1,12 @@
 import { useSyncExternalStore } from "react";
-import { EVENT_PWA_AUTH_READY, getRpcBaseUrl, isNativeMyGo } from "../go-rpc";
+import {
+  EVENT_PWA_AUTH_READY,
+  EVENT_PWA_SESSION_CLEARED,
+  EVENT_RPC_SUCCESS,
+  getRpcBaseUrl,
+  isNativeMyGo,
+} from "../go-rpc";
+import { invalidateQueryCache } from "../query-cache";
 import { readCommitPayload } from "./classify";
 import { createQueueCipher, isCryptoAvailable } from "./crypto";
 import { OfflineQueueEngine, QueueFullError } from "./replayer";
@@ -167,6 +174,12 @@ async function ensureEngine(): Promise<OfflineQueueEngine | null> {
         isOnline: runtime.isOnline,
         now: runtime.now,
         resolveHubId: () => resolveHubId(),
+        onCommitted: () => {
+          invalidateQueryCache();
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("yunshu:workspace-data-changed"));
+          }
+        },
       });
       await built.init();
       engine = built;
@@ -188,6 +201,18 @@ async function ensureEngine(): Promise<OfflineQueueEngine | null> {
   return enginePromise;
 }
 
+/** 联网阶段主动拉取并持久化当前中枢的 `hub_id`，确保首次离线记账即可正常加密入队。 */
+export async function primeHubId(explicitHubId?: string): Promise<string | null> {
+  const candidate = explicitHubId?.trim() || (await runtime.fetchHubId());
+  if (!candidate) return cachedHubId;
+  cachedHubId = candidate;
+  const active = await ensureEngine();
+  if (active) {
+    await active.store.setMeta("hub", { hub_id: candidate, bound_at: runtime.now() }).catch(() => undefined);
+  }
+  return candidate;
+}
+
 /** 读取（并缓存）当前连接中枢的 `hub_id`。 */
 async function resolveHubId(): Promise<string | null> {
   if (cachedHubId) return cachedHubId;
@@ -199,7 +224,12 @@ async function resolveHubId(): Promise<string | null> {
     }
   }
   const fetched = await runtime.fetchHubId();
-  if (fetched) cachedHubId = fetched;
+  if (fetched) {
+    cachedHubId = fetched;
+    if (engine) {
+      await engine.store.setMeta("hub", { hub_id: fetched, bound_at: runtime.now() }).catch(() => undefined);
+    }
+  }
   return fetched;
 }
 
@@ -417,7 +447,14 @@ async function bootstrapReplayer(): Promise<void> {
     void active.flush();
   };
   const handleAuthReady = () => {
+    void primeHubId();
     void active.onAuthReady();
+  };
+  const handleRpcSuccess = () => {
+    notifyRpcSuccess();
+  };
+  const handleSessionCleared = () => {
+    void wipeAll();
   };
   globalThis.addEventListener?.("online", handleOnline);
   globalThis.addEventListener?.("offline", handleOffline);
@@ -426,6 +463,8 @@ async function bootstrapReplayer(): Promise<void> {
   }
   if (typeof window !== "undefined") {
     window.addEventListener(EVENT_PWA_AUTH_READY, handleAuthReady);
+    window.addEventListener(EVENT_RPC_SUCCESS, handleRpcSuccess);
+    window.addEventListener(EVENT_PWA_SESSION_CLEARED, handleSessionCleared);
   }
   detachGlobal = () => {
     globalThis.removeEventListener?.("online", handleOnline);
@@ -435,9 +474,14 @@ async function bootstrapReplayer(): Promise<void> {
     }
     if (typeof window !== "undefined") {
       window.removeEventListener(EVENT_PWA_AUTH_READY, handleAuthReady);
+      window.removeEventListener(EVENT_RPC_SUCCESS, handleRpcSuccess);
+      window.removeEventListener(EVENT_PWA_SESSION_CLEARED, handleSessionCleared);
     }
   };
   active.setOnline(runtime.isOnline());
+  if (runtime.isOnline()) {
+    void primeHubId();
+  }
   void active.flush();
 }
 
@@ -468,16 +512,36 @@ export async function discardItem(id: string): Promise<void> {
   await active?.discard(id);
 }
 
-/** 加密粉碎：删除密钥后再删除全部记录。 */
+/** 加密粉碎：删除密钥后再删除全部记录，并重置引擎单例以便重新配对后生成新密钥。 */
 export async function wipeAll(): Promise<void> {
   const active = engine;
+  cachedHubId = null;
+  engineUnsubscribe?.();
+  engineUnsubscribe = null;
+  detachGlobal?.();
+  detachGlobal = null;
+  engine = null;
+  enginePromise = null;
   if (active) {
     await active.wipeAll();
+    publish();
     return;
   }
   const store = runtime.createStore();
   await store.open();
   await wipeStore(store);
+  publish();
+}
+
+/** 按需解密一条失败队列记录的原始写入载荷，供快捷记账表单预填编辑。 */
+export async function openItemPayload(id: string): Promise<WriteRequest | null> {
+  const active = await ensureEngine();
+  if (!active) return null;
+  try {
+    return await active.openRecordPayload(id);
+  } catch {
+    return null;
+  }
 }
 
 /** 「编辑后重试」：换新幂等键后重新入队，成功后删除旧记录。 */

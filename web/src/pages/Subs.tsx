@@ -301,6 +301,7 @@ function SubListRow({
   s,
   asOf,
   onOpen,
+  onBook,
   onEdit,
   onCustomizeIcon,
   onPause,
@@ -309,6 +310,7 @@ function SubListRow({
   s: Subscription;
   asOf: string;
   onOpen: () => void;
+  onBook: () => void;
   onEdit: () => void;
   onCustomizeIcon: () => void;
   onPause: () => void;
@@ -371,6 +373,10 @@ function SubListRow({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            <DropdownMenuItem className="min-h-11" data-testid={`sub-card-book-${s.subscription_id}`} onSelect={onBook}>
+              <Receipt className="size-3.5" aria-hidden="true" />
+              记为已扣
+            </DropdownMenuItem>
             <DropdownMenuItem className="min-h-11" data-testid={`sub-card-edit-${s.subscription_id}`} onSelect={onEdit}>
               <PenLine className="size-3.5" aria-hidden="true" />
               编辑订阅
@@ -589,6 +595,7 @@ export default function SubsPage() {
   const [iconTarget, setIconTarget] = useState<Subscription | null>(null);
   const [iconDraft, setIconDraft] = useState<AppearanceDraft>({ icon_mode: "auto", icon_value: "", card_style: "auto" });
   const [iconSaving, setIconSaving] = useState(false);
+  const [iconError, setIconError] = useState<string | null>(null);
   const [liveMsg, setLiveMsg] = useState("");
 
   const openCreate = useCallback((merchantName: string | null = null) => {
@@ -695,6 +702,7 @@ export default function SubsPage() {
   };
 
   const openCustomizeIcon = (sub: Subscription) => {
+    setIconError(null);
     setIconTarget(sub);
     setIconDraft(appearanceToDraft(getCachedAppearance("subscription", sub.subscription_id)));
   };
@@ -702,6 +710,7 @@ export default function SubsPage() {
   const saveCustomIcon = async () => {
     if (!iconTarget || iconSaving) return;
     setIconSaving(true);
+    setIconError(null);
     try {
       await upsertAppearance({
         entity_type: "subscription",
@@ -712,6 +721,8 @@ export default function SubsPage() {
       });
       setLiveMsg(`已更新订阅「${iconTarget.merchant_name}」的图标外观`);
       setIconTarget(null);
+    } catch (err) {
+      setIconError(err instanceof Error ? err.message : "图标外观保存失败，请稍后重试");
     } finally {
       setIconSaving(false);
     }
@@ -722,6 +733,9 @@ export default function SubsPage() {
     entries.reload();
     today.reload();
     persisted.reload();
+    fastForecast.reload();
+    accounts.reload();
+    balance.reload();
   };
 
   const hasSubsContent = Boolean(
@@ -792,7 +806,7 @@ export default function SubsPage() {
   const normalizedSearch = searchQuery.trim().toLowerCase();
   const lifecycleRows = ofKind
     .filter((s) => {
-      if (!matchesCadence(s) || !matchesStatus(s)) return false;
+      if (!hasFlag(s, flag) || !matchesCadence(s) || !matchesStatus(s)) return false;
       if (!normalizedSearch) return true;
       const haystack = [s.merchant_name, s.plan_name ?? "", s.note ?? ""].join(" ").toLowerCase();
       return haystack.includes(normalizedSearch);
@@ -1005,10 +1019,19 @@ export default function SubsPage() {
           <div
             role="status"
             data-testid="subs-live-feedback"
-            className="flex items-center gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
+            className="flex items-center justify-between gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
           >
-            <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
-            <span>{liveMsg}</span>
+            <span className="flex items-center gap-2">
+              <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+              <span>{liveMsg}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setLiveMsg("")}
+              className="cursor-pointer text-xs underline underline-offset-2"
+            >
+              关闭
+            </button>
           </div>
         )}
       </div>
@@ -1650,6 +1673,7 @@ export default function SubsPage() {
               actionLabel="清空筛选"
               onAction={() => {
                 setSearchQuery("");
+                setFlag("any");
                 setCadenceFilter("all");
                 setStatusFilter("all");
               }}
@@ -1662,6 +1686,7 @@ export default function SubsPage() {
                   s={s}
                   asOf={asOf}
                   onOpen={() => openSubDrill(s, { select: false })}
+                  onBook={() => setBookTarget(s)}
                   onEdit={() => openEdit(s)}
                   onCustomizeIcon={() => openCustomizeIcon(s)}
                   onPause={() => openAction(s, "pause")}
@@ -1763,6 +1788,13 @@ export default function SubsPage() {
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
+                              <DropdownMenuItem
+                                data-testid={`sub-row-book-${s.subscription_id}`}
+                                onSelect={() => setBookTarget(s)}
+                              >
+                                <Receipt className="size-3.5" aria-hidden="true" />
+                                记为已扣
+                              </DropdownMenuItem>
                               <DropdownMenuItem
                                 data-testid={`sub-row-edit-${s.subscription_id}`}
                                 onSelect={() => openEdit(s)}
@@ -1883,6 +1915,11 @@ export default function SubsPage() {
               disabled={iconSaving}
               onChange={setIconDraft}
             />
+          )}
+          {iconError && (
+            <p role="alert" className="rounded-md border border-negative/40 bg-negative-bg px-3 py-2 text-xs text-negative">
+              {iconError}
+            </p>
           )}
           <DialogFooter className="pt-1">
             <Button

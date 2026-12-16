@@ -6,6 +6,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import {
   discardItem,
   listItems,
+  openItemPayload,
   retryItemWithNewKey,
   retryNow,
   useOfflineQueueSummary,
@@ -206,7 +207,24 @@ export function OfflineQueueSheetView({
                   {item.last_error_code ? <span className="font-mono">{item.last_error_code}</span> : null}
                 </div>
 
-                {confirming ? (
+                {item.state === "done" ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] text-positive">
+                      已安全入账{item.result_entry_id ? ` · ${item.result_entry_id.slice(0, 12)}` : ""}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 rounded-full px-2.5 text-[11px]"
+                      data-testid="offline-queue-item-copy"
+                      onClick={() => onCopyDetails?.(item)}
+                    >
+                      <Copy className="size-3" aria-hidden="true" />
+                      复制详情
+                    </Button>
+                  </div>
+                ) : confirming ? (
                   <div className="mt-2 flex items-center gap-2">
                     <span className="text-[11px] text-warning">丢弃后无法恢复，确认丢弃？</span>
                     <Button
@@ -304,6 +322,29 @@ export function OfflineQueueSheet({ open, onOpenChange }: OfflineQueueSheetProps
 
   const handleEditAndRetry = (item: QueueItemView) => {
     void (async () => {
+      if (item.state === "done") return;
+      const payload = await openItemPayload(item.id);
+      if (payload && typeof window !== "undefined") {
+        onOpenChange(false);
+        const rawDir = payload.direction === "income" || payload.direction === "refund" ? payload.direction : "expense";
+        window.dispatchEvent(
+          new CustomEvent("yunshu:open-mobile-quick-entry", {
+            detail: {
+              direction: rawDir,
+              amountMinor: typeof payload.amount_minor === "number" ? payload.amount_minor : undefined,
+              currency: payload.currency,
+              categoryId: payload.category_id ?? undefined,
+              accountId: payload.account_id ?? undefined,
+              merchant: payload.merchant_name ?? undefined,
+              note: payload.note ?? undefined,
+              date: payload.occurred_at ? payload.occurred_at.slice(0, 10) : undefined,
+              confirmOnSave: item.method === "Ledger.CreateEntryConfirmed",
+              replaceQueueItemId: item.id,
+            },
+          }),
+        );
+        return;
+      }
       const next = await retryItemWithNewKey(item.id);
       setNotice(next ? "已换用新的幂等键重新排队，可稍后自动回传。" : "该记录已不存在。");
       await reload();

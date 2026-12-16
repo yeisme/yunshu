@@ -334,6 +334,32 @@ describe("AgentsHub standalone v2.2 flagship module", () => {
     expect(result.stats.recent_activity.some((a) => a.entity_id === "led_ui")).toBe(false);
   });
 
+  test("fetchAgentUsageStats propagates error when both native and fallback RPCs fail instead of spoofing green status", async () => {
+    let caught: unknown = null;
+    try {
+      await fetchAgentUsageStats(14, {
+        now: FIXED_NOW,
+        agentAuth: {
+          getUsageStats: async () => {
+            throw new Error("network down");
+          },
+          status: async () => {
+            throw new Error("network down");
+          },
+        } as never,
+        audit: {
+          listEvents: async () => {
+            throw new Error("network down");
+          },
+        } as never,
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught instanceof Error).toBe(true);
+    expect((caught as Error).message).toBe("network down");
+  });
+
   test("AgentsOverviewPanel renders 4 KPI cards, integer-tick 14-day bar chart, widened key table, audit trail, and Kill Switch alert", () => {
     const sampleVault = makeSampleVault(true);
     sampleVault.keys = [

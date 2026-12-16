@@ -366,9 +366,24 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
         pastedFile || focusEvidence ? { pastedFile, focusEvidence } : undefined,
       );
     };
+    const syncPendingHash = () => {
+      const qIdx = window.location.hash.indexOf("?");
+      if (qIdx < 0) return;
+      const params = new URLSearchParams(window.location.hash.slice(qIdx + 1));
+      if (params.get("status") === "pending") {
+        setPendingRequested(true);
+        setPendingExpanded(true);
+        setTimeout(() => {
+          pendingSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }, 120);
+      }
+    };
+    syncPendingHash();
+    window.addEventListener("hashchange", syncPendingHash);
     window.addEventListener(EVENT_OPEN_IMPORT, onOpenImport);
     window.addEventListener(EVENT_OPEN_QUICK_ENTRY, onOpenQuickEntry);
     return () => {
+      window.removeEventListener("hashchange", syncPendingHash);
       window.removeEventListener(EVENT_OPEN_IMPORT, onOpenImport);
       window.removeEventListener(EVENT_OPEN_QUICK_ENTRY, onOpenQuickEntry);
     };
@@ -567,11 +582,18 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
   const pendingIdSet = useMemo(() => new Set(pending.map((r) => r.entry_id)), [pending]);
 
   useEffect(() => {
+    const flushDeferredOnLeave = () => {
+      const cur = deferredRef.current;
+      if (!cur) return;
+      window.clearTimeout(cur.timerId);
+      deferredRef.current = null;
+      // 离开流水页或关闭窗口时立即落盘尚未撤销的待确认分拣，避免静默丢失用户确认/排除操作。
+      void commitSingleTriage(cur.action, cur.row);
+    };
+    window.addEventListener("beforeunload", flushDeferredOnLeave);
     return () => {
-      if (deferredRef.current) {
-        window.clearTimeout(deferredRef.current.timerId);
-        deferredRef.current = null;
-      }
+      window.removeEventListener("beforeunload", flushDeferredOnLeave);
+      flushDeferredOnLeave();
     };
   }, []);
 

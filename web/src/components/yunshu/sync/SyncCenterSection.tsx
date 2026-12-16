@@ -54,6 +54,13 @@ import {
   isSyncPaired,
 } from "@/components/yunshu/sync/SyncStatusPill";
 import { useWorkspace } from "@/lib/go";
+import {
+  getRpcAccessToken,
+  getRpcBaseUrl,
+  isHttpRpcRuntime,
+  logoutPwaSession,
+} from "@/lib/go-rpc";
+import { wipeAll as wipeOfflineQueue } from "@/lib/offline-queue";
 import { decodePairingURI, validateHubUrl } from "@/lib/pairing-uri";
 import { cn } from "@/lib/utils";
 import { parseQuickAddLink } from "@/lib/quick-add-link";
@@ -206,10 +213,129 @@ export function platformBadgeLabel(platform: string): string {
   }
 }
 
+export function formatAutomationScopeLabel(scopes: readonly string[]): string {
+  const normalized = new Set(scopes.map((s) => s.trim()).filter(Boolean));
+  if (normalized.has("capture:confirm")) {
+    return normalized.has("widgets:read")
+      ? "小组件读取 + 快捷记账直入"
+      : "快捷记账直入";
+  }
+  if (normalized.has("capture:pending")) return "快捷记账（入待确认）";
+  if (normalized.has("widgets:read")) return "只读小组件快照";
+  return scopes.join(" / ") || "基础权限";
+}
+
+export function formatAutomationStatusLabel(status: string): string {
+  if (status === "active") return "生效中";
+  if (status === "revoked") return "已撤销";
+  if (status === "expired") return "已过期";
+  return status || "未知";
+}
+
+function buildRestAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-Yunshu-CSRF": "1",
+  };
+  const token = getRpcAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+async function listAutomationTokensCompat(): Promise<AutomationToken[]> {
+  if (!isHttpRpcRuntime()) {
+    return await SyncHost.listAutomationTokens();
+  }
+  const res = await fetch(`${getRpcBaseUrl()}/v1/automation/tokens`, {
+    method: "GET",
+    credentials: "include",
+    headers: buildRestAuthHeaders(),
+  });
+  if (!res.ok) return [];
+  const data = (await res.json().catch(() => null)) as {
+    tokens?: AutomationToken[];
+  } | null;
+  return Array.isArray(data?.tokens) ? data.tokens : [];
+}
+
+async function createAutomationTokenCompat(req: {
+  label: string;
+  scopes: string[];
+  force_masked: boolean;
+  ttl_days: number | null;
+}): Promise<{ token: string }> {
+  if (!isHttpRpcRuntime()) {
+    return await SyncHost.createAutomationToken(req);
+  }
+  const res = await fetch(`${getRpcBaseUrl()}/v1/automation/tokens`, {
+    method: "POST",
+    credentials: "include",
+    headers: buildRestAuthHeaders(),
+    body: JSON.stringify(req),
+  });
+  const payload = (await res.json().catch(() => ({}))) as {
+    token?: string;
+    error?: string;
+  };
+  if (!res.ok || !payload.token) {
+    throw new Error(payload.error || `创建自动化令牌失败（HTTP ${res.status}）`);
+  }
+  return { token: payload.token };
+}
+
+async function revokeAutomationTokenCompat(tokenId: string): Promise<void> {
+  if (!isHttpRpcRuntime()) {
+    await SyncHost.revokeAutomationToken(tokenId);
+    return;
+  }
+  const res = await fetch(
+    `${getRpcBaseUrl()}/v1/automation/tokens/${encodeURIComponent(tokenId)}/revoke`,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: buildRestAuthHeaders(),
+      body: "{}",
+    },
+  );
+  if (!res.ok) {
+    const payload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(payload.error || `撤销令牌失败（HTTP ${res.status}）`);
+  }
+}
+
+function readRequestedSyncTab(): SyncCenterTab | null {
+  if (typeof window === "undefined") return null;
+  const qIdx = window.location.hash.indexOf("?");
+  if (qIdx >= 0) {
+    const params = new URLSearchParams(window.location.hash.slice(qIdx + 1));
+    const tab = params.get("tab");
+    const section = params.get("section");
+    if (tab === "client" || tab === "host" || tab === "widgets") return tab;
+    if (section === "widgets") return "widgets";
+  }
+  try {
+    const stored = sessionStorage.getItem("yunshu.syncTab");
+    if (stored === "client" || stored === "host" || stored === "widgets") {
+      sessionStorage.removeItem("yunshu.syncTab");
+      return stored;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
 export function parseQuickAddDeepLink(deepLink: string): {
   direction?: "expense" | "income" | "refund" | "transfer";
   categoryId?: string;
+  accountId?: string;
+  amountMinor?: number;
   amountStr?: string;
+  currency?: string;
+  merchant?: string;
+  note?: string;
+  confirmOnSave?: boolean;
+  date?: string;
   text?: string;
 } {
   const parsed = parseQuickAddLink(deepLink);
@@ -218,20 +344,42 @@ export function parseQuickAddDeepLink(deepLink: string): {
     ? new URLSearchParams(deepLink.slice(deepLink.indexOf("?") + 1))
     : null;
   const rawDirection = query?.get("direction");
-  return {
+  const explicitAmount = query?.get("amount");
+  const computedAmountStr =
+    explicitAmount ??
+    (parsed.amountMinor !== undefined
+      ? (parsed.amountMinor / 100).toFixed(parsed.amountMinor % 100 === 0 ? 0 : 2)
+      : undefined);
+  const result: {
+    direction?: "expense" | "income" | "refund" | "transfer";
+    categoryId?: string;
+    accountId?: string;
+    amountMinor?: number;
+    amountStr?: string;
+    currency?: string;
+    merchant?: string;
+    note?: string;
+    confirmOnSave?: boolean;
+    date?: string;
+    text?: string;
+  } = {
     direction:
       rawDirection &&
       !["income", "refund", "transfer", "expense"].includes(rawDirection)
         ? undefined
         : parsed.direction,
     categoryId: parsed.categoryId,
-    amountStr:
-      query?.get("amount") ||
-      (parsed.amountMinor === undefined
-        ? undefined
-        : String(parsed.amountMinor)),
+    amountStr: computedAmountStr,
     text: query?.get("text") || parsed.note || parsed.merchant,
   };
+  if (parsed.accountId !== undefined) result.accountId = parsed.accountId;
+  if (parsed.amountMinor !== undefined && !explicitAmount) result.amountMinor = parsed.amountMinor;
+  if (parsed.currency !== undefined) result.currency = parsed.currency;
+  if (parsed.merchant !== undefined) result.merchant = parsed.merchant;
+  if (parsed.note !== undefined) result.note = parsed.note;
+  if (parsed.confirmOnSave !== undefined) result.confirmOnSave = parsed.confirmOnSave;
+  if (parsed.date !== undefined) result.date = parsed.date;
+  return result;
 }
 
 export function coerceWidgetSnapshot(raw: unknown): WidgetSnapshotPreviewData {
@@ -305,6 +453,12 @@ export function SyncCenterSection({
   const [newAutomationToken, setNewAutomationToken] = useState<string | null>(
     null,
   );
+  const [automationBusy, setAutomationBusy] = useState(false);
+  const [automationError, setAutomationError] = useState<string | null>(null);
+  const [confirmRevokeTokenId, setConfirmRevokeTokenId] = useState<
+    string | null
+  >(null);
+  const [pwaLoggingOut, setPwaLoggingOut] = useState(false);
 
   const [widgetSnap, setWidgetSnap] = useState<WidgetSnapshotPreviewData>(
     EMPTY_WIDGET_SNAPSHOT,
@@ -316,6 +470,7 @@ export function SyncCenterSection({
     upcoming_horizon_days: 14,
   });
   const [widgetBusy, setWidgetBusy] = useState(false);
+  const [widgetError, setWidgetError] = useState<string | null>(null);
 
   // Host form state
   const [hostHubName, setHostHubName] = useState("我的云枢账本");
@@ -408,7 +563,7 @@ export function SyncCenterSection({
           Sync.listConflicts().catch(() => [] as SyncConflict[]),
           Widgets.getSnapshot().catch(() => null),
           Widgets.getPrefs().catch(() => null),
-          SyncHost.listAutomationTokens().catch(() => [] as AutomationToken[]),
+          listAutomationTokensCompat().catch(() => [] as AutomationToken[]),
         ]);
 
       setHostStatus(hStatus);
@@ -444,8 +599,10 @@ export function SyncCenterSection({
 
       if (!initialTabResolvedRef.current) {
         initialTabResolvedRef.current = true;
+        const requestedTab = readRequestedSyncTab();
         setActiveTab(
-          resolveInitialSyncTab(sStatus, hStatus, effectivePlatform),
+          requestedTab ??
+            resolveInitialSyncTab(sStatus, hStatus, effectivePlatform),
         );
       }
 
@@ -477,26 +634,80 @@ export function SyncCenterSection({
       // Ignore unavailable storage.
     }
     window.addEventListener("yunshu:open-sync-conflicts", openFromIntent);
-    return () =>
+    const onSelectSyncTab = (ev: Event) => {
+      const tab = (ev as CustomEvent<{ tab?: SyncCenterTab } | undefined>)
+        .detail?.tab;
+      if (tab === "client" || tab === "host" || tab === "widgets") {
+        initialTabResolvedRef.current = true;
+        setActiveTab(tab);
+      }
+    };
+    const onSyncHash = () => {
+      const requested = readRequestedSyncTab();
+      if (requested) {
+        initialTabResolvedRef.current = true;
+        setActiveTab(requested);
+      }
+    };
+    const onOpenScan = () => {
+      initialTabResolvedRef.current = true;
+      setActiveTab("client");
+      setPairTab("scan");
+    };
+    window.addEventListener("yunshu:select-sync-tab", onSelectSyncTab);
+    window.addEventListener("yunshu:open-sync-scan", onOpenScan);
+    window.addEventListener("hashchange", onSyncHash);
+    return () => {
       window.removeEventListener("yunshu:open-sync-conflicts", openFromIntent);
+      window.removeEventListener("yunshu:select-sync-tab", onSelectSyncTab);
+      window.removeEventListener("yunshu:open-sync-scan", onOpenScan);
+      window.removeEventListener("hashchange", onSyncHash);
+    };
   }, []);
 
   const createAutomationToken = async () => {
-    if (!automationLabel.trim()) return;
-    const created = await SyncHost.createAutomationToken({
-      label: automationLabel.trim(),
-      scopes: automationScope.split(","),
-      force_masked: automationMasked,
-      ttl_days: null,
-    });
-    setNewAutomationToken(created.token);
-    setAutomationLabel("");
-    setAutomationTokens(await SyncHost.listAutomationTokens());
+    const label = automationLabel.trim();
+    if (!label) {
+      setAutomationError("请先填写令牌标签（例如「iPhone 小组件」或「快捷记账」）。");
+      return;
+    }
+    setAutomationError(null);
+    setAutomationBusy(true);
+    try {
+      const created = await createAutomationTokenCompat({
+        label,
+        scopes: automationScope.split(","),
+        force_masked: automationMasked,
+        ttl_days: null,
+      });
+      setNewAutomationToken(created.token);
+      setAutomationLabel("");
+      setAutomationTokens(await listAutomationTokensCompat());
+      onAnnounce?.("已创建自动化令牌，请及时保存");
+    } catch (err) {
+      setAutomationError(
+        err instanceof Error ? err.message : "创建自动化令牌失败，请稍后重试",
+      );
+    } finally {
+      setAutomationBusy(false);
+    }
   };
 
   const revokeAutomationToken = async (tokenId: string) => {
-    await SyncHost.revokeAutomationToken(tokenId);
-    setAutomationTokens(await SyncHost.listAutomationTokens());
+    setAutomationError(null);
+    setAutomationBusy(true);
+    try {
+      await revokeAutomationTokenCompat(tokenId);
+      setConfirmRevokeTokenId(null);
+      setAutomationTokens(await listAutomationTokensCompat());
+      onAnnounce?.("已撤销该自动化令牌");
+    } catch (err) {
+      setAutomationError(
+        err instanceof Error ? err.message : "撤销自动化令牌失败，请稍后重试",
+      );
+    } finally {
+      setAutomationBusy(false);
+    }
   };
 
   const probeCandidateHub = useCallback(
@@ -892,9 +1103,10 @@ export function SyncCenterSection({
     setClientBusy(true);
     try {
       await Sync.disconnect(false);
+      await wipeOfflineQueue().catch(() => undefined);
       setConfirmDisconnect(false);
       setProbeResult(null);
-      setClientFeedback("已断开连接并清理本机托管密钥。");
+      setClientFeedback("已断开连接并清理本机托管密钥与离线队列。");
       await loadAll();
       dispatchSyncStateChanged();
     } catch (err) {
@@ -941,10 +1153,15 @@ export function SyncCenterSection({
 
   const handleRefreshWidgetSnapshot = async () => {
     setWidgetBusy(true);
+    setWidgetError(null);
     try {
       const snap = await Widgets.refreshSnapshot();
       setWidgetSnap(coerceWidgetSnapshot(snap));
       onAnnounce?.("已刷新手机桌面组件共享快照");
+    } catch (err) {
+      setWidgetError(
+        err instanceof Error ? err.message : "刷新组件快照失败，请稍后重试",
+      );
     } finally {
       setWidgetBusy(false);
     }
@@ -957,7 +1174,14 @@ export function SyncCenterSection({
         detail: {
           direction: prefill.direction,
           categoryId: prefill.categoryId,
+          accountId: prefill.accountId,
+          amountMinor: prefill.amountMinor,
           amountStr: prefill.amountStr,
+          currency: prefill.currency,
+          merchant: prefill.merchant,
+          note: prefill.note,
+          confirmOnSave: prefill.confirmOnSave,
+          date: prefill.date,
         },
       }),
     );
@@ -976,9 +1200,14 @@ export function SyncCenterSection({
   const isPaired = isSyncPaired(syncStatus);
   const openConflicts = conflicts.filter((c) => c.status === "open");
   const qrDataUri = pairingInfo?.qr_svg ? svgToDataUri(pairingInfo.qr_svg) : "";
-  const shortcutOrigin = hostStatus?.urls?.[0] || syncStatus?.hub_url || "";
+  const shortcutOrigin =
+    hostStatus?.urls?.[0] ||
+    syncStatus?.hub_url ||
+    (isHttpRpcRuntime() && typeof window !== "undefined"
+      ? getRpcBaseUrl() || window.location.origin
+      : "");
   const shortcutsEndpointUrl = shortcutOrigin
-    ? `${shortcutOrigin.replace(/\/+$/, "")}/v1/shortcuts/quick-capture`
+    ? shortcutOrigin.replace(/\/+$/, "")
     : undefined;
 
   const sectionTabs: ReadonlyArray<{
@@ -1160,6 +1389,37 @@ export function SyncCenterSection({
 
       {/* 3A. 客户端配对与同步面板 */}
       {activeTab === "client" && (
+        <div className="flex flex-col gap-4">
+          {isHttpRpcRuntime() && (
+            <SpatialCard
+              padding="default"
+              data-testid="pwa-session-card"
+              className="flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-foreground">
+                  当前网页 / PWA 会话
+                </h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  退出后会立即吊销本次浏览器会话 Cookie 并加密粉碎本机未回传的离线队列。
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={pwaLoggingOut}
+                data-testid="pwa-logout-btn"
+                onClick={() => {
+                  setPwaLoggingOut(true);
+                  void logoutPwaSession().finally(() => setPwaLoggingOut(false));
+                }}
+              >
+                <Unlink className="size-3.5" aria-hidden="true" />
+                {pwaLoggingOut ? "正在安全退出…" : "退出登录并锁定"}
+              </Button>
+            </SpatialCard>
+          )}
         <SpatialCard
           padding="default"
           data-testid="sync-client-card"
@@ -1724,6 +1984,7 @@ export function SyncCenterSection({
             </p>
           )}
         </SpatialCard>
+        </div>
       )}
 
       {/* 3B. 本机宿主机面板 */}
@@ -1935,29 +2196,34 @@ export function SyncCenterSection({
                       data-testid="automation-token-panel"
                     >
                       <strong>自动化令牌管理</strong>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <Input
                           value={automationLabel}
-                          onChange={(event) =>
-                            setAutomationLabel(event.target.value)
-                          }
-                          placeholder="令牌标签"
+                          onChange={(event) => {
+                            setAutomationLabel(event.target.value);
+                            if (automationError) setAutomationError(null);
+                          }}
+                          placeholder="令牌标签（如 iPhone 小组件）"
+                          className="min-w-[160px] flex-1"
                         />
                         <select
+                          aria-label="自动化令牌权限范围"
                           value={automationScope}
                           onChange={(event) =>
                             setAutomationScope(
                               event.target.value as typeof automationScope,
                             )
                           }
-                          className="rounded-lg border border-border bg-background px-2"
+                          className="h-9 rounded-lg border border-border bg-background px-2 text-xs text-foreground"
                         >
-                          <option value="widgets:read">widgets:read</option>
+                          <option value="widgets:read">
+                            只读小组件快照
+                          </option>
                           <option value="widgets:read,capture:confirm">
-                            widgets:read,capture:confirm
+                            小组件读取 + 快捷记账直入
                           </option>
                         </select>
-                        <label className="flex items-center gap-1">
+                        <label className="flex items-center gap-1.5 text-xs text-foreground">
                           <input
                             type="checkbox"
                             checked={automationMasked}
@@ -1965,71 +2231,145 @@ export function SyncCenterSection({
                               setAutomationMasked(event.target.checked)
                             }
                           />
-                          强制遮罩
+                          强制金额遮罩
                         </label>
                         <Button
                           type="button"
                           size="sm"
+                          disabled={automationBusy || !automationLabel.trim()}
                           onClick={() => void createAutomationToken()}
                         >
-                          创建令牌
+                          {automationBusy ? "创建中…" : "创建令牌"}
                         </Button>
                       </div>
-                      {newAutomationToken && (
-                        <div className="rounded-lg border border-warning/30 p-2">
-                          <code className="break-all">
-                            {newAutomationToken}
-                          </code>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              void copyText(
-                                "automation-token",
-                                newAutomationToken,
-                                "自动化令牌",
-                              )
-                            }
-                          >
-                            复制
-                          </Button>
-                          <p className="mt-1 text-warning-text">
-                            请立即保存，关闭后无法再次查看
-                          </p>
-                          <button
-                            type="button"
-                            className="text-muted-foreground underline"
-                            onClick={() => setNewAutomationToken(null)}
-                          >
-                            关闭
-                          </button>
-                        </div>
+                      {automationError && (
+                        <p
+                          role="alert"
+                          className="rounded-lg border border-negative/30 bg-negative-bg px-2.5 py-1.5 text-xs text-negative"
+                        >
+                          {automationError}
+                        </p>
                       )}
-                      <ul className="flex flex-col gap-1">
-                        {automationTokens.map((token) => (
-                          <li
-                            key={token.token_id}
-                            className="flex items-center justify-between gap-2"
-                          >
-                            <span>
-                              {token.label} · {token.scopes.join(",")} ·{" "}
-                              {token.status} ·{" "}
-                              {formatShortTime(token.created_at)}
-                            </span>
+                      {newAutomationToken && (
+                        <div className="flex flex-col gap-1.5 rounded-lg border border-warning/35 bg-warning-bg/40 p-2.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <code className="break-all font-mono text-[11px]">
+                              {newAutomationToken}
+                            </code>
                             <Button
                               type="button"
                               size="sm"
-                              variant="ghost"
+                              variant="outline"
                               onClick={() =>
-                                void revokeAutomationToken(token.token_id)
+                                void copyText(
+                                  "automation-token",
+                                  newAutomationToken,
+                                  "自动化令牌",
+                                )
                               }
                             >
-                              撤销
+                              复制
                             </Button>
-                          </li>
-                        ))}
-                      </ul>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[11px] text-warning-text">
+                              请立即保存，关闭后无法再次查看明文
+                            </p>
+                            <button
+                              type="button"
+                              className="text-[11px] text-muted-foreground underline"
+                              onClick={() => setNewAutomationToken(null)}
+                            >
+                              已保存，关闭
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {automationTokens.length === 0 ? (
+                        <p className="text-[11px] text-muted-foreground">
+                          尚未签发自动化令牌。签发后可用于 iOS 快捷指令、Scriptable 或 Android HTTP Shortcuts。
+                        </p>
+                      ) : (
+                        <ul className="flex flex-col gap-1.5">
+                          {automationTokens.map((token) => {
+                            const isRevoked = token.status !== "active";
+                            const confirmingRevoke =
+                              confirmRevokeTokenId === token.token_id;
+                            return (
+                              <li
+                                key={token.token_id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-hairline px-2.5 py-1.5"
+                              >
+                                <span className="min-w-0 text-xs text-foreground">
+                                  <span className="font-medium">
+                                    {token.label}
+                                  </span>
+                                  {" · "}
+                                  <span className="text-muted-foreground">
+                                    {formatAutomationScopeLabel(token.scopes)}
+                                  </span>
+                                  {" · "}
+                                  <span
+                                    className={
+                                      isRevoked
+                                        ? "text-muted-foreground"
+                                        : "text-positive"
+                                    }
+                                  >
+                                    {formatAutomationStatusLabel(token.status)}
+                                  </span>
+                                  {" · "}
+                                  <span className="num text-muted-foreground">
+                                    {formatShortTime(token.created_at)}
+                                  </span>
+                                </span>
+                                {!isRevoked &&
+                                  (confirmingRevoke ? (
+                                    <span className="flex items-center gap-1.5">
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 px-2 text-[11px]"
+                                        onClick={() =>
+                                          setConfirmRevokeTokenId(null)
+                                        }
+                                      >
+                                        取消
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="destructive"
+                                        disabled={automationBusy}
+                                        className="h-7 px-2 text-[11px]"
+                                        onClick={() =>
+                                          void revokeAutomationToken(
+                                            token.token_id,
+                                          )
+                                        }
+                                      >
+                                        确认撤销
+                                      </Button>
+                                    </span>
+                                  ) : (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      disabled={automationBusy}
+                                      onClick={() =>
+                                        setConfirmRevokeTokenId(token.token_id)
+                                      }
+                                    >
+                                      撤销
+                                    </Button>
+                                  ))}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
                     </div>
                     {hostStatus.cert_fp && (
                       <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -2489,6 +2829,15 @@ export function SyncCenterSection({
               {widgetBusy ? "刷新中…" : "刷新快照"}
             </Button>
           </div>
+
+          {widgetError && (
+            <p
+              role="alert"
+              className="rounded-xl border border-negative/30 bg-negative-bg px-3 py-2 text-xs text-negative"
+            >
+              {widgetError}
+            </p>
+          )}
 
           <WidgetGalleryPreview
             snapshot={widgetSnap}

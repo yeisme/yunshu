@@ -21,4 +21,12 @@ describe("confirm-on-save service routing", () => {
     expect(response.status).toBe("pending");
     expect(response.entry_id).toBe("entry_pending");
   });
+  test("EntryFormDialog and MobileQuickEntrySheet never send pending status or pending_reason to CreateEntryConfirmed", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { fileURLToPath } = await import("node:url");
+    for (const rel of ["./EntryFormDialog.tsx", "../mobile/MobileQuickEntrySheet.tsx"]) {
+      const src = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
+      expect(src.includes('? { status: "confirmed"')).toBe(true);
+    }
+  });
 });

@@ -216,6 +216,8 @@ export interface QueueSummary {
   needsAttention: number;
   nextRetryAt?: number;
   lastCommittedCount?: number;
+  /** 每次回传批次递增的序号，确保连续单笔回传也能重新触发绿色完成提示。 */
+  lastCommittedSeq?: number;
 }
 
 /** 处理面板使用的单条视图：**不含金额与商户**。 */

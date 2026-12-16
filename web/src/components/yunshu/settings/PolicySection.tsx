@@ -925,6 +925,7 @@ export function AppearanceSection({
           </div>
           <Switch
             id="settings-paper"
+            aria-label="票根纸感"
             data-testid="paper-texture-switch"
             aria-describedby="settings-paper-hint"
             checked={paper === "on"}

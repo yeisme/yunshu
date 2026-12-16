@@ -88,54 +88,58 @@ export function CashflowRunwayStrip({ envelope, horizonDays, onChangeHorizon }: 
       </div>
 
       {geometry.points.length > 1 ? (
-        <div className="mt-3">
-          <svg
-            viewBox={`0 0 ${geometry.width} ${geometry.height}`}
-            className="h-20 w-full overflow-visible"
-            role="img"
-            aria-label={`未来 ${horizonDays} 天结余走势图`}
-            data-testid="cashflow-runway-svg"
-          >
-            {geometry.zeroBaselineY != null && (
-              <line
-                x1={8}
-                y1={geometry.zeroBaselineY}
-                x2={geometry.width - 8}
-                y2={geometry.zeroBaselineY}
-                stroke="var(--border)"
-                strokeWidth={1}
-                strokeDasharray="3 3"
+        <>
+          <div className="mt-3">
+            <svg
+              viewBox={`0 0 ${geometry.width} ${geometry.height}`}
+              className="h-20 w-full overflow-visible"
+              role="img"
+              aria-label={`未来 ${horizonDays} 天结余走势图`}
+              data-testid="cashflow-runway-svg"
+            >
+              {geometry.zeroBaselineY != null && (
+                <line
+                  x1={8}
+                  y1={geometry.zeroBaselineY}
+                  x2={geometry.width - 8}
+                  y2={geometry.zeroBaselineY}
+                  stroke="var(--border)"
+                  strokeWidth={1}
+                  strokeDasharray="3 3"
+                />
+              )}
+              <polyline
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                className="text-primary"
+                points={geometry.polylinePoints}
               />
-            )}
-            <polyline
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              className="text-primary"
-              points={geometry.polylinePoints}
-            />
-            {geometry.lowestPoint && (
-              <circle
-                cx={geometry.lowestPoint.x}
-                cy={geometry.lowestPoint.y}
-                r={3.5}
-                className={tone === "negative" ? "fill-negative" : "fill-warning"}
-              />
-            )}
-          </svg>
-        </div>
+              {geometry.lowestPoint && (
+                <circle
+                  cx={geometry.lowestPoint.x}
+                  cy={geometry.lowestPoint.y}
+                  r={3.5}
+                  className={tone === "negative" ? "fill-negative" : "fill-warning"}
+                />
+              )}
+            </svg>
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground" title={`计算口径：${envelope?.formula ?? "cashflow-forecast-v1"}`}>
+            {stateLabel}
+          </p>
+        </>
       ) : (
-        <div className="mt-3 flex items-center gap-2 border-t border-border/70 pt-2.5 text-xs text-muted-foreground">
+        <div
+          className="mt-3 flex items-center gap-2 border-t border-border/70 pt-2.5 text-xs text-muted-foreground"
+          title={`计算口径：${envelope?.formula ?? "cashflow-forecast-v1"}`}
+        >
           <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
           <span>{stateLabel}</span>
         </div>
       )}
-
-      <p className="mt-2 text-xs text-muted-foreground" title={`计算口径：${envelope?.formula ?? "cashflow-forecast-v1"}`}>
-        {stateLabel}
-      </p>
 
       {upcoming.length > 0 && (
         <div className="mt-2.5 divide-y divide-border/70 border-t border-border/70 pt-1">

@@ -130,7 +130,7 @@ function navigateToRoute(route: TimelineNavigateRoute): void {
 
 const ROUTE_LABEL: Record<TimelineNavigateRoute, string> = {
   goals: "目标详情",
-  ventures: "事业详情",
+  investments: "投资与持仓",
   subs: "订阅详情",
   categories: "预算分析",
   ledger: "前往账本",

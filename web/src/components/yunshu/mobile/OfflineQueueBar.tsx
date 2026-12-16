@@ -180,7 +180,7 @@ export function OfflineQueueBar() {
   const [now, setNow] = useState(() => Date.now());
   const [sheetOpen, setSheetOpen] = useState(false);
   const [successVisible, setSuccessVisible] = useState(false);
-  const lastCommittedRef = useRef<number | undefined>(undefined);
+  const lastCommittedKeyRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (summary.retryWait <= 0) return;
@@ -190,12 +190,14 @@ export function OfflineQueueBar() {
 
   useEffect(() => {
     const count = summary.lastCommittedCount;
-    if (count === undefined || count === lastCommittedRef.current) return;
-    lastCommittedRef.current = count;
+    if (count === undefined || count <= 0) return;
+    const key = `${summary.lastCommittedSeq ?? 0}:${count}`;
+    if (key === lastCommittedKeyRef.current) return;
+    lastCommittedKeyRef.current = key;
     setSuccessVisible(true);
     const timer = window.setTimeout(() => setSuccessVisible(false), 3000);
     return () => window.clearTimeout(timer);
-  }, [summary.lastCommittedCount]);
+  }, [summary.lastCommittedCount, summary.lastCommittedSeq]);
 
   const model = resolveQueueBarModel(
     successVisible ? summary : { ...summary, lastCommittedCount: undefined },

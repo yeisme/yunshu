@@ -43,6 +43,16 @@ describe("quick-add-link", () => {
       undefined,
     );
   });
+  test("accepts bare quick-add URIs, hash route, and lock screen source", () => {
+    const bare = parseQuickAddLink("yunshu://quick-add");
+    expect(bare?.direction).toBe("expense");
+    expect(bare?.amountMinor).toBe(undefined);
+    const lock = parseQuickAddLink("yunshu://quick-add?source=lock");
+    expect(lock?.source).toBe("lock");
+    const hashRoute = parseQuickAddLink("https://example.test/#/quick-add?amount=18.5&merchant=Coffee");
+    expect(hashRoute?.amountMinor).toBe(1850);
+    expect(hashRoute?.merchant).toBe("Coffee");
+  });
   test("rejects invalid links and only returns data", () => {
     expect(parseQuickAddLink("https://example.test/#/ledger")).toBe(null);
     expect(

@@ -18,7 +18,7 @@ import {
   type BalanceSheetScreen,
   type InvestmentPortfolioView,
 } from "@/mygo";
-import { useGo, useWorkspace } from "@/lib/go";
+import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { money, percent } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -92,18 +92,23 @@ export default function InvestmentsPage() {
     currency: string;
   } | null>(null);
   const [portfolioView, setPortfolioView] = useState<InvestmentPortfolioView | null>(null);
+  const [portfolioError, setPortfolioError] = useState<string | null>(null);
   const [refreshingQuotes, setRefreshingQuotes] = useState(false);
   const [filterClass, setFilterClass] = useState<string>("all");
-  const [banner, setBanner] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{ tone: "positive" | "negative"; text: string } | null>(null);
 
   const loadPortfolio = async () => {
+    setPortfolioError(null);
     try {
       const res = await Investments.portfolio(info?.as_of?.slice(0, 10) ?? "");
       if (res && Array.isArray(res.positions)) {
         setPortfolioView(res);
       }
-    } catch {
-      // 预览/回退时保留 BalanceSheet 证券持仓
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/not bound|was not recorded|404/i.test(msg)) {
+        setPortfolioError(msg || "实时交易持仓读取失败");
+      }
     }
   };
 
@@ -133,45 +138,116 @@ export default function InvestmentsPage() {
     return holdings.filter((a) => a.asset_class === filterClass);
   }, [holdings, filterClass]);
 
+  const v22Positions = portfolioView?.positions ?? [];
+  const holdingAssetIds = useMemo(
+    () => new Set(holdings.map((h) => h.asset_id)),
+    [holdings],
+  );
+  const unlinkedV22Positions = useMemo(
+    () => v22Positions.filter((pos) => !pos.linked_asset_id || !holdingAssetIds.has(pos.linked_asset_id)),
+    [v22Positions, holdingAssetIds],
+  );
+  const totalHoldingsCount = holdings.length + unlinkedV22Positions.length;
+
   const summary = useMemo(() => {
-    let totalValue = 0;
-    let totalCost = 0;
-    let knownCostCount = 0;
-    let staleCount = 0;
-    const byClass = new Map<string, number>();
+    let staleCount = portfolioView?.stale_count ?? 0;
+    const byCurrency = new Map<
+      string,
+      { value: number; cost: number; knownCostCount: number; count: number }
+    >();
+    const byClassCny = new Map<string, number>();
+
+    const addBucket = (
+      rawCurrency: string | undefined,
+      valueMinor: number | null | undefined,
+      costMinor: number | null | undefined,
+    ) => {
+      const cur = (rawCurrency || "CNY").trim().toUpperCase() || "CNY";
+      const prev = byCurrency.get(cur) ?? { value: 0, cost: 0, knownCostCount: 0, count: 0 };
+      prev.count += 1;
+      if (valueMinor != null) prev.value += valueMinor;
+      if (costMinor != null) {
+        prev.cost += costMinor;
+        prev.knownCostCount += 1;
+      }
+      byCurrency.set(cur, prev);
+      return cur;
+    };
 
     for (const h of holdings) {
       if (h.valuation_status === "stale") staleCount++;
-      if (h.market_value_minor != null) {
-        totalValue += h.market_value_minor;
-        byClass.set(h.asset_class, (byClass.get(h.asset_class) ?? 0) + h.market_value_minor);
-      }
-      if (h.cost_minor != null) {
-        totalCost += h.cost_minor;
-        knownCostCount++;
+      const cur = addBucket(h.currency, h.market_value_minor, h.cost_minor);
+      if (h.market_value_minor != null && cur === "CNY") {
+        byClassCny.set(h.asset_class, (byClassCny.get(h.asset_class) ?? 0) + h.market_value_minor);
       }
     }
-    const unrealized = knownCostCount > 0 ? totalValue - totalCost : null;
+
+    for (const pos of unlinkedV22Positions) {
+      const costMinor = pos.total_cost_minor > 0 ? pos.total_cost_minor : null;
+      const cur = addBucket(pos.currency, pos.market_value_minor, costMinor);
+      const cls = pos.asset_class || "equity";
+      if (pos.market_value_minor != null && cur === "CNY") {
+        byClassCny.set(cls, (byClassCny.get(cls) ?? 0) + pos.market_value_minor);
+      }
+    }
+
+    const currencyEntries = [...byCurrency.entries()].sort((a, b) => {
+      if (a[0] === "CNY") return -1;
+      if (b[0] === "CNY") return 1;
+      return b[1].value - a[1].value;
+    });
+    const primaryCurrency = currencyEntries[0]?.[0] ?? "CNY";
+    const primary = currencyEntries[0]?.[1] ?? null;
+    const secondaryCurrencies = currencyEntries.slice(1);
+
+    const totalValue = primary && primary.count > 0 ? primary.value : null;
+    const totalCost = primary && primary.knownCostCount > 0 ? primary.cost : null;
+    const unrealized =
+      totalValue != null && totalCost != null ? totalValue - totalCost : null;
     const returnRatio =
-      unrealized != null && totalCost > 0 ? unrealized / totalCost : null;
-    const alloc = [...byClass.entries()]
+      unrealized != null && totalCost != null && totalCost > 0
+        ? unrealized / totalCost
+        : null;
+
+    const allocCurrency = primaryCurrency;
+    const allocSource = new Map<string, number>();
+    if (allocCurrency === "CNY") {
+      for (const [cls, v] of byClassCny.entries()) allocSource.set(cls, v);
+    } else {
+      for (const h of holdings) {
+        if ((h.currency || "CNY").toUpperCase() === allocCurrency && h.market_value_minor != null) {
+          allocSource.set(h.asset_class, (allocSource.get(h.asset_class) ?? 0) + h.market_value_minor);
+        }
+      }
+      for (const pos of unlinkedV22Positions) {
+        if ((pos.currency || "CNY").toUpperCase() === allocCurrency && pos.market_value_minor != null) {
+          const cls = pos.asset_class || "equity";
+          allocSource.set(cls, (allocSource.get(cls) ?? 0) + pos.market_value_minor);
+        }
+      }
+    }
+    const allocBase = [...allocSource.values()].reduce((s, v) => s + v, 0);
+    const alloc = [...allocSource.entries()]
       .map(([cls, minor]) => ({
         cls,
         label: ASSET_CLASS_LABEL[cls] ?? cls,
         minor,
-        ratio: totalValue > 0 ? minor / totalValue : 0,
+        ratio: allocBase > 0 ? minor / allocBase : 0,
       }))
       .sort((a, b) => b.minor - a.minor);
 
     return {
-      totalValue: holdings.length > 0 ? totalValue : null,
-      totalCost: knownCostCount > 0 ? totalCost : null,
+      primaryCurrency,
+      secondaryCurrencies,
+      totalValue,
+      totalCost,
       unrealized,
       returnRatio,
       staleCount,
       alloc,
+      allocCurrency,
     };
-  }, [holdings]);
+  }, [holdings, unlinkedV22Positions, portfolioView?.stale_count]);
 
   if (q.loading) {
     return (
@@ -189,10 +265,15 @@ export default function InvestmentsPage() {
     <div className="flex flex-col gap-5" data-testid="investments-page">
       {banner && (
         <div
-          role="status"
-          className="flex items-center justify-between gap-3 rounded-xl border border-positive/30 bg-positive-bg px-4 py-2.5 text-xs font-medium text-positive"
+          role={banner.tone === "negative" ? "alert" : "status"}
+          className={cn(
+            "flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium",
+            banner.tone === "negative"
+              ? "border-negative/35 bg-negative-bg text-negative"
+              : "border-positive/30 bg-positive-bg text-positive",
+          )}
         >
-          <span>{banner}</span>
+          <span>{banner.text}</span>
           <button
             type="button"
             onClick={() => setBanner(null)}
@@ -203,15 +284,31 @@ export default function InvestmentsPage() {
         </div>
       )}
 
+      {portfolioError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning-bg px-4 py-2.5 text-xs text-warning"
+        >
+          <span>实时交易持仓读取失败：{portfolioError}</span>
+          <Button type="button" size="xs" variant="outline" onClick={() => void loadPortfolio()}>
+            重试
+          </Button>
+        </div>
+      )}
+
       {/* Hero 总持仓与盈亏驾驶舱 */}
       <div className="grid gap-4 lg:grid-cols-12" data-bento-grid="true">
         <SpatialCard variant="hero" padding="hero" className="flex flex-col justify-between gap-5 lg:col-span-8">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">投资组合总市值（折合 CNY）</span>
+              <span className="text-xs font-medium text-muted-foreground">
+                {summary.secondaryCurrencies.length > 0
+                  ? `投资组合总市值（主币种 ${summary.primaryCurrency} · 多币种分列）`
+                  : `投资组合总市值（${summary.primaryCurrency}）`}
+              </span>
               <div className="flex flex-wrap items-baseline gap-3">
                 <span className="num text-3xl leading-none font-semibold tracking-tight text-foreground">
-                  {summary.totalValue != null ? money(summary.totalValue, "CNY") : "—"}
+                  {summary.totalValue != null ? money(summary.totalValue, summary.primaryCurrency) : "—"}
                 </span>
                 {summary.unrealized != null && (
                   <span
@@ -228,11 +325,19 @@ export default function InvestmentsPage() {
                       <ArrowDownRight className="size-3.5" aria-hidden="true" />
                     )}
                     {summary.unrealized >= 0 ? "+" : ""}
-                    {money(summary.unrealized, "CNY")}
+                    {money(summary.unrealized, summary.primaryCurrency)}
                     {summary.returnRatio != null && ` (${percent(summary.returnRatio, 1)})`}
                   </span>
                 )}
               </div>
+              {summary.secondaryCurrencies.length > 0 && (
+                <p className="num mt-1 text-xs text-muted-foreground">
+                  其他外币持仓：
+                  {summary.secondaryCurrencies
+                    .map(([cur, bucket]) => `${cur} ${money(bucket.value, cur)}`)
+                    .join(" · ")}
+                </p>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -246,15 +351,20 @@ export default function InvestmentsPage() {
                   setRefreshingQuotes(true);
                   try {
                     const res = await Investments.refreshQuotes([]);
+                    invalidateQueryCache();
                     await loadPortfolio();
                     q.reload();
                     const updated = res?.quotes?.length ?? 0;
                     const failed = res?.failures?.length ?? 0;
-                    setBanner(
-                      `已按需刷新行情：更新 ${updated} 项${failed > 0 ? `，${failed} 项保持原快照` : ""}`,
-                    );
+                    setBanner({
+                      tone: failed > 0 && updated === 0 ? "negative" : "positive",
+                      text: `已按需刷新行情：更新 ${updated} 项${failed > 0 ? `，${failed} 项保持原快照` : ""}`,
+                    });
                   } catch (err) {
-                    setBanner(err instanceof Error ? err.message : "刷新行情失败，已保留原估值快照");
+                    setBanner({
+                      tone: "negative",
+                      text: err instanceof Error ? err.message : "刷新行情失败，已保留原估值快照",
+                    });
                   } finally {
                     setRefreshingQuotes(false);
                   }
@@ -268,15 +378,15 @@ export default function InvestmentsPage() {
 
           <div className="grid grid-cols-1 gap-3 border-t border-border-hairline pt-4 min-[380px]:grid-cols-3">
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-xs text-muted-foreground">累计投入成本</span>
+              <span className="text-xs text-muted-foreground">累计投入成本（{summary.primaryCurrency}）</span>
               <span className="num truncate text-base font-semibold text-foreground">
-                {summary.totalCost != null ? money(summary.totalCost, "CNY") : "待录入"}
+                {summary.totalCost != null ? money(summary.totalCost, summary.primaryCurrency) : "待录入"}
               </span>
             </div>
             <div className="flex min-w-0 flex-col gap-0.5">
               <span className="text-xs text-muted-foreground">持仓标的数</span>
               <span className="num truncate text-base font-semibold text-foreground">
-                {holdings.length} 项
+                {totalHoldingsCount} 项
               </span>
             </div>
             <div className="flex min-w-0 flex-col gap-0.5">
@@ -322,7 +432,7 @@ export default function InvestmentsPage() {
                       {b.label}
                     </span>
                     <span className="num font-medium text-muted-foreground">
-                      {percent(b.ratio, 1)} · {money(b.minor, "CNY")}
+                      {percent(b.ratio, 1)} · {money(b.minor, summary.allocCurrency)}
                     </span>
                   </li>
                 ))}
@@ -333,7 +443,7 @@ export default function InvestmentsPage() {
       </div>
 
       {/* 持仓列表或温润空态 */}
-      {holdings.length === 0 ? (
+      {totalHoldingsCount === 0 ? (
         <SpatialEmptyState
           icon={TrendingUp}
           title="开始记录你的投资持仓"
@@ -345,7 +455,7 @@ export default function InvestmentsPage() {
             </Button>
           }
         />
-      ) : (
+      ) : holdings.length > 0 ? (
         <SpatialCard variant="default" padding="default" className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
@@ -376,90 +486,101 @@ export default function InvestmentsPage() {
             </div>
           </div>
 
-          <div className="divide-y divide-border-hairline">
-            {filtered.map((h) => {
-              const pnl =
-                h.market_value_minor != null && h.cost_minor != null
-                  ? h.market_value_minor - h.cost_minor
-                  : null;
-              const pnlRatio =
-                pnl != null && h.cost_minor && h.cost_minor > 0 ? pnl / h.cost_minor : null;
+          {filtered.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border px-4 py-6 text-xs text-muted-foreground">
+              <span>当前分类下暂无持仓标的。</span>
+              <Button type="button" size="xs" variant="outline" onClick={() => setFilterClass("all")}>
+                查看全部持仓
+              </Button>
+            </div>
+          ) : (
+            <div className="divide-y divide-border-hairline">
+              {filtered.map((h) => {
+                const rowCurrency = h.currency || "CNY";
+                const pnl =
+                  h.market_value_minor != null && h.cost_minor != null
+                    ? h.market_value_minor - h.cost_minor
+                    : null;
+                const pnlRatio =
+                  pnl != null && h.cost_minor && h.cost_minor > 0 ? pnl / h.cost_minor : null;
 
-              const iconMeta = resolveHoldingIconMeta(h);
+                const iconMeta = resolveHoldingIconMeta(h);
 
-              return (
-                <div
-                  key={h.asset_id}
-                  className="flex flex-wrap items-center justify-between gap-3 py-3.5"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span data-holding-icon={iconMeta.kind} className="shrink-0">
-                      <YunshuIcon
-                        icon={iconMeta.icon}
-                        tone={iconMeta.tone}
-                        size="lg"
-                        decorative
-                      />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-sm font-semibold text-foreground">
-                          {h.name}
-                        </span>
-                        <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
-                          {ASSET_CLASS_LABEL[h.asset_class] ?? h.asset_class}
-                        </Badge>
-                        {h.currency && h.currency !== "CNY" && (
-                          <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px]">
-                            {h.currency}
+                return (
+                  <div
+                    key={h.asset_id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3.5"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span data-holding-icon={iconMeta.kind} className="shrink-0">
+                        <YunshuIcon
+                          icon={iconMeta.icon}
+                          tone={iconMeta.tone}
+                          size="lg"
+                          decorative
+                        />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-foreground">
+                            {h.name}
+                          </span>
+                          <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
+                            {ASSET_CLASS_LABEL[h.asset_class] ?? h.asset_class}
                           </Badge>
+                          {rowCurrency !== "CNY" && (
+                            <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px]">
+                              {rowCurrency}
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {h.liquidity || "T+1"}
+                          {h.valuation_at ? ` · 盘点于 ${h.valuation_at.slice(0, 10)}` : ""}
+                          {h.valuation_status === "stale" ? " · 估值待更新" : ""}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-4">
+                      <div className="text-right">
+                        <MoneyCell
+                          minor={h.market_value_minor}
+                          currency={rowCurrency}
+                          whole={false}
+                          className="block text-sm font-semibold text-foreground"
+                        />
+                        {pnl != null ? (
+                          <span
+                            className={cn(
+                              "num block text-xs font-medium",
+                              pnl >= 0 ? "text-positive" : "text-negative",
+                            )}
+                          >
+                            {pnl >= 0 ? "+" : ""}
+                            {money(pnl, rowCurrency)}
+                            {pnlRatio != null ? ` (${percent(pnlRatio, 1)})` : ""}
+                          </span>
+                        ) : (
+                          <span className="block text-xs text-muted-foreground">成本未录入</span>
                         )}
                       </div>
-                      <p className="text-xs text-muted-foreground">
-                        {h.liquidity || "T+1"}
-                        {h.valuation_at ? ` · 盘点于 ${h.valuation_at.slice(0, 10)}` : ""}
-                        {h.valuation_status === "stale" ? " · 估值待更新" : ""}
-                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setCheckinAsset(h)}
+                      >
+                        更新净值
+                      </Button>
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-4">
-                    <div className="text-right">
-                      <MoneyCell
-                        minor={h.market_value_minor}
-                        whole={false}
-                        className="block text-sm font-semibold text-foreground"
-                      />
-                      {pnl != null ? (
-                        <span
-                          className={cn(
-                            "num block text-xs font-medium",
-                            pnl >= 0 ? "text-positive" : "text-negative",
-                          )}
-                        >
-                          {pnl >= 0 ? "+" : ""}
-                          {money(pnl, "CNY")}
-                          {pnlRatio != null ? ` (${percent(pnlRatio, 1)})` : ""}
-                        </span>
-                      ) : (
-                        <span className="block text-xs text-muted-foreground">成本未录入</span>
-                      )}
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCheckinAsset(h)}
-                    >
-                      更新净值
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </SpatialCard>
-      )}
+      ) : null}
 
       {portfolioView && portfolioView.positions.length > 0 && (
         <SpatialCard variant="default" padding="default" className="flex flex-col gap-3" data-testid="investments-v22-positions">
@@ -539,7 +660,8 @@ export default function InvestmentsPage() {
         onClose={() => setInstrumentDialogOpen(false)}
         onSuccess={(msg) => {
           setInstrumentDialogOpen(false);
-          setBanner(msg);
+          setBanner({ tone: "positive", text: msg });
+          invalidateQueryCache();
           void loadPortfolio();
           q.reload();
         }}
@@ -556,7 +678,8 @@ export default function InvestmentsPage() {
           onClose={() => setTradeTarget(null)}
           onSuccess={(msg) => {
             setTradeTarget(null);
-            setBanner(msg);
+            setBanner({ tone: "positive", text: msg });
+            invalidateQueryCache();
             void loadPortfolio();
             q.reload();
           }}
@@ -570,7 +693,8 @@ export default function InvestmentsPage() {
         initialKind="investment_physical"
         onClose={() => setWizardOpen(false)}
         onSuccess={(msg) => {
-          setBanner(msg);
+          setBanner({ tone: "positive", text: msg });
+          invalidateQueryCache();
           q.reload();
         }}
       />
@@ -585,7 +709,8 @@ export default function InvestmentsPage() {
           onClose={() => setCheckinAsset(null)}
           onUpdated={() => {
             setCheckinAsset(null);
-            setBanner("净值快照已更新");
+            setBanner({ tone: "positive", text: "净值快照已更新" });
+            invalidateQueryCache();
             q.reload();
           }}
         />

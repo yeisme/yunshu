@@ -130,7 +130,9 @@ function resolveInitialSettingsCategory(): SettingsCategory {
   const qIdx = window.location.hash.indexOf("?");
   if (qIdx >= 0) {
     const section = new URLSearchParams(window.location.hash.slice(qIdx + 1)).get("section");
+    if (section === "widgets") return "sync";
     if (
+      section === "appearance" ||
       section === "profiles" ||
       section === "sync" ||
       section === "keymap" ||
@@ -163,6 +165,15 @@ export default function SettingsPage({ onOpenLedgerForAccount }: SettingsPagePro
 
   useEffect(() => {
     const syncFromHash = () => {
+      if (!window.location.hash.startsWith("#/settings")) return;
+      const qIdx = window.location.hash.indexOf("?");
+      if (qIdx >= 0) {
+        const section = new URLSearchParams(window.location.hash.slice(qIdx + 1)).get("section");
+        if (section === "appearance") {
+          setActiveCategory("appearance");
+          return;
+        }
+      }
       const next = resolveInitialSettingsCategory();
       if (next !== "appearance") {
         setActiveCategory(next);
@@ -258,7 +269,8 @@ function SettingsContent({
     today.reload();
     entries.reload();
     sheet.reload();
-    setLiveAnnouncement("已刷新数据来源、账目与资产估值状态");
+    backups.reload();
+    setLiveAnnouncement("已刷新数据来源、账目、备份与资产估值状态");
   };
 
   const switchCategory = (next: SettingsCategory, announceText?: string) => {
@@ -287,7 +299,7 @@ function SettingsContent({
     tabRefs.current[nextCat]?.focus();
   };
 
-  if (today.loading && !today.data) {
+  if (today.loading && !today.data && activeCategory !== "sync" && activeCategory !== "data" && activeCategory !== "advanced" && activeCategory !== "appearance") {
     return (
       <div className="flex flex-col gap-4" aria-busy="true">
         <Skeleton className="h-14 w-full rounded-2xl" />
@@ -298,17 +310,13 @@ function SettingsContent({
       </div>
     );
   }
-  if (today.error || !today.data) {
-    return (
-      <div className="flex flex-col gap-4">
-        <LoadError error={today.error} onRetry={refresh} />
-      </div>
-    );
-  }
 
-  const { data: d, meta } = today.data;
-  const asOf = meta.as_of;
-  const ledgerRows = ledgerFreshness(d.source_coverage.sources, asOf);
+  // 当账本读取失败（如数据库损坏待恢复或 PWA 尚未解锁）时，绝不封锁设置页本身，
+  // 保障用户仍可进入「数据与备份」「多端同步」「诊断」完成恢复或连接。
+  const d = today.data?.data ?? null;
+  const asOf = today.data?.meta.as_of ?? "";
+  const rawSources = d?.source_coverage.sources ?? [];
+  const ledgerRows = d ? ledgerFreshness(rawSources, asOf) : [];
   const connectedLedgerRows = ledgerRows.filter((r) => r.tier !== "never");
   const ledgerStaleRows = connectedLedgerRows.filter((r) => r.tier === "stale");
   const ledgerHealthyCount = connectedLedgerRows.length - ledgerStaleRows.length;
@@ -322,11 +330,12 @@ function SettingsContent({
 
   const totalAttentionCount = ledgerStaleRows.length + valuationStaleRows.length;
   const totalSourceItems = ledgerRows.length + valuationRows.length;
-  const sourceById = new Map(d.source_coverage.sources.map((s) => [s.source_id, s]));
+  const sourceById = new Map(rawSources.map((s) => [s.source_id, s]));
   const assetById = new Map((sheet.data?.assets ?? []).map((a) => [a.asset_id, a]));
 
-  const catTotalMinor = d.categories.reduce((s, c) => s + c.amount_minor, 0);
-  const catUncMinor = d.categories.find((c) => c.category_id === "uncategorized")?.amount_minor ?? 0;
+  const catList = d?.categories ?? [];
+  const catTotalMinor = catList.reduce((s, c) => s + c.amount_minor, 0);
+  const catUncMinor = catList.find((c) => c.category_id === "uncategorized")?.amount_minor ?? 0;
   const categorizedPct = catTotalMinor > 0 ? percent((catTotalMinor - catUncMinor) / catTotalMinor, 1) : "—";
 
   const openSourceDetail = (source: Source | null, row: FreshnessRow) => {
@@ -469,9 +478,12 @@ function SettingsContent({
           </button>
         </div>
         <span className="num text-xs text-muted-foreground" data-testid="settings-asof">
-          数据截至 {mmdd(asOf)} {timeHM(asOf)}
+          {asOf ? `数据截至 ${mmdd(asOf)} ${timeHM(asOf)}` : "账本暂未就绪"}
         </span>
       </SpatialCard>
+      {today.error && (
+        <LoadError error={today.error} onRetry={refresh} />
+      )}
 
       {/* macOS System Settings 双栏主体：左粘性分类栏 + 右 Spatial 卡片内容区 */}
       <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
@@ -534,6 +546,10 @@ function SettingsContent({
               <p className="text-xs text-muted-foreground">{activeSpec.hint}</p>
             </div>
           </div>
+
+          {today.error && (
+            <LoadError error={today.error} onRetry={refresh} layout="banner" />
+          )}
 
           {activeCategory === "appearance" && (
             <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general" data-testid="settings-panel-general" className="flex flex-col gap-4">
@@ -657,7 +673,7 @@ function SettingsContent({
                   ) : (
                     <div id="settings-sources-full" data-testid="settings-sources-full" className={cn("border-t border-border-hairline pt-4", INNER_CARD_RESET, HIDE_INNER_HEADER)}>
                       <SourcesSection
-                        sources={d.source_coverage.sources}
+                        sources={rawSources}
                         asOf={asOf}
                         assets={sheet.data?.assets ?? null}
                         liabilities={sheet.data?.liabilities ?? null}
@@ -709,7 +725,7 @@ function SettingsContent({
                       onAction={entries.reload}
                     />
                   ) : entries.data ? (
-                    <ExportSection rows={rows} asOf={asOf} categories={d.categories} sources={d.source_coverage.sources} dataset={info?.dataset} />
+                    <ExportSection rows={rows} asOf={asOf} categories={catList} sources={rawSources} dataset={info?.dataset} />
                   ) : (
                     <Skeleton className="h-48 w-full rounded-xl" />
                   )}
@@ -761,7 +777,7 @@ function SettingsContent({
                   {rulesExpanded && (
                     <div id="settings-rules-panel" data-testid="rules-expanded-panel" className="mt-3 flex flex-col gap-5 border-t border-border-hairline pt-4">
                       <div className={cn(INNER_CARD_RESET, "[&_.border-card]:border-background")}>
-                        <CoverageSection categories={d.categories} />
+                        <CoverageSection categories={catList} />
                       </div>
                       <div className={cn("border-t border-border-hairline pt-4", INNER_CARD_RESET, HIDE_INNER_HEADER)}>
                         {entries.error ? (
@@ -769,7 +785,7 @@ function SettingsContent({
                         ) : entries.loading && !entries.data ? (
                           <Skeleton className="h-48 w-full rounded-xl" />
                         ) : (
-                          <RulesSection rows={rows} categories={d.categories} onDataChanged={refresh} />
+                          <RulesSection rows={rows} categories={catList} onDataChanged={refresh} />
                         )}
                       </div>
                     </div>
@@ -786,7 +802,7 @@ function SettingsContent({
                   {entries.error ? (
                     <EmptyState variant="sync_failed" layout="banner" title="确认历史暂时不可用" description="账目行读取失败；请重试后再查看同步与确认记录。" onAction={entries.reload} />
                   ) : entries.data ? (
-                    <HistorySection rows={rows} sources={d.source_coverage.sources} comparison={d.comparison} />
+                    <HistorySection rows={rows} sources={rawSources} comparison={d?.comparison ?? null} />
                   ) : (
                     <Skeleton className="h-20 w-full rounded-xl" />
                   )}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, X } from "lucide-react";
-import { Accounts } from "@/mygo";
+import { Accounts, FX } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import {
   Drawer,
@@ -10,12 +10,20 @@ import {
 } from "@/components/ui/drawer";
 import { Input } from "@/components/ui/input";
 import {
+  categoryCompatibleWithDirection,
+  useCategories,
+} from "@/lib/categories";
+import {
   ENTRY_CURRENCY_OPTIONS,
   formatCurrencyAmount,
   formatMinorDecimal,
   parseMinorAmount,
 } from "@/lib/fx";
-import { submitCapture, useOfflineQueueSummary } from "@/lib/offline-queue";
+import {
+  discardItem,
+  submitCapture,
+  useOfflineQueueSummary,
+} from "@/lib/offline-queue";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import {
   readQuickEntryAccounts,
@@ -42,6 +50,8 @@ export interface MobileQuickEntryPrefill {
   currency?: string;
   confirmOnSave?: boolean;
   date?: string;
+  /** 从离线队列「编辑后重试」打开时携带，新记录提交/入队成功后移除原失败记录。 */
+  replaceQueueItemId?: string;
 }
 
 type Account = CachedQuickAccount;
@@ -140,12 +150,30 @@ export function MobileQuickEntrySheet({
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [idempotencyKey, setIdempotencyKey] = useState(makeIdempotencyKey);
+  const [hasUsableFxRate, setHasUsableFxRate] = useState(false);
   const directionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const accountRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const categoryRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const { activeCategories } = useCategories();
+
+  const availableCategories = useMemo(() => {
+    const filtered = activeCategories.filter((c) =>
+      categoryCompatibleWithDirection(c.kind, direction),
+    );
+    if (filtered.length > 0) {
+      return filtered.slice(0, 12).map((c) => ({ id: c.category_id, name: c.name }));
+    }
+    if (direction === "expense" || direction === "refund") {
+      return SYSTEM_CATEGORIES.slice(0, 8).map((c) => ({
+        id: c.id,
+        name: c.name,
+      }));
+    }
+    return [];
+  }, [activeCategories, direction]);
 
   const selectedAccount = accounts.find((account) => account.id === accountId);
-  const fxUnavailable = shouldForceUnconfirmed(currency);
+  const fxUnavailable = shouldForceUnconfirmed(currency, hasUsableFxRate);
   const displayedAccounts = useMemo(() => {
     const normalizedSearch = accountSearch.trim().toLocaleLowerCase();
     return accounts
@@ -209,6 +237,34 @@ export function MobileQuickEntrySheet({
   }, [selectedAccount]);
 
   useEffect(() => {
+    if (!open || currency.toUpperCase() === "CNY") {
+      setHasUsableFxRate(false);
+      return;
+    }
+    let alive = true;
+    const asOfDate = prefill?.date || clickedAtShanghai().slice(0, 10);
+    void FX.lookupDateRate(currency.toUpperCase(), "CNY", asOfDate)
+      .then((res) => {
+        if (!alive) return;
+        const rate = (res as { rate_micro?: number; found?: boolean } | null);
+        setHasUsableFxRate(Boolean(rate && ((rate.rate_micro ?? 0) > 0 || rate.found)));
+      })
+      .catch(() => {
+        if (alive) setHasUsableFxRate(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, currency, prefill?.date]);
+
+  useEffect(() => {
+    if (availableCategories.length === 0) return;
+    if (!availableCategories.some((c) => c.id === categoryId)) {
+      setCategoryId(availableCategories[0]!.id);
+    }
+  }, [availableCategories, categoryId]);
+
+  useEffect(() => {
     if (fxUnavailable && confirmOnSave) setConfirmOnSave(false);
   }, [confirmOnSave, fxUnavailable]);
 
@@ -240,11 +296,12 @@ export function MobileQuickEntrySheet({
       direction,
       is_refund: direction === "refund",
       merchant_name: merchant.trim() || undefined,
-      category_id: direction === "expense" ? categoryId : undefined,
+      category_id: availableCategories.length > 0 ? categoryId || undefined : undefined,
       account_id: accountId || undefined,
       note: note.trim() || undefined,
-      status: "pending" as const,
-      pending_reason: "missing_evidence" as const,
+      ...(confirmOnSave
+        ? { status: "confirmed" as const }
+        : { status: "pending" as const, pending_reason: "missing_evidence" as const }),
     };
     const outcome = await submitCapture(
       confirmOnSave ? "Ledger.CreateEntryConfirmed" : "Ledger.CreateEntry",
@@ -255,6 +312,9 @@ export function MobileQuickEntrySheet({
     if (outcome.kind === "rejected") {
       setError(outcome.message);
       return;
+    }
+    if (prefill?.replaceQueueItemId) {
+      void discardItem(prefill.replaceQueueItemId).catch(() => undefined);
     }
     if (outcome.kind === "committed" && outcome.entry_id)
       onCreated?.(outcome.entry_id);
@@ -367,15 +427,22 @@ export function MobileQuickEntrySheet({
             <select
               data-testid="mqe-currency-chip"
               aria-label="币种"
-              disabled={Boolean(selectedAccount)}
               value={currency}
-              onChange={(event) => setCurrency(event.target.value)}
+              onChange={(event) => {
+                const nextCur = event.target.value;
+                setCurrency(nextCur);
+                if (
+                  selectedAccount &&
+                  selectedAccount.currency.toUpperCase() !== nextCur.toUpperCase()
+                ) {
+                  setAccountId("");
+                }
+              }}
               className="min-h-11 rounded-full border border-border bg-muted px-3 text-sm font-medium text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               {currencyOptions.map((option) => (
                 <option key={option.code} value={option.code}>
                   {option.code}
-                  {selectedAccount ? " · 跟随账户币种" : ""}
                 </option>
               ))}
             </select>
@@ -480,13 +547,13 @@ export function MobileQuickEntrySheet({
               </div>
             </div>
           )}
-          {direction === "expense" && (
+          {availableCategories.length > 0 && (
             <div
               role="radiogroup"
               aria-label="分类"
               className="grid grid-cols-4 gap-2"
             >
-              {SYSTEM_CATEGORIES.slice(0, 8).map((category, index) => (
+              {availableCategories.map((category, index) => (
                 <button
                   key={category.id}
                   ref={(element) => {
@@ -499,7 +566,7 @@ export function MobileQuickEntrySheet({
                   onClick={() => setCategoryId(category.id)}
                   onKeyDown={(event) => {
                     const next = moveRadio(
-                      SYSTEM_CATEGORIES.slice(0, 8).map((item) => item.id),
+                      availableCategories.map((item) => item.id),
                       categoryId,
                       event.key,
                     );
@@ -508,10 +575,10 @@ export function MobileQuickEntrySheet({
                     setCategoryId(next);
                   }}
                   className={cn(
-                    "min-h-11 rounded-lg border text-xs",
+                    "min-h-11 truncate rounded-lg border px-1.5 text-xs",
                     categoryId === category.id
-                      ? "border-primary bg-primary/10"
-                      : "border-border",
+                      ? "border-primary bg-primary/10 font-medium text-primary"
+                      : "border-border text-foreground",
                   )}
                 >
                   {category.name}

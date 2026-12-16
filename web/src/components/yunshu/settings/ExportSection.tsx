@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
-import { Check, Download, FileSpreadsheet, FileText, Info } from "lucide-react";
+import { Check, Copy, Download, FileSpreadsheet, FileText, Info } from "lucide-react";
 import type { CategoryShare, EntryRow, Source } from "@/mygo";
 import { addDays, addMonths, money, percent, timeHM } from "@/lib/format";
+import { currencyExponent } from "@/lib/fx";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -80,7 +81,40 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function buildCsv(rows: EntryRow[]): { content: string; lineCount: number } {
+/** 按币种真实小数位（JPY/KRW=0、CNY/USD=2、KWD=3）使用整数格式化金额，避免浮点漂移或 100× 错位。 */
+export function formatMinorExact(minor: number, currency: string): string {
+  const exp = currencyExponent(currency) ?? 2;
+  const neg = minor < 0;
+  const abs = Math.abs(Math.trunc(minor));
+  if (exp === 0) return `${neg ? "-" : ""}${abs}`;
+  const scale = 10 ** exp;
+  const whole = Math.floor(abs / scale);
+  const frac = String(abs % scale).padStart(exp, "0");
+  return `${neg ? "-" : ""}${whole}.${frac}`;
+}
+
+function sumByCurrency(rows: EntryRow[]): Array<{ currency: string; minor: number }> {
+  const byCur = new Map<string, number>();
+  for (const r of rows) {
+    const cur = (r.currency || "CNY").trim().toUpperCase() || "CNY";
+    byCur.set(cur, (byCur.get(cur) ?? 0) + r.amount_minor);
+  }
+  return [...byCur.entries()]
+    .map(([currency, minor]) => ({ currency, minor }))
+    .sort((a, b) => {
+      if (a.currency === "CNY") return -1;
+      if (b.currency === "CNY") return 1;
+      return a.currency.localeCompare(b.currency);
+    });
+}
+
+function formatRowsTotal(rows: EntryRow[]): string {
+  if (rows.length === 0) return "—";
+  const totals = sumByCurrency(rows);
+  return totals.map((t) => money(t.minor, t.currency)).join(" + ");
+}
+
+export function buildCsv(rows: EntryRow[]): { content: string; lineCount: number } {
   const header = [
     "业务日期",
     "发生时间",
@@ -90,13 +124,13 @@ function buildCsv(rows: EntryRow[]): { content: string; lineCount: number } {
     "方向",
     "状态",
     "待确认原因",
-    "金额(元)",
+    "金额(原币种)",
     "币种",
     "账目ID",
     "版本号",
   ].join(",");
   const body = rows.map((r) => {
-    const amountYuan = (r.amount_minor / 100).toFixed(2);
+    const amountExact = formatMinorExact(r.amount_minor, r.currency);
     const reason = r.pending_reason ? (PENDING_LABEL[r.pending_reason] ?? r.pending_reason) : "";
     return [
       r.business_date,
@@ -107,7 +141,7 @@ function buildCsv(rows: EntryRow[]): { content: string; lineCount: number } {
       DIRECTION_LABEL[r.direction] ?? r.direction,
       STATUS_LABEL[r.status] ?? r.status,
       csvEscape(reason),
-      amountYuan,
+      amountExact,
       r.currency,
       r.entry_id,
       String(r.revision),
@@ -140,32 +174,33 @@ export function buildMarkdownReport({
   const expenseConfirmed = confirmed.filter((r) => r.direction === "expense");
   const incomeConfirmed = confirmed.filter((r) => r.direction === "income");
   const refundConfirmed = confirmed.filter((r) => r.direction === "refund");
-  const sum = (xs: EntryRow[]) => xs.reduce((acc, r) => acc + r.amount_minor, 0);
+  const expenseByCurrency = sumByCurrency(expenseConfirmed);
+  const singleExpenseCurrency =
+    expenseByCurrency.length === 1 ? expenseByCurrency[0]!.currency : null;
+  const totalExpenseSingle =
+    singleExpenseCurrency != null ? expenseByCurrency[0]!.minor : 0;
 
-  const totalExpense = sum(expenseConfirmed);
-  const totalIncome = sum(incomeConfirmed);
-  const totalRefund = sum(refundConfirmed);
-  const totalPending = sum(pending);
-
-  const byCat = new Map<string, { name: string; count: number; amount: number }>();
+  const byCat = new Map<string, { name: string; count: number; rows: EntryRow[]; sortMinor: number }>();
   for (const r of expenseConfirmed) {
     const key = r.category_id ?? "uncategorized";
-    const cur = byCat.get(key) ?? { name: r.category_name || "未归类", count: 0, amount: 0 };
+    const cur = byCat.get(key) ?? { name: r.category_name || "未归类", count: 0, rows: [], sortMinor: 0 };
     cur.count += 1;
-    cur.amount += r.amount_minor;
+    cur.rows.push(r);
+    cur.sortMinor += r.amount_minor;
     byCat.set(key, cur);
   }
-  const catRows = [...byCat.values()].sort((a, b) => b.amount - a.amount);
+  const catRows = [...byCat.values()].sort((a, b) => b.sortMinor - a.sortMinor);
 
-  const byMerchant = new Map<string, { name: string; count: number; amount: number }>();
+  const byMerchant = new Map<string, { name: string; count: number; rows: EntryRow[]; sortMinor: number }>();
   for (const r of expenseConfirmed) {
     const name = r.merchant_name ?? "未知商户";
-    const cur = byMerchant.get(name) ?? { name, count: 0, amount: 0 };
+    const cur = byMerchant.get(name) ?? { name, count: 0, rows: [], sortMinor: 0 };
     cur.count += 1;
-    cur.amount += r.amount_minor;
+    cur.rows.push(r);
+    cur.sortMinor += r.amount_minor;
     byMerchant.set(name, cur);
   }
-  const merchantRows = [...byMerchant.values()].sort((a, b) => b.amount - a.amount).slice(0, 10);
+  const merchantRows = [...byMerchant.values()].sort((a, b) => b.sortMinor - a.sortMinor).slice(0, 10);
 
   const lines: string[] = [
     `# 云枢账本导出报告（${range.from} 至 ${range.to}）`,
@@ -177,13 +212,13 @@ export function buildMarkdownReport({
     "",
     "## 一、收支汇总（仅已确认）",
     "",
-    `- 已确认支出：${expenseConfirmed.length > 0 ? money(totalExpense) : "—"}`,
-    `- 已确认收入：${incomeConfirmed.length > 0 ? money(totalIncome) : "—"}`,
-    `- 已确认退款：${refundConfirmed.length > 0 ? money(totalRefund) : "—"}`,
+    `- 已确认支出：${formatRowsTotal(expenseConfirmed)}`,
+    `- 已确认收入：${formatRowsTotal(incomeConfirmed)}`,
+    `- 已确认退款：${formatRowsTotal(refundConfirmed)}`,
   ];
 
   if (includePending) {
-    lines.push(`- 待确认（不计入正式合计）：${pending.length} 笔 · ${pending.length > 0 ? money(totalPending) : "—"}`);
+    lines.push(`- 待确认（不计入正式合计）：${pending.length} 笔 · ${formatRowsTotal(pending)}`);
   }
 
   lines.push("", "## 二、分类支出明细（已确认）", "");
@@ -192,8 +227,11 @@ export function buildMarkdownReport({
   } else {
     lines.push("| 分类 | 笔数 | 金额 | 占比 |", "| --- | ---: | ---: | ---: |");
     for (const c of catRows) {
-      const share = totalExpense > 0 ? percent(c.amount / totalExpense, 1) : "—";
-      lines.push(`| ${mdCell(c.name)} | ${c.count} | ${money(c.amount)} | ${share} |`);
+      const share =
+        singleExpenseCurrency != null && totalExpenseSingle > 0
+          ? percent(c.sortMinor / totalExpenseSingle, 1)
+          : "—";
+      lines.push(`| ${mdCell(c.name)} | ${c.count} | ${formatRowsTotal(c.rows)} | ${share} |`);
     }
     lines.push("");
   }
@@ -201,7 +239,7 @@ export function buildMarkdownReport({
   if (merchantRows.length > 0) {
     lines.push("## 三、主要商户 Top 10（已确认支出）", "", "| 商户 | 笔数 | 金额 |", "| --- | ---: | ---: |");
     for (const m of merchantRows) {
-      lines.push(`| ${mdCell(m.name)} | ${m.count} | ${money(m.amount)} |`);
+      lines.push(`| ${mdCell(m.name)} | ${m.count} | ${formatRowsTotal(m.rows)} |`);
     }
     lines.push("");
   }
@@ -236,6 +274,14 @@ export function buildJsonExport({
 }): { content: string; lineCount: number } {
   const confirmed = rows.filter((r) => r.status === "confirmed");
   const pending = rows.filter((r) => r.status === "pending");
+  const confirmedExpense = confirmed.filter((r) => r.direction === "expense");
+  const expenseByCurrency = Object.fromEntries(
+    sumByCurrency(confirmedExpense).map((t) => [t.currency, t.minor]),
+  );
+  const singleCurrencyExpense =
+    Object.keys(expenseByCurrency).length <= 1
+      ? confirmedExpense.reduce((s, r) => s + r.amount_minor, 0)
+      : null;
   const payload = {
     schema: "yunshu-export-v1",
     exported_at: formatShanghaiISO(),
@@ -250,7 +296,8 @@ export function buildJsonExport({
       row_count: rows.length,
       confirmed_count: confirmed.length,
       pending_count: pending.length,
-      confirmed_expense_minor: confirmed.filter((r) => r.direction === "expense").reduce((s, r) => s + r.amount_minor, 0),
+      confirmed_expense_minor: singleCurrencyExpense,
+      confirmed_expense_by_currency: expenseByCurrency,
     },
     rows,
   };
@@ -312,11 +359,15 @@ export function ExportSection({
 
   const confirmedRows = useMemo(() => filtered.filter((r) => r.status === "confirmed"), [filtered]);
   const pendingRows = useMemo(() => filtered.filter((r) => r.status === "pending"), [filtered]);
-  const confirmedExpenseMinor = useMemo(
-    () => confirmedRows.filter((r) => r.direction === "expense").reduce((s, r) => s + r.amount_minor, 0),
+  const confirmedExpenseRows = useMemo(
+    () => confirmedRows.filter((r) => r.direction === "expense"),
     [confirmedRows],
   );
-  const pendingMinor = useMemo(() => pendingRows.reduce((s, r) => s + r.amount_minor, 0), [pendingRows]);
+  const confirmedExpenseDisplay = useMemo(
+    () => formatRowsTotal(confirmedExpenseRows),
+    [confirmedExpenseRows],
+  );
+  const pendingDisplay = useMemo(() => formatRowsTotal(pendingRows), [pendingRows]);
 
   const built = useMemo(() => {
     if (rangeError) return { content: "", lineCount: 0 };
@@ -342,6 +393,28 @@ export function ExportSection({
     document.body.removeChild(link);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     setStatusMessage(`已导出 ${fileName}（${filtered.length} 笔 · 约 ${built.lineCount} 行 · ${formatBytes(blob.size)}）`);
+  };
+
+  const handleCopyContent = async () => {
+    if (!canExport) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(built.content);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = built.content;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setStatusMessage(`已复制 ${meta.short} 文本内容（${filtered.length} 笔 · 约 ${built.lineCount} 行），可直接粘贴归档`);
+    } catch {
+      setStatusMessage("剪贴板复制失败，请使用「导出」按钮保存文件");
+    }
   };
 
   return (
@@ -523,8 +596,8 @@ export function ExportSection({
         </div>
         <div className="flex min-w-0 flex-col gap-0.5 px-3 py-2.5">
           <span className="text-xs text-muted-foreground">已确认支出</span>
-          <span className="num truncate text-base font-semibold">
-            {!rangeError && confirmedRows.length > 0 ? money(confirmedExpenseMinor) : "—"}
+          <span className="num truncate text-base font-semibold" title={confirmedExpenseDisplay}>
+            {!rangeError && confirmedExpenseRows.length > 0 ? confirmedExpenseDisplay : "—"}
           </span>
           <span className="num truncate text-xs text-muted-foreground">
             {rangeError ? "—" : `${confirmedRows.length} 笔已确认`}
@@ -535,8 +608,8 @@ export function ExportSection({
           <span className={cn("num truncate text-base font-semibold", !includePending && "text-muted-foreground")}>
             {!includePending ? "不导出" : rangeError ? "—" : `${pendingRows.length} 笔`}
           </span>
-          <span className="num truncate text-xs text-muted-foreground">
-            {!includePending ? "已按口径排除" : pendingRows.length > 0 ? money(pendingMinor) : "—"}
+          <span className="num truncate text-xs text-muted-foreground" title={pendingDisplay}>
+            {!includePending ? "已按口径排除" : pendingRows.length > 0 ? pendingDisplay : "—"}
           </span>
         </div>
       </div>
@@ -545,17 +618,30 @@ export function ExportSection({
         <span className="num min-w-0 truncate font-mono text-xs text-muted-foreground" title={fileName}>
           {fileName}
         </span>
-        <Button
-          type="button"
-          size="sm"
-          disabled={!canExport}
-          onClick={handleDownload}
-          data-testid="export-download-btn"
-          aria-label={`导出 ${meta.short} 文件 ${fileName}`}
-        >
-          <Download className="size-4" aria-hidden="true" />
-          导出 {meta.short}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!canExport}
+            onClick={() => void handleCopyContent()}
+            data-testid="export-copy-btn"
+          >
+            <Copy className="size-3.5" aria-hidden="true" />
+            复制内容
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={!canExport}
+            onClick={handleDownload}
+            data-testid="export-download-btn"
+            aria-label={`导出 ${meta.short} 文件 ${fileName}`}
+          >
+            <Download className="size-4" aria-hidden="true" />
+            导出 {meta.short}
+          </Button>
+        </div>
       </div>
 
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">

@@ -384,12 +384,11 @@ export function EntryFormDialog({
   const isEdit = mode === "edit";
   const isConfirmedEdit = isEdit && entry?.status === "confirmed";
   useEffect(() => { if (open && !isEdit) setConfirmOnSave(readDesktopConfirmOnSave()); }, [open, isEdit]);
-  const initialEditNote = "";
+  const initialEditNote = (entry as { note?: string | null } | undefined)?.note ?? "";
 
   const resetIdempotency = () => {
     idempotencyKeyRef.current = generateIdempotencyKey(isEdit ? "edit" : "create");
   };
-  useEffect(() => { if (open && !isEdit) { try { setConfirmOnSave(localStorage.getItem("yunshu.desktop.confirmOnSave.v1") === "1"); } catch { setConfirmOnSave(false); } } }, [open, isEdit]);
 
   const patchForm = (patch: Partial<FormState>, clearErrors?: readonly FieldErrorKey[]) => {
     setForm((prev) => ({ ...prev, ...patch }));
@@ -709,7 +708,10 @@ export function EntryFormDialog({
   }, [parsedAmount, parsedSettlementCny, form.currency]);
 
   const hasFreshLookupSnapshot = Boolean(fxLookup.result?.found && !fxLookup.result.stale && fxLookup.result.snapshot);
-  const confirmFxUnavailable = !isEdit && form.currency !== "CNY" && !hasFreshLookupSnapshot;
+  const hasExplicitFxSettlement =
+    (form.settlementChoice === "actual_billed" && parsedSettlementCny.ok) ||
+    (form.settlementChoice === "fx_snapshot" && (hasFreshLookupSnapshot || parsedInlineRate.ok));
+  const confirmFxUnavailable = !isEdit && form.currency !== "CNY" && !hasExplicitFxSettlement;
   useEffect(() => { if (confirmFxUnavailable && confirmOnSave) setConfirmOnSave(false); }, [confirmFxUnavailable, confirmOnSave]);
   const fxPreviewCnyMinor = useMemo(() => {
     if (!parsedAmount.ok || form.currency === "CNY") return null;
@@ -862,8 +864,9 @@ export function EntryFormDialog({
           direction: form.direction,
           is_refund: form.direction === "refund",
           merchant_name: trimmedMerchant,
-          status: "pending",
-          pending_reason: "missing_evidence",
+          ...(confirmOnSave
+            ? { status: "confirmed" }
+            : { status: "pending", pending_reason: "missing_evidence" }),
           ...(resolvedAccountId ? { account_id: resolvedAccountId } : {}),
           ...(resolvedCategoryId ? { category_id: resolvedCategoryId } : {}),
           ...(trimmedNote ? { note: trimmedNote } : {}),
@@ -872,7 +875,6 @@ export function EntryFormDialog({
         };
         const res = await (confirmOnSave ? createEntryConfirmed(req, { dataset: info?.dataset, accountOptions, accounts: allAccounts, allRows: existingRows }) : createEntry(req, { dataset: info?.dataset, accountOptions, accounts: allAccounts, allRows: existingRows }));
         writeDesktopConfirmOnSave(confirmOnSave);
-        try { localStorage.setItem("yunshu.desktop.confirmOnSave.v1", confirmOnSave ? "1" : "0"); } catch { /* storage unavailable */ }
         let attachedCount = 0;
         let vaultWarning = "";
         for (let i = 0; i < queuedFiles.length; i += 1) {
@@ -896,9 +898,10 @@ export function EntryFormDialog({
         }
 
         const formatted = formatCurrencyAmount(check.minor, form.currency, { symbol: true });
+        const statusSummary = confirmOnSave ? "已直接确认入账并计入统计" : "已加入待确认，确认后才计入合计";
         onSuccess(
           res as WriteResult,
-          `已记一笔 ${formatted} ${trimmedMerchant}（已加入待确认，确认后才计入合计${settlement ? "，已同步锁定人民币结算" : ""}${attachedCount > 0 ? `，已归档 ${attachedCount} 份凭证` : ""}）${vaultWarning ? `（凭证/备注提示：${vaultWarning}）` : ""}`,
+          `已记一笔 ${formatted} ${trimmedMerchant}（${statusSummary}${settlement ? "，已同步锁定人民币结算" : ""}${attachedCount > 0 ? `，已归档 ${attachedCount} 份凭证` : ""}）${vaultWarning ? `（凭证/备注提示：${vaultWarning}）` : ""}`,
         );
 
         clearQueuedFiles();
@@ -909,7 +912,7 @@ export function EntryFormDialog({
 
         if (keepOpen) {
           const kept = makeFormState({ currency: form.currency, direction: form.direction, businessDate: form.businessDate, accountValue: form.accountValue, settlementChoice: form.settlementChoice });
-          setSavedState((s) => ({ banner: `已加入待确认：${formatted} · ${trimmedMerchant}`, count: s.count + 1 }));
+          setSavedState((s) => ({ banner: `${confirmOnSave ? "已直接确认入账" : "已加入待确认"}：${formatted} · ${trimmedMerchant}`, count: s.count + 1 }));
           setForm(kept);
           setBaseline(kept);
           setMemoDraft({ ...EMPTY_MEMO_DRAFT, tags: [] });
@@ -933,7 +936,7 @@ export function EntryFormDialog({
             occurred_at: trimmedDate !== entry.business_date ? `${trimmedDate}T12:00:00+08:00` : undefined,
             merchant_name: trimmedMerchant,
             category_id: resolvedCategoryId ?? "",
-            note: trimmedNote,
+            ...(form.note !== baseline.note ? { note: trimmedNote } : {}),
             ...(resolvedAccountId ? { account_id: resolvedAccountId } : {}),
             ...(trimmedSource ? { reason: trimmedSource } : {}),
           };

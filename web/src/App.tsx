@@ -8,12 +8,14 @@ import {
   Eye,
   EyeOff,
   LayoutGrid,
+  Lock,
   Monitor,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   ReceiptText,
+  RefreshCw,
   RotateCcw,
   Search,
   Settings2,
@@ -84,7 +86,7 @@ import {
   type KeymapPlatform,
 } from "@/lib/keymap";
 import { useWorkspace } from "@/lib/go";
-import { isNativeMyGo } from "@/lib/go-rpc";
+import { EVENT_PWA_AUTH_REQUIRED, isNativeMyGo, isPwaAuthRequired } from "@/lib/go-rpc";
 import { cn } from "@/lib/utils";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
 import { MobileInstallPromptCard } from "@/components/yunshu/mobile/InstallGuideSheet";
@@ -135,14 +137,17 @@ const TITLE: Record<Route, string> = {
 const ROUTE_ALIASES: Record<string, Route> = {
   overview: "overview",
   today: "overview",
+  "quick-add": "overview",
   ledger: "ledger",
   accounts: "accounts",
   balance: "accounts",
   investments: "investments",
   recurring: "recurring",
   subs: "recurring",
+  subscriptions: "recurring",
   goals: "recurring",
   planning: "planning",
+  budgets: "planning",
   categories: "planning",
   agents: "agents",
   agent: "agents",
@@ -717,7 +722,15 @@ export default function App() {
   const sidebarIndicator = useRef<HTMLSpanElement>(null);
   const previousRoute = useRef(route);
 
-  const { info, scopeKey } = useWorkspace();
+  const {
+    info,
+    scopeKey,
+    loading: workspaceLoading,
+    error: workspaceError,
+    refresh: refreshWorkspace,
+    notifyDataChanged,
+  } = useWorkspace();
+  const [swUpdateReady, setSwUpdateReady] = useState(false);
   const { syncStatus, hostStatus, openConflictsCount, syncing, triggerPushPull } = useSyncOverview();
   const { resolved: resolvedTheme } = useTheme();
   const [layoutPrefs, updateLayoutPrefs] = useWorkspaceLayoutPrefs();
@@ -794,6 +807,12 @@ export default function App() {
   const [mobileQuickPrefill, setMobileQuickPrefill] = useState<MobileQuickEntryPrefill | null>(null);
 
   useEffect(() => {
+    const onSwUpdated = () => setSwUpdateReady(true);
+    window.addEventListener("yunshu:sw-updated", onSwUpdated);
+    return () => window.removeEventListener("yunshu:sw-updated", onSwUpdated);
+  }, []);
+
+  useEffect(() => {
     const parseQuickHash = () => {
       const hashPath = location.hash.split("?")[0] ?? "";
       const params = new URLSearchParams(location.hash.includes("?") ? location.hash.slice(location.hash.indexOf("?") + 1) : "");
@@ -802,6 +821,7 @@ export default function App() {
         hashPath === "#/sync/conflicts" ||
         (location.hash.startsWith("#/settings") && params.get("section") === "sync" && params.get("conflicts") === "1")
       ) {
+        setMobileQuickEntryOpen(false);
         try {
           sessionStorage.setItem("yunshu.settingsScrollTarget", "sync");
           sessionStorage.setItem("yunshu.openSyncConflicts", "1");
@@ -815,15 +835,59 @@ export default function App() {
         }
         return;
       }
+      if (location.href.startsWith("yunshu://sync/scan") || hashPath === "#/sync/scan") {
+        setMobileQuickEntryOpen(false);
+        try {
+          sessionStorage.setItem("yunshu.settingsScrollTarget", "sync");
+          sessionStorage.setItem("yunshu.syncTab", "client");
+        } catch {
+          // ignore storage errors
+        }
+        window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: "sync" } }));
+        window.dispatchEvent(new CustomEvent("yunshu:open-sync-scan"));
+        if (!location.hash.startsWith("#/settings")) {
+          location.hash = "#/settings?section=sync";
+        }
+        return;
+      }
       const parsed = parseQuickAddLink(location.href);
       if (parsed) {
-        setMobileQuickPrefill({ direction: parsed.direction, categoryId: parsed.categoryId, accountId: parsed.accountId, amountMinor: parsed.amountMinor, currency: parsed.currency, merchant: parsed.merchant, note: parsed.note, confirmOnSave: parsed.confirmOnSave, date: parsed.date });
+        setMobileQuickPrefill({
+          direction: parsed.direction,
+          categoryId: parsed.categoryId,
+          accountId: parsed.accountId,
+          amountMinor: parsed.amountMinor,
+          currency: parsed.currency,
+          merchant: parsed.merchant,
+          note: parsed.note,
+          confirmOnSave: parsed.confirmOnSave,
+          date: parsed.date,
+        });
         setMobileQuickEntryOpen(true);
-        history.replaceState(null, "", hashPath || "#/overview");
+        const normalizedPath = hashPath === "#/quick-add" || !hashPath ? "#/overview" : hashPath;
+        history.replaceState(null, "", normalizedPath);
+        return;
       }
+      // 导航到非快捷记账路由时自动收起先前打开的快捷记账抽屉，防止跨路由残留遮挡。
+      setMobileQuickEntryOpen(false);
       const section = params.get("section");
       if (section && location.hash.startsWith("#/settings")) {
-        sessionStorage.setItem("yunshu.settingsScrollTarget", section);
+        if (section === "widgets") {
+          try {
+            sessionStorage.setItem("yunshu.settingsScrollTarget", "sync");
+            sessionStorage.setItem("yunshu.syncTab", "widgets");
+          } catch {
+            // ignore storage errors
+          }
+          window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: "sync" } }));
+          window.dispatchEvent(new CustomEvent("yunshu:select-sync-tab", { detail: { tab: "widgets" } }));
+          return;
+        }
+        try {
+          sessionStorage.setItem("yunshu.settingsScrollTarget", section);
+        } catch {
+          // ignore storage errors
+        }
         if (
           section === "appearance" ||
           section === "profiles" ||
@@ -834,6 +898,15 @@ export default function App() {
           section === "advanced"
         ) {
           window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: section } }));
+        }
+        const tab = params.get("tab");
+        if (section === "sync" && (tab === "client" || tab === "host" || tab === "widgets")) {
+          try {
+            sessionStorage.setItem("yunshu.syncTab", tab);
+          } catch {
+            // ignore storage errors
+          }
+          window.dispatchEvent(new CustomEvent("yunshu:select-sync-tab", { detail: { tab } }));
         }
       }
     };
@@ -1245,6 +1318,11 @@ export default function App() {
                 : {
                     label: "记一笔",
                     onClick: () => {
+                      if (!info) {
+                        setMobileQuickPrefill(null);
+                        setMobileQuickEntryOpen(true);
+                        return;
+                      }
                       sessionStorage.setItem("yunshu.openCreate", "1");
                       window.dispatchEvent(new CustomEvent(EVENT_OPEN_QUICK_ENTRY));
                       if (route !== "overview" && route !== "ledger") {
@@ -1527,6 +1605,23 @@ export default function App() {
             />
           </div>
         </header>
+        {runtimeKind === "web" && (
+          <div className="mx-auto w-full max-w-[1880px] px-4 pt-2 md:px-[var(--density-main-pad)]">
+            <OfflineQueueBar />
+          </div>
+        )}
+        {swUpdateReady && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mx-auto flex w-full max-w-[1880px] items-center justify-between gap-2 px-4 pt-2 text-xs md:px-[var(--density-main-pad)]"
+          >
+            <span className="text-muted-foreground">云枢 Web 应用已更新到新版本</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => window.location.reload()}>
+              刷新启用
+            </Button>
+          </div>
+        )}
         <main
           id="main"
           tabIndex={-1}
@@ -1537,7 +1632,68 @@ export default function App() {
           )}
         >
           {/* 先确认数据集，切换后丢弃旧页面的结果、筛选和抽屉。设置页单独保留分区。 */}
-          {!info && route !== "settings" && <Skeleton className="h-96 w-full rounded-2xl" />}
+          {!info && route !== "settings" && (
+            workspaceLoading ? (
+              <Skeleton className="h-96 w-full rounded-2xl" />
+            ) : (
+              <div
+                data-testid="workspace-unavailable-card"
+                className="mx-auto my-8 flex max-w-md flex-col items-center gap-4 rounded-2xl border border-border bg-card p-6 text-center shadow-xs"
+              >
+                <span className="flex size-11 items-center justify-center rounded-2xl bg-primary/12 text-primary">
+                  <Lock className="size-5" aria-hidden="true" />
+                </span>
+                <div className="space-y-1">
+                  <h2 className="text-base font-semibold text-foreground">
+                    {isPwaAuthRequired() ? "需要连接并解锁云枢账本" : "暂时无法连接到云枢服务"}
+                  </h2>
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    {isPwaAuthRequired()
+                      ? "请先输入宿主机连接密码或扫码配对；离线状态下也可以先用快捷记账把账目加密暂存到本机。"
+                      : workspaceError || "请检查网络或确认电脑端 / yunshud 同步服务已启动。"}
+                  </p>
+                </div>
+                <div className="flex w-full flex-wrap justify-center gap-2">
+                  {runtimeKind === "web" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      data-testid="workspace-open-auth-btn"
+                      onClick={() =>
+                        window.dispatchEvent(new CustomEvent(EVENT_PWA_AUTH_REQUIRED))
+                      }
+                    >
+                      <Lock className="size-3.5" aria-hidden="true" />
+                      连接到同步服务
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-testid="workspace-offline-quick-btn"
+                    onClick={() => {
+                      setMobileQuickPrefill(null);
+                      setMobileQuickEntryOpen(true);
+                    }}
+                  >
+                    <Plus className="size-3.5" aria-hidden="true" />
+                    离线记一笔
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    data-testid="workspace-retry-connect-btn"
+                    onClick={() => void refreshWorkspace()}
+                  >
+                    <RefreshCw className="size-3.5" aria-hidden="true" />
+                    重新连接
+                  </Button>
+                </div>
+              </div>
+            )
+          )}
           {info && route !== "settings" && (
             <AppErrorBoundary key={`eb:${scopeKey}:${route}`} scope={TITLE[route]} onNavigateHome={() => go("overview")}>
               <Suspense key={scopeKey} fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
@@ -1621,8 +1777,6 @@ export default function App() {
         </div>
       </MobileMoreDrawer>
       <Suspense fallback={null}>
-        {runtimeKind === "web" && <OfflineQueueBar />}
-        {runtimeKind === "web" && <OfflineQueueBar />}
         {runtimeKind === "web" && <PwaAuthGate />}
         {searchMounted && scopeKey && <GlobalSearchPalette key={scopeKey} open={searchOpen}
           onOpenChange={setSearchOpen} onNavigate={path => { location.hash = path; }} />}
@@ -1633,6 +1787,7 @@ export default function App() {
             open={mobileQuickEntryOpen}
             onOpenChange={setMobileQuickEntryOpen}
             prefill={mobileQuickPrefill}
+            onCreated={() => notifyDataChanged()}
           />
         )}
       </Suspense>

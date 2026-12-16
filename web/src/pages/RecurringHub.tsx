@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Calculator, CalendarClock, Repeat, Target } from "lucide-react";
 import type { LoanScheduleRequest } from "@/mygo";
 import { BalanceSheet, type Liability, type LoanScheduleResult } from "@/mygo";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import {
@@ -92,7 +93,11 @@ export function buildLoanScheduleRequest(params: BuildLoanScheduleParams): LoanS
 function LoanAmortizationPanel() {
   const isMobile = useIsMobile();
   const { version } = useWorkspace();
-  const { data: balanceSheet } = useGo(() => BalanceSheet.snapshot(), [version], { cacheKey: "balance.snapshot" });
+  const {
+    data: balanceSheet,
+    error: balanceError,
+    reload: reloadBalanceSheet,
+  } = useGo(() => BalanceSheet.snapshot(), [version], { cacheKey: "balance.snapshot" });
   const loanLiabilities = useMemo<Liability[]>(
     () =>
       (balanceSheet?.liabilities ?? []).filter(
@@ -114,6 +119,7 @@ function LoanAmortizationPanel() {
   const [result, setResult] = useState<LoanScheduleResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
   const seqRef = useRef(0);
 
   const handleSelectLiability = (id: string) => {
@@ -203,6 +209,7 @@ function LoanAmortizationPanel() {
     prepayMonthStr,
     prepayMode,
     balanceSheet?.meta?.as_of,
+    retryTick,
   ]);
 
   const rows = result?.schedule ?? [];
@@ -225,6 +232,18 @@ function LoanAmortizationPanel() {
             <Calculator className="size-4 shrink-0 text-primary" aria-hidden="true" />
             <h2 className="min-w-0 text-base font-semibold text-foreground">房贷 / 分期摊还与提前还款试算</h2>
           </div>
+
+          {balanceError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning-bg px-3 py-2 text-xs text-warning"
+            >
+              <span>已有负债列表读取失败，仍可手动输入本金试算。</span>
+              <Button type="button" size="xs" variant="outline" onClick={reloadBalanceSheet}>
+                重试
+              </Button>
+            </div>
+          )}
 
           {loanLiabilities.length > 0 && (
             <div className="flex min-w-0 flex-col gap-1.5">
@@ -370,9 +389,20 @@ function LoanAmortizationPanel() {
           </div>
 
           {error && (
-            <p role="alert" className="rounded-xl border border-negative/30 bg-negative-bg px-3 py-2 text-xs text-negative">
-              试算失败：{error}
-            </p>
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-negative/30 bg-negative-bg px-3 py-2 text-xs text-negative"
+            >
+              <span>试算失败：{error}</span>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setRetryTick((t) => t + 1)}
+              >
+                重试
+              </Button>
+            </div>
           )}
 
           <div className="min-w-0 border-t border-border-hairline pt-3">
