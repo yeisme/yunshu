@@ -16,9 +16,11 @@ import (
 )
 
 // syncCustodyFactory returns the TokenCustody used by CLI `yunshu sync` commands.
+// CLI invocations are short-lived processes, so persistent OS custody is required
+// instead of silently falling back to ephemeral in-memory storage that disappears on exit.
 // Tests override this to inject an isolated in-memory custody without touching OS keychains.
 var syncCustodyFactory = func() syncclient.TokenCustody {
-	return syncclient.NewFallbackCustody(syncclient.DefaultCustody())
+	return syncclient.DefaultCustody()
 }
 
 func (r *completeRunner) cmdSync(ctx context.Context, args []string) int {
@@ -79,6 +81,13 @@ func (r *completeRunner) syncErr(err error) int {
 		return r.fail(app.WrapError(app.CodeInvalidArgument, false, err.Error(), err))
 	case errors.Is(err, syncclient.ErrConflictNotFound):
 		return r.fail(app.WrapError(app.CodeNotFound, false, err.Error(), err))
+	case errors.Is(err, syncclient.ErrCustodyUnavailable):
+		return r.fail(app.WrapError(
+			app.CodeStorageUnavailable,
+			true,
+			"系统密钥链不可用（如 macOS 钥匙串已锁定或当前为无界面会话），无法持久化同步凭据；请先解锁系统钥匙串或在「云枢.app」中完成配对",
+			err,
+		))
 	case errors.Is(err, syncclient.ErrDecryptFailed):
 		return r.fail(app.WrapError(app.CodePermissionDenied, false, err.Error(), err))
 	default:

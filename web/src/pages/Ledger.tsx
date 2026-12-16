@@ -1165,42 +1165,42 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
         {liveAnnouncement}
       </div>
 
-      {/* 人类复核与核心操作条（Agent-First 精简顶部，替代旧版双层工具栏 + NLP 快记条） */}
+      {/* 人类复核与核心操作条 */}
       <div
         data-testid="ledger-review-bar"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 sm:px-3.5 sm:py-2.5"
       >
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           {pendingCount > 0 ? (
             <button
               type="button"
               data-testid="ledger-pending-pill"
               onClick={handleGoToPending}
-              className="num inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-warning/40 bg-warning-bg px-3 text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10"
+              className="num inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-warning/40 bg-warning-bg px-2.5 text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-3"
             >
               <ClockAlert className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>待核对 {pendingCount} 笔</span>
+              <span>待核对 {pendingCount}</span>
             </button>
           ) : (
             <span
               data-testid="ledger-pending-pill"
-              className="num inline-flex h-8 items-center gap-1.5 rounded-full border border-positive/30 bg-positive-bg px-3 text-xs font-medium text-positive max-md:h-10"
+              className="num inline-flex h-8 items-center gap-1.5 rounded-full border border-positive/30 bg-positive-bg px-2.5 text-xs font-medium text-positive sm:px-3"
             >
               <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>0 笔待核对</span>
+              <span>已全部核对</span>
             </span>
           )}
           <a
             href="#/agents"
             data-testid="ledger-agents-link"
-            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10"
+            className="hidden h-8 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-flex"
           >
             <Bot className="size-3.5 shrink-0" aria-hidden="true" />
             <span>Agent 连接</span>
           </a>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <div
             role="group"
             aria-label="切换流水视图"
@@ -1212,7 +1212,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
               data-testid="ledger-view-list"
               onClick={() => setViewMode("list")}
               className={cn(
-                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-9",
+                "inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-1.5 sm:px-2.5",
                 viewMode === "list"
                   ? "bg-card text-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground",
@@ -1227,7 +1227,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
               data-testid="ledger-view-calendar"
               onClick={() => setViewMode("calendar")}
               className={cn(
-                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-9",
+                "inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-1.5 sm:px-2.5",
                 viewMode === "calendar"
                   ? "bg-card text-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground",
@@ -1241,12 +1241,13 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
             type="button"
             size="sm"
             variant="outline"
-            className="max-md:h-10"
+            className="max-sm:h-8 max-sm:px-2.5"
             onClick={() => setImportOpen(true)}
             data-testid="ledger-open-import-btn"
           >
-            <FileUp className="size-4" aria-hidden="true" />
-            导入账单
+            <FileUp className="size-3.5 sm:size-4" aria-hidden="true" />
+            <span className="max-sm:hidden">导入账单</span>
+            <span className="sm:hidden">导入</span>
           </Button>
         </div>
       </div>
@@ -1394,7 +1395,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
       <KpiStrip columns={3} data-testid="ledger-kpi-grid">
         <KpiCell
           className="border-b sm:col-span-2 xl:col-span-1 xl:border-r xl:border-b-0"
-          label="近 30 天已确认"
+          label="近 30 天支出"
           icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />}
           value={money(currentMinor)}
           badge={
@@ -1407,25 +1408,26 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
               <DeltaBadge state="not_comparable" reason="不可比" />
             )
           }
-          conclusion={summary.current_missing_fx ? "有外币流水尚未结算为人民币" : covered > 0 && currentMinor != null ? `覆盖的 ${covered} 天里日均 ${money(Math.round(currentMinor / covered))}` : "这 30 天没有来源覆盖"}
-          footnote={`${mmdd(addDays(asOf, -29))} 至 ${mmdd(asOf)} · 只算已确认 · 缺口日不当 0 天`}
+          conclusion={summary.current_missing_fx ? "含未结算外币" : covered > 0 && currentMinor != null ? `日均 ${money(Math.round(currentMinor / covered))}` : "暂无数据"}
+          footnote={`${mmdd(addDays(asOf, -29))} 至 ${mmdd(asOf)} · 已入账`}
         />
         <KpiCell
-          className="border-b sm:border-r sm:border-b-0"
-          label="待确认"
+          className="border-b max-md:hidden sm:border-r sm:border-b-0"
+          label="待核对"
           icon={<ClockAlert className="size-4" strokeWidth={1.75} aria-hidden="true" />}
           value={`${pendingCount}`}
           unit="笔"
-          conclusion={pendingCount ? (pendingAmount ? pendingAmount + " 不计入合计" : "含不同币种或方向，分别核对") : "没有要处理的"}
-          footnote="勾选可批量确认；确认后才进合计"
+          conclusion={pendingCount ? (pendingAmount ? pendingAmount + " 待核对" : "含多币种或方向") : "全部已核对"}
+          footnote="核对确认后计入统计"
         />
         <KpiCell
-          label="不计入 / 已作废"
+          className="max-md:hidden"
+          label="已排除 / 作废"
           icon={<Ban className="size-4" strokeWidth={1.75} aria-hidden="true" />}
           value={`${excludedCount}`}
           unit="笔"
-          conclusion={excludedCount ? (excludedAmount ? excludedAmount + " 永远不进合计" : "不同币种或方向的记录均已排除") : "没有被排除或作废的账"}
-          footnote="重复、排除或作废；保留审计记录，不物理删除"
+          conclusion={excludedCount ? (excludedAmount ? excludedAmount + " 不计入统计" : "已排除出统计") : "暂无排除项"}
+          footnote="保留历史记录，不计入合计"
         />
       </KpiStrip>
       </div>
@@ -1451,109 +1453,6 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
         )
       ) : (
         <>
-          <div id="ledger-trends" className="grid scroll-mt-28 gap-4 xl:grid-cols-5 2xl:grid-cols-12 max-md:scroll-mt-24">
-        {/* xl 两卡等高：每日图卡的内容区 flex-1 + 图表 fill，跟随右侧 Top 8 卡拉伸，不在图下留空 */}
-        <Section
-          className={cn("xl:col-span-3 2xl:col-span-7", PHONE_CARD)}
-          contentClassName="flex flex-1 flex-col"
-          title={`近 ${dailyWindowDays} 天每日`}
-          icon={ChartColumnBig}
-          description="实心为已确认，虚框为待确认（不计入合计），斜线表示当日暂无来源记录，虚线为日均参考"
-          action={
-            <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label="每日柱图时间窗口">
-              {([14, 30, 90] as const).map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  aria-pressed={dailyWindowDays === d}
-                  onClick={() => {
-                    setDailyWindowDays(d);
-                    setSelectedChartDate(null);
-                  }}
-                  className={cn(
-                    "min-h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
-                    dailyWindowDays === d ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {d}天
-                </button>
-              ))}
-            </div>
-          }
-        >
-          {chart.error ? <LoadError error={chart.error} onRetry={chart.reload} /> : !daySummary ? <p role="status">正在读取每日金额…</p> : daySummary.daily_missing_fx ? <p className="text-sm text-muted-foreground">所选时段有外币流水尚未结算为人民币，暂时无法绘制每日金额。</p> : <LedgerDailyChart
-            ready={chartsReady}
-            fill
-            days={days}
-            average={dailyAverage}
-            selectedDate={selectedChartDate}
-            onDayClick={(day) => {
-              const idx = days.findIndex((d) => d.date === day.date);
-              if (idx >= 0) openLedgerDayDrill(idx);
-            }}
-          />}
-        </Section>
-        <Section
-          className={cn("xl:col-span-2 2xl:col-span-5", PHONE_CARD)}
-          title="商户 Top 8 · 对比前 30 天"
-          icon={Store}
-          description={
-            summary.prev_covered
-              ? `粗条为近 30 天，细条为 ${mmdd(prevStart)} 至 ${mmdd(prevEnd)}，仅统计已确认`
-              : "前 30 天记录不完整，仅展示本期支出"
-          }
-        >
-          {summary.merchant_missing_fx ? <p className="text-sm text-muted-foreground">商户流水含未结算外币，暂时无法按人民币排名。</p> : <MerchantCompareBars
-            ready={chartsReady}
-            rows={summary.merchants}
-            prevCovered={summary.prev_covered}
-            onMerchantClick={(merchant) => {
-              setDrill({
-                title: merchant.merchant,
-                subtitle: summary.prev_covered
-                  ? `近 30 天对比 ${mmdd(prevStart)} 至 ${mmdd(prevEnd)}`
-                  : "近 30 天消费趋势与历史明细",
-                headerLeading: <BrandIcon merchant={merchant.merchant} size="lg" decorative />,
-                merchant: merchant.merchant,
-                evidenceSummary: summary.prev_covered
-                  ? "对比口径 · 前后 30 天均已覆盖"
-                  : "对比口径 · 前 30 天来源未完全覆盖",
-                evidence: (
-                  <p className="text-xs text-muted-foreground">
-                    按商户名称「{merchant.merchant}」汇总已确认支出；待确认与作废记录不计入区间对比。
-                  </p>
-                ),
-                actions: (
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="max-md:h-10"
-                      onClick={() => {
-                        setDrill(null);
-                        openCreateModal({ merchant: merchant.merchant });
-                      }}
-                    >
-                      <Plus className="size-3.5" aria-hidden="true" />
-                      记一笔该商户
-                    </Button>
-                    <Button type="button" size="sm" variant="ghost" className="max-md:h-10" onClick={() => setDrill(null)}>
-                      关闭
-                    </Button>
-                  </div>
-                ),
-              });
-            }}
-          />}
-          {!summary.merchant_missing_fx && summary.merchant_rest_count > 0 && (
-            <p className="num mt-3 text-xs text-muted-foreground">
-              其余 {summary.merchant_rest_count} 个商户合计 {money(summary.merchant_rest_minor)}
-            </p>
-          )}
-        </Section>
-      </div>
-
       <Section
         anchorId="ledger-all-entries"
         className={PHONE_CARD}
@@ -1561,10 +1460,10 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
         icon={ReceiptText}
         description={
           isMobile
-            ? "轻点任意一笔查看详情，可在底部编辑、作废或确认入账"
+            ? undefined
             : keymapMode === "vim"
-              ? "悬停或键盘 Tab 至行尾可编辑或作废；Vim 模式支持 j/k 移动、Enter 查看详情、e 编辑"
-              : "悬停或键盘 Tab 至行尾可编辑或作废；↑↓ 切换行，Enter 查看详情"
+              ? "Vim 模式：j/k 移动、Enter 详情、e 编辑"
+              : "↑↓ 切换行，Enter 查看详情"
         }
         action={
           <Button
@@ -1573,7 +1472,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
             variant="outline"
             onClick={() => setAccountChartsOpen(true)}
             data-testid="ledger-account-charts-btn"
-            className="max-md:h-10"
+            className="max-md:h-9"
           >
             <BarChart3 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             <span>账户图表</span>
@@ -1590,12 +1489,12 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
               onClick={() => setOnlyWithEvidence((v) => !v)}
               data-testid="ledger-evidence-filter-btn"
               className={cn(
-                "max-md:h-10",
+                "max-md:h-9",
                 onlyWithEvidence && "border-ring/50 bg-accent text-accent-foreground",
               )}
             >
               <Paperclip className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>仅看有凭证</span>
+              <span>有凭证</span>
               <span className="num text-xs text-muted-foreground">{evidenceCount}</span>
             </Button>
             {selectedChartDate && (
@@ -1661,7 +1560,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
               </div>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
             <DatePicker
               value={selectedChartDate ?? ""}
               onValueChange={(nextIso) => {
@@ -1672,7 +1571,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
               placeholder="按日期筛选"
               clearable
               size="sm"
-              className="w-44 max-w-full sm:w-48"
+              className="w-full sm:w-48"
               aria-label="按业务日期筛选流水"
               data-testid="ledger-date-filter"
             />
@@ -1685,7 +1584,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
               placeholder="全部账户"
               includeArchived
               size="sm"
-              className="w-44 max-w-full sm:w-52"
+              className="w-full sm:w-52"
               aria-label="按账户筛选流水"
               data-testid="ledger-account-filter"
             />
@@ -1706,6 +1605,109 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
           onCreateClick={openEmptyCreate}
         />
       </Section>
+
+          <div id="ledger-trends" className="grid scroll-mt-28 gap-4 xl:grid-cols-5 2xl:grid-cols-12 max-md:scroll-mt-24">
+        {/* xl 两卡等高：每日图卡的内容区 flex-1 + 图表 fill，跟随右侧 Top 8 卡拉伸，不在图下留空 */}
+        <Section
+          className={cn("xl:col-span-3 2xl:col-span-7", PHONE_CARD)}
+          contentClassName="flex flex-1 flex-col"
+          title={`近 ${dailyWindowDays} 天支出`}
+          icon={ChartColumnBig}
+          description="每日已入账支出 · 虚线为日均参考"
+          action={
+            <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label="每日柱图时间窗口">
+              {([14, 30, 90] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  aria-pressed={dailyWindowDays === d}
+                  onClick={() => {
+                    setDailyWindowDays(d);
+                    setSelectedChartDate(null);
+                  }}
+                  className={cn(
+                    "min-h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
+                    dailyWindowDays === d ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {d}天
+                </button>
+              ))}
+            </div>
+          }
+        >
+          {chart.error ? <LoadError error={chart.error} onRetry={chart.reload} /> : !daySummary ? <p role="status">正在读取每日金额…</p> : daySummary.daily_missing_fx ? <p className="text-sm text-muted-foreground">所选时段有外币流水尚未结算为人民币，暂时无法绘制每日金额。</p> : <LedgerDailyChart
+            ready={chartsReady}
+            fill
+            days={days}
+            average={dailyAverage}
+            selectedDate={selectedChartDate}
+            onDayClick={(day) => {
+              const idx = days.findIndex((d) => d.date === day.date);
+              if (idx >= 0) openLedgerDayDrill(idx);
+            }}
+          />}
+        </Section>
+        <Section
+          className={cn("xl:col-span-2 2xl:col-span-5", PHONE_CARD)}
+          title="常消费商户 Top 8"
+          icon={Store}
+          description={
+            summary.prev_covered
+              ? `近 30 天对比 ${mmdd(prevStart)} – ${mmdd(prevEnd)}`
+              : "近 30 天消费排行"
+          }
+        >
+          {summary.merchant_missing_fx ? <p className="text-sm text-muted-foreground">商户流水含未结算外币，暂时无法按人民币排名。</p> : <MerchantCompareBars
+            ready={chartsReady}
+            rows={summary.merchants}
+            prevCovered={summary.prev_covered}
+            onMerchantClick={(merchant) => {
+              setDrill({
+                title: merchant.merchant,
+                subtitle: summary.prev_covered
+                  ? `近 30 天对比 ${mmdd(prevStart)} 至 ${mmdd(prevEnd)}`
+                  : "近 30 天消费趋势与历史明细",
+                headerLeading: <BrandIcon merchant={merchant.merchant} size="lg" decorative />,
+                merchant: merchant.merchant,
+                evidenceSummary: summary.prev_covered
+                  ? "对比口径 · 前后 30 天均已覆盖"
+                  : "对比口径 · 前 30 天来源未完全覆盖",
+                evidence: (
+                  <p className="text-xs text-muted-foreground">
+                    按商户名称「{merchant.merchant}」汇总已确认支出；待确认与作废记录不计入区间对比。
+                  </p>
+                ),
+                actions: (
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="max-md:h-10"
+                      onClick={() => {
+                        setDrill(null);
+                        openCreateModal({ merchant: merchant.merchant });
+                      }}
+                    >
+                      <Plus className="size-3.5" aria-hidden="true" />
+                      记一笔该商户
+                    </Button>
+                    <Button type="button" size="sm" variant="ghost" className="max-md:h-10" onClick={() => setDrill(null)}>
+                      关闭
+                    </Button>
+                  </div>
+                ),
+              });
+            }}
+          />}
+          {!summary.merchant_missing_fx && summary.merchant_rest_count > 0 && (
+            <p className="num mt-3 text-xs text-muted-foreground">
+              其余 {summary.merchant_rest_count} 个商户合计 {money(summary.merchant_rest_minor)}
+            </p>
+          )}
+        </Section>
+      </div>
         </>
       )}
 
@@ -2036,7 +2038,12 @@ function PendingQueue({
       className={PHONE_CARD}
       title={`待确认队列（${totalCount} 笔）`}
       icon={ClockAlert}
-      description={`${amount ? "合计 " + amount + "，" : ""}确认后才计入本月统计 · 勾选可批量处理，支持 j/k/Enter/e/c/x 快捷分拣`}
+      description={
+        <>
+          <span>{amount ? `合计 ${amount} · ` : ""}确认后计入本月统计</span>
+          <span className="max-md:hidden"> · 支持 j/k/Enter/e/c/x 快捷分拣</span>
+        </>
+      }
       action={
         <div className="flex flex-wrap items-center gap-2">
           <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground select-none hover:bg-muted/40 max-md:min-h-10">

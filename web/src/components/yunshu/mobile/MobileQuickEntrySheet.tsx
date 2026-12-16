@@ -371,7 +371,12 @@ export function MobileQuickEntrySheet({
         <div className="space-y-3 overflow-y-auto px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
           <p
             data-testid="mqe-queue-hint"
-            className="rounded-lg border border-border bg-muted px-3 py-2 text-xs text-muted-foreground"
+            className={cn(
+              "text-xs",
+              !queue.online || queue.queued > 0
+                ? "rounded-lg border border-warning/35 bg-warning-bg px-3 py-2 text-warning"
+                : "text-muted-foreground",
+            )}
           >
             {queueText}
           </p>

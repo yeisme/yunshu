@@ -376,21 +376,21 @@ export default function InvestmentsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 border-t border-border-hairline pt-4 min-[380px]:grid-cols-3">
+          <div className="grid grid-cols-3 gap-3 border-t border-border-hairline pt-3.5">
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-xs text-muted-foreground">累计投入成本（{summary.primaryCurrency}）</span>
+              <span className="truncate text-xs text-muted-foreground">投入成本</span>
               <span className="num truncate text-base font-semibold text-foreground">
                 {summary.totalCost != null ? money(summary.totalCost, summary.primaryCurrency) : "待录入"}
               </span>
             </div>
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-xs text-muted-foreground">持仓标的数</span>
+              <span className="truncate text-xs text-muted-foreground">持仓标的</span>
               <span className="num truncate text-base font-semibold text-foreground">
                 {totalHoldingsCount} 项
               </span>
             </div>
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-xs text-muted-foreground">估值新鲜度</span>
+              <span className="truncate text-xs text-muted-foreground">估值状态</span>
               <span className={cn("num truncate text-base font-semibold", summary.staleCount > 0 ? "text-warning" : "text-positive")}>
                 {summary.staleCount > 0 ? `${summary.staleCount} 项待盘点` : "全部最新"}
               </span>
@@ -509,41 +509,65 @@ export default function InvestmentsPage() {
                 return (
                   <div
                     key={h.asset_id}
-                    className="flex flex-wrap items-center justify-between gap-3 py-3.5"
+                    className="flex flex-col gap-2.5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
                   >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span data-holding-icon={iconMeta.kind} className="shrink-0">
-                        <YunshuIcon
-                          icon={iconMeta.icon}
-                          tone={iconMeta.tone}
-                          size="lg"
-                          decorative
-                        />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-semibold text-foreground">
-                            {h.name}
-                          </span>
-                          <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
-                            {ASSET_CLASS_LABEL[h.asset_class] ?? h.asset_class}
-                          </Badge>
-                          {rowCurrency !== "CNY" && (
-                            <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px]">
-                              {rowCurrency}
+                    <div className="flex min-w-0 items-center justify-between gap-3 sm:flex-1">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span data-holding-icon={iconMeta.kind} className="shrink-0">
+                          <YunshuIcon
+                            icon={iconMeta.icon}
+                            tone={iconMeta.tone}
+                            size="lg"
+                            decorative
+                          />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-sm font-semibold text-foreground">
+                              {h.name}
+                            </span>
+                            <Badge variant="outline" className="h-5 shrink-0 px-1.5 text-[11px]">
+                              {ASSET_CLASS_LABEL[h.asset_class] ?? h.asset_class}
                             </Badge>
-                          )}
+                            {rowCurrency !== "CNY" && (
+                              <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-mono text-[11px]">
+                                {rowCurrency}
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {h.liquidity || "T+1"}
+                            {h.valuation_at ? ` · ${h.valuation_at.slice(5, 10)} 盘点` : ""}
+                            {h.valuation_status === "stale" ? " · 待更新" : ""}
+                          </p>
                         </div>
-                        <p className="text-xs text-muted-foreground">
-                          {h.liquidity || "T+1"}
-                          {h.valuation_at ? ` · 盘点于 ${h.valuation_at.slice(0, 10)}` : ""}
-                          {h.valuation_status === "stale" ? " · 估值待更新" : ""}
-                        </p>
+                      </div>
+
+                      <div className="shrink-0 text-right sm:hidden">
+                        <MoneyCell
+                          minor={h.market_value_minor}
+                          currency={rowCurrency}
+                          whole={false}
+                          className="block text-sm font-semibold text-foreground"
+                        />
+                        {pnl != null ? (
+                          <span
+                            className={cn(
+                              "num block text-xs font-medium",
+                              pnl >= 0 ? "text-positive" : "text-negative",
+                            )}
+                          >
+                            {pnl >= 0 ? "+" : ""}
+                            {money(pnl, rowCurrency)}
+                          </span>
+                        ) : (
+                          <span className="block text-[11px] text-muted-foreground">未录成本</span>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-4">
-                      <div className="text-right">
+                    <div className="flex items-center justify-end gap-4">
+                      <div className="hidden text-right sm:block">
                         <MoneyCell
                           minor={h.market_value_minor}
                           currency={rowCurrency}
@@ -562,13 +586,14 @@ export default function InvestmentsPage() {
                             {pnlRatio != null ? ` (${percent(pnlRatio, 1)})` : ""}
                           </span>
                         ) : (
-                          <span className="block text-xs text-muted-foreground">成本未录入</span>
+                          <span className="block text-xs text-muted-foreground">未录成本</span>
                         )}
                       </div>
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
+                        className="max-sm:h-8 max-sm:px-3 max-sm:text-xs"
                         onClick={() => setCheckinAsset(h)}
                       >
                         更新净值

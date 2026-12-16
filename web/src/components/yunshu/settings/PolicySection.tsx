@@ -576,7 +576,10 @@ export function AppearanceSection({
             外观
           </h2>
           <p className="text-xs text-muted-foreground">
-            选择后立即生效，无需保存；可用 <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">⌘⇧L</kbd> 快速循环切换深浅色
+            修改后即时生效
+            <span className="max-md:hidden">
+              {" · "}可用 <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">⌘⇧L</kbd> 快速切换深浅色
+            </span>
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -689,7 +692,7 @@ export function AppearanceSection({
                 role="radiogroup"
                 aria-labelledby="settings-accent-label"
                 aria-disabled={!setAccent || undefined}
-                className="flex flex-wrap items-center gap-1.5"
+                className="grid grid-cols-8 items-center gap-1 sm:flex sm:flex-wrap sm:gap-1.5"
                 data-testid="accent-swatch-group"
               >
                 {ACCENT_OPTIONS.map((opt, idx) => {
@@ -706,13 +709,13 @@ export function AppearanceSection({
                       onClick={() => handleAccentSelect(opt)}
                       onKeyDown={(e) => handleAccentKeyDown(e, idx)}
                       className={cn(
-                        "grid size-9 place-items-center rounded-full border transition-colors",
+                        "grid size-8 place-items-center rounded-full border transition-colors sm:size-9",
                         selected ? "border-ring bg-muted/40" : "border-transparent hover:bg-muted/50",
                         !setAccent && "cursor-not-allowed opacity-70",
                       )}
                     >
                       <span
-                        className="grid size-6 place-items-center rounded-full border border-border/60"
+                        className="grid size-5.5 place-items-center rounded-full border border-border/60 sm:size-6"
                         style={{ backgroundColor: opt.token }}
                         aria-hidden="true"
                       >

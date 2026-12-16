@@ -426,7 +426,7 @@ export function WorkspaceAccountMenu({
                             : "端到端加密已就绪"
                           : hosting
                             ? `已接入 ${hostStatus?.device_count ?? 0} 台设备`
-                            : "数据仅保存在本机 SQLite"}
+                            : "仅保存在本机"}
                     </p>
                   </div>
                 </div>

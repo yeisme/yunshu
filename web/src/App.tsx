@@ -325,16 +325,21 @@ function AppearanceMenu({
           type="button"
           data-testid="appearance-trigger"
           aria-label={`外观设置：${choiceLabel} · ${accentLabel} · ${densityLabel}（快捷键 ${themeShortcutLabel} 切换深浅色）`}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs text-foreground transition-colors hover:bg-muted max-md:h-9"
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs text-foreground transition-colors hover:bg-muted max-md:h-9 max-md:w-9 max-md:justify-center max-md:rounded-lg max-md:border-transparent max-md:bg-muted/60 max-md:px-0"
         >
-          <ModeIcon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+          <ModeIcon className="hidden size-3.5 shrink-0 text-muted-foreground md:block" strokeWidth={1.75} aria-hidden="true" />
+          {resolved === "dark" ? (
+            <Moon className="size-4 shrink-0 text-foreground md:hidden" strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <Sun className="size-4 shrink-0 text-foreground md:hidden" strokeWidth={1.75} aria-hidden="true" />
+          )}
           <span
-            className="size-2 shrink-0 rounded-full"
+            className="hidden size-2 shrink-0 rounded-full md:inline-block"
             style={{ backgroundColor: "var(--accent-user)" }}
             aria-hidden="true"
           />
           <ChevronDown
-            className={cn("size-3 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-180")}
+            className={cn("hidden size-3 shrink-0 text-muted-foreground transition-transform duration-150 md:block", open && "rotate-180")}
             strokeWidth={1.75}
             aria-hidden="true"
           />
@@ -358,7 +363,7 @@ function AppearanceMenu({
             </div>
             <kbd
               aria-hidden="true"
-              className="num rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground"
+              className="num hidden rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground md:inline-flex"
             >
               {themeShortcutLabel}
             </kbd>
@@ -456,7 +461,7 @@ function AppearanceMenu({
                   <label htmlFor="appearance-custom-hex" className="font-medium text-foreground">
                     自定义颜色
                   </label>
-                  <span>{accent === "custom" ? "已启用" : "OKLCH 自动校正对比度"}</span>
+                  <span>{accent === "custom" ? "已启用" : "自动适配深浅色"}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <label
@@ -608,7 +613,8 @@ function AppearanceMenu({
           </div>
 
           <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2.5 text-[11px] text-muted-foreground">
-            <span>{themeShortcutLabel} 切换浅 / 深 / 系统</span>
+            <span className="max-md:hidden">{themeShortcutLabel} 切换浅 / 深 / 系统</span>
+            <span className="md:hidden">修改后即时生效</span>
             {isCustomized && (
               <button
                 type="button"
@@ -1084,6 +1090,19 @@ export default function App() {
     if (route !== "settings") return;
     const targetId = sessionStorage.getItem("yunshu.settingsScrollTarget");
     if (!targetId) return;
+    // 纯设置一级分类名已在 SettingsPage 初始渲染时消费，及时清理避免后续访问 #/settings 残留劫持。
+    if (
+      targetId === "appearance" ||
+      targetId === "profiles" ||
+      targetId === "sync" ||
+      targetId === "keymap" ||
+      targetId === "accounts" ||
+      targetId === "data" ||
+      targetId === "advanced"
+    ) {
+      sessionStorage.removeItem("yunshu.settingsScrollTarget");
+      return;
+    }
     let attempts = 0;
     const tryScroll = () => {
       const el = document.getElementById(targetId);
@@ -1094,6 +1113,8 @@ export default function App() {
       }
       if (++attempts < 12) {
         window.setTimeout(tryScroll, 80);
+      } else {
+        sessionStorage.removeItem("yunshu.settingsScrollTarget");
       }
     };
     window.setTimeout(tryScroll, 60);

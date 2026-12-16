@@ -606,9 +606,9 @@ export default function AssetsLiabilitiesPage() {
         <>
           {now && (
             <div id="balance-overview" className="scroll-mt-28 max-md:scroll-mt-24">
-            <KpiStrip columns={4} data-testid="balance-kpi-strip">
+            <KpiStrip columns={4} data-testid="balance-kpi-strip" className="max-sm:grid-cols-2">
               <KpiCell
-                className="border-b sm:border-r xl:border-b-0"
+                className="border-b max-sm:col-span-2 sm:border-r xl:border-b-0"
                 label="净值"
                 icon={<Landmark className="size-4" strokeWidth={1.75} aria-hidden="true" />}
                 value={money(now.net_worth_minor, "CNY", { whole: true })}
@@ -620,50 +620,46 @@ export default function AssetsLiabilitiesPage() {
                 conclusion={
                   s.net_worth_series.length >= 2 ? (
                     <span className="leading-snug">
-                      区间变化：
-                      <span className="inline-block whitespace-nowrap">
-                        结余{" "}
-                        <span className="num whitespace-nowrap">
-                          {money(ch.savings_minor, "CNY", { whole: true, sign: true })}
-                        </span>
+                      结余{" "}
+                      <span className="num whitespace-nowrap">
+                        {money(ch.savings_minor, "CNY", { whole: true, sign: true })}
                       </span>
                       {" · "}
-                      <span className="inline-block whitespace-nowrap">
-                        市值{" "}
-                        <span className="num whitespace-nowrap">
-                          {money(ch.market_minor, "CNY", { whole: true, sign: true })}
-                        </span>
+                      市值{" "}
+                      <span className="num whitespace-nowrap">
+                        {money(ch.market_minor, "CNY", { whole: true, sign: true })}
                       </span>
                     </span>
                   ) : (
-                    "首期快照基准"
+                    "资产 − 负债"
                   )
                 }
                 footnote={
-                  <>
-                    折旧{" "}
-                    <span className="num whitespace-nowrap">
-                      {money(-ch.depreciation_minor, "CNY", { whole: true })}
-                    </span>{" "}
-                    · 资产 − 负债，自用资产计入净值
-                  </>
+                  ch.depreciation_minor !== 0 ? (
+                    <>
+                      折旧{" "}
+                      <span className="num whitespace-nowrap">
+                        {money(-ch.depreciation_minor, "CNY", { whole: true })}
+                      </span>
+                    </>
+                  ) : undefined
                 }
               />
               <KpiCell
-                className="border-b xl:border-r xl:border-b-0"
-                label="资产"
+                className="border-b max-sm:border-r max-sm:border-b-0 xl:border-r xl:border-b-0"
+                label="总资产"
                 icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />}
                 value={money(now.assets_minor, "CNY", { whole: true })}
                 badge={
                   staleAssets.length > 0 ? (
-                    <Badge variant="outline" className="border-warning/50 text-warning">
-                      {staleAssets.length} 项估值过期
+                    <Badge variant="outline" className="border-warning/50 text-warning max-sm:hidden">
+                      {staleAssets.length} 项待盘点
                     </Badge>
                   ) : undefined
                 }
                 conclusion={
                   <span>
-                    其中可随时动用{" "}
+                    可动用{" "}
                     <span className="num whitespace-nowrap">
                       {money(now.liquid_minor, "CNY", { whole: true })}
                     </span>
@@ -671,52 +667,110 @@ export default function AssetsLiabilitiesPage() {
                 }
                 footnote={
                   staleAssets.length > 0
-                    ? `${staleAssets.map((x) => `${x.name}过期 ${x.stale_days} 天`).join("、")}，按最后一次估值算`
-                    : "每项都标估值来源与时间"
+                    ? `${staleAssets.length} 项估值待更新`
+                    : undefined
                 }
               />
               <KpiCell
-                className="border-b sm:border-r sm:border-b-0"
-                label="负债"
+                className="border-b max-sm:border-b-0 sm:border-r sm:border-b-0"
+                label="总负债"
                 icon={<Building2 className="size-4" strokeWidth={1.75} aria-hidden="true" />}
                 value={money(now.liabilities_minor, "CNY", { whole: true })}
                 badge={unlinked.length ? <StatusBadge status="anomaly" reason={null} /> : undefined}
-                conclusion={unlinked.length ? `${unlinked.map((l) => l.name).join("、")}未接入：不知道 ≠ 0` : "全部已接入"}
+                conclusion={unlinked.length ? `${unlinked.length} 项未接入` : "全部已接入"}
                 footnote={
-                  <>
-                    短期负债{" "}
-                    <span className="num whitespace-nowrap">
-                      {money(now.short_term_minor, "CNY", { whole: true })}
-                    </span>{" "}
-                    · 月供{" "}
-                    <span className="num whitespace-nowrap">
-                      {money(now.debt_service_minor)}
-                    </span>
-                  </>
+                  now.debt_service_minor > 0 ? (
+                    <>
+                      月供{" "}
+                      <span className="num whitespace-nowrap">
+                        {money(now.debt_service_minor)}
+                      </span>
+                    </>
+                  ) : undefined
                 }
               />
               <KpiCell
-                label="四项健康指标"
+                className="max-sm:hidden"
+                label="财务健康"
                 icon={<HeartPulse className="size-4" strokeWidth={1.75} aria-hidden="true" />}
                 value={
                   now.worst === "green"
-                    ? "全绿"
+                    ? "健康"
                     : now.worst === "yellow"
-                      ? "有黄"
+                      ? "需留意"
                       : now.worst === "red"
-                        ? "有红"
+                        ? "偏紧"
                         : "待补充"
                 }
                 conclusion={
                   s.health.length >= 3
-                    ? `买车后 ${s.health[1]?.metrics.worst === "yellow" ? "进黄区" : "仍健康"} · 买房后 ${s.health[2]?.metrics.worst === "yellow" ? "进黄区" : "仍健康"}`
-                    : "按当前真实资产与负债实时估算"
+                    ? `买车后 ${s.health[1]?.metrics.worst === "yellow" ? "偏紧" : "健康"} · 买房后 ${s.health[2]?.metrics.worst === "yellow" ? "偏紧" : "健康"}`
+                    : "基于当前资产与负债"
                 }
-                footnote="按当前顺序估算，不含收益与市值变动"
               />
             </KpiStrip>
             </div>
           )}
+
+          <section id="balance-wallet" data-testid="balance-wallet" aria-labelledby="balance-wallet-title" className="grid min-w-0 gap-3">
+            <header className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 id="balance-wallet-title" className="text-base font-semibold">账户与余额</h2>
+                <p className="text-xs text-muted-foreground max-md:hidden">现金、银行卡、信用卡与投资账户实时余额</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid="accounts-open-transfer-btn"
+                  onClick={() => setTransferState({ open: true, kind: "transfer" })}
+                >
+                  <ArrowRightLeft className="size-3.5" aria-hidden="true" />
+                  转账 / 还款
+                </Button>
+              </div>
+            </header>
+            {accounts.error ? <LoadError error={accounts.error} onRetry={accounts.reload} layout="compact" />
+              : accounts.loading ? <Skeleton className="h-44 w-full rounded-2xl" aria-label="正在读取账户" />
+              : (
+                <SpatialAccountsGrid
+                  items={
+                    liveAccountBalances ??
+                    wallet.map((w) => ({
+                      account_id: w.account.account_id,
+                      name: w.account.name,
+                      account_type: w.account.account_type,
+                      institution: w.account.institution,
+                      currency: w.account.currency,
+                      last4: w.account.last4,
+                      card_network: w.account.card_network,
+                      status: w.account.status,
+                      computed_balance_minor: w.balanceMinor,
+                      billed_minor: w.statements[0]?.billed_minor ?? null,
+                      unbilled_minor: w.statements[0]?.unbilled_minor ?? null,
+                    }))
+                  }
+                  onTransferFrom={(acct) =>
+                    setTransferState({
+                      open: true,
+                      kind: "transfer",
+                      fromAccountId: acct.account_id,
+                    })
+                  }
+                  onRepayCard={(card) =>
+                    setTransferState({
+                      open: true,
+                      kind: "credit_card_repayment",
+                      toAccountId: card.account_id,
+                      amountMinor: card.billed_minor ?? (card.computed_balance_minor != null ? Math.abs(card.computed_balance_minor) : null),
+                    })
+                  }
+                  onReconcile={(acct) => setReconcileTarget(acct)}
+                  onAddAccount={() => setWizardState({ open: true, kind: "cash_account", presetId: null })}
+                />
+              )}
+          </section>
 
           <div className="grid gap-4 xl:grid-cols-3">
             <Section
@@ -725,7 +779,7 @@ export default function AssetsLiabilitiesPage() {
               className="xl:col-span-2"
               title="净值曲线"
               icon={ChartLine}
-              description="资产按类别叠在 0 上方，负债画在下方；支持时间窗口、扣除自用/锁定口径切换与盘点节点查看"
+              description="按月展示资产与负债变化"
               action={
                 <Button
                   size="sm"
@@ -776,9 +830,9 @@ export default function AssetsLiabilitiesPage() {
 
             <Section
               size={cardSize}
-              title={<span className="max-md:text-balance">资产构成与币种敞口</span>}
+              title={<span className="max-md:text-balance">资产构成与币种</span>}
               icon={ChartNoAxesCombined}
-              description="可切换「按资产类别」对比 12 个月变化，或「按币种敞口」核对原币余额与折算汇率快照"
+              description="按类别或币种查看资产分布"
               action={
                 s.assets.length > 0 ? (
                   <Button
@@ -809,9 +863,9 @@ export default function AssetsLiabilitiesPage() {
           <Section
             anchorId="balance-attribution"
             size={cardSize}
-            title="净值变动归因 · 财富桥"
+            title="净值变动归因"
             icon={ArrowRightLeft}
-            description="拆解从期初净值到期末净值的驱动因素：储蓄流入、市场估值波动、资产折旧与负债增减"
+            description="储蓄、估值波动、折旧与负债变动拆解"
           >
             <NetWorthBridgeChart bridge={bridge} />
           </Section>
@@ -819,9 +873,9 @@ export default function AssetsLiabilitiesPage() {
           {s.health.some((h) => h.metrics.worst !== "unavailable") && (
             <Section
               size={cardSize}
-              title={s.health.length >= 3 ? "健康指标 · 现在 / 买车后 / 买房后" : "健康指标 · 当前状态"}
+              title={s.health.length >= 3 ? "健康指标 · 现在 / 买车后 / 买房后" : "财务健康指标"}
               icon={HeartPulse}
-              description="阈值是教材参考值与监管上限的组合，不是为你定制的最优解；按当前顺序估算，不含收益与市值变动"
+              description="参考区间基于常见家庭财务标准"
               contentClassName="grid gap-x-8 gap-y-6 md:grid-cols-2"
             >
               <HealthGauge title="负债率" formula="负债 ÷ 资产" format={(v) => percent(v, 1)} green={0.5} red={0.7} max={1} points={gauge("debt_ratio")} />
@@ -833,74 +887,12 @@ export default function AssetsLiabilitiesPage() {
         </>
       )}
 
-      <section id="balance-wallet" data-testid="balance-wallet" aria-labelledby="balance-wallet-title" className="grid min-w-0 gap-4">
-        <header className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 id="balance-wallet-title" className="text-base font-semibold">账户与实时余额</h2>
-            <p className="text-xs text-muted-foreground">日常资金账户、信用卡与投资账户合一管理，支持成对转账、一键还款与余额校准。</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              data-testid="accounts-open-transfer-btn"
-              onClick={() => setTransferState({ open: true, kind: "transfer" })}
-            >
-              <ArrowRightLeft className="size-3.5" aria-hidden="true" />
-              转账 / 还款
-            </Button>
-          </div>
-        </header>
-        {accounts.error ? <LoadError error={accounts.error} onRetry={accounts.reload} layout="compact" />
-          : accounts.loading ? <Skeleton className="h-44 w-full rounded-2xl" aria-label="正在读取账户" />
-          : (
-            <>
-              <SpatialAccountsGrid
-                items={
-                  liveAccountBalances ??
-                  wallet.map((w) => ({
-                    account_id: w.account.account_id,
-                    name: w.account.name,
-                    account_type: w.account.account_type,
-                    institution: w.account.institution,
-                    currency: w.account.currency,
-                    last4: w.account.last4,
-                    card_network: w.account.card_network,
-                    status: w.account.status,
-                    computed_balance_minor: w.balanceMinor,
-                    billed_minor: w.statements[0]?.billed_minor ?? null,
-                    unbilled_minor: w.statements[0]?.unbilled_minor ?? null,
-                  }))
-                }
-                onTransferFrom={(acct) =>
-                  setTransferState({
-                    open: true,
-                    kind: "transfer",
-                    fromAccountId: acct.account_id,
-                  })
-                }
-                onRepayCard={(card) =>
-                  setTransferState({
-                    open: true,
-                    kind: "credit_card_repayment",
-                    toAccountId: card.account_id,
-                    amountMinor: card.billed_minor ?? (card.computed_balance_minor != null ? Math.abs(card.computed_balance_minor) : null),
-                  })
-                }
-                onReconcile={(acct) => setReconcileTarget(acct)}
-                onAddAccount={() => setWizardState({ open: true, kind: "cash_account", presetId: null })}
-              />
-            </>
-          )}
-      </section>
-
       <div id="balance-holdings" className="grid scroll-mt-28 gap-4 xl:grid-cols-2 max-md:scroll-mt-24">
         <Section
           size={cardSize}
           title={`资产 · ${s.assets.length} 项`}
           icon={Wallet}
-          description={`每一项都带估值来源与时间；过期的标出来，不悄悄当最新 · ${isMobile ? "点一行管理估值、编辑或归档" : "点按或回车查看详情、盘点凭证与编辑"}`}
+          description="点按任意一项更新估值或编辑"
           action={
             <div className="flex flex-wrap items-center gap-2">
               <Button

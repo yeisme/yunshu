@@ -140,8 +140,10 @@ func (m *MemoryCustody) Delete(profileID, hubID string) error {
 // FallbackCustody delegates to primary and transparently falls back to an in-memory store
 // when the OS credential store returns ErrCustodyUnavailable. Never writes plaintext to disk.
 type FallbackCustody struct {
-	primary TokenCustody
-	mem     *MemoryCustody
+	primary      TokenCustody
+	mem          *MemoryCustody
+	mu           sync.RWMutex
+	usedFallback bool
 }
 
 // NewFallbackCustody wraps primary with an in-memory fallback when native custody is unavailable.
@@ -156,7 +158,10 @@ func (f *FallbackCustody) Mode() string {
 	if f.primary == nil {
 		return f.mem.Mode()
 	}
-	if f.primary.Mode() == "unavailable" {
+	f.mu.RLock()
+	fellBack := f.usedFallback
+	f.mu.RUnlock()
+	if fellBack || f.primary.Mode() == "unavailable" {
 		return "memory_fallback"
 	}
 	return f.primary.Mode()
@@ -166,11 +171,17 @@ func (f *FallbackCustody) Save(profileID, hubID string, bundle CustodyBundle) er
 	if f.primary != nil {
 		err := f.primary.Save(profileID, hubID, bundle)
 		if err == nil {
+			f.mu.Lock()
+			f.usedFallback = false
+			f.mu.Unlock()
 			return nil
 		}
 		if !errors.Is(err, ErrCustodyUnavailable) {
 			return err
 		}
+		f.mu.Lock()
+		f.usedFallback = true
+		f.mu.Unlock()
 	}
 	return f.mem.Save(profileID, hubID, bundle)
 }

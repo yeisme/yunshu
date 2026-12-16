@@ -78,7 +78,7 @@ export function MobileTabBar<R extends string>({
       aria-label="主导航（窄屏）"
       className="mobile-tabbar ys-dock md:hidden"
     >
-      <div className="ys-dock-capsule ys-liquid-glass" style={{ "--active-idx": activeIdx } as CSSProperties}>
+      <div className="ys-dock-capsule" style={{ "--active-idx": activeIdx } as CSSProperties}>
         <DockThumb index={activeIdx} />
         <ul>
           {primary.map((r) => {
@@ -95,7 +95,7 @@ export function MobileTabBar<R extends string>({
                   aria-current={active ? "page" : undefined}
                   aria-label={displayLabel !== item.label ? item.label : undefined}
                   onClick={() => onNavigate(r)}
-                  className="mobile-tab ys-dock-tab h-12 text-[11px] leading-none font-medium"
+                  className="mobile-tab ys-dock-tab h-11 text-[11px] leading-none font-medium"
                 >
                   <Icon className="size-5 shrink-0" strokeWidth={active ? 2 : 1.6} aria-hidden="true" />
                   <span className="max-w-full truncate">{displayLabel}</span>
@@ -112,7 +112,7 @@ export function MobileTabBar<R extends string>({
               aria-expanded={moreOpen}
               aria-label={moreBadge > 0 ? `${moreBase}，${moreBadge} 条同步冲突未读` : moreBase}
               onClick={onOpenMore}
-              className="mobile-tab ys-dock-tab h-12 text-[11px] leading-none font-medium"
+              className="mobile-tab ys-dock-tab h-11 text-[11px] leading-none font-medium"
             >
               <span className="relative inline-flex">
                 <LayoutGrid className="size-5 shrink-0" strokeWidth={inMore ? 2 : 1.6} aria-hidden="true" />
@@ -126,12 +126,12 @@ export function MobileTabBar<R extends string>({
       <button
         type="button"
         data-testid="mobile-search-orb"
-        aria-label="全局搜索（⌘K）"
+        aria-label="全局搜索"
         aria-haspopup="dialog"
         onClick={onOpenSearch}
-        className="ys-dock-orb ys-liquid-glass"
+        className="ys-dock-orb"
       >
-        <Search className="size-5" strokeWidth={1.75} aria-hidden="true" />
+        <Search className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
       </button>
     </nav>
   );
@@ -160,60 +160,54 @@ export function MobileMoreDrawer<R extends string>({
   badges?: Partial<Record<R, number>>;
   children?: ReactNode;
 }) {
-  const groups = [...new Set(items.map((i) => i.group))];
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent data-testid="mobile-more-sheet" className="md:hidden">
         <DrawerHeader className="px-4 pt-3 pb-1 text-left">
-          <DrawerTitle className="text-left text-base font-semibold">全部页面</DrawerTitle>
-          <DrawerDescription className="text-left text-xs">下滑或点空白处收起</DrawerDescription>
+          <DrawerTitle className="text-left text-base font-semibold">全部功能</DrawerTitle>
+          <DrawerDescription className="sr-only">选择页面或常用操作</DrawerDescription>
         </DrawerHeader>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-          {groups.map((g) => (
-            <section key={g} aria-label={g} className="pt-3">
-              <h3 className="px-0.5 pb-2 text-xs font-medium text-muted-foreground">{g}</h3>
-              <ul className="grid grid-cols-4 gap-2">
-                {items
-                  .filter((i) => i.group === g)
-                  .map((item) => {
-                    const active = item.route === route;
-                    const Icon = item.icon;
-                    const badge = badges?.[item.route] ?? 0;
-                    const displayLabel = item.shortLabel ?? item.label;
-                    return (
-                      <li key={item.route} className="min-w-0">
-                        <button
-                          type="button"
-                          data-testid={`mobile-more-route-${item.route}`}
-                          aria-current={active ? "page" : undefined}
-                          aria-label={displayLabel !== item.label ? item.label : undefined}
-                          onClick={() => onNavigate(item.route)}
-                          className={cn(
-                            "relative flex h-[4.5rem] w-full min-w-0 flex-col items-center justify-center gap-1.5 rounded-xl border px-1 text-xs transition-colors",
-                            active
-                              ? "border-primary/50 bg-primary/10 font-medium text-foreground"
-                              : "border-border bg-background text-foreground active:bg-muted",
-                          )}
-                        >
-                          <Icon
-                            className={cn("size-5 shrink-0", active ? "text-primary" : "text-muted-foreground")}
-                            strokeWidth={1.75}
-                            aria-hidden="true"
-                          />
-                          <span className="max-w-full truncate leading-tight">{displayLabel}</span>
-                          {badge > 0 && (
-                            <>
-                              <CountBubble count={badge} testId={`mobile-more-badge-${item.route}`} className="top-1.5 right-1.5" />
-                              <span className="sr-only">，{badge} 条同步冲突未读</span>
-                            </>
-                          )}
-                        </button>
-                      </li>
-                    );
-                  })}
-              </ul>
-            </section>
-          ))}
+          <section aria-label="全部功能" className="pt-2">
+            <ul className="grid grid-cols-4 gap-2">
+              {items.map((item) => {
+                const active = item.route === route;
+                const Icon = item.icon;
+                const badge = badges?.[item.route] ?? 0;
+                const displayLabel = item.shortLabel ?? item.label;
+                return (
+                  <li key={item.route} className="min-w-0">
+                    <button
+                      type="button"
+                      data-testid={`mobile-more-route-${item.route}`}
+                      aria-current={active ? "page" : undefined}
+                      aria-label={displayLabel !== item.label ? item.label : undefined}
+                      onClick={() => onNavigate(item.route)}
+                      className={cn(
+                        "relative flex h-[4.25rem] w-full min-w-0 flex-col items-center justify-center gap-1.5 rounded-xl border px-1 text-xs transition-colors",
+                        active
+                          ? "border-primary/45 bg-primary/10 font-medium text-primary"
+                          : "border-border bg-card text-foreground active:bg-muted",
+                      )}
+                    >
+                      <Icon
+                        className={cn("size-5 shrink-0", active ? "text-primary" : "text-muted-foreground")}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <span className="max-w-full truncate leading-tight">{displayLabel}</span>
+                      {badge > 0 && (
+                        <>
+                          <CountBubble count={badge} testId={`mobile-more-badge-${item.route}`} className="top-1.5 right-1.5" />
+                          <span className="sr-only">，{badge} 条同步冲突未读</span>
+                        </>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
           {children}
         </div>
       </DrawerContent>

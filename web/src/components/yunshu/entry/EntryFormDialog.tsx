@@ -981,10 +981,10 @@ export function EntryFormDialog({
             <DialogTitle className="text-base font-semibold text-foreground">{isEdit ? "编辑账目" : "记一笔"}</DialogTitle>
             <DialogDescription className="truncate text-xs text-muted-foreground max-md:line-clamp-2 max-md:text-balance max-md:whitespace-normal">
               {isEdit && entry
-                ? `修改「${entry.merchant_name?.trim() || "未知商户"}」的记录；系统会自动保留修改历史`
+                ? `修改「${entry.merchant_name?.trim() || "未知商户"}」`
                 : confirmOnSave
-                  ? "保存后会直接确认并计入本月合计（同时留存记账与确认审计）"
-                  : "手动记账会先进入待确认清单，核对后再计入本月合计"}
+                  ? "保存后直接计入本月收支"
+                  : "保存后进入待核对队列"}
             </DialogDescription>
           </div>
         </DialogHeader>
@@ -1444,7 +1444,7 @@ export function EntryFormDialog({
               <div className="flex items-baseline justify-between gap-2">
                 <span id={id("category-label")} className="text-xs font-medium text-foreground">分类</span>
                 <span className="text-[11px] text-muted-foreground">
-                  {isCategoryDisabled ? `暂无${directionLabel(form.direction)}类分类，可在「分类 → 分类管理」新建` : flags.catSuggested ? "已按常用商户自动推荐" : "点选或方向键切换"}
+                  {isCategoryDisabled ? `暂无${directionLabel(form.direction)}类分类` : flags.catSuggested ? "已按常用商户推荐" : <span className="max-md:hidden">点选或方向键切换</span>}
                 </span>
               </div>
               <div role="radiogroup" aria-labelledby={id("category-label")} aria-disabled={isCategoryDisabled} data-testid="entry-category-grid" className={cn("grid grid-cols-3 gap-2 sm:grid-cols-6", isCategoryDisabled && "opacity-55")}>

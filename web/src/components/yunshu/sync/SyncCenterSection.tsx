@@ -1269,7 +1269,7 @@ export function SyncCenterSection({
               <span>
                 {isPaired
                   ? `已连 · ${syncStatus?.hub_name || "同步服务端"}`
-                  : "客户端：未连接"}
+                  : "尚未连接同步"}
               </span>
             </span>
             <span
@@ -1278,7 +1278,7 @@ export function SyncCenterSection({
                 "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium",
                 hostStatus?.running
                   ? "bg-positive-bg text-positive"
-                  : "bg-muted text-muted-foreground",
+                  : "bg-muted text-muted-foreground max-md:hidden",
               )}
             >
               {hostStatus?.running ? (
@@ -1334,8 +1334,7 @@ export function SyncCenterSection({
           </div>
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          零注册端到端加密同步：一台设备作为宿主机（或 NAS
-          部署），其余手机与电脑扫码即可安全互通。
+          数据仅在你的设备间端到端加密同步，扫码即可连接。
         </p>
       </SpatialCard>
 
@@ -1398,10 +1397,10 @@ export function SyncCenterSection({
             >
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-foreground">
-                  当前网页 / PWA 会话
+                  当前网页会话
                 </h3>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  退出后会立即吊销本次浏览器会话 Cookie 并加密粉碎本机未回传的离线队列。
+                  退出后会清除本机登录状态与待回传队列。
                 </p>
               </div>
               <Button

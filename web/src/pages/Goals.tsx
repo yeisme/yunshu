@@ -326,7 +326,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
       anchorId="goals-coordinate"
       title="多目标统筹"
       icon={Layers}
-      description="按优先级规划每月结余的去向；试着调整顺位、启停某项计划，或改变月结余，看看买房、买车与远行各自何时水到渠成。"
+      description="按优先级分配月结余，拖动滑杆模拟不同储蓄节奏"
       action={
         <div className="flex items-center gap-2">
           {tier && (
@@ -1399,12 +1399,12 @@ export default function GoalsPage() {
         </div>
 
         {activeTab === "planner" && s && !isRealEmpty && (
-          <div className="flex items-center gap-2 pb-1.5 max-md:pt-2">
+          <div className="hidden items-center gap-2 pb-1.5 sm:flex">
             <Button
               type="button"
               size="sm"
               variant="ghost"
-              className="h-8 text-xs text-muted-foreground hover:text-foreground max-md:h-9"
+              className="h-8 text-xs text-muted-foreground hover:text-foreground"
               onClick={() => setBaselineDialogOpen(true)}
               data-testid="goals-toolbar-baseline-btn"
             >
@@ -1527,7 +1527,7 @@ export default function GoalsPage() {
                   <section id="goals-surplus" className="flex scroll-mt-28 flex-wrap items-end justify-between gap-4 border-b border-border pb-4 max-md:scroll-mt-24" data-testid="goals-surplus-strip">
                     <div className="flex flex-col gap-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm text-muted-foreground">每月可支配结余（用于奔赴各项生活目标）</span>
+                        <span className="text-sm text-muted-foreground">每月可用于目标的结余</span>
                         {(
                           <span
                             data-testid="goals-baseline-source-pill"
@@ -1564,7 +1564,7 @@ export default function GoalsPage() {
                               type="button"
                               size="xs"
                               variant="ghost"
-                              className="px-2 text-xs text-muted-foreground hover:text-foreground max-md:min-h-9"
+                              className="px-2 text-xs text-muted-foreground hover:text-foreground max-md:min-h-9 sm:hidden"
                               onClick={() => setBaselineDialogOpen(true)}
                               data-testid="goals-baseline-btn"
                             >

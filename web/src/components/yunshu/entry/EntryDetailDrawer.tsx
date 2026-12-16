@@ -117,17 +117,17 @@ function statusExplanation(r: EntryRow): string {
     return r.direction === "refund"
       ? "已确认退款，已从本月支出中扣减"
       : r.direction === "income"
-        ? "已确认收入，已计入本月收支统计"
-        : "已确认入账，计入本月与近 30 天支出合计";
+        ? "已入账收入"
+        : "已入账，计入本月支出";
   }
   if (r.status === "pending") {
-    const reason = PENDING_REASON[r.pending_reason ?? ""] ?? "等待核对";
-    return `待确认（${reason}）· 暂不计入本月合计，核对后可一键确认入账`;
+    const reason = PENDING_REASON[r.pending_reason ?? ""] ?? "待核对";
+    return `待核对（${reason}）· 暂不计入统计`;
   }
   if (r.status === "voided") {
-    return "已作废 · 不计入任何统计，完整记录保留在历史轨迹中";
+    return "已作废 · 不计入统计";
   }
-  return "不计入 · 已排除出日常支出合计，仅保留记录";
+  return "不计入日常支出统计";
 }
 
 function renderStatusBadge(row: EntryRow) {
@@ -834,10 +834,10 @@ export function EntryDetailDrawer({
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-semibold text-foreground">
-                凭证截图与远程外链（{attachments.length}）
+                凭证与附件（{attachments.length}）
               </h3>
               <span className="text-[11px] text-muted-foreground">
-                支持本地粘贴与外链落盘
+                支持粘贴图片或添加链接
               </span>
             </div>
             <EvidenceGallery

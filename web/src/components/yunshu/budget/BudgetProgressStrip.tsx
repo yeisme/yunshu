@@ -108,7 +108,7 @@ export function BudgetUsage({
 export function BudgetProgressStrip({ report, onConfigure }: { report: BudgetStatusReport | null; onConfigure: () => void }) {
   const overall = report?.overall;
   const configure = (
-    <Button variant="ghost" size="sm" className="w-fit max-w-full gap-1.5 text-muted-foreground max-md:h-9" onClick={onConfigure}>
+    <Button variant="ghost" size="sm" className="w-fit max-w-full gap-1.5 px-1 text-muted-foreground max-md:h-9" onClick={onConfigure}>
       <Wallet aria-hidden="true" />设置本月预算<ChevronRight aria-hidden="true" />
     </Button>
   );

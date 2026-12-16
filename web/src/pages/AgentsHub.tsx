@@ -527,8 +527,8 @@ export function AgentsOverviewPanel({
         </div>
       )}
 
-      {/* 4 个核心 KPI 卡 */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="agents-kpi-grid">
+      {/* 4 个核心 KPI 卡（手机 2×2 网格，首屏直达趋势图） */}
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4" data-testid="agents-kpi-grid">
         <SpatialCard padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-keys">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-muted-foreground">活跃连接密钥</span>
@@ -579,11 +579,11 @@ export function AgentsOverviewPanel({
               <Inbox className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             </span>
           </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <div className="flex items-baseline gap-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="flex items-baseline gap-1.5">
               <span
                 className={cn(
-                  "num text-3xl leading-none font-semibold tracking-tight",
+                  "num text-2xl leading-none font-semibold tracking-tight sm:text-3xl",
                   stats.pending_review_count > 0 ? "text-warning" : "text-foreground",
                 )}
               >
@@ -601,7 +601,7 @@ export function AgentsOverviewPanel({
               打开审阅
             </Button>
           </div>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-[11px] text-muted-foreground max-sm:hidden">
             Agent 提交的敏感变更需人工核对。
           </p>
         </SpatialCard>
@@ -647,7 +647,7 @@ export function AgentsOverviewPanel({
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-foreground">近 14 日 Agent 写入与调用趋势</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              按北京时间统计每日 MCP / CLI 写入笔数与调用次数。
+              每日 MCP / CLI 写入笔数与调用次数
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

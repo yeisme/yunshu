@@ -136,14 +136,14 @@ export interface CommandSearchSpec {
 }
 
 export const SEARCH_PAGES: PageNavSpec[] = [
-  { route: "/overview", label: "总览", icon: "LayoutGrid", subtitle: "本月已确认支出、预算进度、日趋势与待处理队列", keywords: "overview today 总览 今日 本月支出 覆盖率 待处理 最近账目" },
-  { route: "/ledger", label: "流水", icon: "ReceiptText", subtitle: "全部流水、待确认队列、拆分标签、远程凭证与导入 CSV", keywords: "ledger 账本 流水 明细 导出 导入 csv 待确认 不计入 拆分 标签 凭证" },
-  { route: "/accounts", label: "账户与净值", icon: "Wallet", subtitle: "实时余额、成对转账、信用卡一键还款、净值曲线与健康指标", keywords: "accounts balance 账户 资产 负债 净值 转账 还款 校准 健康指标 流动性 公积金 房贷" },
-  { route: "/investments", label: "投资", icon: "TrendingUp", subtitle: "股票/ETF/基金持仓、买卖分红、浮盈亏与手动行情刷新", keywords: "investments 投资 持仓 股票 基金 etf 盈亏 分红 行情 收益" },
-  { route: "/recurring", label: "周期与目标", icon: "CalendarSync", subtitle: "订阅一键扣款、房贷分期摊还计划表与储蓄目标", keywords: "recurring subs goals 订阅 周期 续费 房贷 分期 摊还 目标 储蓄" },
-  { route: "/planning", label: "规划与工具", icon: "Compass", subtitle: "月度现金流瀑布、分类预算与收支分析", keywords: "planning categories 规划 现金流 分类 预算 收支分析" },
-  { route: "/agents", label: "Agent 与连接", icon: "Bot", subtitle: "MCP / CLI 加密密钥管理、14 日写入监控、工作流模板与待审队列", keywords: "agents agent mcp cli 密钥 连接 监控 审阅 飞书 deepseek dsh" },
-  { route: "/settings", label: "设置", icon: "Settings", subtitle: "外观与离线字体、快捷键、账户汇率、本地备份与核算口径", keywords: "settings 设置 外观 字体 快捷键 账户 汇率 来源 规则 历史 主题 深浅色 备份" },
+  { route: "/overview", label: "总览", icon: "LayoutGrid", subtitle: "本月支出、趋势与最近账目", keywords: "overview today 总览 今日 本月支出 覆盖率 待处理 最近账目" },
+  { route: "/ledger", label: "流水", icon: "ReceiptText", subtitle: "全部账目、待核对与账单导入", keywords: "ledger 账本 流水 明细 导出 导入 csv 待确认 不计入 拆分 标签 凭证" },
+  { route: "/accounts", label: "账户与净值", icon: "Wallet", subtitle: "账户余额、转账还款与净值走势", keywords: "accounts balance 账户 资产 负债 净值 转账 还款 校准 健康指标 流动性 公积金 房贷" },
+  { route: "/investments", label: "投资", icon: "TrendingUp", subtitle: "持仓市值、资产配置与盈亏", keywords: "investments 投资 持仓 股票 基金 etf 盈亏 分红 行情 收益" },
+  { route: "/recurring", label: "周期与目标", icon: "CalendarSync", subtitle: "固定订阅、分期计划与储蓄目标", keywords: "recurring subs goals 订阅 周期 续费 房贷 分期 摊还 目标 储蓄" },
+  { route: "/planning", label: "规划与工具", icon: "Compass", subtitle: "月度结余、分类预算与归类规则", keywords: "planning categories 规划 现金流 分类 预算 收支分析" },
+  { route: "/agents", label: "Agent 与连接", icon: "Bot", subtitle: "MCP / CLI 密钥与写入记录", keywords: "agents agent mcp cli 密钥 连接 监控 审阅 飞书 deepseek dsh" },
+  { route: "/settings", label: "设置", icon: "Settings", subtitle: "外观、多端同步与本地备份", keywords: "settings 设置 外观 字体 快捷键 账户 汇率 来源 规则 历史 主题 深浅色 备份" },
 ];
 
 export const SEARCH_COMMANDS: CommandSearchSpec[] = [

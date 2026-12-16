@@ -22,7 +22,6 @@ import { AboutLicenseCard } from "@/components/yunshu/settings/AboutLicenseCard"
 import { DiagnosticsSection } from "@/components/yunshu/settings/DiagnosticsSection";
 import { ExportSection } from "@/components/yunshu/settings/ExportSection";
 import { FontSettingsCard } from "@/components/yunshu/settings/FontSettingsCard";
-import { MotionStudioSection } from "@/components/yunshu/motion/MotionStudioSection";
 import { FxSnapshotsSection } from "@/components/yunshu/settings/FxSnapshotsSection";
 import { CoverageSection, HistorySection } from "@/components/yunshu/settings/HistorySection";
 import { KeymapSection } from "@/components/yunshu/settings/KeymapSection";
@@ -42,19 +41,20 @@ interface SettingsCategorySpec {
   readonly id: SettingsCategory;
   readonly testIdSuffix: string;
   readonly label: string;
+  readonly shortLabel: string;
   readonly hint: string;
   readonly icon: LucideIcon;
   readonly squircleClass: string;
 }
 
 const SETTINGS_CATEGORIES: readonly SettingsCategorySpec[] = [
-  { id: "appearance", testIdSuffix: "general", label: "外观与字体", hint: "主题、强调色、离线商用字体与动效", icon: Palette, squircleClass: "bg-primary/14 text-primary" },
-  { id: "profiles", testIdSuffix: "profiles", label: "账本与成员", hint: "切换隔离本地账本、新建账本与配置共享成员角色", icon: Users, squircleClass: "bg-positive/14 text-positive" },
-  { id: "sync", testIdSuffix: "sync", label: "多端同步", hint: "连接同步服务、开启电脑宿主机与管理手机桌面组件", icon: Smartphone, squircleClass: "bg-primary/14 text-primary" },
-  { id: "keymap", testIdSuffix: "keymap", label: "布局与快捷键", hint: "宽屏工作区、检视器停靠与自定义快捷键", icon: Keyboard, squircleClass: "bg-[color-mix(in_oklab,var(--chart-2)_14%,transparent)] text-[var(--chart-2)]" },
-  { id: "accounts", testIdSuffix: "accounts", label: "账户与汇率", hint: "资金账户、汇率快照与账单数据源健康度", icon: Wallet, squircleClass: "bg-positive/14 text-positive" },
-  { id: "data", testIdSuffix: "data", label: "数据与备份", hint: "SQLite 快照备份与账本导出", icon: Archive, squircleClass: "bg-warning-bg text-warning" },
-  { id: "advanced", testIdSuffix: "advanced", label: "规则与口径", hint: "归类规则、核算口径六条、确认历史与诊断", icon: SlidersHorizontal, squircleClass: "bg-muted text-foreground" },
+  { id: "appearance", testIdSuffix: "general", label: "外观与字体", shortLabel: "外观", hint: "主题、强调色与字体", icon: Palette, squircleClass: "bg-primary/14 text-primary" },
+  { id: "profiles", testIdSuffix: "profiles", label: "账本与成员", shortLabel: "账本", hint: "多账本切换与成员管理", icon: Users, squircleClass: "bg-positive/14 text-positive" },
+  { id: "sync", testIdSuffix: "sync", label: "多端同步", shortLabel: "同步", hint: "端到端加密同步与桌面组件", icon: Smartphone, squircleClass: "bg-primary/14 text-primary" },
+  { id: "keymap", testIdSuffix: "keymap", label: "布局与快捷键", shortLabel: "布局", hint: "宽屏布局与键盘快捷键", icon: Keyboard, squircleClass: "bg-[color-mix(in_oklab,var(--chart-2)_14%,transparent)] text-[var(--chart-2)]" },
+  { id: "accounts", testIdSuffix: "accounts", label: "账户与汇率", shortLabel: "账户", hint: "资金账户、汇率与数据来源", icon: Wallet, squircleClass: "bg-positive/14 text-positive" },
+  { id: "data", testIdSuffix: "data", label: "数据与备份", shortLabel: "备份", hint: "本地快照备份与账本导出", icon: Archive, squircleClass: "bg-warning-bg text-warning" },
+  { id: "advanced", testIdSuffix: "advanced", label: "规则与口径", shortLabel: "规则", hint: "归类规则、核算口径与诊断", icon: SlidersHorizontal, squircleClass: "bg-muted text-foreground" },
 ];
 
 const SOURCE_GROUPS = { ledger: "账单来源", valuation: "资产估值" } as const;
@@ -275,6 +275,7 @@ function SettingsContent({
 
   const switchCategory = (next: SettingsCategory, announceText?: string) => {
     setActiveCategory(next);
+    tabRefs.current[next]?.scrollIntoView?.({ block: "nearest", inline: "center" });
     const meta = SETTINGS_CATEGORIES.find((c) => c.id === next);
     setLiveAnnouncement(announceText ?? `已切换到${meta?.label ?? next}设置`);
   };
@@ -426,8 +427,8 @@ function SettingsContent({
 
   return (
     <div className="flex flex-col gap-5" data-testid="settings-page">
-      {/* 顶部精炼状态摘要条 */}
-      <SpatialCard padding="default" data-testid="settings-overview-bar" className="flex flex-wrap items-center justify-between gap-3">
+      {/* 顶部精炼状态摘要条（桌面端展示，手机端免占 230px 首屏） */}
+      <SpatialCard padding="default" data-testid="settings-overview-bar" className="hidden flex-wrap items-center justify-between gap-3 lg:flex">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <button
             type="button"
@@ -516,17 +517,18 @@ function SettingsContent({
                   onClick={() => switchCategory(cat.id)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
                   className={cn(
-                    "group flex min-h-10 shrink-0 cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] whitespace-nowrap transition-colors lg:w-full",
+                    "group flex min-h-10 shrink-0 cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[13px] whitespace-nowrap transition-colors lg:w-full lg:gap-2.5 lg:px-3 lg:py-2",
                     FOCUS_RING,
                     active
                       ? "bg-primary/12 font-semibold text-foreground ring-1 ring-primary/25"
                       : "border border-border-hairline bg-card font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground lg:border-transparent lg:bg-transparent",
                   )}
                 >
-                  <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg", cat.squircleClass)} aria-hidden="true">
+                  <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-lg lg:size-7", cat.squircleClass)} aria-hidden="true">
                     <Icon className="size-3.5" strokeWidth={1.85} />
                   </span>
-                  <span className="min-w-0 flex-1 truncate">{cat.label}</span>
+                  <span className="min-w-0 flex-1 truncate lg:hidden">{cat.shortLabel}</span>
+                  <span className="hidden min-w-0 flex-1 truncate lg:inline">{cat.label}</span>
                   {cat.id === "accounts" && totalAttentionCount > 0 && (
                     <span className="inline-block size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true" />
                   )}
@@ -557,8 +559,6 @@ function SettingsContent({
                 <AppearanceSection onAnnounce={setLiveAnnouncement} />
               </SpatialCard>
               <FontSettingsCard value={rawTheme.fontFamily} onChange={rawTheme.setFontFamily} className="ys-spatial-card p-5" />
-              <MotionStudioSection />
-              <AgentsHubCalloutCard />
             </div>
           )}
 

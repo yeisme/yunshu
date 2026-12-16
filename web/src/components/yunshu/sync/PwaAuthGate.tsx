@@ -338,8 +338,7 @@ export function PwaAuthGate() {
             连接到云枢同步服务
           </DialogTitle>
           <DialogDescription className="text-xs">
-            输入电脑端或自托管服务的连接密码完成解锁，令牌仅驻留内存与 HttpOnly
-            安全会话。
+            输入电脑端或自托管服务的连接密码即可解锁账本。
           </DialogDescription>
         </DialogHeader>
 
@@ -464,7 +463,7 @@ export function PwaAuthGate() {
                     void handlePair();
                   }
                 }}
-                placeholder="输入电脑端或无头服务设置的口令"
+                placeholder="输入同步连接密码"
               />
             </div>
 
@@ -493,7 +492,7 @@ export function PwaAuthGate() {
                 htmlFor="pwa-device-name"
                 className="text-xs font-medium text-muted-foreground"
               >
-                本设备名称（便于后续设备管理与踢出）
+                设备名称
               </label>
               <Input
                 id="pwa-device-name"
