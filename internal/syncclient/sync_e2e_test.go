@@ -398,12 +398,6 @@ func (h *mockSyncHub) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no flusher", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, ": keepalive\n\n")
-		flusher.Flush()
-
 		ch := make(chan string, 16)
 		h.mu.Lock()
 		h.sseSubs[ch] = struct{}{}
@@ -413,6 +407,12 @@ func (h *mockSyncHub) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			delete(h.sseSubs, ch)
 			h.mu.Unlock()
 		}()
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, ": keepalive\n\n")
+		flusher.Flush()
 		for {
 			select {
 			case <-r.Context().Done():

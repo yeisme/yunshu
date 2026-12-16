@@ -124,15 +124,15 @@ verify_apk() {
 
   local manifest dex_pkgs xml_names min_sdk
   if ! manifest="$(run_analyzer manifest print "${apk}" 2>&1)"; then
-    record_failure "apkanalyzer manifest print failed for ${apk}"
+    record_failure "apkanalyzer manifest print failed for ${apk}: ${manifest}"
     return 0
   fi
   if ! dex_pkgs="$(run_analyzer dex packages --defined-only "${apk}" 2>&1)"; then
-    record_failure "apkanalyzer dex packages failed for ${apk}"
+    record_failure "apkanalyzer dex packages failed for ${apk}: ${dex_pkgs}"
     return 0
   fi
-  if ! xml_names="$(run_analyzer resources names --type xml "${apk}" 2>&1)"; then
-    record_failure "apkanalyzer resources names failed for ${apk}"
+  if ! xml_names="$(run_analyzer resources names --type xml --config default "${apk}" 2>&1)"; then
+    record_failure "apkanalyzer resources names failed for ${apk}: ${xml_names}"
     return 0
   fi
   min_sdk="$(run_analyzer manifest min-sdk "${apk}" 2>/dev/null || true)"

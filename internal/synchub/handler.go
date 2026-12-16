@@ -782,6 +782,9 @@ func (h *Handler) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ch, unsub := h.broker.Subscribe(prof)
+	defer unsub()
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -789,9 +792,6 @@ func (h *Handler) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, ": connected\n\n")
 	flusher.Flush()
-
-	ch, unsub := h.broker.Subscribe(prof)
-	defer unsub()
 
 	ticker := time.NewTicker(h.keepAliveInterval)
 	defer ticker.Stop()
