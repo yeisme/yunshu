@@ -284,6 +284,7 @@ export default function CategoriesPage({
     categoryDetail.reload();
     entryDetail.reload();
     formHistory.reload();
+    fastMonthlySummary.reload();
     todayRes.reload();
   };
 
@@ -1008,12 +1009,12 @@ export default function CategoriesPage({
       {/* 记一笔（从分类下钻预填该分类） */}
       <EntryFormDialog
         mode="create"
-        open={createEntryOpen && !!formRows}
+        open={createEntryOpen}
         onClose={() => {
           setCreateEntryOpen(false);
           setCreateEntryCategoryId(undefined);
         }}
-        existingRows={formRows ?? EMPTY_LEDGER_ROWS}
+        existingRows={formRows ?? allRows}
         initialCategoryId={createEntryCategoryId}
         onSuccess={handleEntryMutated}
       />
@@ -1021,19 +1022,19 @@ export default function CategoriesPage({
       {/* 编辑账目 */}
       <EntryFormDialog
         mode="edit"
-        open={editEntryTarget != null && !!formRows}
+        open={editEntryTarget != null}
         entry={editEntryTarget}
         onClose={() => setEditEntryTarget(null)}
-        existingRows={formRows ?? EMPTY_LEDGER_ROWS}
+        existingRows={formRows ?? allRows}
         onSuccess={handleEntryMutated}
         onRefreshRequested={reloadAll}
       />
 
       {/* 作废账目 */}
       <EntryVoidDialog
-        open={voidEntryTarget != null && !!formRows}
+        open={voidEntryTarget != null}
         entry={voidEntryTarget}
-        allRows={formRows ?? EMPTY_LEDGER_ROWS}
+        allRows={formRows ?? allRows}
         onClose={() => setVoidEntryTarget(null)}
         onVoided={handleEntryMutated}
         onRefreshRequested={reloadAll}
@@ -1051,7 +1052,10 @@ export default function CategoriesPage({
           setCreateCatOpen(false);
           setCreateCatPreset(null);
         }}
-        onSaved={(_res, msg) => announce("success", msg)}
+        onSaved={(_res, msg) => {
+          announce("success", msg);
+          reloadAll();
+        }}
       />
 
       {/* 编辑分类弹窗 */}
@@ -1062,7 +1066,10 @@ export default function CategoriesPage({
         existingCategories={categories}
         dataset={info?.dataset}
         onClose={() => setEditCatTarget(null)}
-        onSaved={(_res, msg) => announce("success", msg)}
+        onSaved={(_res, msg) => {
+          announce("success", msg);
+          reloadAll();
+        }}
       />
 
       {/* 分类停用并归档二次确认弹窗 */}
@@ -1072,7 +1079,10 @@ export default function CategoriesPage({
         allRows={allRows}
         dataset={info?.dataset}
         onClose={() => setArchiveCatTarget(null)}
-        onArchived={(_res, msg) => announce("success", msg)}
+        onArchived={(_res, msg) => {
+          announce("success", msg);
+          reloadAll();
+        }}
       />
 
       {/* 分类合并与账目迁移弹窗 */}

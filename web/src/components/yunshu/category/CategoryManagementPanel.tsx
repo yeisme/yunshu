@@ -570,28 +570,27 @@ export function CategoryManagementPanel({
 
   return (
     <div className="flex flex-col gap-4" data-testid="category-management-panel">
-      {/* 1. 顶部 3 格发丝线体系健康摘要条（零卡片墙） */}
-      <KpiStrip columns={3} data-testid="cat-mgr-summary-strip">
+      {/* 1. 顶部 3 格发丝线体系健康摘要条（窄屏两列并排，让分类列表直接露面） */}
+      <KpiStrip columns={3} data-testid="cat-mgr-summary-strip" className={cn(incomeActiveCount === 0 && "max-sm:grid-cols-2")}>
         <KpiCell
-          className="border-b sm:border-r xl:border-b-0"
-          label="分类体系规模"
+          className={cn("border-b max-md:border-b-0 sm:border-r xl:border-b-0", incomeActiveCount === 0 && "max-sm:border-r")}
+          label="已启用分类"
           icon={<Tags className="size-4" strokeWidth={1.75} aria-hidden="true" />}
           compactValue
-          value={`${activeCount} 启用`}
-          conclusion={`系统内置 10 类 · 自定义 ${customCount} 类 · 已归档 ${archivedCount} 类`}
-          footnote="调整均会保留变更记录，历史账目完整不受影响"
+          value={`${activeCount} 类`}
+          conclusion={`内置 10 类 · 自定义 ${customCount} 类${archivedCount > 0 ? ` · 归档 ${archivedCount} 类` : ""}`}
         />
         <KpiCell
-          className="border-b xl:border-r xl:border-b-0"
-          label="收支分类完整度"
+          className={cn("border-b xl:border-r xl:border-b-0", incomeActiveCount > 0 && "max-md:hidden")}
+          label="收入分类"
           icon={<Layers className="size-4" strokeWidth={1.75} aria-hidden="true" />}
           compactValue
-          value={incomeActiveCount > 0 ? "支出 + 收入已建" : "缺收入分类"}
+          value={incomeActiveCount > 0 ? `${incomeActiveCount} 类` : "待补充"}
           conclusion={
             incomeActiveCount > 0
-              ? `已建 ${incomeActiveCount} 个收入分类，可完整区分薪资与副业`
+              ? `已建 ${incomeActiveCount} 个收入分类`
               : uncatIncomeCount > 0
-                ? `检测到 ${uncatIncomeCount} 笔收入账目尚未归类`
+                ? `${uncatIncomeCount} 笔收入尚未归类`
                 : "目前仅启用支出分类"
           }
           footnote={
@@ -601,15 +600,14 @@ export function CategoryManagementPanel({
                 onClick={() => onCreateFromPreset(availablePresets[0]!)}
                 className="inline-flex min-h-6 items-center font-medium text-warning hover:underline"
               >
-                一键预填新建「{availablePresets[0].name}」→
+                新建「{availablePresets[0].name}」→
               </button>
-            ) : (
-              "支持按支出 / 收入 / 转账三方向独立维护"
-            )
+            ) : undefined
           }
         />
         <KpiCell
-          label="月度参考上限覆盖"
+          className="max-md:hidden"
+          label="已设月度预算"
           icon={<SlidersHorizontal className="size-4" strokeWidth={1.75} aria-hidden="true" />}
           compactValue
           value={budgetedCategories.length > 0 ? `${budgetedCategories.length} / ${activeCount}` : "—"}
@@ -617,7 +615,7 @@ export function CategoryManagementPanel({
           conclusion={
             budgetedCategories.length > 0
               ? overBudgetCount > 0
-                ? `本月 ${overBudgetCount} 个分类超过参考上限`
+                ? `本月 ${overBudgetCount} 个分类超过预算`
                 : `已设上限分类本月全部在预算区间内`
               : "尚未为任何分类配置月度上限"
           }

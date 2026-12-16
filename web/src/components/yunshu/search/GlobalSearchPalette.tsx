@@ -921,13 +921,13 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                   onKeyDown={(e) => {
                     if (isImeComposing(e)) e.stopPropagation();
                   }}
-                  placeholder={isMobile ? "搜商户、>500、待确认、有凭证、Agent…" : "搜商户、>500、待确认、有凭证、Agent 或 >命令…"}
+                  placeholder={isMobile ? "搜索商户、分类或金额…" : "搜商户、>500、待确认、有凭证、Agent 或 >命令…"}
                   aria-label="全局搜索输入框"
                   data-testid="global-search-input"
                 />
               </div>
 
-              <div role="group" aria-label="搜索结果展示样式" className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-border-hairline bg-muted/70 p-0.5">
+              <div role="group" aria-label="搜索结果展示样式" className="hidden shrink-0 items-center gap-0.5 rounded-lg border border-border-hairline bg-muted/70 p-0.5 sm:inline-flex">
                 {([
                   { id: "list" as const, label: "列表", icon: List, testId: "search-view-list" },
                   { id: "cards" as const, label: "卡片", icon: LayoutGrid, testId: "search-view-cards" },
@@ -993,7 +993,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                           : "border-transparent bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground",
                       )}
                     >
-                      {s.label}
+                      {isMobile ? s.label.replace(/^[@#$!>]\s*/, "") : s.label}
                     </button>
                   );
                 })}

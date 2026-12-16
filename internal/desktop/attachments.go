@@ -474,6 +474,14 @@ func (s *Service) RestoreArchiveBundle(archivePath string) (StoreArchiveRestoreR
 		return StoreArchiveRestoreResult{}, err
 	}
 	log := s.logs().Logger("store")
+	// Stop any active widget debouncer before replacing the SQLite file on disk
+	// so background snapshot writes never contend with WAL checkpoint or Windows file locks.
+	s.widgetsMu.Lock()
+	if s.widgetsMgr != nil {
+		s.widgetsMgr.Stop()
+		s.widgetsMgr = nil
+	}
+	s.widgetsMu.Unlock()
 	rep, err := st.RestoreArchiveBundle(context.Background(), absPath)
 	if err != nil {
 		log.Warn("store_archive_restore_failed",
@@ -486,6 +494,7 @@ func (s *Service) RestoreArchiveBundle(archivePath string) (StoreArchiveRestoreR
 		}
 		return StoreArchiveRestoreResult{}, app.NewError(model.CodeInvalidArgument, false, err.Error())
 	}
+	s.WidgetsInvalidate("restore")
 	rowCounts := maps.Clone(rep.RowCounts)
 	if rowCounts == nil {
 		rowCounts = map[string]int64{}

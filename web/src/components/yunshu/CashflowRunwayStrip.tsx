@@ -68,14 +68,23 @@ export function CashflowRunwayStrip({ envelope, horizonDays, onChangeHorizon }: 
 
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <div>
-          <p className="text-xs text-muted-foreground">扣掉待付房租与固定订阅后的安全余量</p>
-          <p className={cn("num mt-1 text-xl leading-7 font-semibold tracking-tight", TONE_CLS[tone])} data-testid="cashflow-safe-to-spend">
-            {safe?.amount_minor != null ? (
+          <p className="text-xs text-muted-foreground">扣除待付房租与固定订阅后的安全余量</p>
+          {safe?.amount_minor != null ? (
+            <p className={cn("num mt-1 text-xl leading-7 font-semibold tracking-tight", TONE_CLS[tone])} data-testid="cashflow-safe-to-spend">
               <MoneyCell minor={safe.amount_minor} currency={safe.currency || "CNY"} />
-            ) : (
-              <span>暂不计算</span>
-            )}
-          </p>
+            </p>
+          ) : (
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" data-testid="cashflow-safe-to-spend">
+              <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{stateLabel}</span>
+              <a
+                href="#/accounts"
+                className="inline-flex min-h-8 items-center rounded px-1 font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                去录入账户
+              </a>
+            </div>
+          )}
         </div>
         {result?.starting_balance_minor != null && (
           <div className="text-right">
@@ -87,55 +96,51 @@ export function CashflowRunwayStrip({ envelope, horizonDays, onChangeHorizon }: 
         )}
       </div>
 
-      {geometry.points.length > 1 ? (
-        <div className="mt-3">
-          <svg
-            viewBox={`0 0 ${geometry.width} ${geometry.height}`}
-            className="h-20 w-full overflow-visible"
-            role="img"
-            aria-label={`未来 ${horizonDays} 天结余走势图`}
-            data-testid="cashflow-runway-svg"
-          >
-            {geometry.zeroBaselineY != null && (
-              <line
-                x1={8}
-                y1={geometry.zeroBaselineY}
-                x2={geometry.width - 8}
-                y2={geometry.zeroBaselineY}
-                stroke="var(--border)"
-                strokeWidth={1}
-                strokeDasharray="3 3"
+      {geometry.points.length > 1 && (
+        <>
+          <div className="mt-3">
+            <svg
+              viewBox={`0 0 ${geometry.width} ${geometry.height}`}
+              className="h-20 w-full overflow-visible"
+              role="img"
+              aria-label={`未来 ${horizonDays} 天结余走势图`}
+              data-testid="cashflow-runway-svg"
+            >
+              {geometry.zeroBaselineY != null && (
+                <line
+                  x1={8}
+                  y1={geometry.zeroBaselineY}
+                  x2={geometry.width - 8}
+                  y2={geometry.zeroBaselineY}
+                  stroke="var(--border)"
+                  strokeWidth={1}
+                  strokeDasharray="3 3"
+                />
+              )}
+              <polyline
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                className="text-primary"
+                points={geometry.polylinePoints}
               />
-            )}
-            <polyline
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              className="text-primary"
-              points={geometry.polylinePoints}
-            />
-            {geometry.lowestPoint && (
-              <circle
-                cx={geometry.lowestPoint.x}
-                cy={geometry.lowestPoint.y}
-                r={3.5}
-                className={tone === "negative" ? "fill-negative" : "fill-warning"}
-              />
-            )}
-          </svg>
-        </div>
-      ) : (
-        <div className="mt-3 flex items-center gap-2 border-t border-border/70 pt-2.5 text-xs text-muted-foreground">
-          <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
-          <span>{stateLabel}</span>
-        </div>
+              {geometry.lowestPoint && (
+                <circle
+                  cx={geometry.lowestPoint.x}
+                  cy={geometry.lowestPoint.y}
+                  r={3.5}
+                  className={tone === "negative" ? "fill-negative" : "fill-warning"}
+                />
+              )}
+            </svg>
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground" title={`计算口径：${envelope?.formula ?? "cashflow-forecast-v1"}`}>
+            {stateLabel}
+          </p>
+        </>
       )}
-
-      <p className="mt-2 text-xs text-muted-foreground" title={`计算口径：${envelope?.formula ?? "cashflow-forecast-v1"}`}>
-        {stateLabel}
-      </p>
 
       {upcoming.length > 0 && (
         <div className="mt-2.5 divide-y divide-border/70 border-t border-border/70 pt-1">

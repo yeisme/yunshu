@@ -5,6 +5,7 @@ import WidgetKit
 struct YunshuWidgetBundle: WidgetBundle {
     var body: some Widget {
         QuickSpendWidget()
+        QuickCapsuleWidget()
         BudgetRunwayWidget()
         UpcomingBillsWidget()
         LockScreenSummaryWidget()

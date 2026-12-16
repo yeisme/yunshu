@@ -327,8 +327,15 @@ export async function fetchAgentUsageStats(
   const audit: OptionalAuditExt = deps.audit ?? (Audit as OptionalAuditExt);
   const now = deps.now ?? new Date();
 
-  const vaultPromise = agentAuth.status?.().catch(() => null) ?? Promise.resolve(null);
+  let vaultErr: unknown = null;
+  const vaultPromise = agentAuth.status
+    ? agentAuth.status().catch((err) => {
+        vaultErr = err;
+        return null;
+      })
+    : Promise.resolve(null);
 
+  let nativeErr: unknown = null;
   // 1) 直接调用生成的 v2.2 绑定 AgentAuth.getUsageStats(days)
   if (typeof agentAuth.getUsageStats === "function") {
     try {
@@ -342,25 +349,39 @@ export async function fetchAgentUsageStats(
           vaultInitialized: Boolean(vault?.vault_initialized),
         };
       }
-    } catch {
-      // 安全降级至 fallback，避免页面白屏
+    } catch (err) {
+      nativeErr = err;
+      // 回退前保留原始错误；若回退链路亦全部失败则向外抛错，避免误报「正常放行」
     }
   }
 
   // 2) 平滑回退：聚合 AgentAuth.listKeys / status + Audit.listEvents / list + 待审队列
+  let auditFailed = 0;
   const listAudit = async (q: { entrypoint?: string; action_prefix?: string; limit?: number }) => {
     if (typeof audit.listEvents === "function") {
-      return audit.listEvents(q).catch(() => ({ items: [] as AuditEntry[], total: 0 }));
+      return audit.listEvents(q).catch(() => {
+        auditFailed += 1;
+        return { items: [] as AuditEntry[], total: 0 };
+      });
     }
     if (typeof audit.list === "function") {
-      return audit.list(q).catch(() => ({ items: [] as AuditEntry[], total: 0 }));
+      return audit.list(q).catch(() => {
+        auditFailed += 1;
+        return { items: [] as AuditEntry[], total: 0 };
+      });
     }
     return { items: [] as AuditEntry[], total: 0 };
   };
 
+  let listKeysErr: unknown = null;
   const [vault, extraKeys, pendingItems, mcpAudit, cliAudit, authAudit] = await Promise.all([
     vaultPromise,
-    typeof agentAuth.listKeys === "function" ? agentAuth.listKeys().catch(() => null) : Promise.resolve(null),
+    typeof agentAuth.listKeys === "function"
+      ? agentAuth.listKeys().catch((err) => {
+          listKeysErr = err;
+          return null;
+        })
+      : Promise.resolve(null),
     typeof agentAuth.listPendingConfirmations === "function"
       ? agentAuth.listPendingConfirmations().catch(() => [] as PendingConfirmationItem[])
       : Promise.resolve([] as PendingConfirmationItem[]),
@@ -368,6 +389,10 @@ export async function fetchAgentUsageStats(
     listAudit({ entrypoint: "cli", limit: 100 }),
     listAudit({ action_prefix: "agent_auth.", limit: 50 }),
   ]);
+
+  if (nativeErr && !vault && extraKeys === null && (vaultErr || listKeysErr || auditFailed >= 3)) {
+    throw nativeErr instanceof Error ? nativeErr : new Error(String(nativeErr));
+  }
 
   const combinedAudit: AuditEntry[] = [
     ...(mcpAudit.items ?? []),
@@ -400,6 +425,31 @@ export const CONNECT_SNIPPETS = {
   feishuDeepSeekWorkflow: DEFAULT_CONNECT_TEMPLATES[2]!.snippet,
   cliAndSqlite: DEFAULT_CONNECT_TEMPLATES[3]!.snippet,
 } as const;
+
+const ENTITY_TYPE_LABELS: Record<string, string> = {
+  entry: "账目",
+  entries: "账目",
+  ledger: "账本",
+  subscription: "订阅",
+  account: "账户",
+  category: "分类",
+  goal: "目标",
+  asset: "资产",
+  liability: "负债",
+  investment: "投资",
+  agent: "Agent",
+  agent_auth: "密钥策略",
+  key: "密钥",
+  mcp: "MCP",
+  cli: "CLI",
+  sync: "同步",
+};
+
+function formatEntityTypeLabel(raw?: string): string {
+  const key = (raw || "").trim().toLowerCase();
+  if (!key) return "Agent";
+  return ENTITY_TYPE_LABELS[key] ?? raw!;
+}
 
 function keyStatusBadge(status: string): { label: string; className: string } {
   const st = status.trim().toLowerCase();
@@ -477,8 +527,8 @@ export function AgentsOverviewPanel({
         </div>
       )}
 
-      {/* 4 个核心 KPI 卡 */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="agents-kpi-grid">
+      {/* 4 个核心 KPI 卡（手机 2×2 网格，首屏直达趋势图） */}
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4" data-testid="agents-kpi-grid">
         <SpatialCard padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-keys">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-muted-foreground">活跃连接密钥</span>
@@ -529,11 +579,11 @@ export function AgentsOverviewPanel({
               <Inbox className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             </span>
           </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <div className="flex items-baseline gap-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="flex items-baseline gap-1.5">
               <span
                 className={cn(
-                  "num text-3xl leading-none font-semibold tracking-tight",
+                  "num text-2xl leading-none font-semibold tracking-tight sm:text-3xl",
                   stats.pending_review_count > 0 ? "text-warning" : "text-foreground",
                 )}
               >
@@ -551,7 +601,7 @@ export function AgentsOverviewPanel({
               打开审阅
             </Button>
           </div>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-[11px] text-muted-foreground max-sm:hidden">
             Agent 提交的敏感变更需人工核对。
           </p>
         </SpatialCard>
@@ -597,7 +647,7 @@ export function AgentsOverviewPanel({
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-foreground">近 14 日 Agent 写入与调用趋势</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              按北京时间统计每日 MCP / CLI 写入笔数与调用次数。
+              每日 MCP / CLI 写入笔数与调用次数
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -781,7 +831,7 @@ export function AgentsOverviewPanel({
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge variant="outline" className="text-[11px]">
-                        {item.entity_type || "agent"}
+                        {formatEntityTypeLabel(item.entity_type)}
                       </Badge>
                       <span className="font-medium text-foreground">
                         {formatAuditActionLabel(item.action)}
@@ -1187,7 +1237,13 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
       {tab === "keys" && (
         <div ref={keysContainerRef} data-testid="agents-keys-panel">
           <SpatialCard padding="default">
-            <AgentAccessSection onAnnounce={setAnnouncement} />
+            <AgentAccessSection
+              onAnnounce={setAnnouncement}
+              onChanged={() => {
+                void loadOverview();
+                void loadPending();
+              }}
+            />
           </SpatialCard>
         </div>
       )}

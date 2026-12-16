@@ -9,11 +9,14 @@
 
 export const EVENT_PWA_AUTH_REQUIRED = "yunshu:pwa-auth-required";
 export const EVENT_PWA_AUTH_READY = "yunshu:pwa-auth-ready";
+export const EVENT_PWA_SESSION_CLEARED = "yunshu:pwa-session-cleared";
+export const EVENT_RPC_SUCCESS = "yunshu:rpc-success";
 
 export interface HttpRpcCallError extends Error {
   name: "CallError";
   code?: string;
   status?: number;
+  retryAfterMs?: number;
 }
 
 export interface HttpRpcOptions {
@@ -60,13 +63,48 @@ interface RpcEnvelope {
 // 私有内存态：绝不写入 localStorage / sessionStorage / window。
 let rpcMemoryAccessToken: string | null = null;
 let rpcBaseUrlOverride = "";
+let pwaAuthRequiredSticky = false;
+let pwaAuthRequiredDetail: { code?: string; status?: number } | null = null;
 
 export function setRpcAccessToken(token: string | null): void {
   rpcMemoryAccessToken = token && token.trim() ? token.trim() : null;
+  if (rpcMemoryAccessToken) {
+    pwaAuthRequiredSticky = false;
+    pwaAuthRequiredDetail = null;
+  }
 }
 
 export function getRpcAccessToken(): string | null {
   return rpcMemoryAccessToken;
+}
+
+export function isPwaAuthRequired(): boolean {
+  return pwaAuthRequiredSticky;
+}
+
+export function getPwaAuthRequiredDetail(): { code?: string; status?: number } | null {
+  return pwaAuthRequiredDetail;
+}
+
+export function clearPwaAuthRequired(): void {
+  pwaAuthRequiredSticky = false;
+  pwaAuthRequiredDetail = null;
+}
+
+/** 解析 HTTP Retry-After 响应头（秒数或 HTTP-date），返回毫秒数。 */
+export function parseRetryAfterMs(header: string | null, nowMs = Date.now()): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+$/.test(trimmed)) {
+    const secs = Number(trimmed);
+    return Number.isFinite(secs) && secs >= 0 ? secs * 1000 : undefined;
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDate)) {
+    return Math.max(0, parsedDate - nowMs);
+  }
+  return undefined;
 }
 
 export function setRpcBaseUrl(baseUrl: string): void {
@@ -82,7 +120,12 @@ function normalizeBaseUrl(baseUrl?: string): string {
   return raw ? raw.replace(/\/+$/, "") : "";
 }
 
-function makeCallError(message: string, code?: string, status?: number): HttpRpcCallError {
+function makeCallError(
+  message: string,
+  code?: string,
+  status?: number,
+  retryAfterMs?: number,
+): HttpRpcCallError {
   const cleanCode = code?.trim() || undefined;
   const cleanMsg = message?.trim() || "RPC request failed";
   const fullMessage =
@@ -91,6 +134,7 @@ function makeCallError(message: string, code?: string, status?: number): HttpRpc
   err.name = "CallError";
   if (cleanCode) err.code = cleanCode;
   if (status !== undefined) err.status = status;
+  if (retryAfterMs !== undefined) err.retryAfterMs = retryAfterMs;
   return err;
 }
 
@@ -108,9 +152,52 @@ function splitMethodName(method: string): [string, string] {
 }
 
 function dispatchAuthRequired(code?: string, status?: number): void {
+  pwaAuthRequiredSticky = true;
+  pwaAuthRequiredDetail = { code, status };
   if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
     window.dispatchEvent(new CustomEvent(EVENT_PWA_AUTH_REQUIRED, { detail: { code, status } }));
   }
+}
+
+function dispatchSessionCleared(reason: "logout" | "revoked"): void {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent(EVENT_PWA_SESSION_CLEARED, { detail: { reason } }));
+  }
+}
+
+function dispatchRpcSuccess(): void {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent(EVENT_RPC_SUCCESS));
+  }
+}
+
+/** 退出当前 PWA 会话：吊销服务端会话 Cookie、清空内存令牌、粉碎本地离线队列并唤起解锁门。 */
+export async function logoutPwaSession(
+  options: { baseUrl?: string; fetchImpl?: typeof fetch } = {},
+): Promise<void> {
+  const origin = options.baseUrl !== undefined ? normalizeBaseUrl(options.baseUrl) : rpcBaseUrlOverride;
+  const fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-Yunshu-CSRF": "1",
+  };
+  const token = getRpcAccessToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  try {
+    await fetchFn(`${origin}/v1/vault/logout`, {
+      method: "POST",
+      credentials: "include",
+      headers,
+      body: "{}",
+    });
+  } catch {
+    // 即使网络离线，也必须立即清理本地会话与离线队列，确保安全退出。
+  }
+  setRpcAccessToken(null);
+  dispatchSessionCleared("logout");
+  dispatchAuthRequired("YUNSHU_LOGGED_OUT", 401);
 }
 
 export function createHttpRpcRuntime(options: HttpRpcOptions = {}): HttpRpcRuntime {
@@ -192,6 +279,7 @@ export function createHttpRpcRuntime(options: HttpRpcOptions = {}): HttpRpcRunti
       }
     }
 
+    const retryAfterMs = parseRetryAfterMs(response.headers?.get?.("Retry-After") ?? null);
     const text = await response.text();
     let payload: RpcEnvelope | null = null;
     if (text.trim()) {
@@ -206,6 +294,7 @@ export function createHttpRpcRuntime(options: HttpRpcOptions = {}): HttpRpcRunti
             `${method} failed with HTTP ${response.status}: ${text.slice(0, 200)}`,
             undefined,
             response.status,
+            retryAfterMs,
           );
         }
         throw makeCallError(`${method} returned non-JSON response`, "YUNSHU_INTERNAL", response.status);
@@ -221,9 +310,13 @@ export function createHttpRpcRuntime(options: HttpRpcOptions = {}): HttpRpcRunti
         payload?.error || `${method} failed with HTTP ${response.status}`,
         payload?.code,
         response.status,
+        retryAfterMs,
       );
     }
 
+    pwaAuthRequiredSticky = false;
+    pwaAuthRequiredDetail = null;
+    dispatchRpcSuccess();
     return payload?.result;
   };
 
@@ -280,6 +373,7 @@ export function subscribeWorkspaceEvents(
       es.addEventListener("sync_head", handle);
       es.addEventListener("device_revoked", () => {
         setRpcAccessToken(null);
+        dispatchSessionCleared("revoked");
         dispatchAuthRequired("YUNSHU_DEVICE_REVOKED", 401);
         es?.close();
       });

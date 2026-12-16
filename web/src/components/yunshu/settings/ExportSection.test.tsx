@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { EntryRow } from "@/mygo";
 import {
+  buildCsv,
   buildJsonExport,
   buildMarkdownReport,
   csvEscape,
   ExportSection,
+  formatMinorExact,
   formatShanghaiISO,
   mdCell,
 } from "./ExportSection";
@@ -93,6 +95,43 @@ describe("ExportSection R3 polish", () => {
       />,
     );
     expect(html.includes('data-testid="export-estimate-bar"')).toBe(true);
+    expect(html.includes('data-testid="export-copy-btn"')).toBe(true);
     expect(html.includes("grid-cols-1 divide-y rounded-lg border bg-card sm:grid-cols-3 sm:divide-x sm:divide-y-0")).toBe(true);
+  });
+
+  test("buildCsv and buildMarkdownReport respect currency precision (JPY=0, KWD=3) and multi-currency totals", () => {
+    expect(formatMinorExact(1500, "JPY")).toBe("1500");
+    expect(formatMinorExact(4500, "CNY")).toBe("45.00");
+    expect(formatMinorExact(1250, "KWD")).toBe("1.250");
+
+    const jpyRow = makeEntry({ entry_id: "ent_jpy", currency: "JPY", amount_minor: 1500, merchant_name: "拉面" });
+    const cnyRow = makeEntry({ entry_id: "ent_cny", currency: "CNY", amount_minor: 4500, merchant_name: "咖啡" });
+
+    const csv = buildCsv([jpyRow, cnyRow]);
+    expect(csv.content.includes(",1500,JPY,")).toBe(true);
+    expect(csv.content.includes(",45.00,CNY,")).toBe(true);
+
+    const md = buildMarkdownReport({
+      rows: [jpyRow, cnyRow],
+      range: { from: "2026-11-01", to: "2026-11-30" },
+      asOf: "2026-11-24T12:00:00+08:00",
+      includePending: false,
+      categories: [],
+      sources: [],
+      dataset: "real",
+    });
+    expect(md.content.includes("¥45.00 + JP¥1,500") || md.content.includes("¥45.00 + JPY") || md.content.includes("1,500")).toBe(true);
+
+    const json = JSON.parse(
+      buildJsonExport({
+        rows: [jpyRow, cnyRow],
+        range: { from: "2026-11-01", to: "2026-11-30" },
+        asOf: "2026-11-24T12:00:00+08:00",
+        includePending: false,
+        dataset: "real",
+      }).content,
+    ) as { summary: { confirmed_expense_minor: number | null; confirmed_expense_by_currency: Record<string, number> } };
+    expect(json.summary.confirmed_expense_minor).toBe(null);
+    expect(json.summary.confirmed_expense_by_currency).toEqual({ CNY: 4500, JPY: 1500 });
   });
 });

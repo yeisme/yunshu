@@ -419,8 +419,17 @@ func TestSyncHostClientWidgetsAndPWARPCEndToEnd(t *testing.T) {
 	if !snapMasked.PrivacyMasked || !strings.Contains(string(maskedJSON), "••••") {
 		t.Fatalf("expected privacy masked snapshot, got %s", maskedJSON)
 	}
-	for _, leak := range []string{"22700", "227.00", "18500", "185.00", "800000", "8,000.00", "4200", "42.00", "3500", "2100"} {
-		if strings.Contains(string(maskedJSON), leak) {
+	// Strip random hex identifiers before scanning for leaked numeric amounts so random IDs cannot collide.
+	scrubbed := string(maskedJSON)
+	for _, b := range snapMasked.UpcomingBills {
+		scrubbed = strings.ReplaceAll(scrubbed, b.ID, "<id>")
+	}
+	for _, e := range snapMasked.RecentEntries {
+		scrubbed = strings.ReplaceAll(scrubbed, e.EntryID, "<id>")
+	}
+	scrubbed = strings.ReplaceAll(scrubbed, snapMasked.ContentRev, "<rev>")
+	for _, leak := range []string{"22700", "227.00", "18500", "185.00", "800000", "8,000.00", "4200", "42.00", "3500", "2100", "_minor"} {
+		if strings.Contains(scrubbed, leak) {
 			t.Fatalf("privacy-masked widget snapshot leaked plaintext amount %q: %s", leak, maskedJSON)
 		}
 	}
@@ -520,7 +529,9 @@ func TestSyncHostClientWidgetsAndPWARPCEndToEnd(t *testing.T) {
 	// Reuse Store B's DB and custody (simulating app restart with refresh token only).
 	_ = nodeB2.st.Close()
 	nodeB2.st = nodeB.st
+	_ = nodeB2.svc.Close()
 	nodeB2.svc = desktop.New(nodeB2, desktop.WithSyncClientCustody(nodeB.custody))
+	t.Cleanup(func() { _ = nodeB2.svc.Close() })
 	if _, err := nodeB2.svc.SyncPushPull(ctx); err != nil {
 		t.Fatalf("Store B PushPull after cold restart (token refresh): %v", err)
 	}

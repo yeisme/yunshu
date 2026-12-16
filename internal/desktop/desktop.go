@@ -19,7 +19,9 @@ package desktop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -70,13 +72,15 @@ type Service struct {
 	logs          func() *obs.Manager
 	clientLog     clientLogLimiter
 
-	syncHostMu      sync.Mutex
-	syncHostMgr     *synchub.Manager
-	syncHostCfg     synchub.HostConfig
-	syncHostDataDir func() (string, error)
-	syncHostOpts    []synchub.ManagerOption
-	syncHostGW      SyncHostGatewayFactory
-	syncHostGWBound bool
+	syncHostMu          sync.Mutex
+	syncHostMgr         *synchub.Manager
+	syncHostCfg         synchub.HostConfig
+	syncHostDataDir     func() (string, error)
+	syncHostOpts        []synchub.ManagerOption
+	syncHostGW          SyncHostGatewayFactory
+	syncHostGWBound     bool
+	syncHostBrokerUnsub func()
+	syncHostExternal    bool
 
 	syncClientMu      sync.Mutex
 	syncClientStore   *store.Store
@@ -85,12 +89,13 @@ type Service struct {
 	syncClient        *syncclient.Client
 	syncClientCustody syncclient.TokenCustody
 
-	widgetsMu      sync.Mutex
-	widgetsStore   *store.Store
-	widgetsDBPath  string
-	widgetsProfile string
-	widgetsMgr     *widgets.Manager
-	widgetsBridge  *mobilebridge.Bridge
+	widgetsMu          sync.Mutex
+	widgetsClosedStore *store.Store
+	widgetsStore       *store.Store
+	widgetsDBPath      string
+	widgetsProfile     string
+	widgetsMgr         *widgets.Manager
+	widgetsBridge      *mobilebridge.Bridge
 }
 
 // SyncHostGatewayFactory builds the authenticated Web/PWA HTTP handler attached
@@ -160,10 +165,42 @@ func (s *Service) SetSyncHostDataDir(resolve func() (string, error)) {
 	s.syncHostMu.Unlock()
 }
 
+// AttachSyncHostManager binds an externally managed synchub.Manager (e.g. from yunshud)
+// so SyncHost.* RPC calls inspect and manage the live running hub without stopping it on Close().
+func (s *Service) AttachSyncHostManager(mgr *synchub.Manager, dataDir string) {
+	s.syncHostMu.Lock()
+	defer s.syncHostMu.Unlock()
+	if s.syncHostBrokerUnsub != nil {
+		s.syncHostBrokerUnsub()
+		s.syncHostBrokerUnsub = nil
+	}
+	s.syncHostMgr = mgr
+	s.syncHostCfg.DataDir = strings.TrimSpace(dataDir)
+	s.syncHostGWBound = true
+	s.syncHostExternal = mgr != nil
+	if mgr != nil {
+		sub, unsub := mgr.Broker().Subscribe("")
+		s.syncHostBrokerUnsub = unsub
+		go func() {
+			for ev := range sub {
+				if ev.Type == synchub.EventWorkspaceChanged {
+					s.WidgetsInvalidate("hub:" + fmt.Sprint(ev.Payload))
+				}
+			}
+		}()
+	}
+}
+
 // Close gracefully stops any running embedded Sync Hub and pending widget refresh timers.
 func (s *Service) Close() error {
 	var errs []error
+	curStore, _ := s.rt.Store()
 	s.widgetsMu.Lock()
+	if curStore != nil {
+		s.widgetsClosedStore = curStore
+	} else if s.widgetsStore != nil {
+		s.widgetsClosedStore = s.widgetsStore
+	}
 	if s.widgetsMgr != nil {
 		s.widgetsMgr.Stop()
 		s.widgetsMgr = nil
@@ -172,11 +209,17 @@ func (s *Service) Close() error {
 
 	s.syncHostMu.Lock()
 	mgr := s.syncHostMgr
+	external := s.syncHostExternal
 	s.syncHostMgr = nil
 	s.syncHostGWBound = false
+	s.syncHostExternal = false
+	if s.syncHostBrokerUnsub != nil {
+		s.syncHostBrokerUnsub()
+		s.syncHostBrokerUnsub = nil
+	}
 	s.syncHostMu.Unlock()
 
-	if mgr != nil {
+	if mgr != nil && !external {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := mgr.Stop(ctx); err != nil {
@@ -255,7 +298,8 @@ func Query[A, R any](s *Service, method func(*app.App, context.Context, A) (R, e
 		var zero R
 		return zero, err
 	}
-	return method(a, context.Background(), arg)
+	r, err := method(a, context.Background(), arg)
+	return r, err
 }
 
 // Command runs an app.App write method such as (*app.App).RecordEntry with
@@ -266,7 +310,11 @@ func Command[A, R any](s *Service, method func(*app.App, context.Context, A) (R,
 		var zero R
 		return zero, err
 	}
-	return method(a, context.Background(), arg)
+	r, err := method(a, context.Background(), arg)
+	if err == nil {
+		s.notifyWrite("command")
+	}
+	return r, err
 }
 
 // CommandOn is Command for write methods addressed to existing records, such
@@ -277,5 +325,32 @@ func CommandOn[K, A, R any](s *Service, method func(*app.App, context.Context, K
 		var zero R
 		return zero, err
 	}
-	return method(a, context.Background(), key, arg)
+	r, err := method(a, context.Background(), key, arg)
+	if err == nil {
+		s.notifyWrite("command")
+	}
+	return r, err
+}
+
+func (s *Service) notifyWrite(reason string) {
+	curStore, err := s.rt.Store()
+	if err != nil || curStore == nil {
+		return
+	}
+	s.widgetsMu.Lock()
+	closed := s.widgetsClosedStore != nil && s.widgetsClosedStore == curStore
+	s.widgetsMu.Unlock()
+	if closed {
+		return
+	}
+	go func() {
+		if mgr, err := s.getWidgetsManager(); err == nil {
+			s.widgetsMu.Lock()
+			stillOpen := s.widgetsClosedStore == nil || s.widgetsClosedStore != curStore
+			s.widgetsMu.Unlock()
+			if stillOpen {
+				mgr.Invalidate(reason)
+			}
+		}
+	}()
 }

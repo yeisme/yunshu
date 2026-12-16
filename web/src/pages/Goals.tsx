@@ -160,10 +160,21 @@ function plannerGoalToSnapshot(g: Goal, persisted?: GoalSnapshot): GoalSnapshot 
 function useSimulate(goalId: string, pace: number) {
   const [res, setRes] = useState<SimulateResult | null>(null);
   useEffect(() => {
+    let cancelled = false;
     const t = setTimeout(() => {
-      Planner.simulate(goalId, pace, 0).then(setRes, () => setRes(null));
+      Planner.simulate(goalId, pace, 0).then(
+        (next) => {
+          if (!cancelled) setRes(next);
+        },
+        () => {
+          if (!cancelled) setRes(null);
+        },
+      );
     }, 120);
-    return () => clearTimeout(t);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
   }, [goalId, pace]);
   return res;
 }
@@ -223,6 +234,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
     Object.fromEntries(goals.map((g) => [g.goal_id, true])),
   );
   const [surplusDeltaYuan, setSurplusDeltaYuan] = useState(0);
+  const [coordRetryTick, setCoordRetryTick] = useState(0);
   const [coordState, setCoordState] = useState<
     { status: "loading" } | CoordinateSummaryViewState
   >({ status: "loading" });
@@ -280,7 +292,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
       alive = false;
       clearTimeout(timer);
     };
-  }, [order, enabled, effectiveIncomeMinor, goalById, profile.expense_minor, profile.debt_service_minor]);
+  }, [order, enabled, effectiveIncomeMinor, goalById, profile.expense_minor, profile.debt_service_minor, coordRetryTick]);
 
   const result = coordState.status === "ready" ? coordState.data : null;
   const coordErr = coordState.status === "error" ? coordState.error : null;
@@ -314,7 +326,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
       anchorId="goals-coordinate"
       title="多目标统筹"
       icon={Layers}
-      description="按优先级规划每月结余的去向；试着调整顺位、启停某项计划，或改变月结余，看看买房、买车与远行各自何时水到渠成。"
+      description="按优先级分配月结余，拖动滑杆模拟不同储蓄节奏"
       action={
         <div className="flex items-center gap-2">
           {tier && (
@@ -468,9 +480,20 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
           data-testid="coordinate-summary"
         >
           {coordErr ? (
-            <p className="text-xs text-negative" role="alert">
-              {coordErr}
-            </p>
+            <div role="alert" className="flex flex-col items-start gap-2">
+              <p className="text-xs text-negative">{coordErr}</p>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  setCoordState({ status: "loading" });
+                  setCoordRetryTick((t) => t + 1);
+                }}
+              >
+                重试试算
+              </Button>
+            </div>
           ) : coordEmptyReason ? (
             <div
               role="status"
@@ -1376,12 +1399,12 @@ export default function GoalsPage() {
         </div>
 
         {activeTab === "planner" && s && !isRealEmpty && (
-          <div className="flex items-center gap-2 pb-1.5 max-md:pt-2">
+          <div className="hidden items-center gap-2 pb-1.5 sm:flex">
             <Button
               type="button"
               size="sm"
               variant="ghost"
-              className="h-8 text-xs text-muted-foreground hover:text-foreground max-md:h-9"
+              className="h-8 text-xs text-muted-foreground hover:text-foreground"
               onClick={() => setBaselineDialogOpen(true)}
               data-testid="goals-toolbar-baseline-btn"
             >
@@ -1432,13 +1455,33 @@ export default function GoalsPage() {
                   <div
                     role="status"
                     data-testid="goals-live-feedback"
-                    className="flex items-center gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
                   >
-                    <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
-                    <span>{liveMsg}</span>
+                    <span className="flex items-center gap-2">
+                      <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+                      <span>{liveMsg}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setLiveMsg("")}
+                      className="cursor-pointer text-xs underline underline-offset-2"
+                    >
+                      关闭
+                    </button>
                   </div>
                 )}
               </div>
+              {persisted.error && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning-bg px-3 py-2 text-xs text-warning"
+                >
+                  <span>已保存目标档案读取失败，当前仅展示推算快照。</span>
+                  <Button type="button" size="xs" variant="outline" onClick={() => persisted.reload()}>
+                    重试
+                  </Button>
+                </div>
+              )}
 
               {isRealEmpty ? (
                 <section
@@ -1484,7 +1527,7 @@ export default function GoalsPage() {
                   <section id="goals-surplus" className="flex scroll-mt-28 flex-wrap items-end justify-between gap-4 border-b border-border pb-4 max-md:scroll-mt-24" data-testid="goals-surplus-strip">
                     <div className="flex flex-col gap-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm text-muted-foreground">每月可支配结余（用于奔赴各项生活目标）</span>
+                        <span className="text-sm text-muted-foreground">每月可用于目标的结余</span>
                         {(
                           <span
                             data-testid="goals-baseline-source-pill"
@@ -1521,7 +1564,7 @@ export default function GoalsPage() {
                               type="button"
                               size="xs"
                               variant="ghost"
-                              className="px-2 text-xs text-muted-foreground hover:text-foreground max-md:min-h-9"
+                              className="px-2 text-xs text-muted-foreground hover:text-foreground max-md:min-h-9 sm:hidden"
                               onClick={() => setBaselineDialogOpen(true)}
                               data-testid="goals-baseline-btn"
                             >

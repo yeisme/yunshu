@@ -37,6 +37,7 @@ import {
   type SyncConflict,
   type SyncStatus,
   type WidgetPrefs,
+  type AutomationToken,
 } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,12 +49,29 @@ import {
   type WidgetSnapshotPreviewData,
 } from "@/components/yunshu/mobile/WidgetGalleryPreview";
 import { ConflictReviewDrawer } from "@/components/yunshu/sync/ConflictReviewDrawer";
-import { dispatchSyncStateChanged, isSyncPaired } from "@/components/yunshu/sync/SyncStatusPill";
+import {
+  dispatchSyncStateChanged,
+  isSyncPaired,
+} from "@/components/yunshu/sync/SyncStatusPill";
 import { useWorkspace } from "@/lib/go";
+import {
+  getRpcAccessToken,
+  getRpcBaseUrl,
+  isHttpRpcRuntime,
+  logoutPwaSession,
+} from "@/lib/go-rpc";
+import { wipeAll as wipeOfflineQueue } from "@/lib/offline-queue";
 import { decodePairingURI, validateHubUrl } from "@/lib/pairing-uri";
 import { cn } from "@/lib/utils";
+import { parseQuickAddLink } from "@/lib/quick-add-link";
+import {
+  candidateKindLabel,
+  ignoredVirtualNetworkLabel,
+  isPwaRecommendedCandidate,
+} from "@/lib/hub-candidates";
 
-const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const FOCUS_RING =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export type SyncCenterTab = "client" | "host" | "widgets";
 
@@ -91,7 +109,7 @@ const EMPTY_WIDGET_SNAPSHOT: WidgetSnapshotPreviewData = {
 
 const HEADLESS_DEPLOY_SNIPPET = [
   "# 1. 初始化个人加密同步库（交互设置密码并打印终端二维码）",
-  "yunshud init --data-dir /var/lib/yunshud --hub-name \"家庭云枢账本\"",
+  'yunshud init --data-dir /var/lib/yunshud --hub-name "家庭云枢账本"',
   "",
   "# 2. 启动常驻无头服务（纯 E2EE 盲中继可省略 --enable-web 与 --ledger-db）",
   "yunshud serve --data-dir /var/lib/yunshud --listen :8787 --enable-web --ledger-db /var/lib/yunshud/ledger.db --web-dist ./web/dist",
@@ -106,18 +124,27 @@ export function svgToDataUri(svg: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(trimmed)}`;
 }
 
-export function detectClientDeviceDefaults(platformHint?: string): { name: string; platform: string } {
+export function detectClientDeviceDefaults(platformHint?: string): {
+  name: string;
+  platform: string;
+} {
   const raw = (platformHint ?? "").toLowerCase();
   if (raw.includes("ios")) return { name: "iPhone · 云枢", platform: "ios" };
-  if (raw.includes("android")) return { name: "Android · 云枢", platform: "android" };
-  if (raw.includes("darwin") || raw.includes("mac")) return { name: "Mac · 云枢桌面端", platform: "darwin" };
-  if (raw.includes("win")) return { name: "Windows · 云枢桌面端", platform: "windows" };
-  if (raw.includes("linux")) return { name: "Linux · 云枢桌面端", platform: "linux" };
+  if (raw.includes("android"))
+    return { name: "Android · 云枢", platform: "android" };
+  if (raw.includes("darwin") || raw.includes("mac"))
+    return { name: "Mac · 云枢桌面端", platform: "darwin" };
+  if (raw.includes("win"))
+    return { name: "Windows · 云枢桌面端", platform: "windows" };
+  if (raw.includes("linux"))
+    return { name: "Linux · 云枢桌面端", platform: "linux" };
   if (typeof navigator !== "undefined") {
     const ua = navigator.userAgent;
-    if (/iPhone/i.test(ua)) return { name: "iPhone · 云枢", platform: "ios-pwa" };
+    if (/iPhone/i.test(ua))
+      return { name: "iPhone · 云枢", platform: "ios-pwa" };
     if (/iPad/i.test(ua)) return { name: "iPad · 云枢", platform: "ios-pwa" };
-    if (/Android/i.test(ua)) return { name: "Android · 云枢", platform: "android-pwa" };
+    if (/Android/i.test(ua))
+      return { name: "Android · 云枢", platform: "android-pwa" };
   }
   return { name: "云枢客户端", platform: "web" };
 }
@@ -186,29 +213,173 @@ export function platformBadgeLabel(platform: string): string {
   }
 }
 
+export function formatAutomationScopeLabel(scopes: readonly string[]): string {
+  const normalized = new Set(scopes.map((s) => s.trim()).filter(Boolean));
+  if (normalized.has("capture:confirm")) {
+    return normalized.has("widgets:read")
+      ? "小组件读取 + 快捷记账直入"
+      : "快捷记账直入";
+  }
+  if (normalized.has("capture:pending")) return "快捷记账（入待确认）";
+  if (normalized.has("widgets:read")) return "只读小组件快照";
+  return scopes.join(" / ") || "基础权限";
+}
+
+export function formatAutomationStatusLabel(status: string): string {
+  if (status === "active") return "生效中";
+  if (status === "revoked") return "已撤销";
+  if (status === "expired") return "已过期";
+  return status || "未知";
+}
+
+function buildRestAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-Yunshu-CSRF": "1",
+  };
+  const token = getRpcAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+async function listAutomationTokensCompat(): Promise<AutomationToken[]> {
+  if (!isHttpRpcRuntime()) {
+    return await SyncHost.listAutomationTokens();
+  }
+  const res = await fetch(`${getRpcBaseUrl()}/v1/automation/tokens`, {
+    method: "GET",
+    credentials: "include",
+    headers: buildRestAuthHeaders(),
+  });
+  if (!res.ok) return [];
+  const data = (await res.json().catch(() => null)) as {
+    tokens?: AutomationToken[];
+  } | null;
+  return Array.isArray(data?.tokens) ? data.tokens : [];
+}
+
+async function createAutomationTokenCompat(req: {
+  label: string;
+  scopes: string[];
+  force_masked: boolean;
+  ttl_days: number | null;
+}): Promise<{ token: string }> {
+  if (!isHttpRpcRuntime()) {
+    return await SyncHost.createAutomationToken(req);
+  }
+  const res = await fetch(`${getRpcBaseUrl()}/v1/automation/tokens`, {
+    method: "POST",
+    credentials: "include",
+    headers: buildRestAuthHeaders(),
+    body: JSON.stringify(req),
+  });
+  const payload = (await res.json().catch(() => ({}))) as {
+    token?: string;
+    error?: string;
+  };
+  if (!res.ok || !payload.token) {
+    throw new Error(payload.error || `创建自动化令牌失败（HTTP ${res.status}）`);
+  }
+  return { token: payload.token };
+}
+
+async function revokeAutomationTokenCompat(tokenId: string): Promise<void> {
+  if (!isHttpRpcRuntime()) {
+    await SyncHost.revokeAutomationToken(tokenId);
+    return;
+  }
+  const res = await fetch(
+    `${getRpcBaseUrl()}/v1/automation/tokens/${encodeURIComponent(tokenId)}/revoke`,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: buildRestAuthHeaders(),
+      body: "{}",
+    },
+  );
+  if (!res.ok) {
+    const payload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(payload.error || `撤销令牌失败（HTTP ${res.status}）`);
+  }
+}
+
+function readRequestedSyncTab(): SyncCenterTab | null {
+  if (typeof window === "undefined") return null;
+  const qIdx = window.location.hash.indexOf("?");
+  if (qIdx >= 0) {
+    const params = new URLSearchParams(window.location.hash.slice(qIdx + 1));
+    const tab = params.get("tab");
+    const section = params.get("section");
+    if (tab === "client" || tab === "host" || tab === "widgets") return tab;
+    if (section === "widgets") return "widgets";
+  }
+  try {
+    const stored = sessionStorage.getItem("yunshu.syncTab");
+    if (stored === "client" || stored === "host" || stored === "widgets") {
+      sessionStorage.removeItem("yunshu.syncTab");
+      return stored;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
 export function parseQuickAddDeepLink(deepLink: string): {
   direction?: "expense" | "income" | "refund" | "transfer";
   categoryId?: string;
+  accountId?: string;
+  amountMinor?: number;
   amountStr?: string;
+  currency?: string;
+  merchant?: string;
+  note?: string;
+  confirmOnSave?: boolean;
+  date?: string;
   text?: string;
 } {
-  try {
-    const qIdx = deepLink.indexOf("?");
-    if (qIdx < 0) return {};
-    const params = new URLSearchParams(deepLink.slice(qIdx + 1));
-    const dir = params.get("direction");
-    return {
-      direction:
-        dir === "income" || dir === "refund" || dir === "transfer" || dir === "expense"
-          ? dir
-          : undefined,
-      categoryId: params.get("category") || undefined,
-      amountStr: params.get("amount") || undefined,
-      text: params.get("text") || undefined,
-    };
-  } catch {
-    return {};
-  }
+  const parsed = parseQuickAddLink(deepLink);
+  if (!parsed) return {};
+  const query = deepLink.includes("?")
+    ? new URLSearchParams(deepLink.slice(deepLink.indexOf("?") + 1))
+    : null;
+  const rawDirection = query?.get("direction");
+  const explicitAmount = query?.get("amount");
+  const computedAmountStr =
+    explicitAmount ??
+    (parsed.amountMinor !== undefined
+      ? (parsed.amountMinor / 100).toFixed(parsed.amountMinor % 100 === 0 ? 0 : 2)
+      : undefined);
+  const result: {
+    direction?: "expense" | "income" | "refund" | "transfer";
+    categoryId?: string;
+    accountId?: string;
+    amountMinor?: number;
+    amountStr?: string;
+    currency?: string;
+    merchant?: string;
+    note?: string;
+    confirmOnSave?: boolean;
+    date?: string;
+    text?: string;
+  } = {
+    direction:
+      rawDirection &&
+      !["income", "refund", "transfer", "expense"].includes(rawDirection)
+        ? undefined
+        : parsed.direction,
+    categoryId: parsed.categoryId,
+    amountStr: computedAmountStr,
+    text: query?.get("text") || parsed.note || parsed.merchant,
+  };
+  if (parsed.accountId !== undefined) result.accountId = parsed.accountId;
+  if (parsed.amountMinor !== undefined && !explicitAmount) result.amountMinor = parsed.amountMinor;
+  if (parsed.currency !== undefined) result.currency = parsed.currency;
+  if (parsed.merchant !== undefined) result.merchant = parsed.merchant;
+  if (parsed.note !== undefined) result.note = parsed.note;
+  if (parsed.confirmOnSave !== undefined) result.confirmOnSave = parsed.confirmOnSave;
+  if (parsed.date !== undefined) result.date = parsed.date;
+  return result;
 }
 
 export function coerceWidgetSnapshot(raw: unknown): WidgetSnapshotPreviewData {
@@ -221,12 +392,17 @@ export function coerceWidgetSnapshot(raw: unknown): WidgetSnapshotPreviewData {
     budget: {
       ...EMPTY_WIDGET_SNAPSHOT.budget,
       ...(obj.budget ?? {}),
-      top_categories: Array.isArray(obj.budget?.top_categories) ? obj.budget.top_categories : [],
+      top_categories: Array.isArray(obj.budget?.top_categories)
+        ? obj.budget.top_categories
+        : [],
     },
     upcoming_bills: Array.isArray(obj.upcoming_bills) ? obj.upcoming_bills : [],
     recent_entries: Array.isArray(obj.recent_entries) ? obj.recent_entries : [],
     quick_presets: Array.isArray(obj.quick_presets) ? obj.quick_presets : [],
-    sync_summary: { ...EMPTY_WIDGET_SNAPSHOT.sync_summary, ...(obj.sync_summary ?? {}) },
+    sync_summary: {
+      ...EMPTY_WIDGET_SNAPSHOT.sync_summary,
+      ...(obj.sync_summary ?? {}),
+    },
   };
 }
 
@@ -243,10 +419,15 @@ export function SyncCenterSection({
   onAnnounce?: (msg: string) => void;
 }) {
   const { info, refresh: refreshWorkspace } = useWorkspace();
-  const defaults = useMemo(() => detectClientDeviceDefaults(info?.platform), [info?.platform]);
+  const defaults = useMemo(
+    () => detectClientDeviceDefaults(info?.platform),
+    [info?.platform],
+  );
 
   const effectivePlatform =
-    typeof window !== "undefined" && window.innerWidth < 768 ? "mobile" : defaults.platform;
+    typeof window !== "undefined" && window.innerWidth < 768
+      ? "mobile"
+      : defaults.platform;
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<SyncCenterTab>(() =>
     resolveInitialSyncTab(null, null, effectivePlatform),
@@ -261,13 +442,35 @@ export function SyncCenterSection({
   const [remoteDevices, setRemoteDevices] = useState<RemoteDevice[]>([]);
   const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
   const [conflictDrawerOpen, setConflictDrawerOpen] = useState(false);
+  const [automationTokens, setAutomationTokens] = useState<AutomationToken[]>(
+    [],
+  );
+  const [automationLabel, setAutomationLabel] = useState("");
+  const [automationScope, setAutomationScope] = useState<
+    "widgets:read" | "widgets:read,capture:confirm"
+  >("widgets:read");
+  const [automationMasked, setAutomationMasked] = useState(true);
+  const [newAutomationToken, setNewAutomationToken] = useState<string | null>(
+    null,
+  );
+  const [automationBusy, setAutomationBusy] = useState(false);
+  const [automationError, setAutomationError] = useState<string | null>(null);
+  const [confirmRevokeTokenId, setConfirmRevokeTokenId] = useState<
+    string | null
+  >(null);
+  const [pwaLoggingOut, setPwaLoggingOut] = useState(false);
 
-  const [widgetSnap, setWidgetSnap] = useState<WidgetSnapshotPreviewData>(EMPTY_WIDGET_SNAPSHOT);
+  const [widgetSnap, setWidgetSnap] = useState<WidgetSnapshotPreviewData>(
+    EMPTY_WIDGET_SNAPSHOT,
+  );
   const [widgetPrefs, setWidgetPrefs] = useState<WidgetPrefs>({
     privacy_masked: false,
     quick_presets: [],
+    lock_screen_amounts: false,
+    upcoming_horizon_days: 14,
   });
   const [widgetBusy, setWidgetBusy] = useState(false);
+  const [widgetError, setWidgetError] = useState<string | null>(null);
 
   // Host form state
   const [hostHubName, setHostHubName] = useState("我的云枢账本");
@@ -284,7 +487,9 @@ export function SyncCenterSection({
   const [rotatePwdOpen, setRotatePwdOpen] = useState(false);
   const [rotatePassword, setRotatePassword] = useState("");
   const [headlessGuideOpen, setHeadlessGuideOpen] = useState(false);
-  const [confirmKickHostId, setConfirmKickHostId] = useState<string | null>(null);
+  const [confirmKickHostId, setConfirmKickHostId] = useState<string | null>(
+    null,
+  );
 
   // Client pair form state
   const [pairTab, setPairTab] = useState<"scan" | "manual">("scan");
@@ -298,12 +503,17 @@ export function SyncCenterSection({
   const [clientPairCode, setClientPairCode] = useState("");
   const [clientDeviceName, setClientDeviceName] = useState(defaults.name);
   const [advancedPairOpen, setAdvancedPairOpen] = useState(false);
-  const [probeResult, setProbeResult] = useState<{ health: HubHealth; latencyMs: number } | null>(null);
+  const [probeResult, setProbeResult] = useState<{
+    health: HubHealth;
+    latencyMs: number;
+  } | null>(null);
   const [clientBusy, setClientBusy] = useState(false);
   const [clientError, setClientError] = useState<string | null>(null);
   const [clientFeedback, setClientFeedback] = useState<string | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
-  const [confirmKickRemoteId, setConfirmKickRemoteId] = useState<string | null>(null);
+  const [confirmKickRemoteId, setConfirmKickRemoteId] = useState<string | null>(
+    null,
+  );
 
   // Camera fallback for QR scanning in browser
   const [cameraActive, setCameraActive] = useState(false);
@@ -333,7 +543,10 @@ export function SyncCenterSection({
         await navigator.clipboard.writeText(value);
         setCopiedKey(key);
         onAnnounce?.(`已复制${label}`);
-        window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800);
+        window.setTimeout(
+          () => setCopiedKey((cur) => (cur === key ? null : cur)),
+          1800,
+        );
       } catch {
         onAnnounce?.(`无法访问剪贴板，请手动复制${label}`);
       }
@@ -343,13 +556,15 @@ export function SyncCenterSection({
 
   const loadAll = useCallback(async () => {
     try {
-      const [hStatus, sStatus, conflictList, wSnap, wPrefs] = await Promise.all([
-        SyncHost.status().catch(() => null),
-        Sync.status().catch(() => null),
-        Sync.listConflicts().catch(() => [] as SyncConflict[]),
-        Widgets.getSnapshot().catch(() => null),
-        Widgets.getPrefs().catch(() => null),
-      ]);
+      const [hStatus, sStatus, conflictList, wSnap, wPrefs, tokenList] =
+        await Promise.all([
+          SyncHost.status().catch(() => null),
+          Sync.status().catch(() => null),
+          Sync.listConflicts().catch(() => [] as SyncConflict[]),
+          Widgets.getSnapshot().catch(() => null),
+          Widgets.getPrefs().catch(() => null),
+          listAutomationTokensCompat().catch(() => [] as AutomationToken[]),
+        ]);
 
       setHostStatus(hStatus);
       if (hStatus) {
@@ -374,7 +589,9 @@ export function SyncCenterSection({
       setSyncStatus(sStatus);
       setConflicts(conflictList);
       if (isSyncPaired(sStatus)) {
-        const rDevices = await Sync.listDevices().catch(() => [] as RemoteDevice[]);
+        const rDevices = await Sync.listDevices().catch(
+          () => [] as RemoteDevice[],
+        );
         setRemoteDevices(rDevices);
       } else {
         setRemoteDevices([]);
@@ -382,11 +599,16 @@ export function SyncCenterSection({
 
       if (!initialTabResolvedRef.current) {
         initialTabResolvedRef.current = true;
-        setActiveTab(resolveInitialSyncTab(sStatus, hStatus, effectivePlatform));
+        const requestedTab = readRequestedSyncTab();
+        setActiveTab(
+          requestedTab ??
+            resolveInitialSyncTab(sStatus, hStatus, effectivePlatform),
+        );
       }
 
       if (wSnap) setWidgetSnap(coerceWidgetSnapshot(wSnap));
       if (wPrefs) setWidgetPrefs(wPrefs);
+      setAutomationTokens(tokenList);
     } finally {
       setLoading(false);
     }
@@ -396,21 +618,116 @@ export function SyncCenterSection({
     void loadAll();
   }, [loadAll]);
 
-  const probeCandidateHub = useCallback(async (urlToProbe: string, fp: string) => {
-    const clean = validateHubUrl(urlToProbe);
-    const started = performance.now();
-    const health = await Sync.probeHub(clean, fp.trim());
-    const latencyMs = Math.max(1, Math.round(performance.now() - started));
-    setProbeResult({ health, latencyMs });
-    if (health.cert_fp && !fp.trim()) {
-      setCertFp(health.cert_fp);
+  useEffect(() => {
+    const openFromIntent = () => {
+      setConflictDrawerOpen(true);
+      try {
+        sessionStorage.removeItem("yunshu.openSyncConflicts");
+      } catch {
+        // Storage may be unavailable in a private web view.
+      }
+    };
+    try {
+      if (sessionStorage.getItem("yunshu.openSyncConflicts") === "1")
+        openFromIntent();
+    } catch {
+      // Ignore unavailable storage.
     }
-    if (health.separate_e2ee) {
-      setClientSeparateE2EE(true);
-      setAdvancedPairOpen(true);
-    }
-    return health;
+    window.addEventListener("yunshu:open-sync-conflicts", openFromIntent);
+    const onSelectSyncTab = (ev: Event) => {
+      const tab = (ev as CustomEvent<{ tab?: SyncCenterTab } | undefined>)
+        .detail?.tab;
+      if (tab === "client" || tab === "host" || tab === "widgets") {
+        initialTabResolvedRef.current = true;
+        setActiveTab(tab);
+      }
+    };
+    const onSyncHash = () => {
+      const requested = readRequestedSyncTab();
+      if (requested) {
+        initialTabResolvedRef.current = true;
+        setActiveTab(requested);
+      }
+    };
+    const onOpenScan = () => {
+      initialTabResolvedRef.current = true;
+      setActiveTab("client");
+      setPairTab("scan");
+    };
+    window.addEventListener("yunshu:select-sync-tab", onSelectSyncTab);
+    window.addEventListener("yunshu:open-sync-scan", onOpenScan);
+    window.addEventListener("hashchange", onSyncHash);
+    return () => {
+      window.removeEventListener("yunshu:open-sync-conflicts", openFromIntent);
+      window.removeEventListener("yunshu:select-sync-tab", onSelectSyncTab);
+      window.removeEventListener("yunshu:open-sync-scan", onOpenScan);
+      window.removeEventListener("hashchange", onSyncHash);
+    };
   }, []);
+
+  const createAutomationToken = async () => {
+    const label = automationLabel.trim();
+    if (!label) {
+      setAutomationError("请先填写令牌标签（例如「iPhone 小组件」或「快捷记账」）。");
+      return;
+    }
+    setAutomationError(null);
+    setAutomationBusy(true);
+    try {
+      const created = await createAutomationTokenCompat({
+        label,
+        scopes: automationScope.split(","),
+        force_masked: automationMasked,
+        ttl_days: null,
+      });
+      setNewAutomationToken(created.token);
+      setAutomationLabel("");
+      setAutomationTokens(await listAutomationTokensCompat());
+      onAnnounce?.("已创建自动化令牌，请及时保存");
+    } catch (err) {
+      setAutomationError(
+        err instanceof Error ? err.message : "创建自动化令牌失败，请稍后重试",
+      );
+    } finally {
+      setAutomationBusy(false);
+    }
+  };
+
+  const revokeAutomationToken = async (tokenId: string) => {
+    setAutomationError(null);
+    setAutomationBusy(true);
+    try {
+      await revokeAutomationTokenCompat(tokenId);
+      setConfirmRevokeTokenId(null);
+      setAutomationTokens(await listAutomationTokensCompat());
+      onAnnounce?.("已撤销该自动化令牌");
+    } catch (err) {
+      setAutomationError(
+        err instanceof Error ? err.message : "撤销自动化令牌失败，请稍后重试",
+      );
+    } finally {
+      setAutomationBusy(false);
+    }
+  };
+
+  const probeCandidateHub = useCallback(
+    async (urlToProbe: string, fp: string) => {
+      const clean = validateHubUrl(urlToProbe);
+      const started = performance.now();
+      const health = await Sync.probeHub(clean, fp.trim());
+      const latencyMs = Math.max(1, Math.round(performance.now() - started));
+      setProbeResult({ health, latencyMs });
+      if (health.cert_fp && !fp.trim()) {
+        setCertFp(health.cert_fp);
+      }
+      if (health.separate_e2ee) {
+        setClientSeparateE2EE(true);
+        setAdvancedPairOpen(true);
+      }
+      return health;
+    },
+    [],
+  );
 
   const applyScannedPairingURI = useCallback(
     async (rawUri: string) => {
@@ -440,7 +757,9 @@ export function SyncCenterSection({
         setPairUriInput(rawUri.trim());
         setPairTab("manual");
         stopCamera();
-        setClientFeedback(`已识别「${parsedName || primary}」，输入连接密码即可完成配对。`);
+        setClientFeedback(
+          `已识别「${parsedName || primary}」，输入连接密码即可完成配对。`,
+        );
         onAnnounce?.("已解析同步配对二维码，请输入密码");
         try {
           await probeCandidateHub(primary, parsedFp);
@@ -483,7 +802,8 @@ export function SyncCenterSection({
     };
     consumeStoredPair();
     window.addEventListener("yunshu:open-sync-pair", onOpenSyncPair);
-    return () => window.removeEventListener("yunshu:open-sync-pair", onOpenSyncPair);
+    return () =>
+      window.removeEventListener("yunshu:open-sync-pair", onOpenSyncPair);
   }, [applyScannedPairingURI]);
 
   const handleStartHost = async () => {
@@ -546,7 +866,11 @@ export function SyncCenterSection({
       setHostStatus(next);
       const pInfo = await SyncHost.pairingInfo().catch(() => null);
       if (pInfo) setPairingInfo(pInfo);
-      setHostFeedback(enabled ? "已开启局域网手机浏览器 / PWA 访问。" : "已关闭浏览器访问，仅保留原生加密同步。");
+      setHostFeedback(
+        enabled
+          ? "已开启局域网手机浏览器 / PWA 访问。"
+          : "已关闭浏览器访问，仅保留原生加密同步。",
+      );
       dispatchSyncStateChanged();
     } catch (err) {
       setHostWebEnabled(!enabled);
@@ -603,12 +927,16 @@ export function SyncCenterSection({
     const Detector = (
       globalThis as {
         BarcodeDetector?: new (opts: { formats: string[] }) => {
-          detect: (src: CanvasImageSource) => Promise<Array<{ rawValue?: string }>>;
+          detect: (
+            src: CanvasImageSource,
+          ) => Promise<Array<{ rawValue?: string }>>;
         };
       }
     ).BarcodeDetector;
     if (!Detector || !navigator.mediaDevices?.getUserMedia) {
-      setClientError("当前浏览器不支持摄像头扫码，请粘贴配对链接或切换到「手动连接」。");
+      setClientError(
+        "当前浏览器不支持摄像头扫码，请粘贴配对链接或切换到「手动连接」。",
+      );
       return;
     }
     try {
@@ -628,7 +956,9 @@ export function SyncCenterSection({
         if (!streamRef.current || !videoRef.current) return;
         try {
           const codes = await detector.detect(videoRef.current);
-          const hit = codes.find((c) => c.rawValue?.startsWith("yunshu-sync://"));
+          const hit = codes.find((c) =>
+            c.rawValue?.startsWith("yunshu-sync://"),
+          );
           if (hit?.rawValue) {
             await applyScannedPairingURI(hit.rawValue);
             return;
@@ -643,7 +973,11 @@ export function SyncCenterSection({
       window.setTimeout(() => void tick(), 350);
     } catch (err) {
       stopCamera();
-      setClientError(err instanceof Error ? err.message : "无法打开摄像头，请检查权限或粘贴配对链接。");
+      setClientError(
+        err instanceof Error
+          ? err.message
+          : "无法打开摄像头，请检查权限或粘贴配对链接。",
+      );
     }
   };
 
@@ -658,7 +992,10 @@ export function SyncCenterSection({
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (!msg.includes("YUNSHU_UNSUPPORTED") && !msg.toLowerCase().includes("unsupported")) {
+      if (
+        !msg.includes("YUNSHU_UNSUPPORTED") &&
+        !msg.toLowerCase().includes("unsupported")
+      ) {
         setClientError(msg);
         return;
       }
@@ -670,7 +1007,9 @@ export function SyncCenterSection({
     setClientError(null);
     setClientFeedback(null);
     if (!hubUrl.trim()) {
-      setClientError("请先填写同步服务地址（例如 https://192.168.1.10:8787）。");
+      setClientError(
+        "请先填写同步服务地址（例如 https://192.168.1.10:8787）。",
+      );
       return;
     }
     setClientBusy(true);
@@ -710,7 +1049,9 @@ export function SyncCenterSection({
         cert_fp: certFp.trim() || undefined,
         password: clientPassword.trim(),
         separate_e2ee: clientSeparateE2EE,
-        e2ee_passphrase: clientSeparateE2EE ? clientE2eePassphrase.trim() : undefined,
+        e2ee_passphrase: clientSeparateE2EE
+          ? clientE2eePassphrase.trim()
+          : undefined,
         device_name: clientDeviceName.trim() || defaults.name,
         platform: defaults.platform,
         pair_code: clientPairCode.trim() || undefined,
@@ -762,9 +1103,10 @@ export function SyncCenterSection({
     setClientBusy(true);
     try {
       await Sync.disconnect(false);
+      await wipeOfflineQueue().catch(() => undefined);
       setConfirmDisconnect(false);
       setProbeResult(null);
-      setClientFeedback("已断开连接并清理本机托管密钥。");
+      setClientFeedback("已断开连接并清理本机托管密钥与离线队列。");
       await loadAll();
       dispatchSyncStateChanged();
     } catch (err) {
@@ -799,7 +1141,9 @@ export function SyncCenterSection({
       setWidgetPrefs(saved);
       const snap = await Widgets.getSnapshot();
       setWidgetSnap(coerceWidgetSnapshot(snap));
-      onAnnounce?.(nextMasked ? "已开启桌面组件隐私遮罩" : "已关闭桌面组件隐私遮罩");
+      onAnnounce?.(
+        nextMasked ? "已开启桌面组件隐私遮罩" : "已关闭桌面组件隐私遮罩",
+      );
     } catch {
       setWidgetPrefs(widgetPrefs);
     } finally {
@@ -809,10 +1153,15 @@ export function SyncCenterSection({
 
   const handleRefreshWidgetSnapshot = async () => {
     setWidgetBusy(true);
+    setWidgetError(null);
     try {
       const snap = await Widgets.refreshSnapshot();
       setWidgetSnap(coerceWidgetSnapshot(snap));
       onAnnounce?.("已刷新手机桌面组件共享快照");
+    } catch (err) {
+      setWidgetError(
+        err instanceof Error ? err.message : "刷新组件快照失败，请稍后重试",
+      );
     } finally {
       setWidgetBusy(false);
     }
@@ -825,7 +1174,14 @@ export function SyncCenterSection({
         detail: {
           direction: prefill.direction,
           categoryId: prefill.categoryId,
+          accountId: prefill.accountId,
+          amountMinor: prefill.amountMinor,
           amountStr: prefill.amountStr,
+          currency: prefill.currency,
+          merchant: prefill.merchant,
+          note: prefill.note,
+          confirmOnSave: prefill.confirmOnSave,
+          date: prefill.date,
         },
       }),
     );
@@ -844,9 +1200,14 @@ export function SyncCenterSection({
   const isPaired = isSyncPaired(syncStatus);
   const openConflicts = conflicts.filter((c) => c.status === "open");
   const qrDataUri = pairingInfo?.qr_svg ? svgToDataUri(pairingInfo.qr_svg) : "";
-  const shortcutOrigin = hostStatus?.urls?.[0] || syncStatus?.hub_url || "";
+  const shortcutOrigin =
+    hostStatus?.urls?.[0] ||
+    syncStatus?.hub_url ||
+    (isHttpRpcRuntime() && typeof window !== "undefined"
+      ? getRpcBaseUrl() || window.location.origin
+      : "");
   const shortcutsEndpointUrl = shortcutOrigin
-    ? `${shortcutOrigin.replace(/\/+$/, "")}/v1/shortcuts/quick-capture`
+    ? shortcutOrigin.replace(/\/+$/, "")
     : undefined;
 
   const sectionTabs: ReadonlyArray<{
@@ -859,7 +1220,12 @@ export function SyncCenterSection({
       id: "client",
       label: "连接同步",
       icon: Smartphone,
-      badge: openConflicts.length > 0 ? `${openConflicts.length}` : isPaired ? "已连" : undefined,
+      badge:
+        openConflicts.length > 0
+          ? `${openConflicts.length}`
+          : isPaired
+            ? "已连"
+            : undefined,
     },
     {
       id: "host",
@@ -875,9 +1241,17 @@ export function SyncCenterSection({
   ];
 
   return (
-    <div id="sync" data-testid="sync-center-section" className="flex min-w-0 flex-col gap-4">
+    <div
+      id="sync"
+      data-testid="sync-center-section"
+      className="flex min-w-0 flex-col gap-4"
+    >
       {/* 1. 顶部精简状态卡 */}
-      <SpatialCard padding="default" data-testid="sync-overview-card" className="flex flex-col gap-3">
+      <SpatialCard
+        padding="default"
+        data-testid="sync-overview-card"
+        className="flex flex-col gap-3"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
             <span
@@ -895,7 +1269,7 @@ export function SyncCenterSection({
               <span>
                 {isPaired
                   ? `已连 · ${syncStatus?.hub_name || "同步服务端"}`
-                  : "客户端：未连接"}
+                  : "尚未连接同步"}
               </span>
             </span>
             <span
@@ -904,7 +1278,7 @@ export function SyncCenterSection({
                 "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium",
                 hostStatus?.running
                   ? "bg-positive-bg text-positive"
-                  : "bg-muted text-muted-foreground",
+                  : "bg-muted text-muted-foreground max-md:hidden",
               )}
             >
               {hostStatus?.running ? (
@@ -960,7 +1334,7 @@ export function SyncCenterSection({
           </div>
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          零注册端到端加密同步：一台设备作为宿主机（或 NAS 部署），其余手机与电脑扫码即可安全互通。
+          数据仅在你的设备间端到端加密同步，扫码即可连接。
         </p>
       </SpatialCard>
 
@@ -1014,14 +1388,51 @@ export function SyncCenterSection({
 
       {/* 3A. 客户端配对与同步面板 */}
       {activeTab === "client" && (
-        <SpatialCard padding="default" data-testid="sync-client-card" className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4">
+          {isHttpRpcRuntime() && (
+            <SpatialCard
+              padding="default"
+              data-testid="pwa-session-card"
+              className="flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-foreground">
+                  当前网页会话
+                </h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  退出后会清除本机登录状态与待回传队列。
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={pwaLoggingOut}
+                data-testid="pwa-logout-btn"
+                onClick={() => {
+                  setPwaLoggingOut(true);
+                  void logoutPwaSession().finally(() => setPwaLoggingOut(false));
+                }}
+              >
+                <Unlink className="size-3.5" aria-hidden="true" />
+                {pwaLoggingOut ? "正在安全退出…" : "退出登录并锁定"}
+              </Button>
+            </SpatialCard>
+          )}
+        <SpatialCard
+          padding="default"
+          data-testid="sync-client-card"
+          className="flex flex-col gap-4"
+        >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-2.5">
               <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary">
                 <Smartphone className="size-4" aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-foreground">连接同步服务</h3>
+                <h3 className="text-sm font-semibold text-foreground">
+                  连接同步服务
+                </h3>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   扫码或填写地址与密码，将本机账本加密接入电脑宿主机或 NAS。
                 </p>
@@ -1039,7 +1450,9 @@ export function SyncCenterSection({
             <div className="flex flex-col gap-4">
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <div className="ys-spatial-well flex min-w-0 flex-col gap-0.5 rounded-xl p-3">
-                  <span className="text-[11px] text-muted-foreground">同步目标</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    同步目标
+                  </span>
                   <span className="truncate text-sm font-semibold text-foreground">
                     {syncStatus.hub_name || "云枢同步服务端"}
                   </span>
@@ -1048,23 +1461,32 @@ export function SyncCenterSection({
                   </span>
                 </div>
                 <div className="ys-spatial-well flex min-w-0 flex-col gap-0.5 rounded-xl p-3">
-                  <span className="text-[11px] text-muted-foreground">上次同步</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    上次同步
+                  </span>
                   <span className="num text-sm font-semibold text-foreground">
                     {formatShortTime(syncStatus.last_synced_at)}
                   </span>
                   <span className="num text-[11px] text-muted-foreground">
-                    待推送 {syncStatus.pending_push_count} · 远端版本 #{syncStatus.last_pulled_seq}
+                    待推送 {syncStatus.pending_push_count} · 远端版本 #
+                    {syncStatus.last_pulled_seq}
                   </span>
                 </div>
                 <div className="ys-spatial-well flex min-w-0 flex-col gap-0.5 rounded-xl p-3">
-                  <span className="text-[11px] text-muted-foreground">数据状态</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    数据状态
+                  </span>
                   <span
                     className={cn(
                       "num text-sm font-semibold",
-                      openConflicts.length > 0 ? "text-warning" : "text-positive",
+                      openConflicts.length > 0
+                        ? "text-warning"
+                        : "text-positive",
                     )}
                   >
-                    {openConflicts.length > 0 ? `${openConflicts.length} 条冲突` : "一致 · 无冲突"}
+                    {openConflicts.length > 0
+                      ? `${openConflicts.length} 条冲突`
+                      : "一致 · 无冲突"}
                   </span>
                   <span className="text-[11px] text-muted-foreground">
                     {syncStatus.separate_e2ee ? "双密码分离加密" : "端到端加密"}
@@ -1077,8 +1499,13 @@ export function SyncCenterSection({
                   role="alert"
                   className="flex items-start gap-2 rounded-xl border border-warning/40 bg-warning-bg px-3 py-2 text-xs text-warning"
                 >
-                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                  <span className="min-w-0 break-all">上次同步异常：{syncStatus.last_error}</span>
+                  <AlertTriangle
+                    className="mt-0.5 size-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 break-all">
+                    上次同步异常：{syncStatus.last_error}
+                  </span>
                 </div>
               )}
 
@@ -1119,7 +1546,9 @@ export function SyncCenterSection({
                   </Button>
                 ) : (
                   <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-negative/30 bg-negative-bg px-2.5 py-1 text-xs">
-                    <span className="text-negative">确认断开并清除本机密钥？</span>
+                    <span className="text-negative">
+                      确认断开并清除本机密钥？
+                    </span>
                     <Button
                       type="button"
                       size="sm"
@@ -1158,7 +1587,9 @@ export function SyncCenterSection({
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="truncate font-medium text-foreground">{dev.device_name}</span>
+                              <span className="truncate font-medium text-foreground">
+                                {dev.device_name}
+                              </span>
                               <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
                                 {platformBadgeLabel(dev.platform)}
                               </span>
@@ -1174,19 +1605,25 @@ export function SyncCenterSection({
                               )}
                             </div>
                             <div className="num mt-0.5 truncate text-[11px] text-muted-foreground">
-                              最近活跃 {formatShortTime(dev.last_seen_at)} · IP {dev.last_ip || "—"}
+                              最近活跃 {formatShortTime(dev.last_seen_at)} · IP{" "}
+                              {dev.last_ip || "—"}
                             </div>
                           </div>
-                          {!dev.current && dev.status === "active" && (
-                            confirming ? (
+                          {!dev.current &&
+                            dev.status === "active" &&
+                            (confirming ? (
                               <div className="flex items-center gap-1 rounded-lg border border-negative/30 bg-negative-bg px-2 py-1">
-                                <span className="text-[11px] text-negative">确认移除？</span>
+                                <span className="text-[11px] text-negative">
+                                  确认移除？
+                                </span>
                                 <Button
                                   type="button"
                                   size="xs"
                                   variant="destructive"
                                   disabled={clientBusy}
-                                  onClick={() => void handleRevokeRemoteDevice(dev.device_id)}
+                                  onClick={() =>
+                                    void handleRevokeRemoteDevice(dev.device_id)
+                                  }
                                 >
                                   移除
                                 </Button>
@@ -1205,14 +1642,18 @@ export function SyncCenterSection({
                                 size="sm"
                                 variant="outline"
                                 disabled={clientBusy}
-                                onClick={() => setConfirmKickRemoteId(dev.device_id)}
+                                onClick={() =>
+                                  setConfirmKickRemoteId(dev.device_id)
+                                }
                                 className="min-h-8 shrink-0 text-negative hover:text-negative"
                               >
-                                <Trash2 className="size-3.5" aria-hidden="true" />
+                                <Trash2
+                                  className="size-3.5"
+                                  aria-hidden="true"
+                                />
                                 移除
                               </Button>
-                            )
-                          )}
+                            ))}
                         </li>
                       );
                     })}
@@ -1236,7 +1677,9 @@ export function SyncCenterSection({
                   className={cn(
                     "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-medium transition-colors",
                     FOCUS_RING,
-                    pairTab === "scan" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground",
+                    pairTab === "scan"
+                      ? "bg-card text-foreground shadow-xs"
+                      : "text-muted-foreground",
                   )}
                 >
                   <QrCode className="size-3.5" aria-hidden="true" />
@@ -1254,7 +1697,9 @@ export function SyncCenterSection({
                   className={cn(
                     "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-medium transition-colors",
                     FOCUS_RING,
-                    pairTab === "manual" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground",
+                    pairTab === "manual"
+                      ? "bg-card text-foreground shadow-xs"
+                      : "text-muted-foreground",
                   )}
                 >
                   <KeyRound className="size-3.5" aria-hidden="true" />
@@ -1266,7 +1711,12 @@ export function SyncCenterSection({
                 <div className="flex flex-col gap-3">
                   {cameraActive ? (
                     <div className="relative overflow-hidden rounded-xl border border-border bg-muted">
-                      <video ref={videoRef} playsInline muted className="aspect-square max-h-72 w-full object-cover" />
+                      <video
+                        ref={videoRef}
+                        playsInline
+                        muted
+                        className="aspect-square max-h-72 w-full object-cover"
+                      />
                       <Button
                         type="button"
                         size="sm"
@@ -1291,7 +1741,10 @@ export function SyncCenterSection({
                   )}
 
                   <div className="flex flex-col gap-1.5">
-                    <label htmlFor="sync-pair-uri" className="text-xs font-medium text-muted-foreground">
+                    <label
+                      htmlFor="sync-pair-uri"
+                      className="text-xs font-medium text-muted-foreground"
+                    >
                       或粘贴配对链接
                     </label>
                     <div className="flex flex-col gap-2 sm:flex-row">
@@ -1308,7 +1761,9 @@ export function SyncCenterSection({
                         variant="outline"
                         disabled={!pairUriInput.trim()}
                         data-testid="sync-parse-uri-btn"
-                        onClick={() => void applyScannedPairingURI(pairUriInput)}
+                        onClick={() =>
+                          void applyScannedPairingURI(pairUriInput)
+                        }
                         className="min-h-10 shrink-0"
                       >
                         解析
@@ -1319,7 +1774,10 @@ export function SyncCenterSection({
               ) : (
                 <div className="flex flex-col gap-3">
                   <div className="flex flex-col gap-1.5">
-                    <label htmlFor="sync-hub-url" className="text-xs font-medium text-muted-foreground">
+                    <label
+                      htmlFor="sync-hub-url"
+                      className="text-xs font-medium text-muted-foreground"
+                    >
                       同步服务地址
                     </label>
                     <div className="flex flex-col gap-2 sm:flex-row">
@@ -1352,7 +1810,10 @@ export function SyncCenterSection({
                       className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
                     >
                       <span className="flex min-w-0 items-center gap-1.5">
-                        <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+                        <CheckCircle2
+                          className="size-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
                         <span className="truncate font-medium">
                           {probeResult.health.hub_name || "云枢同步服务端"}
                         </span>
@@ -1365,7 +1826,10 @@ export function SyncCenterSection({
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="flex flex-col gap-1.5">
-                      <label htmlFor="sync-client-password" className="text-xs font-medium text-muted-foreground">
+                      <label
+                        htmlFor="sync-client-password"
+                        className="text-xs font-medium text-muted-foreground"
+                      >
                         连接密码
                       </label>
                       <Input
@@ -1380,7 +1844,10 @@ export function SyncCenterSection({
                       />
                     </div>
                     <div className="flex flex-col gap-1.5">
-                      <label htmlFor="sync-device-name" className="text-xs font-medium text-muted-foreground">
+                      <label
+                        htmlFor="sync-device-name"
+                        className="text-xs font-medium text-muted-foreground"
+                      >
                         本设备名称
                       </label>
                       <Input
@@ -1403,7 +1870,10 @@ export function SyncCenterSection({
                   >
                     <span>高级安全项（证书指纹 / 独立口令 / 确认码）</span>
                     <ChevronDown
-                      className={cn("size-3.5 transition-transform duration-150", advancedPairOpen && "rotate-180")}
+                      className={cn(
+                        "size-3.5 transition-transform duration-150",
+                        advancedPairOpen && "rotate-180",
+                      )}
                       aria-hidden="true"
                     />
                   </button>
@@ -1412,7 +1882,10 @@ export function SyncCenterSection({
                     <div className="ys-spatial-well flex flex-col gap-3 rounded-xl p-3.5">
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div className="flex flex-col gap-1.5">
-                          <label htmlFor="sync-cert-fp" className="text-xs font-medium text-muted-foreground">
+                          <label
+                            htmlFor="sync-cert-fp"
+                            className="text-xs font-medium text-muted-foreground"
+                          >
                             TLS 证书指纹（扫码自动填入）
                           </label>
                           <Input
@@ -1423,7 +1896,10 @@ export function SyncCenterSection({
                           />
                         </div>
                         <div className="flex flex-col gap-1.5">
-                          <label htmlFor="sync-pair-code" className="text-xs font-medium text-muted-foreground">
+                          <label
+                            htmlFor="sync-pair-code"
+                            className="text-xs font-medium text-muted-foreground"
+                          >
                             6 位确认码（可选）
                           </label>
                           <Input
@@ -1438,7 +1914,10 @@ export function SyncCenterSection({
                       </div>
 
                       <div className="flex items-center justify-between gap-3">
-                        <label htmlFor="sync-client-separate-e2ee" className="text-xs font-medium text-foreground">
+                        <label
+                          htmlFor="sync-client-separate-e2ee"
+                          className="text-xs font-medium text-foreground"
+                        >
                           使用独立端到端加密口令
                         </label>
                         <Switch
@@ -1450,14 +1929,19 @@ export function SyncCenterSection({
 
                       {clientSeparateE2EE && (
                         <div className="flex flex-col gap-1.5">
-                          <label htmlFor="sync-e2ee-pass" className="text-xs font-medium text-muted-foreground">
+                          <label
+                            htmlFor="sync-e2ee-pass"
+                            className="text-xs font-medium text-muted-foreground"
+                          >
                             独立端到端加密口令
                           </label>
                           <Input
                             id="sync-e2ee-pass"
                             type="password"
                             value={clientE2eePassphrase}
-                            onChange={(e) => setClientE2eePassphrase(e.target.value)}
+                            onChange={(e) =>
+                              setClientE2eePassphrase(e.target.value)
+                            }
                             placeholder="仅用于本机加解密的独立口令"
                           />
                         </div>
@@ -1499,20 +1983,28 @@ export function SyncCenterSection({
             </p>
           )}
         </SpatialCard>
+        </div>
       )}
 
       {/* 3B. 本机宿主机面板 */}
       {activeTab === "host" && (
-        <SpatialCard padding="default" data-testid="sync-host-card" className="flex flex-col gap-4">
+        <SpatialCard
+          padding="default"
+          data-testid="sync-host-card"
+          className="flex flex-col gap-4"
+        >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-2.5">
               <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-positive/12 text-positive">
                 <Laptop className="size-4" aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-foreground">本机同步宿主机</h3>
+                <h3 className="text-sm font-semibold text-foreground">
+                  本机同步宿主机
+                </h3>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  将当前电脑设为同步中心，自动发现局域网 / Tailscale 地址并生成配对二维码。
+                  将当前电脑设为同步中心，自动发现局域网 / Tailscale
+                  地址并生成配对二维码。
                 </p>
               </div>
             </div>
@@ -1555,7 +2047,9 @@ export function SyncCenterSection({
                   </span>
                   {pairingInfo?.pair_code && (
                     <div className="flex flex-col items-center rounded-lg border border-primary/30 bg-primary/10 px-3 py-1.5">
-                      <span className="text-[11px] text-muted-foreground">6 位配对确认码</span>
+                      <span className="text-[11px] text-muted-foreground">
+                        6 位配对确认码
+                      </span>
                       <span className="num font-mono text-base font-semibold tracking-widest text-primary">
                         {pairingInfo.pair_code}
                       </span>
@@ -1566,28 +2060,61 @@ export function SyncCenterSection({
                 <div className="flex min-w-0 flex-col justify-between gap-3">
                   <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="font-medium text-foreground">可用连接地址</span>
+                      <span className="font-medium text-foreground">
+                        可用连接地址
+                      </span>
                       <span className="num text-[11px] text-muted-foreground">
-                        已存密文 {hostStatus.envelope_count} · 附件 {hostStatus.blob_count}
+                        已存密文 {hostStatus.envelope_count} · 附件{" "}
+                        {hostStatus.blob_count}
                       </span>
                     </div>
                     <ul className="flex flex-col gap-1.5">
-                      {(hostStatus.urls ?? []).map((u) => (
+                      {(hostStatus.url_candidates?.length
+                        ? hostStatus.url_candidates
+                        : (hostStatus.urls ?? []).map(
+                            (url) =>
+                              ({
+                                url,
+                                kind: "lan",
+                              }) as HostStatus["url_candidates"][number],
+                          )
+                      ).map((candidate) => (
                         <li
-                          key={u}
+                          key={candidate.url}
                           className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-border-hairline bg-muted/25 px-3 py-2 text-xs"
                         >
-                          <span className="num min-w-0 flex-1 truncate font-mono text-foreground">{u}</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="mr-2 rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                              {candidateKindLabel(candidate.kind)}
+                            </span>
+                            <span className="num truncate font-mono text-foreground">
+                              {candidate.url}
+                            </span>
+                            {isPwaRecommendedCandidate(candidate) && (
+                              <span className="ml-2 text-positive">
+                                手机 PWA 用这个
+                              </span>
+                            )}
+                          </span>
                           <Button
                             type="button"
                             size="sm"
                             variant="ghost"
-                            onClick={() => void copyText(`url-${u}`, u, "连接地址")}
+                            onClick={() =>
+                              void copyText(
+                                `url-${candidate.url}`,
+                                candidate.url,
+                                "连接地址",
+                              )
+                            }
                             className="h-7 shrink-0 px-2 text-xs"
                           >
-                            {copiedKey === `url-${u}` ? (
+                            {copiedKey === `url-${candidate.url}` ? (
                               <>
-                                <Check className="size-3.5 text-positive" aria-hidden="true" />
+                                <Check
+                                  className="size-3.5 text-positive"
+                                  aria-hidden="true"
+                                />
                                 已复制
                               </>
                             ) : (
@@ -1600,10 +2127,258 @@ export function SyncCenterSection({
                         </li>
                       ))}
                     </ul>
+                    {ignoredVirtualNetworkLabel(hostStatus.url_candidates) && (
+                      <details className="rounded-lg border border-border p-2 text-xs">
+                        <summary className="cursor-pointer">
+                          {ignoredVirtualNetworkLabel(
+                            hostStatus.url_candidates,
+                          )}
+                        </summary>
+                        <p className="mt-2 text-muted-foreground">
+                          这些地址不会写入手机配对推荐。
+                        </p>
+                      </details>
+                    )}
+                    <div
+                      className="ys-w-well grid gap-2 p-3 text-xs"
+                      data-testid="pwa-readiness-checklist"
+                    >
+                      <strong>PWA 就绪清单</strong>
+                      <span>
+                        {(hostStatus.url_candidates ?? []).some(
+                          (candidate) =>
+                            candidate.secure_context ||
+                            candidate.url.startsWith("https://"),
+                        )
+                          ? "✓"
+                          : "○"}{" "}
+                        HTTPS 规范源
+                      </span>
+                      {!(hostStatus.url_candidates ?? []).some(
+                        (candidate) =>
+                          candidate.secure_context ||
+                          candidate.url.startsWith("https://"),
+                      ) && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            void copyText(
+                              "tailscale-serve",
+                              "tailscale serve --bg https / http://127.0.0.1:8787",
+                              "tailscale serve 命令",
+                            )
+                          }
+                        >
+                          复制 tailscale serve 命令
+                        </Button>
+                      )}
+                      <span>
+                        {hostStatus.web_enabled ? "✓" : "○"} Web 服务已开启
+                      </span>
+                      <span>
+                        {hostStatus.initialized ? "✓" : "○"} 已挂接账本
+                      </span>
+                      <span>
+                        ✓ 自动化令牌{" "}
+                        {
+                          automationTokens.filter(
+                            (token) => token.status !== "revoked",
+                          ).length
+                        }{" "}
+                        个
+                      </span>
+                    </div>
+                    <div
+                      className="ys-w-well flex flex-col gap-2 p-3 text-xs"
+                      data-testid="automation-token-panel"
+                    >
+                      <strong>自动化令牌管理</strong>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Input
+                          value={automationLabel}
+                          onChange={(event) => {
+                            setAutomationLabel(event.target.value);
+                            if (automationError) setAutomationError(null);
+                          }}
+                          placeholder="令牌标签（如 iPhone 小组件）"
+                          className="min-w-[160px] flex-1"
+                        />
+                        <select
+                          aria-label="自动化令牌权限范围"
+                          value={automationScope}
+                          onChange={(event) =>
+                            setAutomationScope(
+                              event.target.value as typeof automationScope,
+                            )
+                          }
+                          className="h-9 rounded-lg border border-border bg-background px-2 text-xs text-foreground"
+                        >
+                          <option value="widgets:read">
+                            只读小组件快照
+                          </option>
+                          <option value="widgets:read,capture:confirm">
+                            小组件读取 + 快捷记账直入
+                          </option>
+                        </select>
+                        <label className="flex items-center gap-1.5 text-xs text-foreground">
+                          <input
+                            type="checkbox"
+                            checked={automationMasked}
+                            onChange={(event) =>
+                              setAutomationMasked(event.target.checked)
+                            }
+                          />
+                          强制金额遮罩
+                        </label>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={automationBusy || !automationLabel.trim()}
+                          onClick={() => void createAutomationToken()}
+                        >
+                          {automationBusy ? "创建中…" : "创建令牌"}
+                        </Button>
+                      </div>
+                      {automationError && (
+                        <p
+                          role="alert"
+                          className="rounded-lg border border-negative/30 bg-negative-bg px-2.5 py-1.5 text-xs text-negative"
+                        >
+                          {automationError}
+                        </p>
+                      )}
+                      {newAutomationToken && (
+                        <div className="flex flex-col gap-1.5 rounded-lg border border-warning/35 bg-warning-bg/40 p-2.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <code className="break-all font-mono text-[11px]">
+                              {newAutomationToken}
+                            </code>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                void copyText(
+                                  "automation-token",
+                                  newAutomationToken,
+                                  "自动化令牌",
+                                )
+                              }
+                            >
+                              复制
+                            </Button>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[11px] text-warning-text">
+                              请立即保存，关闭后无法再次查看明文
+                            </p>
+                            <button
+                              type="button"
+                              className="text-[11px] text-muted-foreground underline"
+                              onClick={() => setNewAutomationToken(null)}
+                            >
+                              已保存，关闭
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {automationTokens.length === 0 ? (
+                        <p className="text-[11px] text-muted-foreground">
+                          尚未签发自动化令牌。签发后可用于 iOS 快捷指令、Scriptable 或 Android HTTP Shortcuts。
+                        </p>
+                      ) : (
+                        <ul className="flex flex-col gap-1.5">
+                          {automationTokens.map((token) => {
+                            const isRevoked = token.status !== "active";
+                            const confirmingRevoke =
+                              confirmRevokeTokenId === token.token_id;
+                            return (
+                              <li
+                                key={token.token_id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-hairline px-2.5 py-1.5"
+                              >
+                                <span className="min-w-0 text-xs text-foreground">
+                                  <span className="font-medium">
+                                    {token.label}
+                                  </span>
+                                  {" · "}
+                                  <span className="text-muted-foreground">
+                                    {formatAutomationScopeLabel(token.scopes)}
+                                  </span>
+                                  {" · "}
+                                  <span
+                                    className={
+                                      isRevoked
+                                        ? "text-muted-foreground"
+                                        : "text-positive"
+                                    }
+                                  >
+                                    {formatAutomationStatusLabel(token.status)}
+                                  </span>
+                                  {" · "}
+                                  <span className="num text-muted-foreground">
+                                    {formatShortTime(token.created_at)}
+                                  </span>
+                                </span>
+                                {!isRevoked &&
+                                  (confirmingRevoke ? (
+                                    <span className="flex items-center gap-1.5">
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 px-2 text-[11px]"
+                                        onClick={() =>
+                                          setConfirmRevokeTokenId(null)
+                                        }
+                                      >
+                                        取消
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="destructive"
+                                        disabled={automationBusy}
+                                        className="h-7 px-2 text-[11px]"
+                                        onClick={() =>
+                                          void revokeAutomationToken(
+                                            token.token_id,
+                                          )
+                                        }
+                                      >
+                                        确认撤销
+                                      </Button>
+                                    </span>
+                                  ) : (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      disabled={automationBusy}
+                                      onClick={() =>
+                                        setConfirmRevokeTokenId(token.token_id)
+                                      }
+                                    >
+                                      撤销
+                                    </Button>
+                                  ))}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
                     {hostStatus.cert_fp && (
                       <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                        <ShieldCheck className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                        <span className="num min-w-0 truncate font-mono">TLS 指纹：{hostStatus.cert_fp}</span>
+                        <ShieldCheck
+                          className="size-3.5 shrink-0 text-primary"
+                          aria-hidden="true"
+                        />
+                        <span className="num min-w-0 truncate font-mono">
+                          TLS 指纹：{hostStatus.cert_fp}
+                        </span>
                       </div>
                     )}
                   </div>
@@ -1615,12 +2390,17 @@ export function SyncCenterSection({
                         size="sm"
                         variant="outline"
                         data-testid="sync-copy-pair-uri-btn"
-                        onClick={() => void copyText("pair-uri", pairingInfo.uri, "配对链接")}
+                        onClick={() =>
+                          void copyText("pair-uri", pairingInfo.uri, "配对链接")
+                        }
                         className="min-h-9"
                       >
                         {copiedKey === "pair-uri" ? (
                           <>
-                            <Check className="size-3.5 text-positive" aria-hidden="true" />
+                            <Check
+                              className="size-3.5 text-positive"
+                              aria-hidden="true"
+                            />
                             已复制链接
                           </>
                         ) : (
@@ -1645,7 +2425,10 @@ export function SyncCenterSection({
 
                   <div className="ys-spatial-well flex flex-wrap items-center justify-between gap-3 rounded-xl p-3">
                     <div className="min-w-0 flex-1">
-                      <label htmlFor="sync-host-web-live" className="text-xs font-semibold text-foreground">
+                      <label
+                        htmlFor="sync-host-web-live"
+                        className="text-xs font-semibold text-foreground"
+                      >
                         允许手机浏览器 / PWA 访问
                       </label>
                       <p className="mt-0.5 text-[11px] text-muted-foreground">
@@ -1664,7 +2447,10 @@ export function SyncCenterSection({
 
               {rotatePwdOpen && (
                 <div className="ys-spatial-well flex flex-col gap-2.5 rounded-xl p-3.5">
-                  <label htmlFor="sync-rotate-pwd" className="text-xs font-medium text-foreground">
+                  <label
+                    htmlFor="sync-rotate-pwd"
+                    className="text-xs font-medium text-foreground"
+                  >
                     设置新连接密码（至少 6 位）
                   </label>
                   <div className="flex flex-col gap-2 sm:flex-row">
@@ -1690,9 +2476,13 @@ export function SyncCenterSection({
               )}
 
               <div className="flex flex-col gap-2 border-t border-border-hairline pt-3">
-                <h4 className="text-xs font-semibold text-foreground">已接入设备（{hostDevices.length}）</h4>
+                <h4 className="text-xs font-semibold text-foreground">
+                  已接入设备（{hostDevices.length}）
+                </h4>
                 {hostDevices.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">暂无外部设备配对，用手机扫描上方二维码即可加入。</p>
+                  <p className="text-xs text-muted-foreground">
+                    暂无外部设备配对，用手机扫描上方二维码即可加入。
+                  </p>
                 ) : (
                   <ul className="divide-y divide-border-hairline rounded-xl border border-border-hairline">
                     {hostDevices.map((dev) => {
@@ -1704,7 +2494,9 @@ export function SyncCenterSection({
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="truncate font-medium text-foreground">{dev.device_name}</span>
+                              <span className="truncate font-medium text-foreground">
+                                {dev.device_name}
+                              </span>
                               <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
                                 {platformBadgeLabel(dev.platform)}
                               </span>
@@ -1715,19 +2507,24 @@ export function SyncCenterSection({
                               )}
                             </div>
                             <div className="num mt-0.5 truncate text-[11px] text-muted-foreground">
-                              最近同步 {formatShortTime(dev.last_seen_at)} · IP {dev.last_ip || "—"}
+                              最近同步 {formatShortTime(dev.last_seen_at)} · IP{" "}
+                              {dev.last_ip || "—"}
                             </div>
                           </div>
-                          {dev.status === "active" && (
-                            confirming ? (
+                          {dev.status === "active" &&
+                            (confirming ? (
                               <div className="flex items-center gap-1 rounded-lg border border-negative/30 bg-negative-bg px-2 py-1">
-                                <span className="text-[11px] text-negative">确认移除？</span>
+                                <span className="text-[11px] text-negative">
+                                  确认移除？
+                                </span>
                                 <Button
                                   type="button"
                                   size="xs"
                                   variant="destructive"
                                   disabled={hostBusy}
-                                  onClick={() => void handleRevokeHostDevice(dev.device_id)}
+                                  onClick={() =>
+                                    void handleRevokeHostDevice(dev.device_id)
+                                  }
                                 >
                                   移除
                                 </Button>
@@ -1746,14 +2543,18 @@ export function SyncCenterSection({
                                 size="sm"
                                 variant="outline"
                                 disabled={hostBusy}
-                                onClick={() => setConfirmKickHostId(dev.device_id)}
+                                onClick={() =>
+                                  setConfirmKickHostId(dev.device_id)
+                                }
                                 className="min-h-8 shrink-0 text-negative hover:text-negative"
                               >
-                                <Trash2 className="size-3.5" aria-hidden="true" />
+                                <Trash2
+                                  className="size-3.5"
+                                  aria-hidden="true"
+                                />
                                 移除
                               </Button>
-                            )
-                          )}
+                            ))}
                         </li>
                       );
                     })}
@@ -1766,7 +2567,10 @@ export function SyncCenterSection({
               {/* 极简启动表单：默认仅需名称与密码，其余归入高级选项 */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="flex flex-col gap-1.5">
-                  <label htmlFor="host-hub-name" className="text-xs font-medium text-muted-foreground">
+                  <label
+                    htmlFor="host-hub-name"
+                    className="text-xs font-medium text-muted-foreground"
+                  >
                     宿主机名称
                   </label>
                   <Input
@@ -1777,8 +2581,13 @@ export function SyncCenterSection({
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
-                  <label htmlFor="host-password" className="text-xs font-medium text-muted-foreground">
-                    {hostStatus?.initialized ? "连接密码（留空沿用已有密码）" : "连接密码（至少 6 位）"}
+                  <label
+                    htmlFor="host-password"
+                    className="text-xs font-medium text-muted-foreground"
+                  >
+                    {hostStatus?.initialized
+                      ? "连接密码（留空沿用已有密码）"
+                      : "连接密码（至少 6 位）"}
                   </label>
                   <Input
                     id="host-password"
@@ -1801,9 +2610,14 @@ export function SyncCenterSection({
                   FOCUS_RING,
                 )}
               >
-                <span>网络与安全选项（端口 / 公网域名 / PWA / 6 位确认码）</span>
+                <span>
+                  网络与安全选项（端口 / 公网域名 / PWA / 6 位确认码）
+                </span>
                 <ChevronDown
-                  className={cn("size-3.5 transition-transform duration-150", hostAdvancedOpen && "rotate-180")}
+                  className={cn(
+                    "size-3.5 transition-transform duration-150",
+                    hostAdvancedOpen && "rotate-180",
+                  )}
                   aria-hidden="true"
                 />
               </button>
@@ -1812,7 +2626,10 @@ export function SyncCenterSection({
                 <div className="ys-spatial-well flex flex-col gap-3 rounded-xl p-3.5 text-xs">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="flex flex-col gap-1.5">
-                      <label htmlFor="host-listen-addr" className="text-xs font-medium text-muted-foreground">
+                      <label
+                        htmlFor="host-listen-addr"
+                        className="text-xs font-medium text-muted-foreground"
+                      >
                         监听地址与端口
                       </label>
                       <Input
@@ -1824,7 +2641,10 @@ export function SyncCenterSection({
                       />
                     </div>
                     <div className="flex flex-col gap-1.5">
-                      <label htmlFor="host-public-url" className="text-xs font-medium text-muted-foreground">
+                      <label
+                        htmlFor="host-public-url"
+                        className="text-xs font-medium text-muted-foreground"
+                      >
                         自定义公网 / Tailscale 地址（可选）
                       </label>
                       <Input
@@ -1838,18 +2658,28 @@ export function SyncCenterSection({
                   </div>
                   <div className="flex items-center justify-between gap-3 border-t border-border-hairline pt-2.5">
                     <div className="min-w-0">
-                      <label htmlFor="host-web-toggle" className="font-medium text-foreground">
+                      <label
+                        htmlFor="host-web-toggle"
+                        className="font-medium text-foreground"
+                      >
                         启用手机浏览器 / PWA 访问
                       </label>
                       <p className="text-[11px] text-muted-foreground">
                         开启后可用手机浏览器直接打开并添加到桌面。
                       </p>
                     </div>
-                    <Switch id="host-web-toggle" checked={hostWebEnabled} onCheckedChange={setHostWebEnabled} />
+                    <Switch
+                      id="host-web-toggle"
+                      checked={hostWebEnabled}
+                      onCheckedChange={setHostWebEnabled}
+                    />
                   </div>
                   <div className="flex items-center justify-between gap-3 border-t border-border-hairline pt-2.5">
                     <div className="min-w-0">
-                      <label htmlFor="host-approval-toggle" className="font-medium text-foreground">
+                      <label
+                        htmlFor="host-approval-toggle"
+                        className="font-medium text-foreground"
+                      >
                         新设备配对需 6 位确认码
                       </label>
                       <p className="text-[11px] text-muted-foreground">
@@ -1910,11 +2740,19 @@ export function SyncCenterSection({
               )}
             >
               <span className="flex min-w-0 items-center gap-2">
-                <Terminal className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                <span className="truncate">NAS / Linux / Docker 自托管命令</span>
+                <Terminal
+                  className="size-3.5 shrink-0 text-primary"
+                  aria-hidden="true"
+                />
+                <span className="truncate">
+                  NAS / Linux / Docker 自托管命令
+                </span>
               </span>
               <ChevronDown
-                className={cn("size-3.5 shrink-0 transition-transform duration-150", headlessGuideOpen && "rotate-180")}
+                className={cn(
+                  "size-3.5 shrink-0 transition-transform duration-150",
+                  headlessGuideOpen && "rotate-180",
+                )}
                 aria-hidden="true"
               />
             </button>
@@ -1928,12 +2766,21 @@ export function SyncCenterSection({
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => void copyText("headless-cmd", HEADLESS_DEPLOY_SNIPPET, "部署命令")}
+                  onClick={() =>
+                    void copyText(
+                      "headless-cmd",
+                      HEADLESS_DEPLOY_SNIPPET,
+                      "部署命令",
+                    )
+                  }
                   className="min-h-8 w-fit"
                 >
                   {copiedKey === "headless-cmd" ? (
                     <>
-                      <Check className="size-3.5 text-positive" aria-hidden="true" />
+                      <Check
+                        className="size-3.5 text-positive"
+                        aria-hidden="true"
+                      />
                       已复制
                     </>
                   ) : (
@@ -1951,14 +2798,21 @@ export function SyncCenterSection({
 
       {/* 3C. 手机桌面组件与快捷指令面板 */}
       {activeTab === "widgets" && (
-        <section aria-labelledby="sync-widgets-heading" className="flex min-w-0 flex-col gap-3">
+        <section
+          aria-labelledby="sync-widgets-heading"
+          className="flex min-w-0 flex-col gap-3"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
             <div className="min-w-0">
-              <h3 id="sync-widgets-heading" className="text-sm font-semibold text-foreground">
+              <h3
+                id="sync-widgets-heading"
+                className="text-sm font-semibold text-foreground"
+              >
                 桌面组件与快捷指令
               </h3>
               <p className="text-xs text-muted-foreground">
-                iOS WidgetKit / Android Glance 与快捷指令共用脱敏快照，不暴露敏感明文。
+                iOS WidgetKit / Android Glance
+                与快捷指令共用脱敏快照，不暴露敏感明文。
               </p>
             </div>
             <Button
@@ -1974,6 +2828,15 @@ export function SyncCenterSection({
               {widgetBusy ? "刷新中…" : "刷新快照"}
             </Button>
           </div>
+
+          {widgetError && (
+            <p
+              role="alert"
+              className="rounded-xl border border-negative/30 bg-negative-bg px-3 py-2 text-xs text-negative"
+            >
+              {widgetError}
+            </p>
+          )}
 
           <WidgetGalleryPreview
             snapshot={widgetSnap}

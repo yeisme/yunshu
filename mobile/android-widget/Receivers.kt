@@ -14,3 +14,5 @@ class BudgetRunwayWidgetReceiver : GlanceAppWidgetReceiver() {
 class UpcomingBillsWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = UpcomingBillsGlanceWidget()
 }
+class QuickCapsuleWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = QuickCapsuleGlanceWidget() }
+class PanoramaWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = PanoramaGlanceWidget() }

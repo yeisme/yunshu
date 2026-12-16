@@ -1,10 +1,9 @@
-//go:build ios || android
+//go:build ios
 
 package store
 
 /*
 #cgo ios LDFLAGS: -lsqlite3
-#cgo android LDFLAGS: -lsqlite3
 #include <sqlite3.h>
 #include <stdlib.h>
 
@@ -30,18 +29,12 @@ import (
 	"sync"
 	"time"
 	"unsafe"
-
-	"github.com/egoist/mygo"
 )
 
 const sqliteDriverName = "sqlite"
 
 func init() {
 	sql.Register(sqliteDriverName, &mobileSQLiteDriver{})
-}
-
-func defaultMobileSafeUserConfigDir() (string, error) {
-	return mygo.App.Path(mygo.PathUserData)
 }
 
 func installSnapshot(source, dest string) error {

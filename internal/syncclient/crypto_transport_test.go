@@ -286,3 +286,34 @@ func TestCustodyMultiProfileIsolation(t *testing.T) {
 		t.Fatalf("deleting profile_a must not affect profile_b: %+v err=%v", stillB, err)
 	}
 }
+
+type unavailablePrimaryCustody struct{}
+
+func (unavailablePrimaryCustody) Mode() string { return "macos_keychain" }
+func (unavailablePrimaryCustody) Save(string, string, CustodyBundle) error {
+	return ErrCustodyUnavailable
+}
+func (unavailablePrimaryCustody) Load(string, string) (CustodyBundle, error) {
+	return CustodyBundle{}, ErrCustodyUnavailable
+}
+func (unavailablePrimaryCustody) Delete(string, string) error {
+	return ErrCustodyUnavailable
+}
+
+func TestFallbackCustodyModeReflectsRuntimeFallback(t *testing.T) {
+	fc := NewFallbackCustody(unavailablePrimaryCustody{})
+	if got := fc.Mode(); got != "macos_keychain" {
+		t.Fatalf("initial Mode() = %q, want macos_keychain", got)
+	}
+	bundle := CustodyBundle{RefreshToken: "ref_fb", KEKBase64: "kek_fb", DataKeyBase64: "dk_fb"}
+	if err := fc.Save("default", "hub_1", bundle); err != nil {
+		t.Fatalf("Save fallback failed: %v", err)
+	}
+	if got := fc.Mode(); got != "memory_fallback" {
+		t.Fatalf("Mode() after fallback = %q, want memory_fallback", got)
+	}
+	got, err := fc.Load("default", "hub_1")
+	if err != nil || got != bundle {
+		t.Fatalf("Load fallback mismatch: %+v err=%v", got, err)
+	}
+}

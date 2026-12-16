@@ -29,8 +29,9 @@ import {
   upsertEntityMemo, validateEvidenceFile, type EntityMemoDraft, type QueuedEvidenceFile, type QueuedEvidenceInput,
 } from "@/components/yunshu/evidence";
 import { cn } from "@/lib/utils";
+import { readDesktopConfirmOnSave, writeDesktopConfirmOnSave } from "@/lib/quick-entry-prefs";
 import {
-  categoryNameById, createEntry, DEFAULT_MANUAL_ACCOUNT, deriveAccountOptions, deriveTopMerchants,
+  categoryNameById, createEntry, createEntryConfirmed, DEFAULT_MANUAL_ACCOUNT, deriveAccountOptions, deriveTopMerchants,
   DIRECTION_OPTIONS, directionLabel, formatMinorForInput, generateIdempotencyKey,
   isValidYmd, parseEntryApiError, resolveAccountIdFromName, resolveAccountNameFromId,
   todayInShanghai, UNCATEGORIZED_VALUE, updateEntry, type EntryDirection, type ParsedEntryError,
@@ -377,11 +378,13 @@ export function EntryFormDialog({
   const [apiError, setApiError] = useState<ParsedEntryError | null>(null);
   const [busyIntent, setBusyIntent] = useState<"primary" | "continue" | null>(null);
   const [savedState, setSavedState] = useState({ banner: "", count: 0 });
+  const [confirmOnSave, setConfirmOnSave] = useState(false);
 
   const busy = busyIntent !== null;
   const isEdit = mode === "edit";
   const isConfirmedEdit = isEdit && entry?.status === "confirmed";
-  const initialEditNote = "";
+  useEffect(() => { if (open && !isEdit) setConfirmOnSave(readDesktopConfirmOnSave()); }, [open, isEdit]);
+  const initialEditNote = (entry as { note?: string | null } | undefined)?.note ?? "";
 
   const resetIdempotency = () => {
     idempotencyKeyRef.current = generateIdempotencyKey(isEdit ? "edit" : "create");
@@ -705,6 +708,11 @@ export function EntryFormDialog({
   }, [parsedAmount, parsedSettlementCny, form.currency]);
 
   const hasFreshLookupSnapshot = Boolean(fxLookup.result?.found && !fxLookup.result.stale && fxLookup.result.snapshot);
+  const hasExplicitFxSettlement =
+    (form.settlementChoice === "actual_billed" && parsedSettlementCny.ok) ||
+    (form.settlementChoice === "fx_snapshot" && (hasFreshLookupSnapshot || parsedInlineRate.ok));
+  const confirmFxUnavailable = !isEdit && form.currency !== "CNY" && !hasExplicitFxSettlement;
+  useEffect(() => { if (confirmFxUnavailable && confirmOnSave) setConfirmOnSave(false); }, [confirmFxUnavailable, confirmOnSave]);
   const fxPreviewCnyMinor = useMemo(() => {
     if (!parsedAmount.ok || form.currency === "CNY") return null;
     if (hasFreshLookupSnapshot && fxLookup.result?.snapshot) {
@@ -856,15 +864,17 @@ export function EntryFormDialog({
           direction: form.direction,
           is_refund: form.direction === "refund",
           merchant_name: trimmedMerchant,
-          status: "pending",
-          pending_reason: "missing_evidence",
+          ...(confirmOnSave
+            ? { status: "confirmed" }
+            : { status: "pending", pending_reason: "missing_evidence" }),
           ...(resolvedAccountId ? { account_id: resolvedAccountId } : {}),
           ...(resolvedCategoryId ? { category_id: resolvedCategoryId } : {}),
           ...(trimmedNote ? { note: trimmedNote } : {}),
           ...(trimmedSource ? { reason: trimmedSource, evidence_refs: [`manual:${trimmedSource}`] } : {}),
           ...(settlement ? { settlement } : {}),
         };
-        const res = await createEntry(req, { dataset: info?.dataset, accountOptions, accounts: allAccounts, allRows: existingRows });
+        const res = await (confirmOnSave ? createEntryConfirmed(req, { dataset: info?.dataset, accountOptions, accounts: allAccounts, allRows: existingRows }) : createEntry(req, { dataset: info?.dataset, accountOptions, accounts: allAccounts, allRows: existingRows }));
+        writeDesktopConfirmOnSave(confirmOnSave);
         let attachedCount = 0;
         let vaultWarning = "";
         for (let i = 0; i < queuedFiles.length; i += 1) {
@@ -888,9 +898,10 @@ export function EntryFormDialog({
         }
 
         const formatted = formatCurrencyAmount(check.minor, form.currency, { symbol: true });
+        const statusSummary = confirmOnSave ? "已直接确认入账并计入统计" : "已加入待确认，确认后才计入合计";
         onSuccess(
-          res,
-          `已记一笔 ${formatted} ${trimmedMerchant}（已加入待确认，确认后才计入合计${settlement ? "，已同步锁定人民币结算" : ""}${attachedCount > 0 ? `，已归档 ${attachedCount} 份凭证` : ""}）${vaultWarning ? `（凭证/备注提示：${vaultWarning}）` : ""}`,
+          res as WriteResult,
+          `已记一笔 ${formatted} ${trimmedMerchant}（${statusSummary}${settlement ? "，已同步锁定人民币结算" : ""}${attachedCount > 0 ? `，已归档 ${attachedCount} 份凭证` : ""}）${vaultWarning ? `（凭证/备注提示：${vaultWarning}）` : ""}`,
         );
 
         clearQueuedFiles();
@@ -901,7 +912,7 @@ export function EntryFormDialog({
 
         if (keepOpen) {
           const kept = makeFormState({ currency: form.currency, direction: form.direction, businessDate: form.businessDate, accountValue: form.accountValue, settlementChoice: form.settlementChoice });
-          setSavedState((s) => ({ banner: `已加入待确认：${formatted} · ${trimmedMerchant}`, count: s.count + 1 }));
+          setSavedState((s) => ({ banner: `${confirmOnSave ? "已直接确认入账" : "已加入待确认"}：${formatted} · ${trimmedMerchant}`, count: s.count + 1 }));
           setForm(kept);
           setBaseline(kept);
           setMemoDraft({ ...EMPTY_MEMO_DRAFT, tags: [] });
@@ -925,7 +936,7 @@ export function EntryFormDialog({
             occurred_at: trimmedDate !== entry.business_date ? `${trimmedDate}T12:00:00+08:00` : undefined,
             merchant_name: trimmedMerchant,
             category_id: resolvedCategoryId ?? "",
-            note: trimmedNote,
+            ...(form.note !== baseline.note ? { note: trimmedNote } : {}),
             ...(resolvedAccountId ? { account_id: resolvedAccountId } : {}),
             ...(trimmedSource ? { reason: trimmedSource } : {}),
           };
@@ -970,8 +981,10 @@ export function EntryFormDialog({
             <DialogTitle className="text-base font-semibold text-foreground">{isEdit ? "编辑账目" : "记一笔"}</DialogTitle>
             <DialogDescription className="truncate text-xs text-muted-foreground max-md:line-clamp-2 max-md:text-balance max-md:whitespace-normal">
               {isEdit && entry
-                ? `修改「${entry.merchant_name?.trim() || "未知商户"}」的记录；系统会自动保留修改历史`
-                : "手动记账会先进入待确认清单，核对后再计入本月合计"}
+                ? `修改「${entry.merchant_name?.trim() || "未知商户"}」`
+                : confirmOnSave
+                  ? "保存后直接计入本月收支"
+                  : "保存后进入待核对队列"}
             </DialogDescription>
           </div>
         </DialogHeader>
@@ -1431,7 +1444,7 @@ export function EntryFormDialog({
               <div className="flex items-baseline justify-between gap-2">
                 <span id={id("category-label")} className="text-xs font-medium text-foreground">分类</span>
                 <span className="text-[11px] text-muted-foreground">
-                  {isCategoryDisabled ? `暂无${directionLabel(form.direction)}类分类，可在「分类 → 分类管理」新建` : flags.catSuggested ? "已按常用商户自动推荐" : "点选或方向键切换"}
+                  {isCategoryDisabled ? `暂无${directionLabel(form.direction)}类分类` : flags.catSuggested ? "已按常用商户推荐" : <span className="max-md:hidden">点选或方向键切换</span>}
                 </span>
               </div>
               <div role="radiogroup" aria-labelledby={id("category-label")} aria-disabled={isCategoryDisabled} data-testid="entry-category-grid" className={cn("grid grid-cols-3 gap-2 sm:grid-cols-6", isCategoryDisabled && "opacity-55")}>
@@ -1813,41 +1826,71 @@ export function EntryFormDialog({
             )}
           </div>
 
-          <DialogFooter className="shrink-0 flex-row items-center justify-between gap-2 border-t bg-popover px-6 py-3 max-md:px-4 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:justify-between">
-            <span className="hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:inline-flex">
-              <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">⌘↵</kbd>
-              <span>快速保存</span>
-            </span>
-            <div className="flex items-center gap-2 max-md:w-full">
-              <Button type="button" variant="outline" size="sm" className="max-md:h-11 max-md:min-w-0 max-md:flex-1 max-md:px-1.5" disabled={busy} onClick={handleClose}>
-                取消
-              </Button>
-              {!isEdit && (
+          <DialogFooter className="shrink-0 flex-col sm:flex-col gap-2.5 border-t bg-popover px-6 py-3 max-md:px-4 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {!isEdit && (
+              <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                <label className="flex min-h-8 items-center gap-2 text-xs text-foreground">
+                  <span>保存并直接确认入账</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={confirmOnSave}
+                    disabled={confirmFxUnavailable}
+                    data-testid="entry-confirm-on-save"
+                    onClick={() => setConfirmOnSave((v) => !v)}
+                    className={cn(
+                      "inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-border p-0.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                      confirmOnSave ? "bg-primary justify-end" : "bg-muted justify-start",
+                      confirmFxUnavailable && "opacity-50",
+                    )}
+                  >
+                    <span className="block size-4 rounded-full bg-background" aria-hidden="true" />
+                    <span className="sr-only">切换保存并直接确认入账</span>
+                  </button>
+                </label>
+                {confirmFxUnavailable && (
+                  <span data-testid="entry-fx-hint" className="text-xs text-warning">
+                    暂无可用汇率，确认入账已关闭
+                  </span>
+                )}
+              </div>
+            )}
+            <div className="flex w-full items-center justify-between gap-2">
+              <span className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] text-muted-foreground sm:inline-flex">
+                <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">⌘↵</kbd>
+                <span className="whitespace-nowrap">快速保存</span>
+              </span>
+              <div className="flex items-center gap-2 max-md:w-full">
+                <Button type="button" variant="outline" size="sm" className="max-md:h-11 max-md:min-w-0 max-md:flex-1 max-md:px-1.5" disabled={busy} onClick={handleClose}>
+                  取消
+                </Button>
+                {!isEdit && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="max-md:h-11 max-md:min-w-0 max-md:flex-1 max-md:px-1.5"
+                    disabled={busy}
+                    aria-busy={busyIntent === "continue"}
+                    data-testid="entry-form-submit-continue"
+                    onClick={() => void submitEntry(true)}
+                  >
+                    {busyIntent === "continue" && <Clock className="size-3.5" aria-hidden="true" />}
+                    {busyIntent === "continue" ? "正在保存…" : "保存并继续"}
+                  </Button>
+                )}
                 <Button
-                  type="button"
-                  variant="outline"
+                  type="submit"
                   size="sm"
                   className="max-md:h-11 max-md:min-w-0 max-md:flex-1 max-md:px-1.5"
                   disabled={busy}
-                  aria-busy={busyIntent === "continue"}
-                  data-testid="entry-form-submit-continue"
-                  onClick={() => void submitEntry(true)}
+                  aria-busy={busyIntent === "primary"}
+                  data-testid="entry-form-submit"
                 >
-                  {busyIntent === "continue" && <Clock className="size-3.5" aria-hidden="true" />}
-                  {busyIntent === "continue" ? "正在保存…" : "保存并继续"}
+                  {busyIntent === "primary" && <Clock className="size-3.5" aria-hidden="true" />}
+                  {busyIntent === "primary" ? "正在保存…" : isEdit ? "保存修改" : confirmOnSave ? "保存并入账" : "保存为待确认"}
                 </Button>
-              )}
-              <Button
-                type="submit"
-                size="sm"
-                className="max-md:h-11 max-md:min-w-0 max-md:flex-1 max-md:px-1.5"
-                disabled={busy}
-                aria-busy={busyIntent === "primary"}
-                data-testid="entry-form-submit"
-              >
-                {busyIntent === "primary" && <Clock className="size-3.5" aria-hidden="true" />}
-                {busyIntent === "primary" ? "正在保存…" : isEdit ? "保存修改" : "记一笔"}
-              </Button>
+              </div>
             </div>
           </DialogFooter>
         </form>

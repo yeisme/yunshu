@@ -290,13 +290,20 @@ func (g *Gateway) handleEvents(w http.ResponseWriter, r *http.Request) {
 			if !open {
 				return
 			}
+			// Only deliver device_revoked to the actually revoked device so unrelated
+			// browser/PWA sessions stay connected.
+			if ev.Type == synchub.EventDeviceRevoked {
+				if p == nil || ev.DeviceID != p.DeviceID {
+					continue
+				}
+			}
 			data, err := json.Marshal(ev.Payload)
 			if err != nil {
 				continue
 			}
 			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, data)
 			flusher.Flush()
-			if ev.Type == synchub.EventDeviceRevoked && p != nil && ev.DeviceID == p.DeviceID {
+			if ev.Type == synchub.EventDeviceRevoked {
 				return
 			}
 		}
@@ -346,9 +353,10 @@ func (g *Gateway) handleRPC(w http.ResponseWriter, r *http.Request) {
 			ProfileID: synchub.DefaultProfileID,
 			DeviceID:  devID,
 			Payload: map[string]any{
-				"source":  "rpc",
-				"service": serviceName,
-				"method":  methodName,
+				"source":    "rpc",
+				"service":   serviceName,
+				"method":    methodName,
+				"device_id": devID,
 			},
 		})
 	}

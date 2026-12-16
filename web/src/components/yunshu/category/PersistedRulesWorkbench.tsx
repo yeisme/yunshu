@@ -97,6 +97,7 @@ export function PersistedRulesWorkbench({
     getPersistedRulesBusVersion,
   );
   const [rules, setRules] = useState<ClassificationRuleSnapshot[]>([]);
+  const [rulesTruncated, setRulesTruncated] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<ParsedDomainError | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
@@ -140,6 +141,11 @@ export function PersistedRulesWorkbench({
       const payload = await Rules.listRules({ include_disabled: true, limit: 200 });
       const sorted = sortClassificationRules(payload.items ?? []);
       setRules(sorted);
+      setRulesTruncated(
+        Boolean((payload as { has_more?: boolean }).has_more) ||
+          (typeof payload.total === "number" && payload.total > sorted.length) ||
+          sorted.length >= 200,
+      );
       onRulesLoaded?.(sorted);
     } catch (err) {
       setLoadError(parseDomainApiError(err));
@@ -442,7 +448,13 @@ export function PersistedRulesWorkbench({
                         正在试跑影响范围…
                       </p>
                     ) : previewError ? (
-                      <DomainApiErrorAlert error={previewError} />
+                      <DomainApiErrorAlert
+                        error={previewError}
+                        onRefresh={() => {
+                          setPreviewTargetId(null);
+                          void handlePreviewForApply(r);
+                        }}
+                      />
                     ) : previewData ? (
                       <>
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -514,6 +526,11 @@ export function PersistedRulesWorkbench({
             );
           })}
         </ul>
+      )}
+      {rulesTruncated && (
+        <p className="text-xs text-muted-foreground">
+          仅展示前 200 条分类规则；如需检索更多规则请先停用或合并旧规则。
+        </p>
       )}
 
       <RuleFormDialog

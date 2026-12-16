@@ -62,6 +62,12 @@ describe("SyncCenterSection helpers", () => {
       text: undefined,
     });
     expect(parseQuickAddDeepLink("not-a-link")).toEqual({});
+    // amount_minor 必须是整数分，换算成元后不得放大 100 倍
+    const minorParsed = parseQuickAddDeepLink("yunshu://quick-add?direction=expense&amount_minor=1250&merchant=咖啡");
+    expect(minorParsed.direction).toBe("expense");
+    expect(minorParsed.amountMinor).toBe(1250);
+    expect(minorParsed.amountStr).toBe("12.50");
+    expect(minorParsed.merchant).toBe("咖啡");
   });
 
   test("coerces partial or null widget snapshots without crashing", () => {
@@ -102,6 +108,7 @@ describe("SyncCenterSection helpers", () => {
       separate_e2ee: false,
       listen_addr: ":8787",
       urls: [],
+      url_candidates: [],
       device_count: 1,
       head_seq: 1,
       envelope_count: 1,
@@ -223,6 +230,7 @@ describe("SyncStatusPill compact label formatter", () => {
           separate_e2ee: false,
           listen_addr: ":8787",
           urls: [],
+          url_candidates: [],
           device_count: 2,
           head_seq: 10,
           envelope_count: 10,

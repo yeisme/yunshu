@@ -39,10 +39,11 @@ const (
 
 // Options configures CLI execution (primarily for testing and clock/IO injection).
 type Options struct {
-	Stdout    io.Writer
-	Stderr    io.Writer
-	Clock     func() time.Time
-	AppConfig app.Config
+	Stdout             io.Writer
+	Stderr             io.Writer
+	Clock              func() time.Time
+	AppConfig          app.Config
+	AgentAuthenticated bool
 	// AppFactory optionally overrides how *app.App is opened for a dbPath.
 	// When nil, Run opens SQLite via store.OpenStore and wraps it with app.New.
 	AppFactory func(dbPath string, clock func() time.Time) (*app.App, func() error, error)
@@ -97,14 +98,27 @@ func NewIdempotencyKey(action string, now time.Time) string {
 	return fmt.Sprintf("cli_%s_%d_%s", action, now.UnixMilli(), hex.EncodeToString(b[:]))
 }
 
+func tokenLike(s string) bool {
+	if len(s) < 8 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 type runner struct {
-	stdout     io.Writer
-	stderr     io.Writer
-	clock      func() time.Time
-	appConfig  app.Config
-	appFactory func(dbPath string, clock func() time.Time) (*app.App, func() error, error)
-	dbPath     string
-	jsonOut    bool
+	stdout             io.Writer
+	stderr             io.Writer
+	clock              func() time.Time
+	appConfig          app.Config
+	appFactory         func(dbPath string, clock func() time.Time) (*app.App, func() error, error)
+	agentAuthenticated bool
+	dbPath             string
+	jsonOut            bool
 }
 
 func (r *runner) now() time.Time {
@@ -166,6 +180,8 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		appConfig:  opts.AppConfig,
 		appFactory: opts.AppFactory,
 	}
+	// Agent credentials are checked before opening the database, including dry-runs.
+	r.agentAuthenticated = opts.AgentAuthenticated
 
 	// Pre-extract global flags (--db, --json) anywhere in args so users can place
 	// them before or after subcommands without fighting Go's flag package.
@@ -522,7 +538,7 @@ func (r *runner) cmdLedgerAdd(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("ledger add", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var amountStr, dateStr, merchant, category, account, note, direction, currency, reason, idemKey string
-	var dryRun, yes bool
+	var dryRun, yes, confirm bool
 	fs.StringVar(&amountStr, "amount", "", "amount in yuan (e.g. 88.5)")
 	fs.StringVar(&dateStr, "date", "", "occurred date YYYY-MM-DD or RFC3339")
 	fs.StringVar(&merchant, "merchant", "", "merchant name")
@@ -536,8 +552,9 @@ func (r *runner) cmdLedgerAdd(ctx context.Context, args []string) int {
 	fs.BoolVar(&dryRun, "dry-run", false, "preview without writing (default unless --yes)")
 	fs.BoolVar(&yes, "yes", false, "commit write to SQLite")
 	fs.BoolVar(&yes, "y", false, "commit write to SQLite (shorthand)")
+	fs.BoolVar(&confirm, "confirm", false, "directly confirm entry")
 
-	boolFlags := map[string]bool{"dry-run": true, "yes": true, "y": true}
+	boolFlags := map[string]bool{"dry-run": true, "yes": true, "y": true, "confirm": true}
 	if err := fs.Parse(reorderFlags(args, boolFlags)); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(r.stdout, "用法: yunshu ledger add --amount YUAN [--date D] [--merchant M] [--category C] [--account A] [--note N] [--dry-run] [--yes]")
@@ -546,7 +563,13 @@ func (r *runner) cmdLedgerAdd(ctx context.Context, args []string) int {
 		return r.fail("ledger.add", app.NewError(app.CodeInvalidArgument, false, err.Error()))
 	}
 	if fs.NArg() > 0 {
+		if len(fs.Args()) == 1 && tokenLike(fs.Arg(0)) {
+			return r.fail("ledger.add", app.NewError(app.CodeInvalidArgument, false, "ledger add 的 --confirm 是布尔开关，不需要 token（C 级确认令牌用于 subscription、anomaly 等命令）"))
+		}
 		return r.fail("ledger.add", app.NewError(app.CodeInvalidArgument, false, fmt.Sprintf("ledger add 不接受多余位置参数: %v", fs.Args())))
+	}
+	if confirm && r.agentAuthenticated {
+		return r.fail("ledger.add", app.NewError(app.CodePermissionDenied, false, "Agent 凭据推账必须先入待确认队列；请去掉 --confirm"))
 	}
 	if strings.TrimSpace(amountStr) == "" {
 		return r.fail("ledger.add", app.NewError(app.CodeInvalidArgument, false, "必须提供 --amount（单位：元，如 --amount 88.5）").WithDetail("field", "amount"))
@@ -588,14 +611,19 @@ func (r *runner) cmdLedgerAdd(ctx context.Context, args []string) int {
 			DryRun:         true,
 			Action:         app.ActionEntryRecord,
 			IdempotencyKey: key,
-			Summary:        fmt.Sprintf("将新增 1 笔待确认账目：%s（%d 分），商户 %s，日期 %s", FormatMinor(amountMinor, req.Currency), amountMinor, derefDash(req.MerchantName), emptyOrNow(req.OccurredAt, r.now())),
+			Summary:        fmt.Sprintf("将新增 1 笔%s：%s（%d 分），商户 %s，日期 %s", map[bool]string{true: "并直接确认入账", false: "待确认账目"}[confirm], FormatMinor(amountMinor, req.Currency), amountMinor, derefDash(req.MerchantName), emptyOrNow(req.OccurredAt, r.now())),
 			Details:        req,
 		}
 		if r.jsonOut {
 			return r.writeEnvelopeJSON(makeEnvelope(r.now(), model.StateComplete, "ledger.add; dry_run=true", "cli-v1", &preview, nil, []string{"dry_run: 未落库，追加 --yes 执行写入"}, nil))
 		}
 		fmt.Fprintf(r.stdout, "[DRY-RUN] %s\n", preview.Summary)
-		fmt.Fprintf(r.stdout, "  状态: pending | 币种: %s | 幂等键: %s\n", req.Currency, key)
+		status := "pending"
+		if confirm {
+			status = "confirmed"
+			fmt.Fprintln(r.stdout, "  审计: entry.record + entry.confirm")
+		}
+		fmt.Fprintf(r.stdout, "  状态: %s | 币种: %s | 幂等键: %s\n", status, req.Currency, key)
 		fmt.Fprintln(r.stdout, "未落库。确认提交请追加 --yes。")
 		return ExitOK
 	}
@@ -606,6 +634,18 @@ func (r *runner) cmdLedgerAdd(ctx context.Context, args []string) int {
 	}
 	defer cleanup()
 
+	if confirm {
+		cres, err := a.RecordAndConfirmEntry(ctx, req)
+		if err != nil {
+			return r.fail("ledger.add", err)
+		}
+		refs := []string{cres.EntryID, cres.Record.AuditID, cres.Confirm.AuditID, cres.Record.ChangeID, cres.Confirm.ChangeID}
+		if r.jsonOut {
+			return r.writeEnvelopeJSON(makeEnvelope(r.now(), model.StateComplete, "ledger.add", "cli-v1", &cres, refs, nil, nil))
+		}
+		fmt.Fprintf(r.stdout, "已记账并确认: %s\n  金额: %s (%d 分) | 状态: %s | 版本: v%d\n  审计: %s → %s | 变更: %s (#%d), %s (#%d)\n", cres.EntryID, FormatMinor(cres.Entry.AmountMinor, cres.Entry.Currency), cres.Entry.AmountMinor, cres.Status, cres.Revision, cres.Record.AuditID, cres.Confirm.AuditID, cres.Record.ChangeID, cres.Record.ChangeSeq, cres.Confirm.ChangeID, cres.Confirm.ChangeSeq)
+		return ExitOK
+	}
 	res, err := a.RecordEntry(ctx, req)
 	if err != nil {
 		return r.fail("ledger.add", err)

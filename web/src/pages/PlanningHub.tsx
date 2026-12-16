@@ -1,7 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { PieChart, ShieldCheck, Tags } from "lucide-react";
 import { Cashflow } from "@/mygo";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { formatUserError } from "@/components/yunshu/EmptyState";
 import { SpatialSegmentedControl } from "@/components/yunshu/spatial";
 import { CashflowCenterCard } from "@/components/yunshu/budget/CashflowCenterCard";
 import { useCategories } from "@/lib/categories";
@@ -55,7 +57,7 @@ export default function PlanningHubPage() {
 
   const month = (info?.as_of || new Date().toISOString()).slice(0, 7);
   const cashflow = useGo(
-    () => Cashflow.monthlyCenter(month).catch(() => null),
+    () => Cashflow.monthlyCenter(month),
     [version, month],
     { cacheKey: "planning.cashflow" },
   );
@@ -146,6 +148,18 @@ export default function PlanningHubPage() {
               { value: "rules", label: "归类规则", icon: ShieldCheck },
             ]}
           />
+        </div>
+      )}
+
+      {tab === "cashflow" && cashflow.error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/40 bg-warning-bg px-4 py-2.5 text-xs text-warning"
+        >
+          <span>{formatUserError(cashflow.error, "读取月度现金流中心").inlineText}</span>
+          <Button type="button" size="xs" variant="outline" onClick={cashflow.reload}>
+            重试
+          </Button>
         </div>
       )}
 

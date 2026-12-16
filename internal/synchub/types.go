@@ -94,12 +94,27 @@ type PairingPayload struct {
 
 // PairingInfo bundles the pairing payload, encoded URI, rendered QR variants, and optional LAN approval code.
 type PairingInfo struct {
-	Payload           PairingPayload `json:"payload"`
-	URI               string         `json:"uri"`
-	QRSVG             string         `json:"qr_svg"`
-	QRASCII           string         `json:"qr_ascii"`
-	PairCode          string         `json:"pair_code,omitempty"`
-	PairCodeExpiresAt string         `json:"pair_code_expires_at,omitempty"`
+	Payload           PairingPayload    `json:"payload"`
+	URI               string            `json:"uri"`
+	QRSVG             string            `json:"qr_svg"`
+	QRASCII           string            `json:"qr_ascii"`
+	URLCandidates     []HubURLCandidate `json:"url_candidates"`
+	PairCode          string            `json:"pair_code,omitempty"`
+	PairCodeExpiresAt string            `json:"pair_code_expires_at,omitempty"`
+}
+
+// HubURLCandidate is one ranked hub connection address (design doc §4.4.2).
+// It is host-side metadata only: PairingPayload keeps its frozen field set, so
+// candidate ranking reaches clients exclusively through the order of `urls`.
+type HubURLCandidate struct {
+	URL            string   `json:"url"`
+	Kind           string   `json:"kind"`            // netclass.Kind
+	Interface      string   `json:"interface"`       // may be empty (public_url, loopback)
+	Rank           int      `json:"rank"`            // lower is better
+	InPairingURI   bool     `json:"in_pairing_uri"`  // false for virtual interfaces
+	RecommendedFor []string `json:"recommended_for"` // "native", "pwa"
+	SecureContext  bool     `json:"secure_context"`  // https and host is not a bare IP
+	Note           string   `json:"note"`            // e.g. "疑似运营商 CGNAT"
 }
 
 // HealthResponse is returned by GET /v1/healthz.
@@ -287,23 +302,24 @@ type HostConfig struct {
 
 // HostStatus summarizes the live state of a managed sync hub host.
 type HostStatus struct {
-	Running         bool     `json:"running"`
-	HubID           string   `json:"hub_id"`
-	HubName         string   `json:"hub_name"`
-	Initialized     bool     `json:"initialized"`
-	WebEnabled      bool     `json:"web_enabled"`
-	SeparateE2EE    bool     `json:"separate_e2ee"`
-	ListenAddr      string   `json:"listen_addr"`
-	BoundAddr       string   `json:"bound_addr,omitempty"`
-	URLs            []string `json:"urls"`
-	CertFP          string   `json:"cert_fp,omitempty"`
-	DeviceCount     int      `json:"device_count"`
-	HeadSeq         int64    `json:"head_seq"`
-	EnvelopeCount   int64    `json:"envelope_count"`
-	BlobCount       int64    `json:"blob_count"`
-	HasWrappedKey   bool     `json:"has_wrapped_key"`
-	Capabilities    []string `json:"capabilities"`
-	PairingRequired bool     `json:"pairing_required"`
+	Running         bool              `json:"running"`
+	HubID           string            `json:"hub_id"`
+	HubName         string            `json:"hub_name"`
+	Initialized     bool              `json:"initialized"`
+	WebEnabled      bool              `json:"web_enabled"`
+	SeparateE2EE    bool              `json:"separate_e2ee"`
+	ListenAddr      string            `json:"listen_addr"`
+	BoundAddr       string            `json:"bound_addr,omitempty"`
+	URLs            []string          `json:"urls"`
+	URLCandidates   []HubURLCandidate `json:"url_candidates"`
+	CertFP          string            `json:"cert_fp,omitempty"`
+	DeviceCount     int               `json:"device_count"`
+	HeadSeq         int64             `json:"head_seq"`
+	EnvelopeCount   int64             `json:"envelope_count"`
+	BlobCount       int64             `json:"blob_count"`
+	HasWrappedKey   bool              `json:"has_wrapped_key"`
+	Capabilities    []string          `json:"capabilities"`
+	PairingRequired bool              `json:"pairing_required"`
 }
 
 // Principal identifies an authenticated device and session for an incoming HTTP request.

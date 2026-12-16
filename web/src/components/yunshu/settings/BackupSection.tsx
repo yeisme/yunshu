@@ -285,7 +285,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
     <Section
       title="备份与恢复"
       icon={Archive}
-      description="VACUUM INTO 一致性快照 + manifest 校验；保留最近 10 份，恢复前自动留存 .pre-restore"
+      description="自动保留最近 10 份本地备份，恢复前会自动保存当前数据"
       action={
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -429,10 +429,10 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
                     <span>{formatBackupTime(b.created_at)}{age ? ` · ${age}` : ""}</span>
                     <span aria-hidden="true">·</span>
                     <span>{formatBackupSize(b.bytes)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>schema v{b.schema_version}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono">SHA-256 {shortSha256(b.sha256)}</span>
+                    <span aria-hidden="true" className="max-sm:hidden">·</span>
+                    <span className="max-sm:hidden">schema v{b.schema_version}</span>
+                    <span aria-hidden="true" className="max-sm:hidden">·</span>
+                    <span className="font-mono max-sm:hidden">SHA-256 {shortSha256(b.sha256)}</span>
                   </p>
                   <RowCountChips summary={summarizeRowCounts(b.row_counts, b.domain_counts)} />
                 </div>
@@ -483,7 +483,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
               完整档案包（.ysarchive.zip）
             </h3>
             <p className="text-xs leading-5 text-muted-foreground">
-              打包导出数据库快照、清单与全部有效凭证附件（EXIF 脱敏原图/PDF），支持逐项核验数据库、审计链与附件 SHA-256。
+              打包导出账本数据与全部凭证附件，支持完整性校验与整包迁移恢复。
             </p>
           </div>
           <Button

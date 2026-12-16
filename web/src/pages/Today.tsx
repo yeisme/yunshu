@@ -433,11 +433,17 @@ function RightRailSummary({
   }
 
   if (state === "complete") {
+    const laggingCount = coverage.sources.filter(
+      (s) => s.coverage_end != null && asOfDate.length > 0 && s.coverage_end < asOfDate,
+    ).length;
+    const okCount = Math.max(0, coverage.sources.length - laggingCount);
     return (
       <div className="flex items-center justify-between gap-2 pb-3.5 text-xs text-muted-foreground">
         <span className="num truncate">
           {coverage.sources.length > 0
-            ? `来源 ${coverage.sources.length}/${coverage.sources.length} 正常 · 截至 ${asOfDate ? mmdd(asOfDate) : "今日"}`
+            ? laggingCount > 0
+              ? `来源 ${okCount}/${coverage.sources.length} 正常 · ${laggingCount} 滞后`
+              : `来源 ${coverage.sources.length}/${coverage.sources.length} 正常 · 截至 ${asOfDate ? mmdd(asOfDate) : "今日"}`
             : "本地账本正常"}
         </span>
         <a
@@ -496,29 +502,26 @@ function Metric({
     <div
       className={cn(
         "min-w-0 flex-1 px-4 py-3 first:pl-0 last:pr-0",
-        // 手机（< sm）：次要指标改成「左 标签+注脚 / 右 数值」的一行（iOS 设置列表式），三行合计比纵向堆叠矮近 40%，
-        // 首屏就能看到日支出图；主指标仍是整宽大数字。≥ sm 沿用原来的 2×2 格，桌面不变。
-        !primary && "max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:items-center max-sm:gap-x-3 max-sm:py-2.5",
+        !primary && "max-sm:flex max-sm:flex-col max-sm:gap-0.5 max-sm:px-2.5 max-sm:py-2.5",
         className,
       )}
     >
-      <div className={cn("flex items-center gap-1.5 text-sm text-muted-foreground", !primary && "max-sm:col-start-1 max-sm:row-start-1")}>
-        <Icon className="size-3.5 shrink-0" strokeWidth={1.6} aria-hidden />
+      <div className={cn("flex items-center gap-1.5 text-sm text-muted-foreground", !primary && "max-sm:text-xs")}>
+        <Icon className={cn("size-3.5 shrink-0", !primary && "max-sm:hidden")} strokeWidth={1.6} aria-hidden />
         <span className="truncate">{label}</span>
         {attention && <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true" />}
       </div>
       <div
         className={cn(
           "num mt-1 truncate font-semibold tracking-tight transition-opacity duration-150",
-          primary ? "text-[30px] leading-9" : "text-xl leading-7",
-          !primary && "max-sm:col-start-2 max-sm:row-span-2 max-sm:row-start-1 max-sm:mt-0 max-sm:text-right max-sm:whitespace-nowrap",
+          primary ? "text-[30px] leading-9" : "text-xl leading-7 max-sm:mt-0.5 max-sm:text-base max-sm:leading-6",
           state === "error" && "text-muted-foreground",
         )}
       >
         {displayValue}
       </div>
       {conclusion ?? (
-        <div className={cn("mt-0.5 truncate text-xs text-muted-foreground", !primary && "max-sm:col-start-1 max-sm:row-start-2 max-sm:whitespace-normal")}>
+        <div className={cn("mt-0.5 truncate text-xs text-muted-foreground", !primary && "max-sm:hidden")}>
           {note}
         </div>
       )}
@@ -576,10 +579,10 @@ function KpiStrip({
   const todayValue = state === "empty" || state === "error" ? "—" : formatDailyAmount(today, todayCovered);
   const todayNote =
     today?.state === "no_record" && todayCovered
-      ? "来源已覆盖，今天为 0"
+      ? "今日暂无消费"
       : !todayCovered && todayDate
-        ? "今天来源未覆盖，非 0"
-        : "业务日支出";
+        ? "今日来源待同步"
+        : "今日消费";
   const { masked } = usePrivacy();
   const readable = state !== "empty" && state !== "error";
   const pace = paceVerdict(data?.comparison, {
@@ -592,46 +595,46 @@ function KpiStrip({
 
   return (
     <div
-      className="border-b border-border"
+      className="border-b border-border max-sm:rounded-2xl max-sm:border max-sm:bg-card max-sm:px-4 max-sm:pt-3 max-sm:pb-1"
       data-testid="today-kpi-strip"
       aria-describedby={state !== "complete" ? "today-coverage-summary" : undefined}
     >
-      <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-y-0">
+      <div className="grid grid-cols-3 sm:grid-cols-2">
         <Metric
           primary
-          label="本月已确认支出"
+          label="本月支出"
           value={readable ? <AnimatedAmount split="kpi" minor={data?.mtd.total_minor} currency={data?.mtd.currency} /> : "—"}
-          note={mtdDisplay.note ?? "暂无已确认支出"}
+          note={mtdDisplay.note ?? "暂无本月支出"}
           conclusion={readable && !mtdUnknown ? <PaceLine verdict={pace} /> : undefined}
           icon={Wallet}
           state={state}
-          className="px-0 sm:border-b sm:border-border sm:pr-5"
+          className="col-span-3 border-b border-border px-0 max-sm:pt-1 max-sm:pb-3 sm:col-span-1 sm:pr-5"
         />
         <Metric
           sensitive
-          label="今日已确认"
+          label="今日支出"
           value={todayValue}
           note={todayNote}
           icon={Clock3}
           state={state}
-          className="px-0 sm:border-b sm:border-l sm:border-border sm:pl-5"
+          className="px-0 max-sm:border-r max-sm:border-border/70 max-sm:pl-0 sm:border-b sm:border-l sm:border-border sm:pl-5"
         />
         <Metric
-          label="待确认"
+          label="待核对"
           value={pending.value}
           note={pending.note}
           attention={pending.waiting}
           icon={ListChecks}
           state={state}
-          className="px-0 sm:pr-5"
+          className="px-0 max-sm:border-r max-sm:border-border/70 sm:pr-5"
         />
         <Metric
-          label="已确认笔数"
+          label="已入账"
           value={state === "empty" || state === "error" ? "—" : `${data?.confirmed_count ?? 0} 笔`}
-          note="来源已确认的账目"
+          note="本月已确认"
           icon={Check}
           state={state}
-          className="px-0 sm:border-l sm:border-border sm:pl-5"
+          className="px-0 max-sm:pr-0 sm:border-l sm:border-border sm:pl-5"
         />
       </div>
     </div>
@@ -1063,10 +1066,7 @@ function RecentEntries({
   return (
     <section id="today-recent" className="scroll-mt-28 pt-4 max-md:scroll-mt-24" data-testid="today-recent">
       <div className="mb-2.5 flex items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-semibold">最近账目</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">最多 8 笔 · 点按查看详情</p>
-        </div>
+        <h2 className="text-base font-semibold">最近账目</h2>
         <a
           href="#/ledger"
           data-testid="today-recent-all"
@@ -1196,6 +1196,9 @@ export default function TodayPage() {
     today.reload();
     entries.reload();
     budget.reload();
+    cashflow.reload();
+    valuations.reload();
+    onboardingAccounts.reload();
     setFxReloadTick((n) => n + 1);
   };
   const handleEntryMutated = (result: WriteResult, summary: string) => {
@@ -1288,10 +1291,10 @@ export default function TodayPage() {
   const hasFullGap = (data?.daily ?? []).some((p) => p.state === "unavailable");
   const hasPartialLag = coverage.sources.some((s) => s.coverage_end != null && todayYmd.length > 0 && s.coverage_end < todayYmd);
   const dailySubtitle = hasFullGap
-    ? "本月已确认按日分布 · 全来源缺口用斜线标示，不补 0 · 点击具体日期查流水"
+    ? "按日统计 · 斜线表示当日无数据，点按柱条查流水"
     : hasPartialLag
-      ? "本月已确认按日分布 · 部分来源滞后日用弱琥珀标示（其余来源已覆盖）· 点击具体日期查流水"
-      : "本月已确认按日分布 · 点击具体日期查流水";
+      ? "按日统计 · 琥珀斜线表示部分来源待同步"
+      : "按日统计 · 点按柱条查当日流水";
 
   const observedDailyPoints = useMemo(
     () => (data?.daily ?? []).filter((p) => p.state === "observed" && p.amount_minor != null),
@@ -1354,8 +1357,8 @@ export default function TodayPage() {
 
   const pendingCount = mergedData?.pending.count ?? 0;
   const briefNotes = [
-    pendingCount > 0 && pendingCount + " 笔待确认账目等待核对（不计入统计）",
-    valuations.data && valuations.data + " 项资产估值已过期，建议盘点更新",
+    pendingCount > 0 && `${pendingCount} 笔待核对`,
+    valuations.data && `${valuations.data} 项资产估值待更新`,
     ...(screen?.warnings ?? []),
   ].filter(Boolean).slice(0, 2);
 
@@ -1404,9 +1407,9 @@ export default function TodayPage() {
           {pendingCount > 0 && (
             <a
               href="#/ledger"
-              className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="inline-flex shrink-0 items-center gap-0.5 font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
-              去待确认核对
+              去核对
               <ChevronRight className="size-3" aria-hidden="true" />
             </a>
           )}
@@ -1492,11 +1495,23 @@ export default function TodayPage() {
               onSelectDate={openDayDetail}
             />
           </section>
-          <CashflowRunwayStrip
-            envelope={cashflow.data}
-            horizonDays={cashflowHorizon}
-            onChangeHorizon={setCashflowHorizon}
-          />
+          {cashflow.error ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-3 text-xs text-muted-foreground"
+            >
+              <span>{formatUserError(cashflow.error, "读取现金流预测").title}</span>
+              <Button type="button" variant="outline" size="xs" onClick={cashflow.reload}>
+                重试
+              </Button>
+            </div>
+          ) : (
+            <CashflowRunwayStrip
+              envelope={cashflow.data}
+              horizonDays={cashflowHorizon}
+              onChangeHorizon={setCashflowHorizon}
+            />
+          )}
           <RecentEntries rows={recentRows} state={state} onSelect={openEntryDetail} />
         </div>
         {/* 分栏内边距与竖向发丝线由 .today-main / .today-side（style.css，非 layer）统一给出，此处不再叠同名工具类 */}
@@ -1509,7 +1524,7 @@ export default function TodayPage() {
       {history.error && <Button variant="outline" onClick={history.reload}>读取账本失败 · 重试</Button>}
       <EntryFormDialog
         mode="create"
-        open={createOpen && !!history.data}
+        open={createOpen}
         onClose={() => {
           setCreateOpen(false);
           setCreatePrefill(null);
@@ -1522,7 +1537,7 @@ export default function TodayPage() {
       />
       <EntryFormDialog
         mode="edit"
-        open={editTarget != null && !!history.data}
+        open={editTarget != null}
         entry={editTarget}
         onClose={() => setEditTarget(null)}
         existingRows={allEntries}
