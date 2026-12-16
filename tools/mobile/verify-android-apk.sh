@@ -140,7 +140,7 @@ verify_apk() {
   # 1. receivers
   local receiver
   for receiver in "${REQUIRED_RECEIVERS[@]}"; do
-    if printf '%s' "${manifest}" | grep -q "${receiver}"; then
+    if grep -Fq "${receiver}" <<< "${manifest}"; then
       log "receiver ok: ${receiver}"
     else
       record_failure "missing receiver in manifest: ${receiver}"
@@ -148,12 +148,12 @@ verify_apk() {
   done
 
   # 2. quick settings tile
-  if printf '%s' "${manifest}" | grep -q 'QuickEntryTileService'; then
+  if grep -Fq 'QuickEntryTileService' <<< "${manifest}"; then
     log "tile service ok: QuickEntryTileService"
   else
     record_failure "missing QuickEntryTileService in manifest"
   fi
-  if printf '%s' "${manifest}" | grep -q 'BIND_QUICK_SETTINGS_TILE'; then
+  if grep -Fq 'BIND_QUICK_SETTINGS_TILE' <<< "${manifest}"; then
     log "tile permission ok: BIND_QUICK_SETTINGS_TILE"
   else
     record_failure "missing android.permission.BIND_QUICK_SETTINGS_TILE for QuickEntryTileService"
@@ -162,9 +162,7 @@ verify_apk() {
   # 3. dex classes
   local cls
   for cls in "${REQUIRED_CLASSES[@]}"; do
-    if printf '%s' "${dex_pkgs}" | grep -q "${cls}\$"; then
-      log "class ok: ${cls}"
-    elif printf '%s' "${dex_pkgs}" | grep -q "${cls}"; then
+    if grep -Fq "${cls}" <<< "${dex_pkgs}"; then
       log "class ok: ${cls}"
     else
       record_failure "missing class in dex: ${cls}"
@@ -174,7 +172,7 @@ verify_apk() {
   # 4. widget xml resources
   local res
   for res in "${REQUIRED_XML_RESOURCES[@]}"; do
-    if printf '%s' "${xml_names}" | grep -q "${res}"; then
+    if grep -Fq "${res}" <<< "${xml_names}"; then
       log "resource ok: ${res}"
     else
       record_failure "missing xml resource: ${res}"
