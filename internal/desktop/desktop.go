@@ -86,12 +86,13 @@ type Service struct {
 	syncClient        *syncclient.Client
 	syncClientCustody syncclient.TokenCustody
 
-	widgetsMu      sync.Mutex
-	widgetsStore   *store.Store
-	widgetsDBPath  string
-	widgetsProfile string
-	widgetsMgr     *widgets.Manager
-	widgetsBridge  *mobilebridge.Bridge
+	widgetsMu          sync.Mutex
+	widgetsClosedStore *store.Store
+	widgetsStore       *store.Store
+	widgetsDBPath      string
+	widgetsProfile     string
+	widgetsMgr         *widgets.Manager
+	widgetsBridge      *mobilebridge.Bridge
 }
 
 // SyncHostGatewayFactory builds the authenticated Web/PWA HTTP handler attached
@@ -164,7 +165,13 @@ func (s *Service) SetSyncHostDataDir(resolve func() (string, error)) {
 // Close gracefully stops any running embedded Sync Hub and pending widget refresh timers.
 func (s *Service) Close() error {
 	var errs []error
+	curStore, _ := s.rt.Store()
 	s.widgetsMu.Lock()
+	if curStore != nil {
+		s.widgetsClosedStore = curStore
+	} else if s.widgetsStore != nil {
+		s.widgetsClosedStore = s.widgetsStore
+	}
 	if s.widgetsMgr != nil {
 		s.widgetsMgr.Stop()
 		s.widgetsMgr = nil
@@ -295,9 +302,24 @@ func CommandOn[K, A, R any](s *Service, method func(*app.App, context.Context, K
 }
 
 func (s *Service) notifyWrite(reason string) {
+	curStore, err := s.rt.Store()
+	if err != nil || curStore == nil {
+		return
+	}
+	s.widgetsMu.Lock()
+	closed := s.widgetsClosedStore != nil && s.widgetsClosedStore == curStore
+	s.widgetsMu.Unlock()
+	if closed {
+		return
+	}
 	go func() {
 		if mgr, err := s.getWidgetsManager(); err == nil {
-			mgr.Invalidate(reason)
+			s.widgetsMu.Lock()
+			stillOpen := s.widgetsClosedStore == nil || s.widgetsClosedStore != curStore
+			s.widgetsMu.Unlock()
+			if stillOpen {
+				mgr.Invalidate(reason)
+			}
 		}
 	}()
 }

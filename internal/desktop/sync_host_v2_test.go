@@ -25,7 +25,7 @@ func TestSyncHostV2LifecycleAndAutomationTokens(t *testing.T) {
 	if !status.Running || status.BoundAddr == "" {
 		t.Fatalf("status=%+v", status)
 	}
-	defer svc.SyncHostStop(ctx)
+	t.Cleanup(func() { _ = svc.Close() })
 	tok, err := svc.SyncHostCreateAutomationToken(ctx, synchub.CreateAutomationTokenRequest{Label: "lane10"})
 	if err != nil {
 		t.Fatal(err)

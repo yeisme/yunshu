@@ -117,7 +117,11 @@ func seedStressLedger(tb testing.TB, count int) (*store.Store, *Service) {
 	}
 	rt := &fakeRuntime{dataset: DatasetReal, store: st}
 	rt.setClock(testAsOf)
-	return st, New(rt)
+	svc := New(rt)
+	tb.Cleanup(func() {
+		_ = svc.Close()
+	})
+	return st, svc
 }
 
 func stressJSONBytes(t testing.TB, v any) int {

@@ -39,6 +39,10 @@ func (s *Service) getWidgetsManager() (*widgets.Manager, error) {
 	s.widgetsMu.Lock()
 	defer s.widgetsMu.Unlock()
 
+	if s.widgetsClosedStore != nil && s.widgetsClosedStore == st {
+		return nil, errors.New("desktop service closed")
+	}
+
 	if s.widgetsMgr != nil &&
 		s.widgetsStore == st &&
 		s.widgetsDBPath == dbPath &&

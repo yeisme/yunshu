@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -44,7 +45,7 @@ func TestAcquireLockCreatesAndReleases(t *testing.T) {
 	}
 	if st, err := os.Stat(path); err != nil {
 		t.Fatalf("stat lock: %v", err)
-	} else if st.Mode().Perm() != 0o600 {
+	} else if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("lock permissions = %v, want 0600", st.Mode().Perm())
 	}
 

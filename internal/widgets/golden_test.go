@@ -733,7 +733,9 @@ func TestGeneratedVectorsUpToDate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read regenerated %s: %v", name, err)
 		}
-		if !bytes.Equal(got, want) {
+		wantNorm := bytes.ReplaceAll(want, []byte("\r\n"), []byte("\n"))
+		gotNorm := bytes.ReplaceAll(got, []byte("\r\n"), []byte("\n"))
+		if !bytes.Equal(gotNorm, wantNorm) {
 			t.Fatalf("%s is stale; run (cd internal && go run ./widgets/cmd/widgetvectors)\n--- regenerated ---\n%s", name, got)
 		}
 	}

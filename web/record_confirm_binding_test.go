@@ -39,6 +39,7 @@ func TestCreateEntryConfirmedBinding(t *testing.T) {
 func TestSyncHostAutomationTokenBindings(t *testing.T) {
 	dir := t.TempDir()
 	shared.SetSyncHostDataDir(func() (string, error) { return dir, nil })
+	t.Cleanup(func() { _ = shared.Close() })
 	created, err := (SyncHost{}).CreateAutomationToken(synchub.CreateAutomationTokenRequest{Label: "binding", Scopes: []string{synchub.ScopeWidgetsRead}})
 	if err != nil {
 		t.Fatal(err)

@@ -354,6 +354,7 @@ func TestManagerURLCandidatesFeedURLsStatusAndPairingInfo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
+	t.Cleanup(func() { _ = mgr.Stop(context.Background()) })
 	if _, err := mgr.SetPassword(context.Background(), "desktop-secret", false); err != nil {
 		t.Fatalf("SetPassword: %v", err)
 	}
@@ -415,6 +416,7 @@ func TestManagerURLCandidatesWithInjectedInterfaces(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
+	t.Cleanup(func() { _ = mgr.Stop(context.Background()) })
 
 	status, err := mgr.Status(context.Background())
 	if err != nil {
