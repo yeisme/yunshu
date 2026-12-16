@@ -37,7 +37,7 @@ struct QuickAddAppIntent: AppIntent {
     }
 
     @MainActor
-    func perform() async throws -> some IntentResult & OpensIntent {
+    func perform() async throws -> some IntentResult {
         var components = URLComponents()
         components.scheme = "yunshu"
         components.host = "quick-add"
@@ -50,11 +50,18 @@ struct QuickAddAppIntent: AppIntent {
         if let text = note, !text.isEmpty {
             items.append(URLQueryItem(name: "note", value: text))
         }
-        if let accountId, !accountId.isEmpty { items.append(URLQueryItem(name: "account", value: accountId)) }
+        if let accountId, !accountId.isEmpty {
+            items.append(URLQueryItem(name: "account", value: accountId))
+        }
         items.append(URLQueryItem(name: "confirm", value: confirm ? "1" : "0"))
         components.queryItems = items
         let targetURL = components.url ?? URL(string: "yunshu://quick-add")!
-        return .result(opensIntent: OpenURLIntent(targetURL))
+        for groupId in YunshuSnapshotLoader.candidateAppGroups {
+            if let defaults = UserDefaults(suiteName: groupId) {
+                defaults.set(targetURL.absoluteString, forKey: "yunshu.pendingQuickAddURL")
+            }
+        }
+        return .result()
     }
 }
 
