@@ -18,11 +18,26 @@ func NewQuickCaptureStructuredHandler(st *store.Store, clock func() time.Time) (
 	if st == nil {
 		return nil, fmt.Errorf("%w: store is required", synchub.ErrInvalidArgument)
 	}
+	return NewDynamicQuickCaptureStructuredHandler(func() (*store.Store, error) {
+		return st, nil
+	}, clock)
+}
+
+// NewDynamicQuickCaptureStructuredHandler resolves the active *store.Store per request so
+// profile switches or backup restores never hit a closed/stale SQLite handle.
+func NewDynamicQuickCaptureStructuredHandler(getStore func() (*store.Store, error), clock func() time.Time) (synchub.QuickCaptureStructuredFunc, error) {
+	if getStore == nil {
+		return nil, fmt.Errorf("%w: store provider is required", synchub.ErrInvalidArgument)
+	}
 	if clock == nil {
 		return nil, synchub.ErrClockRequired
 	}
-	a := app.New(st, app.WithClock(clock), app.WithConfig(app.Config{DefaultCurrency: "CNY", DefaultEntrypoint: "native", DefaultActorType: "user", DefaultActorID: "shortcuts"}))
 	return func(ctx context.Context, req synchub.QuickCaptureV2Request, caller synchub.CallerIdentity) (synchub.QuickCaptureV2Response, error) {
+		st, err := getStore()
+		if err != nil || st == nil {
+			return synchub.QuickCaptureV2Response{}, fmt.Errorf("%w: ledger is not attached", synchub.ErrNotFound)
+		}
+		a := app.New(st, app.WithClock(clock), app.WithConfig(app.Config{DefaultCurrency: "CNY", DefaultEntrypoint: "native", DefaultActorType: "user", DefaultActorID: "shortcuts"}))
 		cat, merchant, note, account := optionalString(req.CategoryID), optionalString(req.MerchantName), optionalString(req.Note), optionalString(req.AccountID)
 		wr := app.WriteRequest{IdempotencyKey: req.IdempotencyKey, ActorType: "user", ActorID: "shortcuts", Entrypoint: "native", OccurredAt: req.OccurredAt, AmountMinor: valueInt64(req.AmountMinor), Currency: req.Currency, Direction: req.Direction, CategoryID: cat, AccountID: valueString(account), MerchantName: merchant, Note: note, Reason: "shortcuts_quick_capture_v2"}
 		if caller.Kind == "automation" {
@@ -41,7 +56,11 @@ func NewQuickCaptureStructuredHandler(st *store.Store, clock func() time.Time) (
 		if err != nil {
 			return synchub.QuickCaptureV2Response{}, mapAppError(err)
 		}
-		return synchub.QuickCaptureV2Response{ShortcutsQuickCaptureResponse: synchub.ShortcutsQuickCaptureResponse{EntryID: res.EntryID, AmountMinor: res.Entry.AmountMinor, Currency: res.Entry.Currency, Direction: res.Entry.Direction, Status: res.Status, BusinessDate: res.Entry.BusinessDate, MerchantName: req.MerchantName}, Confirmed: false}, nil
+		auditIDs := []string{}
+		if res.AuditID != "" {
+			auditIDs = append(auditIDs, res.AuditID)
+		}
+		return synchub.QuickCaptureV2Response{ShortcutsQuickCaptureResponse: synchub.ShortcutsQuickCaptureResponse{EntryID: res.EntryID, AmountMinor: res.Entry.AmountMinor, Currency: res.Entry.Currency, Direction: res.Entry.Direction, Status: res.Status, BusinessDate: res.Entry.BusinessDate, MerchantName: req.MerchantName}, Confirmed: false, Revision: res.Revision, AuditIDs: auditIDs, IdempotentReplay: res.IdempotentReplay}, nil
 	}, nil
 }
 

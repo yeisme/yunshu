@@ -812,13 +812,17 @@ func (h *Handler) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
 			if ev.Type != EventSyncHead && ev.Type != EventDeviceRevoked {
 				continue
 			}
+			// Only deliver device_revoked to the revoked device; other devices remain connected.
+			if ev.Type == EventDeviceRevoked && (p == nil || ev.DeviceID != p.DeviceID) {
+				continue
+			}
 			data, merr := json.Marshal(ev.Payload)
 			if merr != nil {
 				continue
 			}
 			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, data)
 			flusher.Flush()
-			if ev.Type == EventDeviceRevoked && ev.DeviceID == p.DeviceID {
+			if ev.Type == EventDeviceRevoked {
 				return
 			}
 		}
@@ -918,6 +922,17 @@ func (h *Handler) handleShortcutsQuickCapture(w http.ResponseWriter, r *http.Req
 			writeMappedError(w, e)
 			return
 		}
+		h.broker.Publish(Event{
+			Type:      EventWorkspaceChanged,
+			ProfileID: DefaultProfileID,
+			DeviceID:  p.DeviceID,
+			Payload: map[string]any{
+				"source":    "shortcuts",
+				"entry_id":  resp.EntryID,
+				"confirmed": resp.Confirmed,
+				"device_id": p.DeviceID,
+			},
+		})
 		WriteJSON(w, http.StatusOK, resp)
 		return
 	}

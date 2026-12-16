@@ -222,9 +222,7 @@ func (s *Service) SyncHostStart(ctx context.Context, req SyncHostStartRequest) (
 	if trimmed := strings.TrimSpace(req.HubName); trimmed != "" {
 		cfg.HubName = trimmed
 	}
-	if req.WebEnabled {
-		cfg.WebEnabled = true
-	}
+	cfg.WebEnabled = req.WebEnabled
 	if req.TLSSelfSigned {
 		cfg.TLSSelfSigned = true
 	}
@@ -288,14 +286,12 @@ func (s *Service) SyncHostStart(ctx context.Context, req SyncHostStartRequest) (
 
 	effectiveWebEnabled := cfg.WebEnabled
 	if meta, merr := mgr.Store().GetMeta(ctx); merr == nil {
-		if req.WebEnabled && !meta.WebEnabled {
-			if err := mgr.SetWebEnabled(ctx, true); err != nil {
+		if meta.WebEnabled != req.WebEnabled {
+			if err := mgr.SetWebEnabled(ctx, req.WebEnabled); err != nil {
 				return synchub.HostStatus{}, mapSyncHubErr(err)
 			}
-			effectiveWebEnabled = true
-		} else {
-			effectiveWebEnabled = meta.WebEnabled
 		}
+		effectiveWebEnabled = req.WebEnabled
 	}
 
 	if err := s.attachSyncHostGatewayIfNeeded(mgr, effectiveWebEnabled); err != nil {
@@ -595,12 +591,12 @@ func (s *Service) shortcutsQuickCaptureHandler() synchub.ShortcutsQuickCaptureFu
 }
 
 func (s *Service) structuredQuickCaptureHandler() (synchub.QuickCaptureStructuredFunc, error) {
-	st, err := s.rt.Store()
-	if err != nil || st == nil {
-		return nil, fmt.Errorf("%w: ledger is not attached", synchub.ErrNotFound)
-	}
-	a := app.New(st, app.WithClock(s.rt.Clock()), app.WithConfig(app.Config{DefaultCurrency: "CNY", DefaultEntrypoint: "native", DefaultActorType: "user", DefaultActorID: "shortcuts"}))
 	return func(ctx context.Context, req synchub.QuickCaptureV2Request, caller synchub.CallerIdentity) (synchub.QuickCaptureV2Response, error) {
+		st, err := s.rt.Store()
+		if err != nil || st == nil {
+			return synchub.QuickCaptureV2Response{}, fmt.Errorf("%w: ledger is not attached", synchub.ErrNotFound)
+		}
+		a := app.New(st, app.WithClock(s.rt.Clock()), app.WithConfig(app.Config{DefaultCurrency: "CNY", DefaultEntrypoint: "native", DefaultActorType: "user", DefaultActorID: "shortcuts"}))
 		ptr := func(v string) *string {
 			v = strings.TrimSpace(v)
 			if v == "" {
@@ -627,7 +623,11 @@ func (s *Service) structuredQuickCaptureHandler() (synchub.QuickCaptureStructure
 			return synchub.QuickCaptureV2Response{}, mapAppErrToSyncHub(e)
 		}
 		s.WidgetsInvalidate("shortcuts")
-		return synchub.QuickCaptureV2Response{ShortcutsQuickCaptureResponse: synchub.ShortcutsQuickCaptureResponse{EntryID: r.EntryID, BusinessDate: r.Entry.BusinessDate, AmountMinor: r.Entry.AmountMinor, Currency: r.Entry.Currency, Direction: r.Entry.Direction, MerchantName: req.MerchantName, Status: r.Status}}, nil
+		auditIDs := []string{}
+		if r.AuditID != "" {
+			auditIDs = append(auditIDs, r.AuditID)
+		}
+		return synchub.QuickCaptureV2Response{ShortcutsQuickCaptureResponse: synchub.ShortcutsQuickCaptureResponse{EntryID: r.EntryID, BusinessDate: r.Entry.BusinessDate, AmountMinor: r.Entry.AmountMinor, Currency: r.Entry.Currency, Direction: r.Entry.Direction, MerchantName: req.MerchantName, Status: r.Status}, Confirmed: false, Revision: r.Revision, AuditIDs: auditIDs, IdempotentReplay: r.IdempotentReplay}, nil
 	}, nil
 }
 func valueInt64(v *int64) int64 {

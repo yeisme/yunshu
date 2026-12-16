@@ -495,3 +495,82 @@ func TestManagerLifecycleAndApprovalCode(t *testing.T) {
 		t.Fatalf("expected WebEnabled=true, got %+v err=%v", st2, err)
 	}
 }
+
+func TestDeviceRevokedSSEOnlyTargetsRevokedDevice(t *testing.T) {
+	clk := newFakeClock()
+	st, err := OpenHubStore(t.TempDir(), clk.Now, WithKDFParams(testKDFParams()))
+	if err != nil {
+		t.Fatalf("OpenHubStore: %v", err)
+	}
+	defer st.Close()
+	if _, err := st.InitVault(context.Background(), "TestHub", "pass-sse-isolate-2026!", false, true, false); err != nil {
+		t.Fatal(err)
+	}
+	broker := NewEventBroker()
+	defer broker.Close()
+	h, err := NewHandler(st, broker, clk.Now, HandlerOptions{})
+	if err != nil {
+		t.Fatalf("NewHandler: %v", err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	pair := func(name string) PairResponse {
+		b, _ := json.Marshal(PairRequest{Password: "pass-sse-isolate-2026!", DeviceName: name, Platform: "web"})
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/vault/pair", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("pair %s failed: err=%v resp=%v", name, err, resp)
+		}
+		defer resp.Body.Close()
+		var out PairResponse
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return out
+	}
+	devA := pair("Device-A")
+	devB := pair("Device-B")
+
+	sseCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reqA, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, srv.URL+"/v1/sync/events?profile_id=default", nil)
+	reqA.Header.Set("Authorization", "Bearer "+devA.AccessToken)
+	respA, err := http.DefaultClient.Do(reqA)
+	if err != nil || respA.StatusCode != http.StatusOK {
+		t.Fatalf("SSE A failed: %v", err)
+	}
+	defer respA.Body.Close()
+
+	eventsA := make(chan string, 8)
+	go func() {
+		sc := bufio.NewScanner(respA.Body)
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.HasPrefix(line, "event:") {
+				eventsA <- line
+			}
+		}
+		close(eventsA)
+	}()
+
+	// Revoke Device B -> Device A MUST NOT receive device_revoked and MUST stay connected.
+	revReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/devices/"+devB.DeviceID+"/revoke", nil)
+	revReq.Header.Set("Authorization", "Bearer "+devA.AccessToken)
+	revResp, err := http.DefaultClient.Do(revReq)
+	if err != nil || revResp.StatusCode != http.StatusOK {
+		t.Fatalf("revoke B failed: %v", err)
+	}
+	revResp.Body.Close()
+
+	select {
+	case ev, ok := <-eventsA:
+		if !ok {
+			t.Fatal("Device A SSE stream unexpectedly closed when Device B was revoked")
+		}
+		if strings.Contains(ev, "device_revoked") {
+			t.Fatalf("Device A unexpectedly received %q when Device B was revoked", ev)
+		}
+	case <-time.After(150 * time.Millisecond):
+		// Good: Device A stayed open and received no revocation event.
+	}
+}

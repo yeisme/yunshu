@@ -88,9 +88,21 @@ func TestSyncHostV2LifecycleAndAutomationTokens(t *testing.T) {
 	if code != http.StatusOK || out["status"] != "confirmed" || len(out["audit_ids"].([]any)) != 2 {
 		t.Fatalf("confirm code=%d out=%v", code, out)
 	}
+	code, out = post(map[string]any{"idempotency_key": "host-pending-v2", "amount_minor": amt, "currency": "CNY", "direction": "expense", "confirm": false})
+	if code != http.StatusOK || out["status"] != "pending" || out["revision"] == nil || len(out["audit_ids"].([]any)) != 1 {
+		t.Fatalf("pending v2 code=%d out=%v", code, out)
+	}
 	code, out = post(map[string]any{"idempotency_key": "host-text", "text": "午餐 12 CNY"})
 	if code != http.StatusOK || out["status"] != "pending" {
 		t.Fatalf("text code=%d out=%v", code, out)
+	}
+	// Starting/reconfiguring with WebEnabled=false must actually turn off web_enabled.
+	stOff, err := svc.SyncHostStart(ctx, SyncHostStartRequest{ListenAddr: status.BoundAddr, WebEnabled: false})
+	if err != nil {
+		t.Fatalf("SyncHostStart(WebEnabled=false): %v", err)
+	}
+	if stOff.WebEnabled {
+		t.Fatalf("expected WebEnabled=false after restart, got %+v", stOff)
 	}
 	if err := svc.SyncHostRevokeAutomationToken(ctx, tok.TokenID); err != nil {
 		t.Fatal(err)

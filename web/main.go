@@ -262,17 +262,34 @@ func resolveDeepLink(rawURL string) (deepLinkAction, bool) {
 		return deepLinkAction{}, false
 	}
 	target := strings.ToLower(strings.TrimSpace(u.Host))
+	subPath := strings.ToLower(strings.Trim(strings.TrimSpace(u.Path), "/"))
 	if target == "" {
-		target = strings.ToLower(strings.Trim(strings.TrimSpace(u.Path), "/"))
+		parts := strings.SplitN(subPath, "/", 2)
+		target = parts[0]
+		if len(parts) > 1 {
+			subPath = parts[1]
+		} else {
+			subPath = ""
+		}
 	}
 	q := u.Query()
 	switch target {
 	case "quick-add":
 		detail := map[string]string{}
-		for _, k := range []string{"direction", "category", "amount", "merchant", "note"} {
+		for _, k := range []string{"direction", "category", "account", "amount", "amount_minor", "currency", "merchant", "note", "confirm", "date"} {
 			if v := strings.TrimSpace(q.Get(k)); v != "" {
 				detail[k] = v
 			}
+		}
+		// 同时写入前端 MobileQuickEntryPrefill 驼峰键名，避免原生深链与前端契约失配。
+		if v := detail["category"]; v != "" {
+			detail["categoryId"] = v
+		}
+		if v := detail["account"]; v != "" {
+			detail["accountId"] = v
+		}
+		if v := detail["amount"]; v != "" {
+			detail["amountStr"] = v
 		}
 		return deepLinkAction{
 			HashRoute:  "#/ledger",
@@ -283,11 +300,35 @@ func resolveDeepLink(rawURL string) (deepLinkAction, bool) {
 	case "overview", "today":
 		return deepLinkAction{HashRoute: "#/overview"}, true
 	case "ledger":
-		return deepLinkAction{HashRoute: "#/ledger"}, true
-	case "recurring":
-		return deepLinkAction{HashRoute: "#/recurring"}, true
+		route := "#/ledger"
+		if st := strings.TrimSpace(q.Get("status")); st != "" {
+			route = "#/ledger?status=" + url.QueryEscape(st)
+		}
+		return deepLinkAction{HashRoute: route}, true
+	case "recurring", "subscriptions":
+		route := "#/recurring"
+		if id := strings.TrimSpace(q.Get("id")); id != "" {
+			route = "#/recurring?id=" + url.QueryEscape(id)
+		}
+		return deepLinkAction{HashRoute: route}, true
+	case "budgets", "planning":
+		return deepLinkAction{HashRoute: "#/planning"}, true
 	case "sync":
-		return deepLinkAction{HashRoute: "#/settings?section=sync"}, true
+		switch subPath {
+		case "conflicts":
+			return deepLinkAction{
+				HashRoute:  "#/settings?section=sync",
+				EventName:  "yunshu:open-sync-conflicts",
+				StorageKey: "yunshu.openSyncConflicts",
+			}, true
+		case "scan":
+			return deepLinkAction{
+				HashRoute: "#/settings?section=sync",
+				EventName: "yunshu:open-sync-scan",
+			}, true
+		default:
+			return deepLinkAction{HashRoute: "#/settings?section=sync"}, true
+		}
 	case "pair":
 		pairURI := strings.TrimSpace(q.Get("uri"))
 		detail := map[string]string{}
@@ -319,13 +360,12 @@ func buildDeepLinkScript(action deepLinkAction) string {
 	detailJSON, _ := json.Marshal(detail)
 	return fmt.Sprintf(`(function(){
 		var detail = %s;
-		try { sessionStorage.setItem(%s, JSON.stringify(detail)); } catch (_) {}
-		if (%s === 'yunshu:open-mobile-quick-entry') {
-			try { sessionStorage.setItem('yunshu.openCreate', '1'); } catch (_) {}
+		if (%s) {
+			try { sessionStorage.setItem(%s, %s === 'yunshu.openSyncConflicts' ? '1' : JSON.stringify(detail)); } catch (_) {}
 		}
 		window.location.hash = %s;
 		window.dispatchEvent(new CustomEvent(%s, { detail: detail }));
-	})();`, detailJSON, storageJSON, eventJSON, routeJSON, eventJSON)
+	})();`, detailJSON, storageJSON, storageJSON, storageJSON, routeJSON, eventJSON)
 }
 
 func dispatchDeepLinkToWindow(getWindow func() *mygo.Window, action deepLinkAction) {

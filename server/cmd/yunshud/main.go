@@ -302,16 +302,26 @@ func cmdServe(ctx context.Context, args []string, cfg runConfig) int {
 		ledgerProv = lp
 		defer ledgerProv.Close()
 
-		st, _ := ledgerProv.Store()
-		qcFn, qerr := rpcgateway.NewShortcutsQuickCaptureHandler(st, cfg.clock)
-		if qerr != nil {
-			_ = mgr.Stop(context.Background())
-			fmt.Fprintf(cfg.stderr, "error wiring shortcuts handler: %v\n", qerr)
-			return 1
-		}
-		mgr.AttachShortcutsQuickCapture(qcFn)
+		ledgerProv.desktop.SetSyncHostDataDir(func() (string, error) { return *dataDir, nil })
+		ledgerProv.desktop.AttachSyncHostManager(mgr, *dataDir)
+
+		mgr.AttachShortcutsQuickCapture(func(callCtx context.Context, text, idempotencyKey string) (synchub.ShortcutsQuickCaptureResponse, error) {
+			curStore, serr := ledgerProv.Store()
+			if serr != nil || curStore == nil {
+				return synchub.ShortcutsQuickCaptureResponse{}, fmt.Errorf("%w: ledger is not attached", synchub.ErrNotFound)
+			}
+			qcFn, qerr := rpcgateway.NewShortcutsQuickCaptureHandler(curStore, cfg.clock)
+			if qerr != nil {
+				return synchub.ShortcutsQuickCaptureResponse{}, qerr
+			}
+			resp, herr := qcFn(callCtx, text, idempotencyKey)
+			if herr == nil {
+				ledgerProv.desktop.WidgetsInvalidate("shortcuts")
+			}
+			return resp, herr
+		})
 		mgr.HubHandler().SetWidgetSnapshotProvider(ledgerProv.desktop.WidgetsHTTPSnapshot)
-		if structured, serr := rpcgateway.NewQuickCaptureStructuredHandler(st, cfg.clock); serr == nil {
+		if structured, serr := rpcgateway.NewDynamicQuickCaptureStructuredHandler(ledgerProv.Store, cfg.clock); serr == nil {
 			mgr.HubHandler().SetQuickCaptureStructured(func(callCtx context.Context, req synchub.QuickCaptureV2Request, caller synchub.CallerIdentity) (synchub.QuickCaptureV2Response, error) {
 				resp, herr := structured(callCtx, req, caller)
 				if herr == nil {
@@ -621,6 +631,9 @@ func newLedgerHostProvider(dbPath, dataDir string, clock func() time.Time) (*led
 }
 
 func (p *ledgerHostProvider) Close() {
+	if p.desktop != nil {
+		_ = p.desktop.Close()
+	}
 	p.mu.Lock()
 	st := p.st
 	p.st = nil

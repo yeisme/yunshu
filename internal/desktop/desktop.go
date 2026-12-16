@@ -19,7 +19,9 @@ package desktop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -78,6 +80,7 @@ type Service struct {
 	syncHostGW          SyncHostGatewayFactory
 	syncHostGWBound     bool
 	syncHostBrokerUnsub func()
+	syncHostExternal    bool
 
 	syncClientMu      sync.Mutex
 	syncClientStore   *store.Store
@@ -162,6 +165,32 @@ func (s *Service) SetSyncHostDataDir(resolve func() (string, error)) {
 	s.syncHostMu.Unlock()
 }
 
+// AttachSyncHostManager binds an externally managed synchub.Manager (e.g. from yunshud)
+// so SyncHost.* RPC calls inspect and manage the live running hub without stopping it on Close().
+func (s *Service) AttachSyncHostManager(mgr *synchub.Manager, dataDir string) {
+	s.syncHostMu.Lock()
+	defer s.syncHostMu.Unlock()
+	if s.syncHostBrokerUnsub != nil {
+		s.syncHostBrokerUnsub()
+		s.syncHostBrokerUnsub = nil
+	}
+	s.syncHostMgr = mgr
+	s.syncHostCfg.DataDir = strings.TrimSpace(dataDir)
+	s.syncHostGWBound = true
+	s.syncHostExternal = mgr != nil
+	if mgr != nil {
+		sub, unsub := mgr.Broker().Subscribe("")
+		s.syncHostBrokerUnsub = unsub
+		go func() {
+			for ev := range sub {
+				if ev.Type == synchub.EventWorkspaceChanged {
+					s.WidgetsInvalidate("hub:" + fmt.Sprint(ev.Payload))
+				}
+			}
+		}()
+	}
+}
+
 // Close gracefully stops any running embedded Sync Hub and pending widget refresh timers.
 func (s *Service) Close() error {
 	var errs []error
@@ -180,15 +209,17 @@ func (s *Service) Close() error {
 
 	s.syncHostMu.Lock()
 	mgr := s.syncHostMgr
+	external := s.syncHostExternal
 	s.syncHostMgr = nil
 	s.syncHostGWBound = false
+	s.syncHostExternal = false
 	if s.syncHostBrokerUnsub != nil {
 		s.syncHostBrokerUnsub()
 		s.syncHostBrokerUnsub = nil
 	}
 	s.syncHostMu.Unlock()
 
-	if mgr != nil {
+	if mgr != nil && !external {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := mgr.Stop(ctx); err != nil {
