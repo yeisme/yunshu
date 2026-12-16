@@ -95,7 +95,9 @@ func newTestService(t *testing.T, st *store.Store) (*Service, *fakeRuntime, *obs
 	}
 	rt := &fakeRuntime{dataset: DatasetReal, store: st}
 	rt.setClock(testAsOf)
-	return New(rt, WithLogs(func() *obs.Manager { return mgr })), rt, mgr
+	svc := New(rt, WithLogs(func() *obs.Manager { return mgr }))
+	t.Cleanup(func() { _ = svc.Close() })
+	return svc, rt, mgr
 }
 
 func requireAppError(t *testing.T, err error, code string, retryable bool, message string) {

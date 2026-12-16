@@ -5,4 +5,10 @@
     <string name="yunshu_widget_upcoming_desc">未来 14 天即将扣款的订阅与周期账单倒计时</string>
     <string name="yunshu_widget_capsule_desc">快捷胶囊记账入口与预设</string>
     <string name="yunshu_widget_panorama_desc">云枢全景账本仪表</string>
+    <string name="yunshu_shortcut_expense_short">记一笔支出</string>
+    <string name="yunshu_shortcut_expense_long">云枢 · 快速记录支出</string>
+    <string name="yunshu_shortcut_income_short">记一笔收入</string>
+    <string name="yunshu_shortcut_income_long">云枢 · 快速记录收入</string>
+    <string name="yunshu_shortcut_sync_short">扫码同步</string>
+    <string name="yunshu_shortcut_sync_long">云枢 · 扫描同步配对二维码</string>
 </resources>

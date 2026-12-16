@@ -56,7 +56,7 @@ class YunshuMobilePlugin : MyGoPlugin {
             return
         }
         PluginHost.requestPermissions(arrayOf(Manifest.permission.CAMERA)) { granted ->
-            if (granted[Manifest.permission.CAMERA] == true) {
+            if (granted) {
                 presentScannerDialog(reply)
             } else {
                 reply.failure(PluginFailure("CameraDenied", "未授予相机权限，请在系统设置中允许云枢使用相机"))

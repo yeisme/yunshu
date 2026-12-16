@@ -520,7 +520,9 @@ func TestSyncHostClientWidgetsAndPWARPCEndToEnd(t *testing.T) {
 	// Reuse Store B's DB and custody (simulating app restart with refresh token only).
 	_ = nodeB2.st.Close()
 	nodeB2.st = nodeB.st
+	_ = nodeB2.svc.Close()
 	nodeB2.svc = desktop.New(nodeB2, desktop.WithSyncClientCustody(nodeB.custody))
+	t.Cleanup(func() { _ = nodeB2.svc.Close() })
 	if _, err := nodeB2.svc.SyncPushPull(ctx); err != nil {
 		t.Fatalf("Store B PushPull after cold restart (token refresh): %v", err)
 	}

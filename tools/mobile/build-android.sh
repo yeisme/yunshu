@@ -11,6 +11,14 @@ OUT_DIR="${ROOT_DIR}/web/build/android"
 ARTIFACT_TYPE="apk"
 CHECK_ONLY=0
 DRY_RUN=0
+TMP_GRADLE_HOME=""
+
+cleanup_tmp_gradle_home() {
+  if [[ -n "${TMP_GRADLE_HOME}" && -d "${TMP_GRADLE_HOME}" ]]; then
+    rm -rf "${TMP_GRADLE_HOME}"
+  fi
+}
+trap cleanup_tmp_gradle_home EXIT
 
 usage() {
   cat <<'EOF'
@@ -207,10 +215,39 @@ main() {
   if [[ "${ARTIFACT_TYPE}" == "aab" ]]; then
     mygo_args+=(-aab)
   fi
+  local init_script="${ROOT_DIR}/tools/mobile/yunshu-android-init.gradle"
+  local proguard_rules="${WIDGET_SRC_DIR}/proguard-rules.pro"
   if [[ "${DRY_RUN}" -eq 0 ]]; then
-    (cd "${WEB_DIR}" && "${mygo_bin}" "${mygo_args[@]}")
+    local real_gradle_home="${GRADLE_USER_HOME:-${HOME}/.gradle}"
+    mkdir -p "${real_gradle_home}/caches" "${real_gradle_home}/wrapper"
+    TMP_GRADLE_HOME="$(mktemp -d)"
+    local entry base script
+    for entry in "${real_gradle_home}"/*; do
+      [[ -e "${entry}" ]] || continue
+      base="$(basename "${entry}")"
+      [[ "${base}" == "init.d" ]] && continue
+      ln -s "${entry}" "${TMP_GRADLE_HOME}/${base}"
+    done
+    mkdir -p "${TMP_GRADLE_HOME}/init.d"
+    if [[ -d "${real_gradle_home}/init.d" ]]; then
+      for script in "${real_gradle_home}/init.d"/*; do
+        [[ -e "${script}" ]] && ln -s "${script}" "${TMP_GRADLE_HOME}/init.d/$(basename "${script}")"
+      done
+    fi
+    if [[ -f "${init_script}" ]]; then
+      cp "${init_script}" "${TMP_GRADLE_HOME}/init.d/99-yunshu-glance.gradle"
+    fi
+    (
+      cd "${WEB_DIR}"
+      GRADLE_USER_HOME="${TMP_GRADLE_HOME}" \
+      GRADLE_OPTS="${GRADLE_OPTS:+${GRADLE_OPTS} }-Dorg.gradle.daemon=false" \
+      YUNSHU_ANDROID_PROGUARD_RULES="${proguard_rules}" \
+      "${mygo_bin}" "${mygo_args[@]}"
+    )
+    cleanup_tmp_gradle_home
+    TMP_GRADLE_HOME=""
   else
-    log "(dry-run) (cd ${WEB_DIR} && ${mygo_bin} ${mygo_args[*]})"
+    log "(dry-run) (cd ${WEB_DIR} && YUNSHU_ANDROID_PROGUARD_RULES=${proguard_rules} ${mygo_bin} ${mygo_args[*]})"
   fi
 
   log "Android build complete. Expected artifact: ${OUT_DIR}/yunshu-<version>.${ARTIFACT_TYPE}"

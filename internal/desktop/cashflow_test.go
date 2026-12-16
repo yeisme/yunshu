@@ -22,6 +22,7 @@ func TestDesktopForecastCashflow(t *testing.T) {
 	defer st.Close()
 	realRT := &fakeRuntime{dataset: DatasetReal, store: st, clock: func() time.Time { return fixed }}
 	realSvc := New(realRT)
+	defer realSvc.Close()
 	emptyEnv := realSvc.ForecastCashflow(30)
 	if emptyEnv.State != model.StateEmpty || emptyEnv.Data == nil || emptyEnv.Data.SafeToSpend.AmountMinor != nil {
 		t.Fatalf("expected empty real cashflow without anchors, got %+v", emptyEnv)
