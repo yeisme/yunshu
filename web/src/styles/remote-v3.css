@@ -1,0 +1,288 @@
+/* ============================================================================================
+ * UI-SYSTEM-V3 远程登录与 Agent 器物工艺补充样式（remote-v3）
+ * 规范：spec/UI-SYSTEM-V3.md §1–§4 · implementation_plan.md §4 & M3.2
+ * 约束：严格复用 style.css / objects.css 语义令牌，零硬编码色值，仅纯合成层动效，完整支持减弱动态与减弱透明。
+ * ========================================================================================== */
+
+/* —— 1. 珐琅钥匙卡（AgentKeyDeck · 横幅珐琅 + 瓷面背面） —— */
+
+.ys-key-flip {
+  width: 100%;
+  height: 100%;
+}
+
+.ys-key-flip .ys-flip-rotor {
+  width: 100%;
+  height: 100%;
+}
+
+.ys-deck-card > .ys-key-flip ~ .ys-deck-sheen {
+  border-radius: var(--radius-2xl);
+  transition: opacity var(--dur-micro) var(--ease-standard);
+}
+
+.ys-deck-card > .ys-key-flip[data-flipped="true"] ~ .ys-deck-sheen {
+  opacity: 0;
+}
+
+.ys-key-card {
+  width: 100%;
+  height: 100%;
+}
+
+.ys-key-card-muted {
+  color: var(--enamel-ink-muted);
+}
+
+.ys-key-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: 9999px;
+  border: 1px solid var(--enamel-rim);
+  background-color: color-mix(in oklab, var(--enamel-ink) 14%, transparent);
+  color: var(--enamel-ink);
+  padding: 0.125rem 0.5rem;
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+/* R / D / C 权限刻度徽标（实心 = 已授予，空心 = 未授予） */
+.ys-key-scope-tick {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.375rem;
+  height: 1.375rem;
+  padding: 0 0.25rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--enamel-rim);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  line-height: 1;
+  color: var(--enamel-ink-muted);
+  opacity: 0.42;
+}
+
+.ys-key-scope-tick[data-granted="true"] {
+  background-color: color-mix(in oklab, var(--enamel-ink) 20%, transparent);
+  border-color: color-mix(in oklab, var(--enamel-ink) 45%, transparent);
+  color: var(--enamel-ink);
+  opacity: 1;
+}
+
+/* 静态远端心跳点：实心 = 在线，空心 = 离线；严格静止，绝不呼吸发光 */
+.ys-key-heartbeat {
+  display: inline-block;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 1.5px solid var(--enamel-ink-muted);
+  background-color: transparent;
+}
+
+.ys-key-heartbeat[data-online="true"] {
+  border-color: var(--enamel-ink);
+  background-color: var(--enamel-ink);
+}
+
+/* 每日配额细刻度进度条（纯合成层 scaleX） */
+.ys-key-quota-track {
+  position: relative;
+  width: 100%;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: color-mix(in oklab, var(--enamel-ink) 22%, transparent);
+}
+
+.ys-key-quota-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  transform-origin: left center;
+  transform: scaleX(var(--quota-ratio, 0));
+  background-color: var(--enamel-ink);
+  opacity: 0.9;
+  transition: transform var(--dur-tween) var(--ease-standard);
+}
+
+.ys-key-quota-fill[data-tone="warning"],
+.ys-key-quota-fill[data-tone="negative"] {
+  opacity: 1;
+}
+
+/* 珐琅卡面上的朱砂印：使用高对比亮朱砂 --seal-ink-bright，确保亮/暗主题均清晰可读 */
+.ys-key-stamp-slot {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.625rem;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.ys-key-stamp-slot .ys-stamp-wrap {
+  color: var(--seal-ink-bright);
+}
+
+.ys-key-card[data-inactive="true"] .ys-key-card-body {
+  opacity: 0.84;
+}
+
+/* 背面瓷面权限单 */
+.ys-key-back {
+  width: 100%;
+  height: 100%;
+  color: var(--foreground);
+}
+
+.ys-key-back-divider {
+  border-color: var(--porcelain-rim);
+}
+
+/* 翻卡指示点（与订阅卡组语言一致，纯合成层过渡） */
+.ys-key-dot {
+  height: 0.375rem;
+  width: 0.375rem;
+  border-radius: 9999px;
+  background-color: var(--foreground);
+  opacity: 0.26;
+  transition:
+    transform var(--dur-micro) var(--ease-standard),
+    opacity var(--dur-micro) var(--ease-standard);
+}
+
+.ys-key-dot[data-active="true"] {
+  background-color: var(--primary);
+  opacity: 1;
+  transform: scale(1.35);
+}
+
+/* —— 2. 纸质授权笺（TrustedDeviceApproveSheet · 宣纸齿孔边 + 印刷级 6 位印码） —— */
+
+.ys-voucher-paper {
+  position: relative;
+}
+
+/* 顶部物理齿孔边线（复用既有 --perf-ink 令牌，无装饰渐变） */
+.ys-voucher-perf {
+  position: relative;
+  height: 10px;
+  width: 100%;
+  background-image: radial-gradient(circle at 50% 50%, var(--perf-ink) 1.5px, transparent 2px);
+  background-size: 12px 10px;
+  background-repeat: repeat-x;
+  background-position: center;
+  border-bottom: 1px dashed var(--perf-ink);
+}
+
+.ys-voucher-rule {
+  border-color: var(--paper-edge);
+}
+
+.ys-voucher-muted {
+  color: var(--paper-ink-muted);
+}
+
+/* 印刷级 6 位核验印码面板与输入框 */
+.ys-verify-code-well {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--paper-edge);
+  background-color: var(--paper-deep);
+}
+
+.ys-verify-code-display {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.22em;
+  text-indent: 0.22em;
+}
+
+.ys-verify-code-input {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.24em;
+  text-align: center;
+  background-color: var(--paper);
+  border-color: var(--paper-edge);
+  color: var(--paper-ink);
+}
+
+.ys-verify-code-input:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* 倒计时发丝进度条（纯合成层 scaleX） */
+.ys-voucher-countdown-track {
+  position: relative;
+  width: 100%;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: var(--paper-edge);
+}
+
+.ys-voucher-countdown-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  transform-origin: left center;
+  transform: scaleX(var(--countdown-ratio, 1));
+  background-color: var(--primary);
+  transition: transform var(--dur-tween) var(--ease-standard);
+}
+
+.ys-voucher-countdown-fill[data-urgent="true"] {
+  background-color: var(--state-warning);
+}
+
+.ys-voucher-countdown-fill[data-expired="true"] {
+  background-color: var(--state-negative);
+}
+
+.ys-voucher-stamp-slot {
+  position: absolute;
+  right: 1rem;
+  top: 1.5rem;
+  z-index: 4;
+  pointer-events: none;
+}
+
+/* —— 3. 访客通行证一次明文卡片（GuestPassDialog） —— */
+
+.ys-guest-reveal-well {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--enamel-rim);
+  background-color: color-mix(in oklab, var(--enamel-ink) 12%, transparent);
+  color: var(--enamel-ink);
+}
+
+/* —— 4. 减弱动态与减弱透明硬约束 —— */
+
+html[data-motion="reduced"] .ys-key-quota-fill,
+html[data-motion="reduced"] .ys-voucher-countdown-fill,
+html[data-motion="reduced"] .ys-key-dot,
+html[data-motion="reduced"] .ys-deck-card > .ys-key-flip ~ .ys-deck-sheen {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ys-key-quota-fill,
+  .ys-voucher-countdown-fill,
+  .ys-key-dot,
+  .ys-deck-card > .ys-key-flip ~ .ys-deck-sheen {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .ys-key-chip,
+  .ys-key-scope-tick[data-granted="true"],
+  .ys-guest-reveal-well {
+    background-color: color-mix(in oklab, var(--enamel-ink) 22%, var(--background));
+  }
+}
