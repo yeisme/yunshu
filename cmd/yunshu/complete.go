@@ -25,15 +25,17 @@ import (
 )
 
 type completeRunner struct {
-	auth     *agentauth.AuthenticateResult
-	stdout   io.Writer
-	stderr   io.Writer
-	clock    func() time.Time
-	config   app.Config
-	dbPath   string
-	proxyDir string
-	json     bool
-	factory  func(string, func() time.Time) (*app.App, func() error, error)
+	auth      *agentauth.AuthenticateResult
+	stdout    io.Writer
+	stderr    io.Writer
+	clock     func() time.Time
+	config    app.Config
+	dbPath    string
+	proxyDir  string
+	remoteHub string
+	remoteCtx string
+	json      bool
+	factory   func(string, func() time.Time) (*app.App, func() error, error)
 }
 
 type subHandler func(context.Context, []string) int
@@ -61,6 +63,11 @@ var groupUsage = map[string]string{
 	"tasks":        "用法: yunshu tasks list|create|update|relink|archive|clear-completed|subtask <add|toggle|archive>",
 	"proxy":        "用法: yunshu proxy status|config|save|delete|enable|disable|use|bypass|test",
 	"sync":         "用法: yunshu sync status | pair (--url <URL> | --uri <yunshu-sync://v2?...>) (--password-file <FILE> | --password-env <ENV>) [--device-name <NAME>] [--cert-fp <FP>] | push-pull | devices [--revoke <device_id>] | conflicts [--accept <conflict_id>]",
+	"login":        "用法: yunshu login --hub <URL|yunshu-sync://v2?...> [--name <ctx>] [--method device|password] [--device-name <NAME>] [--password-file <FILE> | --password-env <ENV>] [--cert-fp <FP>] [--json]",
+	"logout":       "用法: yunshu logout [--context <name>] [--all] [--json]",
+	"whoami":       "用法: yunshu whoami [--json]",
+	"context":      "用法: yunshu context list | use <name|local> | remove <name> [--json]",
+	"agent":        "用法: yunshu agent nodes | approvals <list|approve|reject> | routines <list|create|run|pause|resume|runs> | guest-pass <list|create|revoke> | security <status|freeze> | worker --hub <URL> [--node-id <id>] [--name <name>] [--interval 15s] [--once]",
 	"report":       "用法: yunshu report daily-check|monthly-review|subscriptions|anomalies|export <report-id> --format markdown|csv|json",
 	"audit":        "用法: yunshu audit list|show <audit-id>|verify|diagnostics",
 	"ledger":       "用法: yunshu ledger list|add|edit|void|confirm|attach --entry <id> --url <url> [--mode archive|link] [--role receipt]",
@@ -92,13 +99,18 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   backup create|list|verify|restore
   backups list (alias) | verify (alias) | restore (alias)
   sync status|pair|push-pull|devices|conflicts
+  login --hub <URL|URI> [--name <ctx>] [--method device|password]
+  logout [--context <name>] [--all]
+  whoami
+  context list|use|remove
+  agent nodes|approvals|routines|guest-pass|security|worker
   today
   version
   account balances|reconcile|transfer
   invest portfolio|trade|refresh
   tags list|add
 
-默认人类可读，--json 输出 Envelope。账目写操作默认只预览，提交需显式 --yes，C 级确认使用 --confirm <token>。`
+全局选项: --db <path> | --hub <URL> | --context <name> | --json。默认人类可读，--json 输出 Envelope。账目写操作默认只预览，提交需显式 --yes，C 级确认使用 --confirm <token>（远程模式支持 --wait 等待异步审批）。`
 
 func completePreviewCacheKey(dbPath, previewHash string) string {
 	p := filepath.Clean(dbPath)
@@ -117,7 +129,7 @@ func (r *completeRunner) previewCacheKey(previewHash string) string {
 }
 
 func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
-	remaining, dbPath, proxyDir, jsonOut, err := completeGlobals(args)
+	remaining, dbPath, proxyDir, remoteHub, remoteCtx, jsonOut, err := completeGlobals(args)
 	if err != nil {
 		return cli.Run(ctx, args, opts)
 	}
@@ -134,17 +146,65 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 	}
 	group := remaining[0]
 	if group == "auth" {
-		return runAuthCommand(ctx, remaining[1:], out, errOut)
+		return runAuthCommandWithRemote(ctx, remaining[1:], out, errOut, remoteHub, remoteCtx, dbPath != "")
 	}
 	clock := opts.Clock
 	if clock == nil {
 		clock = func() time.Time { return time.Now().In(model.Shanghai) }
 	}
+	r := &completeRunner{
+		stdout:    out,
+		stderr:    errOut,
+		clock:     clock,
+		config:    opts.AppConfig,
+		dbPath:    dbPath,
+		proxyDir:  proxyDir,
+		remoteHub: remoteHub,
+		remoteCtx: remoteCtx,
+		json:      jsonOut,
+		factory:   opts.AppFactory,
+	}
+	switch group {
+	case "login":
+		return r.cmdLogin(ctx, remaining[1:])
+	case "logout":
+		return r.cmdLogout(ctx, remaining[1:])
+	case "whoami":
+		return r.cmdWhoami(ctx, remaining[1:])
+	case "context":
+		if len(remaining) < 2 || remaining[1] == "--help" || remaining[1] == "help" {
+			r.usage("context")
+			return cli.ExitOK
+		}
+		return r.cmdContext(ctx, remaining[1:])
+	case "agent":
+		if len(remaining) < 2 || remaining[1] == "--help" || remaining[1] == "help" {
+			r.usage("agent")
+			return cli.ExitOK
+		}
+		return r.cmdAgent(ctx, remaining[1:])
+	}
+
+	// Route supported domain commands to the remote Hub without opening any local SQLite file.
+	if isRemoteDomainCommand(remaining) {
+		target, rErr := r.resolveRemoteTarget()
+		if rErr != nil {
+			return r.fail(rErr)
+		}
+		if target.IsRemote {
+			if len(remaining) > 1 && (remaining[1] == "--help" || remaining[1] == "help") {
+				r.usage(group)
+				return cli.ExitOK
+			}
+			return r.execRemoteDomainCommand(ctx, target, remaining)
+		}
+	}
+
 	authCode, authRes := enforceCLIAgentAuth(remaining, jsonOut, out, errOut, clock().UTC())
 	if authCode != cli.ExitOK {
 		return authCode
 	}
-	r := &completeRunner{stdout: out, stderr: errOut, clock: clock, config: opts.AppConfig, dbPath: dbPath, proxyDir: proxyDir, json: jsonOut, factory: opts.AppFactory, auth: authRes}
+	r.auth = authRes
 	if dbPath == "" && strings.TrimSpace(os.Getenv("YUNSHU_DB")) == "" && usesActiveProfile(remaining) {
 		if r.dbPath, err = activeProfileDB(clock); err != nil {
 			return r.fail(err)
@@ -206,9 +266,9 @@ func (r *completeRunner) groupTable() map[string]subHandler {
 	}
 }
 
-func completeGlobals(args []string) ([]string, string, string, bool, error) {
+func completeGlobals(args []string) ([]string, string, string, string, string, bool, error) {
 	var out []string
-	var db, proxyDir string
+	var db, proxyDir, hub, ctxName string
 	jsonOut := false
 	setLog := func(v string) error {
 		lvl, err := obs.ParseLevel(v)
@@ -230,28 +290,35 @@ func completeGlobals(args []string) ([]string, string, string, bool, error) {
 			} else if v == "true" || v == "false" {
 				jsonOut = v == "true"
 			} else {
-				return nil, "", "", false, fmt.Errorf("无效布尔值 %q", v)
+				return nil, "", "", "", "", false, fmt.Errorf("无效布尔值 %q", v)
 			}
-		case "--db", "--proxy-dir", "--log-level":
+		case "--db", "--proxy-dir", "--log-level", "--hub", "--context":
 			if !hasEq {
 				if i+1 >= len(args) {
-					return nil, "", "", false, fmt.Errorf("%s 缺少参数", k)
+					return nil, "", "", "", "", false, fmt.Errorf("%s 缺少参数", k)
 				}
 				i++
 				v = args[i]
 			}
-			if k == "--db" {
+			switch k {
+			case "--db":
 				db = v
-			} else if k == "--proxy-dir" {
+			case "--proxy-dir":
 				proxyDir = v
-			} else if err := setLog(v); err != nil {
-				return nil, "", "", false, err
+			case "--hub":
+				hub = v
+			case "--context":
+				ctxName = v
+			case "--log-level":
+				if err := setLog(v); err != nil {
+					return nil, "", "", "", "", false, err
+				}
 			}
 		default:
 			out = append(out, arg)
 		}
 	}
-	return out, db, proxyDir, jsonOut, nil
+	return out, db, proxyDir, hub, ctxName, jsonOut, nil
 }
 
 func (r *completeRunner) now() time.Time { return r.clock().In(model.Shanghai) }
@@ -466,7 +533,7 @@ func (r *completeRunner) parse(group, name string, args []string, bools map[stri
 
 func usesActiveProfile(command []string) bool {
 	switch command[0] {
-	case "profile", "proxy", "version", "-h", "backups", "verify", "restore":
+	case "profile", "proxy", "version", "-h", "backups", "verify", "restore", "login", "logout", "whoami", "context", "agent":
 		return false
 	case "backup":
 		return len(command) > 1 && command[1] == "create"
