@@ -23,6 +23,7 @@
 | spec/domain-model.md | 活 | 实体字段、约束、状态机 | 持久化与接口的上游 |
 | spec/aggregation.md | 活 | 统计唯一事实源 | UI、导出、Agent 的上游 |
 | spec/ui-contract.md | 活 | 屏幕数据与缺口状态 | UI 施工输入 |
+| spec/UI-SYSTEM-V3.md | 活 | 全站唯一 UI 规范：器物台设计语言、token 刻度、动效词汇、组件表、反文字墙与空态规则 | 取代 UI-BEAUTY-V1（§C、§G 除外）、UI-TACTILE-V1、UI-SPATIAL-V2、LAYOUT-SYSTEM-V1、v100-de-ai-craft-spec |
 | spec/agent-api.md | 活 | MCP、CLI、权限、审计、错误 | 外部入口施工输入 |
 | docs/07-roadmap-v2.md | 活 | 新阶段、验收、依赖、风险 | 项目执行入口 |
 

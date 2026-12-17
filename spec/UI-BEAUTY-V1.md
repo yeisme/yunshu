@@ -1,5 +1,7 @@
 # 云枢 UI 美化与去 AI 味规范（UI-BEAUTY-V1）
 
+> **已被 [UI-SYSTEM-V3](UI-SYSTEM-V3.md) 取代（2026-12-17）。** 仍然有效：§C 状态契约、§G 去 AI 味文案规则。视觉、token、动效与空态条款以 V3 为准。
+
 > 版本：V1.0 · 日期：2026-11-23 · 任务：`T-yunshu-v47-ui-spec-audit`
 > 适用范围：`web/src/` 全部页面、组件、图表与设计令牌；与 `spec/ui-contract.md`、`design/tokens-v18.md` 对齐，并吸收 [Vercel Web Interface Guidelines](https://www.skills.sh/vercel-labs/agent-skills/web-design-guidelines)。
 > 定位：后续前端施工与截图复审的唯一正式验收依据。

@@ -1,5 +1,7 @@
 # 云枢全站布局与交互统一规范（LAYOUT-SYSTEM-V1）
 
+> **已被 [UI-SYSTEM-V3](UI-SYSTEM-V3.md) 取代（2026-12-17）。** 间距、按钮与浮层宽度档位沿用；字号、圆角梯级以 V3 §4 为准；§七.3「空态不用插画」作废，改为 V3 §6 的幽灵器物规则。
+
 > 版本：V1.0 · 日期：2026-11-24 · 任务：`T-yunshu-v65-unify-layout`
 > 上位规范：`spec/UI-BEAUTY-V1.md`、`web/src/style.css`
 > 定位：全站 8 个路由与 `web/src/components/yunshu/` 共享组件的布局尺寸、卡片边界与交互行为唯一收口标准，并由 `web/tools/layout-audit.mjs` 自动校验。
