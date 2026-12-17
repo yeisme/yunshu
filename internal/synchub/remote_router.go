@@ -61,7 +61,20 @@ func NewRemoteRouter(store *HubStore, broker *EventBroker, handler *Handler, clo
 		vaultDir = filepath.Join(store.DataDir(), "agent-vault")
 	}
 
-	sentinel := NewSentinel(store, broker, clock, vaultDir, cfg.StepUpVerifier)
+	effectiveOrigins := cfg.AllowedOrigins
+	if len(effectiveOrigins) == 0 && handler != nil && len(handler.allowedOrigins) > 0 {
+		effectiveOrigins = handler.allowedOrigins
+	}
+	stepUpVerifier := cfg.StepUpVerifier
+	if stepUpVerifier == nil {
+		webAuthnOrigins := normalizeOriginList(effectiveOrigins)
+		if handler != nil {
+			webAuthnOrigins = handler.effectiveWebAuthnOrigins()
+		}
+		stepUpVerifier = defaultStepUpVerifier(store, webAuthnOrigins)
+	}
+
+	sentinel := NewSentinel(store, broker, clock, vaultDir, stepUpVerifier)
 
 	approvals := NewApprovalManager(ApprovalManagerConfig{
 		Store:          store,
@@ -71,7 +84,7 @@ func NewRemoteRouter(store *HubStore, broker *EventBroker, handler *Handler, clo
 		LedgerProvider: cfg.LedgerProvider,
 		AgentVaultDir:  vaultDir,
 		ExpectedPubB64: cfg.ExpectedPubB64,
-		StepUpVerifier: cfg.StepUpVerifier,
+		StepUpVerifier: stepUpVerifier,
 		ApprovalTTL:    cfg.ApprovalTTL,
 	})
 
@@ -88,7 +101,7 @@ func NewRemoteRouter(store *HubStore, broker *EventBroker, handler *Handler, clo
 			Clock:           clock,
 			ApprovalHandler: approvals,
 			PolicyEvaluator: sentinel,
-			AllowedOrigins:  cfg.AllowedOrigins,
+			AllowedOrigins:  effectiveOrigins,
 			TrustProxyIP:    cfg.TrustProxyIP,
 		})
 		if err != nil {
@@ -204,6 +217,11 @@ func (rr *RemoteRouter) HandlesPath(path string) bool {
 // ServeHTTP dispatches intercepted /v1/* routes.
 func (rr *RemoteRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
+	if rr.handler != nil && path != "/v1/mcp" {
+		if rr.handler.applyCORS(w, r) {
+			return
+		}
+	}
 
 	switch {
 	case path == "/v1/mcp":

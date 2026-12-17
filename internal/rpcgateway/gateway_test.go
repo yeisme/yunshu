@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -154,12 +155,56 @@ func TestAuthenticatedGatewayAndShortcuts(t *testing.T) {
 		t.Fatalf("/api/reset in prod mode = %d, want 404", resetResp.StatusCode)
 	}
 
-	// 3. Pair via password with set_cookie=true (web_enabled=true)
-	pairBody, _ := json.Marshal(synchub.PairRequest{
+	// 3a. Negative: default-deny legacy plaintext password pairing returns 403.
+	legacyBody, _ := json.Marshal(synchub.PairRequest{
 		Password:   password,
-		DeviceName: "Safari PWA",
+		DeviceName: "Legacy Safari PWA",
 		Platform:   "web",
 		SetCookie:  true,
+	})
+	legacyResp, err := client.Post(srv.URL+"/v1/vault/pair", "application/json", bytes.NewReader(legacyBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyResp.Body.Close()
+	if legacyResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("legacy plaintext pair = %d, want 403", legacyResp.StatusCode)
+	}
+
+	// 3b. Pair via zero-plaintext challenge-response with set_cookie=true (web_enabled=true)
+	chgResp, err := client.Post(srv.URL+"/v1/auth/challenge", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chg synchub.AuthChallengeResponse
+	if err := json.NewDecoder(chgResp.Body).Decode(&chg); err != nil {
+		chgResp.Body.Close()
+		t.Fatal(err)
+	}
+	chgResp.Body.Close()
+	if chgResp.StatusCode != http.StatusOK || chg.ChallengeID == "" || chg.Nonce == "" {
+		t.Fatalf("challenge failed: %d %+v", chgResp.StatusCode, chg)
+	}
+	saltBytes, err := base64.RawURLEncoding.DecodeString(chg.KDFSalt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authKey, _, err := synchub.DeriveFromPassword(password, saltBytes, chg.KDFParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proofHMAC, err := synchub.ComputePairV3HMAC(authKey, chg.HubID, chg.Nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pairBody, _ := json.Marshal(synchub.PairRequestV3{
+		AuthProof:     base64.RawURLEncoding.EncodeToString(authKey),
+		AuthProofHMAC: base64.RawURLEncoding.EncodeToString(proofHMAC),
+		ChallengeID:   chg.ChallengeID,
+		Nonce:         chg.Nonce,
+		DeviceName:    "Safari PWA",
+		Platform:      "web",
+		SetCookie:     true,
 	})
 	pairResp, err := client.Post(srv.URL+"/v1/vault/pair", "application/json", bytes.NewReader(pairBody))
 	if err != nil {
@@ -178,8 +223,8 @@ func TestAuthenticatedGatewayAndShortcuts(t *testing.T) {
 			sessionCookie = c
 		}
 	}
-	if sessionCookie == nil || !sessionCookie.HttpOnly || sessionCookie.SameSite != http.SameSiteStrictMode {
-		t.Fatalf("expected HttpOnly SameSite=Strict session cookie, got %+v", sessionCookie)
+	if sessionCookie == nil || !sessionCookie.HttpOnly || sessionCookie.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("expected HttpOnly SameSite=Lax session cookie, got %+v", sessionCookie)
 	}
 
 	// 4. Positive: Bearer auth -> /api/rpc/Ledger/Today

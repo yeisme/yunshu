@@ -3,6 +3,7 @@ package desktop_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -443,11 +444,54 @@ func TestSyncHostClientWidgetsAndPWARPCEndToEnd(t *testing.T) {
 		t.Fatalf("expected 401 for unauthenticated RPC, got %d", unauthResp.StatusCode)
 	}
 
-	// Pair a PWA session with plaintext password (allowed when web_enabled=true) to get Bearer token.
-	pairBody, _ := json.Marshal(synchub.PairRequest{
+	// Negative: legacy plaintext password pairing is rejected by default in Remote Login v3 (403 YUNSHU_WEB_DISABLED).
+	legacyBody, _ := json.Marshal(synchub.PairRequest{
 		Password:   password,
-		DeviceName: "Safari PWA",
+		DeviceName: "Legacy Safari PWA",
 		Platform:   "web",
+	})
+	legacyResp, err := httpClient.Post(hubURL+"/v1/vault/pair", "application/json", bytes.NewReader(legacyBody))
+	if err != nil {
+		t.Fatalf("legacy plaintext /v1/vault/pair: %v", err)
+	}
+	legacyResp.Body.Close()
+	if legacyResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for default-deny legacy plaintext pair, got %d", legacyResp.StatusCode)
+	}
+
+	// Pair a PWA session via zero-plaintext challenge-response (POST /v1/auth/challenge -> /v1/vault/pair).
+	chgResp, err := httpClient.Post(hubURL+"/v1/auth/challenge", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("PWA /v1/auth/challenge: %v", err)
+	}
+	var chg synchub.AuthChallengeResponse
+	if err := json.NewDecoder(chgResp.Body).Decode(&chg); err != nil {
+		chgResp.Body.Close()
+		t.Fatalf("decode challenge response: %v", err)
+	}
+	chgResp.Body.Close()
+	if chgResp.StatusCode != http.StatusOK || chg.ChallengeID == "" || chg.Nonce == "" {
+		t.Fatalf("challenge failed: status=%d resp=%+v", chgResp.StatusCode, chg)
+	}
+	saltBytes, err := base64.RawURLEncoding.DecodeString(chg.KDFSalt)
+	if err != nil {
+		t.Fatalf("decode kdf_salt: %v", err)
+	}
+	authKey, _, err := synchub.DeriveFromPassword(password, saltBytes, chg.KDFParams)
+	if err != nil {
+		t.Fatalf("DeriveFromPassword: %v", err)
+	}
+	proofHMAC, err := synchub.ComputePairV3HMAC(authKey, chg.HubID, chg.Nonce)
+	if err != nil {
+		t.Fatalf("ComputePairV3HMAC: %v", err)
+	}
+	pairBody, _ := json.Marshal(synchub.PairRequestV3{
+		AuthProof:     base64.RawURLEncoding.EncodeToString(authKey),
+		AuthProofHMAC: base64.RawURLEncoding.EncodeToString(proofHMAC),
+		ChallengeID:   chg.ChallengeID,
+		Nonce:         chg.Nonce,
+		DeviceName:    "Safari PWA",
+		Platform:      "web",
 	})
 	pwaPairResp, err := httpClient.Post(hubURL+"/v1/vault/pair", "application/json", bytes.NewReader(pairBody))
 	if err != nil {

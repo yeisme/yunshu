@@ -36,6 +36,7 @@ import {
   fetchHubHealthz,
   finishPasskeyLogin,
   finishPasskeyRegister,
+  finishPasskeyStepUp,
   formatNetworkZoneLabel,
   formatUserCode,
   getApproval,
@@ -240,6 +241,7 @@ describe("Cross-language Go Golden Vectors (Argon2id + HKDF-SHA256 + HMAC-SHA256
       expect(bytesToHex(authKey) !== bytesToHex(kek)).toBe(true);
 
       const proof = await deriveVaultAuthProof(v.password, v.saltB64Url, v.params, v.hubId, v.nonce);
+      expect(proof.authProof).toBe(encodeBase64Url(hexToBytes(v.authKeyHex)));
       expect(proof.authProofHmacHex).toBe(v.proofHex);
       expect(proof.authProofHmac).toBe(v.proofB64Url);
       expect(bytesToHex(proof.authProofHmacBytes)).toBe(v.proofHex);
@@ -261,6 +263,7 @@ describe("Cross-language Go Golden Vectors (Argon2id + HKDF-SHA256 + HMAC-SHA256
   test("matches Go production 64 MiB DefaultKDFParams (m=65536, t=3, p=4) byte-for-byte", async () => {
     const v = GO_PROD_64M_VECTOR;
     const proof = await deriveVaultAuthProof(v.password, v.saltB64Url, v.params, v.hubId, v.nonce);
+    expect(proof.authProof).toBe(encodeBase64Url(hexToBytes(v.authKeyHex)));
     expect(proof.authProofHmacHex).toBe(v.proofHex);
     expect(proof.authProofHmac).toBe(v.proofB64Url);
   });
@@ -637,6 +640,7 @@ describe("Remote Login v3 HTTP client & Device Login polling state machine", () 
     expect(requests[0]?.csrf).toBe("1");
     expect(requests[1]?.url).toBe("https://hub.example.com/v1/vault/pair");
     expect(requests[1]?.csrf).toBe("1");
+    expect(requests[1]?.body.auth_proof).toBe(encodeBase64Url(hexToBytes(v.authKeyHex)));
     expect(requests[1]?.body.auth_proof_hmac).toBe(v.proofB64Url);
     expect(requests[1]?.body.nonce).toBe(v.nonce);
     expect(requests[1]?.body.challenge_id).toBe("chl_01");
@@ -802,6 +806,15 @@ describe("Remote Login v3 HTTP client & Device Login polling state machine", () 
     });
     await beginPasskeyLogin(opts, { purpose: "step_up" });
     await beginPasskeyStepUp(opts);
+    await finishPasskeyStepUp(opts, {
+      challenge_id: "pks_1",
+      credential: {
+        id: "cred1",
+        rawId: "Y3JlZDE",
+        type: "public-key",
+        response: { clientDataJSON: "e30", authenticatorData: "AA", signature: "AQ" },
+      },
+    });
     await finishPasskeyLogin(opts, {
       challenge_id: "pkl_1",
       credential: {
@@ -876,6 +889,7 @@ describe("Remote Login v3 HTTP client & Device Login polling state machine", () 
       "POST /v1/auth/passkey/register/finish",
       "POST /v1/auth/passkey/login/begin",
       "POST /v1/auth/passkey/step-up/begin",
+      "POST /v1/auth/passkey/step-up/finish",
       "POST /v1/auth/passkey/login/finish",
       "GET /v1/auth/passkeys",
       "DELETE /v1/auth/passkeys/cred_1",
@@ -927,6 +941,81 @@ describe("Remote Login v3 HTTP client & Device Login polling state machine", () 
     expect(isRemoteAuthError(traversal1) && traversal1.code === "YUNSHU_INVALID_ARGUMENT").toBe(true);
     expect(isRemoteAuthError(traversal2) && traversal2.code === "YUNSHU_INVALID_ARGUMENT").toBe(true);
     expect(isRemoteAuthError(traversal3) && traversal3.code === "YUNSHU_INVALID_ARGUMENT").toBe(true);
+  });
+
+  test("Passkey step-up bridge exchanges passkey_assertion via /v1/auth/passkey/step-up/finish -> step_up_token", async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let stepUpSeq = 0;
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      calls.push({ url, body });
+      if (url.endsWith("/v1/auth/passkey/step-up/finish")) {
+        stepUpSeq += 1;
+        return jsonResponse({
+          ok: true,
+          step_up_token: `ys_stepup_tok_${stepUpSeq}`,
+          credential_id: "cred_1",
+          expires_in: 60,
+          expires_at: "2026-12-17T23:59:00Z",
+        });
+      }
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    const opts = { baseUrl: "https://hub.yunshu.test", accessToken: "ys_acc_owner", fetchImpl };
+    const sampleAssertion = {
+      id: "cred_1",
+      rawId: "Y3JlZF8x",
+      type: "public-key" as const,
+      response: { clientDataJSON: "e30", authenticatorData: "AA", signature: "AQ" },
+    };
+
+    // 1. decideApproval with passkey_assertion exchanges via step-up/finish -> sends step_up_token
+    await decideApproval(opts, {
+      approval_id: "apr_stepup_1",
+      decision: "approve",
+      summary_hash: "sha256_xyz",
+      step_up_challenge_id: "pks_100",
+      passkey_assertion: sampleAssertion,
+    });
+    expect(calls[0]?.url).toBe("https://hub.yunshu.test/v1/auth/passkey/step-up/finish");
+    expect(calls[0]?.body.challenge_id).toBe("pks_100");
+    expect(calls[1]?.url).toBe("https://hub.yunshu.test/v1/approvals/apr_stepup_1/decide");
+    expect(calls[1]?.body.step_up_token).toBe("ys_stepup_tok_1");
+    expect("passkey_assertion" in calls[1]!.body).toBe(false);
+
+    // 2. triggerEmergencyFreeze with passkey_assertion exchanges via step-up/finish -> sends step_up_token
+    await triggerEmergencyFreeze(opts, {
+      reason: "lost device",
+      passkey_assertion: sampleAssertion,
+    });
+    expect(calls[2]?.url).toBe("https://hub.yunshu.test/v1/auth/passkey/step-up/finish");
+    expect(calls[3]?.url).toBe("https://hub.yunshu.test/v1/security/emergency-freeze");
+    expect(calls[3]?.body.step_up_token).toBe("ys_stepup_tok_2");
+    expect("passkey_assertion" in calls[3]!.body).toBe(false);
+
+    // 3. decideDeviceLogin with passkey_assertion exchanges via step-up/finish -> sends step_up_token
+    await decideDeviceLogin(opts, {
+      request_id: "dl_stepup_1",
+      decision: "approve",
+      user_code: "123456",
+      passkey_assertion: sampleAssertion,
+    });
+    expect(calls[4]?.url).toBe("https://hub.yunshu.test/v1/auth/passkey/step-up/finish");
+    expect(calls[5]?.url).toBe("https://hub.yunshu.test/v1/auth/device-login/dl_stepup_1/decide");
+    expect(calls[5]?.body.step_up_token).toBe("ys_stepup_tok_3");
+    expect(calls[5]?.body.user_code).toBe("123-456");
+
+    // 4. Direct step_up_token bypasses extra step-up/finish round-trip
+    await decideApproval(opts, {
+      approval_id: "apr_direct_1",
+      decision: "approve",
+      step_up_token: "ys_stepup_prebuilt",
+    });
+    expect(calls.length).toBe(7);
+    expect(calls[6]?.url).toBe("https://hub.yunshu.test/v1/approvals/apr_direct_1/decide");
+    expect(calls[6]?.body.step_up_token).toBe("ys_stepup_prebuilt");
   });
 });
 

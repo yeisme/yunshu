@@ -1,6 +1,7 @@
 package synchub
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -32,10 +33,6 @@ var allNetworkZones = []string{
 
 // StepUpVerifier validates a fresh Passkey step-up token or assertion for a session.
 type StepUpVerifier func(ctx context.Context, sessionID, stepUpToken string, passkeyAssertion json.RawMessage) error
-
-type storeStepUpTokenVerifier interface {
-	VerifyStepUpToken(ctx context.Context, sessionID, token string) error
-}
 
 // QuotaExceededError wraps ErrQuotaExceeded with a RetryAfter duration.
 type QuotaExceededError struct {
@@ -1185,6 +1182,31 @@ func (s *Sentinel) ServeHTTP(w http.ResponseWriter, r *http.Request, h *Handler)
 	}
 }
 
+func defaultStepUpVerifier(store *HubStore, allowedOrigins []string) StepUpVerifier {
+	return func(ctx context.Context, sessionID, stepUpToken string, passkeyAssertion json.RawMessage) error {
+		if store == nil {
+			return ErrPasskeyRequired
+		}
+		if tok := strings.TrimSpace(stepUpToken); tok != "" {
+			if err := store.VerifyStepUpToken(ctx, sessionID, tok); err != nil {
+				return fmt.Errorf("%w: %v", ErrPasskeyRequired, err)
+			}
+			return nil
+		}
+		if raw := bytes.TrimSpace(passkeyAssertion); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+			var assertion PasskeyAssertionPayload
+			if err := json.Unmarshal(raw, &assertion); err != nil {
+				return fmt.Errorf("%w: invalid passkey_assertion", ErrPasskeyRequired)
+			}
+			if err := store.VerifyPasskeyStepUpAssertion(ctx, sessionID, "", assertion, allowedOrigins); err != nil {
+				return fmt.Errorf("%w: %v", ErrPasskeyRequired, err)
+			}
+			return nil
+		}
+		return ErrPasskeyRequired
+	}
+}
+
 func verifyStepUpAuth(ctx context.Context, store *HubStore, verifier StepUpVerifier, sessionID, stepUpToken string, passkeyAssertion json.RawMessage) error {
 	if verifier != nil {
 		if err := verifier(ctx, sessionID, strings.TrimSpace(stepUpToken), passkeyAssertion); err != nil {
@@ -1195,15 +1217,7 @@ func verifyStepUpAuth(ctx context.Context, store *HubStore, verifier StepUpVerif
 		}
 		return nil
 	}
-	if tok := strings.TrimSpace(stepUpToken); tok != "" {
-		if v, ok := any(store).(storeStepUpTokenVerifier); ok {
-			if err := v.VerifyStepUpToken(ctx, sessionID, tok); err != nil {
-				return fmt.Errorf("%w: %v", ErrPasskeyRequired, err)
-			}
-			return nil
-		}
-	}
-	return ErrPasskeyRequired
+	return defaultStepUpVerifier(store, nil)(ctx, sessionID, strings.TrimSpace(stepUpToken), passkeyAssertion)
 }
 
 // --- Shared Auth & HTTP Helpers for Wave 2 Remote Endpoints ---

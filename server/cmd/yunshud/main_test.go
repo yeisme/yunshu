@@ -698,3 +698,98 @@ func TestYunshudRemoteAgentMCPApprovalsGuestPassAndSentinelE2E(t *testing.T) {
 		t.Fatal("yunshud serve did not shut down cleanly")
 	}
 }
+
+func TestYunshudServeLegacyPlaintextAndAllowedOriginsFlags(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "hubdata")
+	pwFile := filepath.Join(t.TempDir(), "vault.pass")
+	const masterPass = "yunshud-flags-master-2026"
+	if err := os.WriteFile(pwFile, []byte(masterPass+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Default serve (--enable-web=true, without --allow-legacy-plaintext-login) MUST reject plaintext password pairing.
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+	ready1 := make(chan string, 1)
+	cfg1, _, errBuf1 := testRunCfg("")
+	cfg1.onReady = func(addr string, _ *synchub.Manager) { ready1 <- addr }
+	done1 := make(chan int, 1)
+	go func() {
+		done1 <- runWithConfig(ctx1, []string{
+			"serve",
+			"--data-dir", dataDir,
+			"--password-file", pwFile,
+			"--listen", "127.0.0.1:0",
+			"--enable-web=true",
+		}, cfg1)
+	}()
+	addr1 := <-ready1
+
+	plainBody, _ := json.Marshal(synchub.PairRequest{
+		Password:   masterPass,
+		DeviceName: "Legacy Client",
+		Platform:   "web",
+	})
+	resp1, err := http.Post("http://"+addr1+"/v1/vault/pair", "application/json", bytes.NewReader(plainBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp1.Body.Close()
+	if resp1.StatusCode != http.StatusForbidden {
+		t.Fatalf("default serve plaintext pair expected 403, got %d", resp1.StatusCode)
+	}
+	cancel1()
+	if code := <-done1; code != 0 {
+		t.Fatalf("serve 1 exited %d: %s", code, errBuf1.String())
+	}
+
+	// 2. Serve WITH --allow-legacy-plaintext-login=true and --allowed-origins enforces CORS allowlist & enables legacy pair.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	ready2 := make(chan string, 1)
+	cfg2, _, errBuf2 := testRunCfg("")
+	cfg2.onReady = func(addr string, _ *synchub.Manager) { ready2 <- addr }
+	done2 := make(chan int, 1)
+	go func() {
+		done2 <- runWithConfig(ctx2, []string{
+			"serve",
+			"--data-dir", dataDir,
+			"--listen", "127.0.0.1:0",
+			"--enable-web=true",
+			"--allow-legacy-plaintext-login=true",
+			"--allowed-origins", "https://sync.example.com, https://app.example.com",
+		}, cfg2)
+	}()
+	addr2 := <-ready2
+
+	reqAllowed, _ := http.NewRequest(http.MethodPost, "http://"+addr2+"/v1/vault/pair", bytes.NewReader(plainBody))
+	reqAllowed.Header.Set("Content-Type", "application/json")
+	reqAllowed.Header.Set("Origin", "https://sync.example.com")
+	resAllowed, err := http.DefaultClient.Do(reqAllowed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resAllowed.Body.Close()
+	if resAllowed.StatusCode != http.StatusOK {
+		t.Fatalf("legacy plaintext pair with flag expected 200, got %d", resAllowed.StatusCode)
+	}
+	if got := resAllowed.Header.Get("Access-Control-Allow-Origin"); got != "https://sync.example.com" {
+		t.Fatalf("expected ACAO=https://sync.example.com, got %q", got)
+	}
+
+	reqDenied, _ := http.NewRequest(http.MethodOptions, "http://"+addr2+"/v1/healthz", nil)
+	reqDenied.Header.Set("Origin", "https://evil.example.com")
+	resDenied, err := http.DefaultClient.Do(reqDenied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resDenied.Body.Close()
+	if resDenied.StatusCode != http.StatusForbidden {
+		t.Fatalf("disallowed CORS preflight expected 403, got %d", resDenied.StatusCode)
+	}
+
+	cancel2()
+	if code := <-done2; code != 0 {
+		t.Fatalf("serve 2 exited %d: %s", code, errBuf2.String())
+	}
+}

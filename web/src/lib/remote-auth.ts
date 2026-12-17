@@ -506,6 +506,8 @@ export interface DeriveCryptoOptions extends Argon2idWorkerExecOptions {
 }
 
 export interface VaultAuthProofResult {
+  /** Base64url-encoded 32-byte HKDF authKey (`auth_proof`), required by the server's one-way Argon2id verifier. */
+  authProof: string;
   /** Base64url-encoded 32-byte HMAC-SHA256(authKey, "yunshu-pair-v3|" + hubId + "|" + nonce). */
   authProofHmac: string;
   /** Lowercase hex encoding of the 32-byte proof. */
@@ -747,6 +749,7 @@ export async function deriveVaultAuthProof(
     authKey = await hkdfSha256(subtle, masterKey, saltBytes, HKDF_INFO_VAULT_AUTH, 32);
     const proofBytes = await computePairV3Hmac(authKey, hubId, nonce, subtle);
     return {
+      authProof: encodeBase64Url(authKey),
       authProofHmac: encodeBase64Url(proofBytes),
       authProofHmacHex: bytesToHex(proofBytes),
       authProofHmacBytes: proofBytes,
@@ -1093,6 +1096,8 @@ export interface DecideDeviceLoginRequest {
   request_id: string;
   decision: "approve" | "reject";
   user_code?: string;
+  step_up_token?: string;
+  challenge_id?: string;
   passkey_assertion?: PasskeyAssertionPayload;
 }
 
@@ -1195,7 +1200,8 @@ export async function pairWithProof(
  * High-level zero-plaintext password login flow:
  * 1. `POST /v1/auth/challenge`
  * 2. Local Worker Argon2id + HKDF + HMAC-SHA256 proof derivation
- * 3. `POST /v1/vault/pair` with `auth_proof_hmac` (password never leaves the client)
+ * 3. `POST /v1/vault/pair` with `auth_proof` + `auth_proof_hmac` + `challenge_id` + `nonce`
+ *    (plaintext password never leaves the client)
  */
 export async function loginWithPasswordZeroPlaintext(
   options: RemoteClientOptions,
@@ -1223,6 +1229,7 @@ export async function loginWithPasswordZeroPlaintext(
   );
   try {
     const pair = await pairWithProof(options, {
+      auth_proof: proof.authProof,
       auth_proof_hmac: proof.authProofHmac,
       challenge_id: challenge.challenge_id,
       nonce: challenge.nonce,
@@ -1458,8 +1465,14 @@ export async function decideDeviceLogin(
   if (req.user_code !== undefined && req.user_code.trim()) {
     body.user_code = formatUserCode(req.user_code);
   }
-  if (req.passkey_assertion) {
-    body.passkey_assertion = req.passkey_assertion;
+  if (req.step_up_token?.trim()) {
+    body.step_up_token = req.step_up_token.trim();
+  } else if (req.passkey_assertion) {
+    const finished = await finishPasskeyStepUp(options, {
+      challenge_id: req.challenge_id,
+      credential: req.passkey_assertion,
+    });
+    body.step_up_token = finished.step_up_token;
   }
   return requestHubJson<DecideDeviceLoginResponse>(
     options,
@@ -1609,6 +1622,19 @@ export interface PasskeyLoginFinishRequest {
   platform?: string;
   client_device_id?: string;
   set_cookie?: boolean;
+}
+
+export interface PasskeyStepUpFinishRequest {
+  challenge_id?: string;
+  credential: PasskeyAssertionPayload;
+}
+
+export interface PasskeyStepUpFinishResponse {
+  ok: boolean;
+  step_up_token: string;
+  credential_id: string;
+  expires_in: number;
+  expires_at: string;
 }
 
 export interface ListPasskeysResponse {
@@ -1917,6 +1943,26 @@ export async function beginPasskeyStepUp(
   });
 }
 
+export async function finishPasskeyStepUp(
+  options: RemoteClientOptions,
+  req: PasskeyStepUpFinishRequest,
+): Promise<PasskeyStepUpFinishResponse> {
+  const body: Record<string, unknown> = {
+    credential: req.credential,
+  };
+  if (req.challenge_id?.trim()) {
+    body.challenge_id = req.challenge_id.trim();
+  }
+  return requestHubJson<PasskeyStepUpFinishResponse>(
+    options,
+    "/v1/auth/passkey/step-up/finish",
+    {
+      method: "POST",
+      body,
+    },
+  );
+}
+
 export async function finishPasskeyLogin(
   options: RemoteClientOptions,
   req: PasskeyLoginFinishRequest,
@@ -2003,6 +2049,8 @@ export interface DecideApprovalRequest {
   decision: "approve" | "reject";
   reason?: string;
   summary_hash?: string;
+  step_up_token?: string;
+  step_up_challenge_id?: string;
   passkey_assertion?: PasskeyAssertionPayload;
 }
 
@@ -2053,7 +2101,15 @@ export async function decideApproval(
   };
   if (req.reason?.trim()) body.reason = req.reason.trim();
   if (req.summary_hash?.trim()) body.summary_hash = req.summary_hash.trim();
-  if (req.passkey_assertion) body.passkey_assertion = req.passkey_assertion;
+  if (req.step_up_token?.trim()) {
+    body.step_up_token = req.step_up_token.trim();
+  } else if (req.passkey_assertion) {
+    const finished = await finishPasskeyStepUp(options, {
+      challenge_id: req.step_up_challenge_id,
+      credential: req.passkey_assertion,
+    });
+    body.step_up_token = finished.step_up_token;
+  }
   return requestHubJson<DecideApprovalResponse>(options, `/v1/approvals/${id}/decide`, {
     method: "POST",
     body,
@@ -2405,6 +2461,8 @@ export interface ListSecurityEventsResponse {
 
 export interface EmergencyFreezeRequest {
   reason?: string;
+  step_up_token?: string;
+  step_up_challenge_id?: string;
   passkey_assertion?: PasskeyAssertionPayload;
   revoke_other_sessions?: boolean;
   pause_guest_passes?: boolean;
@@ -2479,7 +2537,15 @@ export async function triggerEmergencyFreeze(
 ): Promise<EmergencyFreezeResponse> {
   const body: Record<string, unknown> = {};
   if (req?.reason?.trim()) body.reason = req.reason.trim();
-  if (req?.passkey_assertion) body.passkey_assertion = req.passkey_assertion;
+  if (req?.step_up_token?.trim()) {
+    body.step_up_token = req.step_up_token.trim();
+  } else if (req?.passkey_assertion) {
+    const finished = await finishPasskeyStepUp(options, {
+      challenge_id: req.step_up_challenge_id,
+      credential: req.passkey_assertion,
+    });
+    body.step_up_token = finished.step_up_token;
+  }
   if (req?.revoke_other_sessions !== undefined) {
     body.revoke_other_sessions = req.revoke_other_sessions;
   }
