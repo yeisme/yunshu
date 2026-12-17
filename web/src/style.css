@@ -3258,10 +3258,10 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
 
 @keyframes ys-collector-float {
   0%, 100% {
-    transform: translateY(0px) rotateY(-1.8deg) rotateX(1deg);
+    transform: translateY(0px) rotateY(-0.4deg) rotateX(0.3deg);
   }
   50% {
-    transform: translateY(-5px) rotateY(2deg) rotateX(-1deg);
+    transform: translateY(-3px) rotateY(0.6deg) rotateX(-0.3deg);
   }
 }
 
@@ -3270,17 +3270,21 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
 }
 
 .ys-collector-card-enter {
-  animation: ys-gacha-card-draw 580ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ys-gacha-card-draw var(--dur-deal) var(--ease-emphasized) both;
 }
 
+/* UI-SYSTEM-V3 空闲微动：只在 useIdleMotion 写入 data-idle="on" 时运行（可见、无交互、expressive 档） */
 .ys-collector-float {
   transform-style: preserve-3d;
-  animation: ys-collector-float 5.2s ease-in-out infinite;
 }
-
-.ys-collector-card:hover .ys-collector-float,
-.ys-collector-card[data-flipped="true"] .ys-collector-float {
-  animation-play-state: paused;
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle] .ys-collector-float {
+    animation: ys-collector-float var(--dur-idle) ease-in-out infinite;
+    animation-play-state: paused;
+  }
+  html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle="on"] .ys-collector-card:not([data-flipped="true"]) .ys-collector-float {
+    animation-play-state: running;
+  }
 }
 
 .ys-collector-card {

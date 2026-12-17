@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from "react";
-import { useMotionMode } from "@/lib/motion/use-motion";
+import { readMotionMode } from "@/lib/motion/use-motion";
 
 export interface IdleMotionOptions {
   /** 关闭后宿主不带 data-idle，空闲微动 CSS 完全不生效 */
@@ -12,18 +12,17 @@ export interface IdleMotionOptions {
  * 空闲微动控制器（UI-SYSTEM-V3 §1.2「空闲 Idle」硬约束）：
  * 只给宿主元素写 data-idle="on" | "paused"，由 CSS 决定谁动、怎么动；不触发 React 重渲染。
  *
- * - 仅 expressive 档位生效；subtle / reduced（含系统「减弱动态」）时移除 data-idle。
+ * - 仅 expressive 档位生效：reduced（含系统「减弱动态」）时不挂 data-idle；subtle / reduced 的 CSS 规则本身也不挂动画，
+ *   所以档位在运行中切换时无需重建监听。不依赖 ThemeProvider，可在任何树里使用（含 SSR 测试）。
  * - 不在视口内（IntersectionObserver）、窗口隐藏（visibilitychange）时暂停。
  * - 指针进入 / 按下 / 拖动、键盘、滚轮操作时立即暂停，交互结束 resumeDelayMs 后恢复。
  * - 暂停用 animation-play-state: paused，保持当前位置，不会突然弹回原位。
  */
 export function useIdleMotion(ref: RefObject<HTMLElement | null>, { enabled = true, resumeDelayMs = 1500 }: IdleMotionOptions = {}) {
-  const mode = useMotionMode();
-
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (!enabled || mode !== "expressive" || typeof IntersectionObserver === "undefined") {
+    if (!enabled || readMotionMode() === "reduced" || typeof IntersectionObserver === "undefined") {
       delete el.dataset.idle;
       return;
     }
@@ -101,5 +100,5 @@ export function useIdleMotion(ref: RefObject<HTMLElement | null>, { enabled = tr
       el.removeEventListener("focusin", touch);
       delete el.dataset.idle;
     };
-  }, [ref, enabled, mode, resumeDelayMs]);
+  }, [ref, enabled, resumeDelayMs]);
 }

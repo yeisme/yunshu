@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { Compass, RotateCw, ShieldCheck, Sparkles } from "lucide-react";
+import { Compass, RotateCw, ShieldCheck } from "lucide-react";
+import { useIdleMotion } from "@/components/yunshu/objects/useIdleMotion";
 import { cn } from "@/lib/utils";
 
 export interface InspectorCollectorCardProps {
@@ -22,7 +23,7 @@ export interface InspectorCollectorCardProps {
  * 右侧检视器顶部「抽卡式悬浮 3D 大图标典藏卡」：
  * - 展开或切换左侧选中项时播放 180° 抽卡翻牌入场动画（ys-collector-card-enter）
  * - 静止时轻柔悬浮摇曳，悬停随指针 3D 倾斜（--tilt-x / --tilt-y）并呈现纸面光泽
- * - 居中展示 88px 大尺寸手绘图标舞台与背景暗纹呼应
+ * - 居中展示 88px 大图标舞台与背景暗纹呼应；静止时的轻浮动由 UI-SYSTEM-V3 空闲微动统一调度（不可见 / 交互中暂停）
  * - 点击或按 Enter/Space 触发 180° 3D 翻转查看背面手账核验印记
  */
 export function InspectorCollectorCard({
@@ -43,6 +44,8 @@ export function InspectorCollectorCard({
     py: 26,
   });
   const cardRef = useRef<HTMLButtonElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  useIdleMotion(stageRef);
 
   useEffect(() => {
     setFlipped(false);
@@ -79,13 +82,14 @@ export function InspectorCollectorCard({
 
   const fallbackEmblem = (
     <span className="ys-icon-plate grid size-20 place-items-center">
-      <Compass className="size-11" strokeWidth={2.05} aria-hidden="true" />
+      <Compass className="size-11" strokeWidth={1.75} aria-hidden="true" />
     </span>
   );
 
   return (
     <div
       key={cardKey}
+      ref={stageRef}
       data-slot="inspector-collector-stage"
       className={cn("ys-collector-stage ys-collector-card-enter mx-auto w-full max-w-[21rem]", className)}
       style={stageStyle}
@@ -112,14 +116,10 @@ export function InspectorCollectorCard({
                 {emblem ?? fallbackEmblem}
               </span>
 
-              <span className="relative z-[1] flex w-full items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-card/85 px-2.5 py-0.5 text-2xs font-semibold text-primary">
-                  <Sparkles className="size-3" strokeWidth={2} aria-hidden="true" />
-                  手绘典藏卡
-                </span>
+              <span className="relative z-[1] flex w-full items-center justify-end gap-2">
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-hairline bg-card/85 px-2 py-0.5 text-2xs font-medium text-muted-foreground transition-colors group-hover/collector:border-primary/45 group-hover/collector:text-primary">
-                  <RotateCw className="size-3" strokeWidth={2} aria-hidden="true" />
-                  点击旋转
+                  <RotateCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                  翻面看口径
                 </span>
               </span>
 
@@ -152,11 +152,11 @@ export function InspectorCollectorCard({
               <span className="ys-collector-sheen pointer-events-none" aria-hidden="true" />
               <span className="relative z-[1] flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
-                  <ShieldCheck className="size-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+                  <ShieldCheck className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   手账检视印记
                 </span>
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-hairline bg-card/85 px-2 py-0.5 text-2xs text-muted-foreground">
-                  <RotateCw className="size-3" strokeWidth={2} aria-hidden="true" />
+                  <RotateCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
                   翻回正面
                 </span>
               </span>
