@@ -4,7 +4,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { BudgetProgress, Goal } from "@/mygo";
 import type { Subscription } from "@/lib/derive/subscriptions";
 import { WorkspaceProvider } from "@/lib/go";
-import { PageAnchorBar, PageAnchorProvider } from "@/lib/page-anchors";
 import { ThemeProvider } from "@/lib/theme";
 import { GOALS_TAB_STORAGE_KEY, navigateToPlanningTimeline } from "@/lib/timeline-events";
 import { clearLocalTaskStore } from "@/lib/timeline-tasks.test-support";
@@ -443,7 +442,7 @@ describe("InteractiveSvgPrimitives edge-case probes", () => {
 });
 
 describe("Cross-module extreme & empty boundary probes", () => {
-  test("GoalsPage mounts timeline tab cleanly even while goals are loading and clears PageAnchorBar", () => {
+  test("GoalsPage mounts timeline tab cleanly even while goals are loading", () => {
     clearLocalTaskStore("demo");
     const store = new Map<string, string>();
     const prevSession = globalThis.sessionStorage;
@@ -463,10 +462,7 @@ describe("Cross-module extreme & empty boundary probes", () => {
 
       const html = renderToStaticMarkup(
         <WorkspaceProvider>
-          <PageAnchorProvider>
-            <PageAnchorBar />
-            <GoalsPage />
-          </PageAnchorProvider>
+          <GoalsPage />
         </WorkspaceProvider>,
       );
 
@@ -474,7 +470,6 @@ describe("Cross-module extreme & empty boundary probes", () => {
       expect(html.includes('aria-selected="true"')).toBe(true);
       expect(html.includes('data-testid="goals-panel-timeline"')).toBe(true);
       expect(html.includes('data-planning-timeline="true"')).toBe(true);
-      expect(html.includes('data-testid="page-anchor-bar"')).toBe(false);
     } finally {
       (globalThis as Record<string, unknown>).sessionStorage = prevSession;
       (globalThis as Record<string, unknown>).location = prevLocation;

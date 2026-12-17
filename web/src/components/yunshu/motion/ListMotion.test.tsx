@@ -6,10 +6,6 @@ import {
   AnimatedCollapseRow,
   CarouselStack,
   flipDurationMs,
-  marqueeDurationSec,
-  MarqueeStrip,
-  PullToRefreshStage,
-  pullTension,
   ReorderableSpringItem,
   stackPose,
   StaggerGrid,
@@ -45,37 +41,26 @@ test("StaggerList, StaggerGrid, AnimatedCollapseRow, and ReorderableSpringItem r
   expect(html.includes("排序项")).toBe(true);
 });
 
-test("SwipeToActionRow physics, PullToRefreshStage, CarouselStack, and MarqueeStrip", () => {
+test("SwipeToActionRow physics and CarouselStack", () => {
   const bounds = { revealLeft: true, revealRight: true };
   expect(swipeOffset(200, bounds, 96, 320).offset < 200).toBe(true);
   expect(swipeRelease(96, 0, 96).fire).toBe("right");
   expect(swipeRelease(-96, 0, 96).fire).toBe("left");
   expect(swipeRelease(10, 0, 96).fire).toBe(null);
-  expect(pullTension(80, 72) > 0).toBe(true);
   expect(stackPose(0).scale).toBe(1);
-  expect(marqueeDurationSec(400, 40)).toBe(10);
 
   const html = render(
     <>
       <SwipeToActionRow leftAction="归档" rightAction="删除">
         <div>账目行</div>
       </SwipeToActionRow>
-      <PullToRefreshStage pullDistance={80} refreshing={false}>
-        <div>列表内容</div>
-      </PullToRefreshStage>
       <CarouselStack
         items={["卡A", "卡B", "卡C"]}
         activeIndex={1}
         renderItem={(it) => <div>{it}</div>}
       />
-      <MarqueeStrip>
-        <span>标签1</span>
-        <span>标签2</span>
-      </MarqueeStrip>
     </>,
   );
   expect(html.includes("归档")).toBe(true);
-  expect(html.includes("列表内容")).toBe(true);
   expect(html.includes("卡B")).toBe(true);
-  expect(html.includes("标签1")).toBe(true);
 });

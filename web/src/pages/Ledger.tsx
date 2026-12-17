@@ -40,7 +40,6 @@ import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, u
 import { addDays, money, mmdd } from "@/lib/format";
 import { buildRuleIdempotencyKey } from "@/lib/rules";
 import { useIsMobile } from "@/lib/use-mobile";
-import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { deriveAccountAnalytics } from "@/lib/derive/account-analytics";
 import { ledgerStatusAmount, type LedgerDay } from "@/lib/derive/ledger";
 import { formatCurrencyAmount } from "@/lib/fx";
@@ -591,19 +590,6 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
     },
     [pending, selectedPendingIds],
   );
-
-  const ledgerAnchors = useMemo<readonly PageAnchorItem[]>(() => {
-    if (rows.loading && !rows.data) return [];
-    return [
-      ...(pendingCount > 0
-        ? [{ id: "ledger-pending-section", label: "待确认", icon: ClockAlert }]
-        : []),
-      { id: "ledger-overview", label: "收支概览", icon: Wallet },
-      { id: "ledger-trends", label: "趋势与商户", icon: ChartColumnBig },
-      { id: "ledger-all-entries", label: "全部流水", icon: ReceiptText },
-    ];
-  }, [rows.loading, rows.data, pendingCount]);
-  usePageAnchors(ledgerAnchors, "ledger");
 
   const reloadLedger = () => {
     invalidateQueryCache();

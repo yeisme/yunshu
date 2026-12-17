@@ -20,7 +20,6 @@ import {
   Plus,
   RotateCcw,
   SlidersHorizontal,
-  Compass,
   Target,
   Timer,
   TrendingUp,
@@ -41,15 +40,11 @@ import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { useIsMobile } from "@/lib/use-mobile";
 import { ICONS } from "@/lib/icons";
 import { daysBetween, money, percent } from "@/lib/format";
-import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import {
   EVENT_OPEN_GOALS_TIMELINE,
   GOALS_TAB_STORAGE_KEY,
-  TIMELINE_BUCKET_META,
-  TIMELINE_BUCKET_ORDER,
-  type TimelineBucketId,
 } from "@/lib/timeline-events";
-import { EVENT_OPEN_CREATE_GOAL } from "@/components/yunshu/FloatingQuickDock";
+import { EVENT_OPEN_CREATE_GOAL } from "@/lib/shortcuts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
@@ -1403,7 +1398,6 @@ export default function GoalsPage() {
   const [liveMsg, setLiveMsg] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [highlightedGoalId, setHighlightedGoalId] = useState<string | null>(null);
-  const [visibleTimelineBuckets, setVisibleTimelineBuckets] = useState<readonly TimelineBucketId[]>([]);
 
   useEffect(() => {
     const onOpenCreate = () => {
@@ -1467,58 +1461,6 @@ export default function GoalsPage() {
   }, [plannerGoals, persistedById, persisted.items]);
 
   const effectiveGoals = plannerGoals;
-
-  const hasGoalAnchorsData = Boolean(
-    goals.data && !(goals.data.goals.length === 0 && goals.data.achieved.length === 0),
-  );
-  const hasActivePlannerGoals = useMemo(
-    () =>
-      (goals.data?.goals ?? []).some((g) => {
-        return !isGoalArchivedStatus(g.status || "active");
-      }),
-    [goals.data?.goals],
-  );
-  const hasArchivedGoals = useMemo(
-    () => allSnapshots.some((g) => isGoalArchivedStatus(g.status)),
-    [allSnapshots],
-  );
-
-  const goalAnchors = useMemo<readonly PageAnchorItem[]>(() => {
-    if (!hasGoalAnchorsData) return [];
-    const list: PageAnchorItem[] = [{ id: "goals-surplus", label: "结余基线", icon: Coins }];
-    if (hasActivePlannerGoals) {
-      list.push({ id: "goals-coordinate", label: "多目标统筹", icon: Layers });
-      list.push({ id: "goals-active", label: "进行中", icon: Target });
-    }
-    if (hasArchivedGoals) {
-      list.push({ id: "goals-achieved", label: "已达成", icon: Trophy });
-    }
-    return list;
-  }, [hasGoalAnchorsData, hasActivePlannerGoals, hasArchivedGoals]);
-
-  const timelineAnchors = useMemo<readonly PageAnchorItem[]>(() => {
-    if (visibleTimelineBuckets.length === 0) return [];
-    const visibleSet = new Set(visibleTimelineBuckets);
-    const list: PageAnchorItem[] = [{ id: "timeline-dashboard", label: "概览", icon: Compass }];
-    const bucketIcons: Record<TimelineBucketId, typeof AlertTriangle> = {
-      overdue: AlertTriangle,
-      today_week: Timer,
-      month: CalendarRange,
-      upcoming: CalendarClock,
-      archive: Archive,
-    };
-    for (const bucketId of TIMELINE_BUCKET_ORDER) {
-      if (!visibleSet.has(bucketId)) continue;
-      list.push({
-        id: `timeline-bucket-${bucketId}`,
-        label: TIMELINE_BUCKET_META[bucketId].shortLabel,
-        icon: bucketIcons[bucketId],
-      });
-    }
-    return list;
-  }, [visibleTimelineBuckets]);
-
-  usePageAnchors(activeTab === "planner" ? goalAnchors : timelineAnchors, `goals-${activeTab}`);
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
     let nextIdx = idx;
@@ -1665,7 +1607,6 @@ export default function GoalsPage() {
             asOfYmd={asOf}
             dataset={info?.dataset}
             version={version}
-            onVisibleBucketsChange={setVisibleTimelineBuckets}
           />
         </div>
       ) : (

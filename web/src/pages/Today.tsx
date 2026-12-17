@@ -43,7 +43,6 @@ import {
 } from "@/mygo";
 import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
-import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { EVENT_OPEN_QUICK_ENTRY } from "@/lib/shortcuts";
 import { money, moneyCompact, mmdd, timeHM } from "@/lib/format";
@@ -1379,20 +1378,6 @@ export default function TodayPage() {
     valuations.data && valuations.data + " 项资产估值已过期，建议盘点更新",
     ...(screen?.warnings ?? []),
   ].filter(Boolean).slice(0, 2);
-
-  const todayAnchors = useMemo<readonly PageAnchorItem[]>(
-    () =>
-      !today.loading && !onboarding.visible
-        ? [
-            { id: "today-overview", label: "今日总览", icon: Wallet },
-            { id: "today-trend", label: "消费趋势", icon: TrendingUp },
-            { id: "today-todo", label: "分类与待办", icon: ListChecks },
-            { id: "today-recent", label: "最近流水", icon: Clock3 },
-          ]
-        : [],
-    [today.loading, onboarding.visible],
-  );
-  usePageAnchors(todayAnchors, "today");
 
   if (today.loading && !today.data) {
     return (

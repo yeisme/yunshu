@@ -309,19 +309,6 @@ export function computeStaggerDelay(index: number, count: number, opts: StaggerD
   return Math.round(baseMs + Math.min(maxMs, rank * stepMs));
 }
 
-/** 2D 磁吸位移：指针进入半径内时返回平滑偏移量（px）。 */
-export function computeMagneticPull2D(
-  dx: number,
-  dy: number,
-  radius = 64,
-  strength = 0.35,
-): { x: number; y: number; active: boolean } {
-  const dist = Math.hypot(dx, dy);
-  if (dist >= radius || radius <= 0) return { x: 0, y: 0, active: false };
-  const falloff = (1 - dist / radius) * strength;
-  return { x: dx * falloff, y: dy * falloff, active: true };
-}
-
 /** 归一化坐标 [-1, 1] → 3D 卡片倾角与高光坐标（百分比 0..100）。 */
 export function computeTilt3D(
   normX: number,
@@ -336,12 +323,4 @@ export function computeTilt3D(
     glareX: Number(((nx + 1) * 50).toFixed(1)),
     glareY: Number(((ny + 1) * 50).toFixed(1)),
   };
-}
-
-/** macOS Dock 邻近余弦放大曲线：距离中心越近缩放越大，超出半径回落为 1。 */
-export function computeDockScale(distancePx: number, maxScale = 1.45, radiusPx = 120): number {
-  const d = Math.abs(distancePx);
-  if (d >= radiusPx || radiusPx <= 0 || maxScale <= 1) return 1;
-  const wave = 0.5 * (1 + Math.cos((Math.PI * d) / radiusPx));
-  return Number((1 + (maxScale - 1) * wave).toFixed(4));
 }

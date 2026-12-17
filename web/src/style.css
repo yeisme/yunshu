@@ -995,19 +995,8 @@ html {
 }
 
 /* ============================================================================================
-   M5: Dock, Undo Toast & Native Proxy Motion/Status Primitives
+   M5: Undo Toast & Native Proxy Motion/Status Primitives
    ============================================================================================ */
-@keyframes ys-dock-enter {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
 @keyframes ys-toast-enter {
   from {
     opacity: 0;
@@ -1017,11 +1006,6 @@ html {
     opacity: 1;
     transform: translateY(0);
   }
-}
-
-.ys-dock-panel {
-  animation: ys-dock-enter var(--m-in) var(--m-ease-enter) both;
-  transition: transform var(--m-in) var(--m-ease), opacity var(--m-in) var(--m-ease);
 }
 
 .ys-toast-enter {
@@ -1036,7 +1020,6 @@ html {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ys-dock-panel,
   .ys-toast-enter,
   .ys-undo-progress {
     animation: none !important;
@@ -2843,50 +2826,12 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
 
 /* ---------------- Open-Source Motion Kit Keyframes ---------------- */
 
-@keyframes ys-ripple-expand {
-  0% {
-    transform: scale(0.08);
-    opacity: 0.28;
-  }
-  100% {
-    transform: scale(1);
-    opacity: 0;
-  }
-}
-
-.ys-ripple-wave {
-  background: radial-gradient(circle, color-mix(in oklab, var(--primary) 26%, transparent) 0%, transparent 70%);
-  animation: ys-ripple-expand 500ms var(--ease-out-quart) forwards;
-}
-
 .ys-tilt-glare {
   background: radial-gradient(
     circle 220px at var(--glare-x, 50%) var(--glare-y, 50%),
     color-mix(in oklab, var(--foreground) 11%, transparent),
     transparent 72%
   );
-}
-
-.ys-spotlight-glow {
-  background: radial-gradient(
-    var(--spot-r, 240px) circle at var(--spot-x, 50%) var(--spot-y, 50%),
-    color-mix(in oklab, var(--primary) 13%, transparent),
-    transparent 70%
-  );
-}
-
-.ys-tm-shimmer[data-active="true"] {
-  background-image: linear-gradient(
-    110deg,
-    var(--primary) 0%,
-    var(--primary) 38%,
-    var(--foreground) 50%,
-    var(--primary) 62%,
-    var(--primary) 100%
-  );
-  background-size: 260% 100%;
-  -webkit-text-fill-color: transparent;
-  animation: ys-tm-shimmer 3.2s var(--m-ease) infinite;
 }
 
 .ys-tm-sweep {
@@ -2935,95 +2880,6 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
     black calc(100% - var(--fade-right, 0px)),
     transparent
   );
-}
-
-@keyframes ys-lm-stagger-in {
-  from {
-    opacity: 0;
-    transform: var(--lm-from, translate3d(0, 10px, 0));
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.ys-lm-stagger-item {
-  animation: ys-lm-stagger-in 320ms var(--ease-out-quart) both;
-}
-
-@keyframes ys-lm-marquee-scroll {
-  from {
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    transform: translate3d(-50%, 0, 0);
-  }
-}
-
-.ys-lm-marquee-track {
-  animation: ys-lm-marquee-scroll 14s linear infinite;
-}
-
-:root[data-motion="reduced"] .ys-lm-stagger-item,
-:root[data-motion="reduced"] .ys-lm-marquee-track {
-  animation: none !important;
-  transform: none !important;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ys-lm-stagger-item,
-  .ys-lm-marquee-track {
-    animation: none !important;
-    transform: none !important;
-  }
-}
-
-@keyframes ys-glass-sheen-sweep {
-  0% {
-    transform: translate3d(-120%, 0, 0) skewX(-20deg);
-    opacity: 0;
-  }
-  20% {
-    opacity: 0.55;
-  }
-  100% {
-    transform: translate3d(220%, 0, 0) skewX(-20deg);
-    opacity: 0;
-  }
-}
-
-.ys-glass-sheen {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in oklab, var(--foreground) 12%, transparent) 50%,
-    transparent 100%
-  );
-  width: 45%;
-  transform: translate3d(-120%, 0, 0) skewX(-20deg);
-  opacity: 0;
-}
-
-.group:hover .ys-glass-sheen,
-.ys-glass-sheen-active {
-  animation: ys-glass-sheen-sweep 760ms var(--ease-out-quart) forwards;
-}
-
-@keyframes ys-breathing-halo-kf {
-  0%, 100% {
-    transform: scale(0.95);
-    opacity: 0.28;
-  }
-  50% {
-    transform: scale(1.22);
-    opacity: 0.06;
-  }
-}
-
-.ys-breathing-halo {
-  border: 1.5px solid var(--ys-halo-color, var(--primary));
-  animation: ys-breathing-halo-kf 2.4s ease-in-out infinite;
 }
 
 @keyframes ys-svg-draw {
@@ -3082,41 +2938,6 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
 
 .ys-dot-ping {
   animation: ys-dot-ping-kf 1.6s var(--ease-out-quart) infinite;
-}
-
-@keyframes ys-progress-glint-kf {
-  0% {
-    opacity: 0.25;
-  }
-  50% {
-    opacity: 0.75;
-  }
-  100% {
-    opacity: 0.25;
-  }
-}
-
-.ys-progress-glint {
-  background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--background) 55%, transparent));
-  animation: ys-progress-glint-kf 1.4s ease-in-out infinite;
-}
-
-@keyframes ys-confetti-kf {
-  0% {
-    transform: translate3d(0, 0, 0) rotate(0deg) scale(0.8);
-    opacity: 1;
-  }
-  80% {
-    opacity: 0.9;
-  }
-  100% {
-    transform: translate3d(var(--tx, 0px), var(--ty, -32px), 0) rotate(var(--rot, 90deg)) scale(0.4);
-    opacity: 0;
-  }
-}
-
-.ys-confetti-piece {
-  animation: ys-confetti-kf 780ms var(--ease-out-quart) forwards;
 }
 
 @keyframes ys-beacon-kf {
@@ -3199,16 +3020,11 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
   animation: ys-success-flash-kf 660ms var(--ease-out-quart);
 }
 
-:root[data-motion="reduced"] .ys-ripple-wave,
-:root[data-motion="reduced"] .ys-glass-sheen,
-:root[data-motion="reduced"] .ys-breathing-halo,
 :root[data-motion="reduced"] .ys-svg-draw-check,
 :root[data-motion="reduced"] .ys-svg-draw-cross-1,
 :root[data-motion="reduced"] .ys-svg-draw-cross-2,
 :root[data-motion="reduced"] .ys-check-pop,
 :root[data-motion="reduced"] .ys-dot-ping,
-:root[data-motion="reduced"] .ys-progress-glint,
-:root[data-motion="reduced"] .ys-confetti-piece,
 :root[data-motion="reduced"] .ys-beacon-ring,
 :root[data-motion="reduced"] .ys-skeleton-wave::after,
 :root[data-motion="reduced"] .ys-shake-error,
@@ -3218,16 +3034,11 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ys-ripple-wave,
-  .ys-glass-sheen,
-  .ys-breathing-halo,
   .ys-svg-draw-check,
   .ys-svg-draw-cross-1,
   .ys-svg-draw-cross-2,
   .ys-check-pop,
   .ys-dot-ping,
-  .ys-progress-glint,
-  .ys-confetti-piece,
   .ys-beacon-ring,
   .ys-skeleton-wave::after,
   .ys-shake-error,
@@ -3456,30 +3267,6 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
 }
 
 /* 周期与目标：点击切换 3D 翻牌落位与模块入场动效 */
-@keyframes ys-deck-arrive-next {
-  0% {
-    filter: brightness(0.96);
-  }
-  45% {
-    filter: brightness(1.03);
-  }
-  100% {
-    filter: brightness(1);
-  }
-}
-
-@keyframes ys-deck-arrive-prev {
-  0% {
-    filter: brightness(0.96);
-  }
-  45% {
-    filter: brightness(1.03);
-  }
-  100% {
-    filter: brightness(1);
-  }
-}
-
 .ys-deck-arrive-next > .ys-ticket {
   animation: ys-deck-card-settle-next 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
