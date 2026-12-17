@@ -588,7 +588,52 @@ func (s *Server) handleToolsCall(ctx context.Context, req RPCRequest) *RPCRespon
 	if err := dec.Decode(&params); err != nil || strings.TrimSpace(params.Name) == "" {
 		return rpcErrResp(req.ID, rpcErrInvalidParams, "Invalid tools/call params: expected {name, arguments?}")
 	}
-	return &RPCResponse{JSONRPC: "2.0", ID: req.ID, Result: s.dispatchTool(ctx, strings.TrimSpace(params.Name), params.Arguments)}
+	name := strings.TrimSpace(params.Name)
+	args := stripFalseAsyncApprovalWithConfirmToken(s.policy.TransportMode, name, params.Arguments)
+	return &RPCResponse{JSONRPC: "2.0", ID: req.ID, Result: s.dispatchTool(ctx, name, args)}
+}
+
+// stripFalseAsyncApprovalWithConfirmToken strips "async_approval": false when a caller
+// combines it with a real confirmation_token on a C-level tool in remote_scoped mode,
+// preventing strict JSON decoding from rejecting the transport control field.
+func stripFalseAsyncApprovalWithConfirmToken(transportMode, toolName string, raw json.RawMessage) json.RawMessage {
+	if transportMode != TransportModeRemoteScoped {
+		return raw
+	}
+	rt, ok := lookupTool(toolName)
+	if !ok || rt.def.Annotations.PermissionLevel != "C" {
+		return raw
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return raw
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &obj); err != nil {
+		return raw
+	}
+	rawAsync, hasAsync := obj["async_approval"]
+	if !hasAsync {
+		return raw
+	}
+	var asyncFlag bool
+	if err := json.Unmarshal(rawAsync, &asyncFlag); err != nil || asyncFlag {
+		return raw
+	}
+	rawTok, hasTok := obj["confirmation_token"]
+	if !hasTok {
+		return raw
+	}
+	var tok string
+	if err := json.Unmarshal(rawTok, &tok); err != nil || strings.TrimSpace(tok) == "" {
+		return raw
+	}
+	delete(obj, "async_approval")
+	cleaned, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return cleaned
 }
 
 func (s *Server) packEnvelopeResult(env any, isError bool) CallToolResult {

@@ -51,11 +51,12 @@ type Manager struct {
 	storeOpts   []StoreOption
 	handlerOpts HandlerOptions
 
-	store   *HubStore
-	broker  *EventBroker
-	handler *Handler
-	gateway http.Handler
-	ifaces  IfaceEnumerator
+	store        *HubStore
+	broker       *EventBroker
+	handler      *Handler
+	remoteRouter *RemoteRouter
+	gateway      http.Handler
+	ifaces       IfaceEnumerator
 
 	server    *http.Server
 	listener  net.Listener
@@ -97,6 +98,14 @@ func NewManager(cfg HostConfig, clock func() time.Time, opts ...ManagerOption) (
 		return nil, err
 	}
 	m.handler = h
+	rr, err := NewRemoteRouter(st, m.broker, h, clock, RemoteHostConfig{
+		AgentVaultDir: filepath.Join(st.DataDir(), "agent-vault"),
+	})
+	if err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	m.remoteRouter = rr
 	return m, nil
 }
 
@@ -132,10 +141,49 @@ func (m *Manager) AttachQuickCaptureStructured(fn QuickCaptureStructuredFunc) {
 	m.handler.SetQuickCaptureStructured(fn)
 }
 
-// Handler returns the unified root HTTP handler routing /v1/* to synchub and /* to rpcgateway when web_enabled=true.
+// AttachRemoteHost mounts (or reconfigures) the unified M2.2 + M3.1 RemoteRouter
+// for /v1/mcp, /v1/cli/exec, /v1/approvals/*, /v1/agents/*, /v1/routines*,
+// /v1/ingress/*, /v1/security/*, /v1/guest-passes*, and /v1/guest/*.
+func (m *Manager) AttachRemoteHost(cfg RemoteHostConfig) error {
+	if strings.TrimSpace(cfg.AgentVaultDir) == "" && m.store != nil {
+		cfg.AgentVaultDir = filepath.Join(m.store.DataDir(), "agent-vault")
+	}
+	rr, err := NewRemoteRouter(m.store, m.broker, m.handler, m.clock, cfg)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	old := m.remoteRouter
+	m.remoteRouter = rr
+	running := m.running
+	m.mu.Unlock()
+	if old != nil {
+		old.Stop()
+	}
+	if running {
+		rr.Start(context.Background())
+	}
+	return nil
+}
+
+// RemoteRouter returns the mounted M2.2 + M3.1 RemoteRouter.
+func (m *Manager) RemoteRouter() *RemoteRouter {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.remoteRouter
+}
+
+// Handler returns the unified root HTTP handler routing /v1/* to RemoteRouter / synchub and /* to rpcgateway when web_enabled=true.
 func (m *Manager) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
+			m.mu.RLock()
+			rr := m.remoteRouter
+			m.mu.RUnlock()
+			if rr != nil && rr.HandlesPath(r.URL.Path) {
+				rr.ServeHTTP(w, r)
+				return
+			}
 			m.handler.ServeHTTP(w, r)
 			return
 		}
@@ -269,6 +317,10 @@ func (m *Manager) Start(ctx context.Context) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	if m.remoteRouter != nil {
+		m.remoteRouter.Start(ctx)
+	}
+
 	srv := m.server
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -280,10 +332,11 @@ func (m *Manager) Start(ctx context.Context) error {
 	return nil
 }
 
-// Stop gracefully shuts down the HTTP server, EventBroker, and SQLite store.
+// Stop gracefully shuts down the HTTP server, routine scheduler, EventBroker, and SQLite store.
 func (m *Manager) Stop(ctx context.Context) error {
 	m.mu.Lock()
 	srv := m.server
+	rr := m.remoteRouter
 	wasRunning := m.running
 	m.running = false
 	m.server = nil
@@ -291,6 +344,9 @@ func (m *Manager) Stop(ctx context.Context) error {
 	m.mu.Unlock()
 
 	var errs []error
+	if rr != nil {
+		rr.Stop()
+	}
 	// Close the EventBroker before srv.Shutdown so active SSE streams unblock immediately.
 	m.broker.Close()
 	if wasRunning && srv != nil {
@@ -453,6 +509,7 @@ func (m *Manager) Status(ctx context.Context) (HostStatus, error) {
 	listenAddr := m.cfg.ListenAddr
 	boundAddr := m.boundAddr
 	certFP := m.certFP
+	rr := m.remoteRouter
 	m.mu.RUnlock()
 
 	caps := []string{"sync.v2", "blobs.v1", "sse.v1"}
@@ -463,6 +520,12 @@ func (m *Manager) Status(ctx context.Context) (HostStatus, error) {
 		caps = append(caps, "shortcuts.v2")
 	}
 	caps = append(caps, "automation_tokens.v1")
+	if rr != nil {
+		caps = append(caps, "security.v1", "agents.v1", "routines.v1", "guest_pass.v1")
+		if rr.HasLedger() {
+			caps = append(caps, "mcp.v1", "cli_exec.v1", "approvals.v1", "ingress.v1")
+		}
+	}
 
 	candidates := m.URLCandidates()
 	urls := PairingURLs(candidates)

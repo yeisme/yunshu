@@ -13,6 +13,7 @@ import (
 	"yunshu/internal/app"
 	"yunshu/internal/importsvc"
 	"yunshu/internal/model"
+	"yunshu/internal/store"
 	"yunshu/internal/synchub"
 )
 
@@ -73,10 +74,42 @@ func (s *Service) openSyncHostManagerLocked(cfg synchub.HostConfig) (*synchub.Ma
 	}
 	mgr.HubHandler().Approval().SetRequired(cfg.RequirePairApproval)
 	mgr.AttachShortcutsQuickCapture(s.shortcutsQuickCaptureHandler())
+	if rerr := s.attachSyncHostRemoteRouter(mgr); rerr != nil {
+		_ = mgr.Stop(context.Background())
+		return nil, rerr
+	}
 	s.syncHostMgr = mgr
 	s.syncHostCfg = cfg
 	s.syncHostGWBound = false
 	return mgr, nil
+}
+
+func (s *Service) attachSyncHostRemoteRouter(mgr *synchub.Manager) error {
+	if mgr == nil {
+		return nil
+	}
+	vaultDir := ""
+	if s.agentVaultDir != nil {
+		if d, err := s.agentVaultDir(); err == nil {
+			vaultDir = d
+		}
+	}
+	return mgr.AttachRemoteHost(synchub.RemoteHostConfig{
+		LedgerProvider: func(ctx context.Context) (*app.App, *store.Store, error) {
+			st, err := s.rt.Store()
+			if err != nil || st == nil {
+				return nil, nil, err
+			}
+			a := app.New(st,
+				app.WithClock(s.rt.Clock()),
+				app.WithLogger(s.logs().Logger("app")),
+				app.WithConfig(appConfig),
+			)
+			return a, st, nil
+		},
+		AgentVaultDir: vaultDir,
+		ProxyDir:      s.resolveSyncHubDir(),
+	})
 }
 
 func (s *Service) ensureSyncHostManager(createIfMissing bool) (*synchub.Manager, error) {
@@ -247,6 +280,9 @@ func (s *Service) SyncHostStart(ctx context.Context, req SyncHostStartRequest) (
 		s.syncHostCfg = cfg
 		mgr.HubHandler().Approval().SetRequired(cfg.RequirePairApproval)
 		mgr.AttachShortcutsQuickCapture(s.shortcutsQuickCaptureHandler())
+		if mgr.RemoteRouter() == nil || !mgr.RemoteRouter().HasLedger() {
+			err = s.attachSyncHostRemoteRouter(mgr)
+		}
 	} else {
 		mgr, err = s.openSyncHostManagerLocked(cfg)
 	}

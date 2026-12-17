@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"yunshu/internal/app"
 	"yunshu/internal/desktop"
 	"yunshu/internal/importsvc"
 	"yunshu/internal/model"
@@ -307,6 +308,28 @@ func cmdServe(ctx context.Context, args []string, cfg runConfig) int {
 			return 1
 		}
 		mgr.AttachShortcutsQuickCapture(qcFn)
+		if rerr := mgr.AttachRemoteHost(synchub.RemoteHostConfig{
+			LedgerProvider: func(ctx context.Context) (*app.App, *store.Store, error) {
+				curSt, serr := ledgerProv.Store()
+				if serr != nil || curSt == nil {
+					return nil, nil, serr
+				}
+				a := app.New(curSt, app.WithClock(cfg.clock), app.WithConfig(app.Config{
+					DefaultCurrency:   "CNY",
+					DefaultEntrypoint: "ui",
+					DefaultActorType:  "user",
+					DefaultActorID:    "yunshud-owner",
+				}))
+				return a, curSt, nil
+			},
+			AgentVaultDir: ledgerProv.AgentVaultDir(),
+			DBPath:        ledgerProv.DefaultDBPath(),
+			ProxyDir:      *dataDir,
+		}); rerr != nil {
+			_ = mgr.Stop(context.Background())
+			fmt.Fprintf(cfg.stderr, "error wiring remote host router: %v\n", rerr)
+			return 1
+		}
 
 		if *enableWeb {
 			gw, gerr := rpcgateway.New(ledgerProv, rpcgateway.GatewayOptions{
