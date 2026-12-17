@@ -82,7 +82,28 @@ import {
   type KeymapPlatform,
 } from "@/lib/keymap";
 import { useWorkspace } from "@/lib/go";
-import { isNativeMyGo } from "@/lib/go-rpc";
+import {
+  EVENT_APPROVAL_UPDATED,
+  EVENT_DEVICE_LOGIN_REQUESTED,
+  getRpcAccessToken,
+  getRpcBaseUrl,
+  isNativeMyGo,
+  subscribeWorkspaceEvents,
+  type ApprovalUpdatedEventPayload,
+  type DeviceLoginRequestedEventPayload,
+} from "@/lib/go-rpc";
+import {
+  beginPasskeyStepUp,
+  decideDeviceLogin,
+  getPasskeyAssertion,
+  listApprovals,
+  type PasskeyAssertionPayload,
+} from "@/lib/remote-auth";
+import type {
+  DeviceLoginApprovePayload,
+  DeviceLoginNetworkZone,
+  DeviceLoginRequestItem,
+} from "@/components/yunshu/sync/TrustedDeviceApproveSheet";
 import { cn } from "@/lib/utils";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
 import { MobileInstallPromptCard } from "@/components/yunshu/mobile/InstallGuideSheet";
@@ -94,6 +115,9 @@ const GlobalSearchPalette = lazy(() => import("@/components/yunshu/search/Global
 const ShortcutHelpDialog = lazy(() => import("@/components/yunshu/ShortcutHelpDialog").then(m => ({ default: m.ShortcutHelpDialog })));
 const MobileQuickEntrySheet = lazy(() => import("@/components/yunshu/mobile/MobileQuickEntrySheet").then(m => ({ default: m.MobileQuickEntrySheet })));
 const PwaAuthGate = lazy(() => import("@/components/yunshu/sync/PwaAuthGate").then(m => ({ default: m.PwaAuthGate })));
+const TrustedDeviceApproveSheet = lazy(() =>
+  import("@/components/yunshu/sync/TrustedDeviceApproveSheet").then(m => ({ default: m.TrustedDeviceApproveSheet })),
+);
 
 const TodayPage = lazy(() => import("@/pages/Today"));
 const AssetsPage = lazy(() => import("@/pages/AssetsLiabilities"));
@@ -779,6 +803,98 @@ export default function App() {
 
   const [mobileQuickEntryOpen, setMobileQuickEntryOpen] = useState(false);
   const [mobileQuickPrefill, setMobileQuickPrefill] = useState<MobileQuickEntryPrefill | null>(null);
+  const [deviceLoginRequest, setDeviceLoginRequest] = useState<DeviceLoginRequestItem | null>(null);
+  const [deviceApproveOpen, setDeviceApproveOpen] = useState(false);
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
+
+  const resolveActiveHubBaseUrl = useCallback(() => {
+    return getRpcBaseUrl() || hostStatus?.urls?.[0] || syncStatus?.hub_url || "";
+  }, [hostStatus?.urls, syncStatus?.hub_url]);
+
+  useEffect(() => {
+    const toZone = (raw?: string): DeviceLoginNetworkZone => {
+      const z = (raw ?? "").trim().toLowerCase();
+      if (z === "loopback" || z === "lan" || z === "tailscale" || z === "public") return z;
+      return "public";
+    };
+    const onDeviceLoginRequested = (ev: Event) => {
+      const detail = (ev as CustomEvent<DeviceLoginRequestedEventPayload | undefined>).detail;
+      if (!detail || !detail.request_id) return;
+      setDeviceLoginRequest({
+        requestId: detail.request_id,
+        deviceName: detail.device_name || "未命名设备",
+        platform: detail.platform || "web",
+        networkZone: toZone(detail.network_zone),
+        requestedScope: detail.requested_scope || "标准账本会话",
+        userCode: detail.user_code || "",
+        clientIp: detail.client_ip || "未知",
+        userAgent: detail.user_agent || "未知",
+        createdAt: detail.created_at,
+        expiresAt: detail.expires_at,
+        requirePasskey: detail.require_passkey,
+      });
+      setDeviceApproveOpen(true);
+    };
+    const onApprovalUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<ApprovalUpdatedEventPayload | undefined>).detail;
+      if (typeof detail?.pending_count === "number" && Number.isFinite(detail.pending_count)) {
+        setPendingApprovalsCount(Math.max(0, Math.round(detail.pending_count)));
+        return;
+      }
+      const baseUrl = resolveActiveHubBaseUrl();
+      void listApprovals(
+        { baseUrl, accessToken: getRpcAccessToken() },
+        { state: "pending", limit: 50 },
+      )
+        .then((res) => {
+          setPendingApprovalsCount(res.approvals?.length ?? 0);
+        })
+        .catch(() => {
+          if (detail?.kind === "requested") {
+            setPendingApprovalsCount((prev) => prev + 1);
+          } else if (detail?.kind === "decided") {
+            setPendingApprovalsCount((prev) => Math.max(0, prev - 1));
+          }
+        });
+    };
+    window.addEventListener(EVENT_DEVICE_LOGIN_REQUESTED, onDeviceLoginRequested);
+    window.addEventListener(EVENT_APPROVAL_UPDATED, onApprovalUpdated);
+    return () => {
+      window.removeEventListener(EVENT_DEVICE_LOGIN_REQUESTED, onDeviceLoginRequested);
+      window.removeEventListener(EVENT_APPROVAL_UPDATED, onApprovalUpdated);
+    };
+  }, [resolveActiveHubBaseUrl]);
+
+  // 桌面原生模式启用宿主机或已配对中枢时，订阅 SSE 实时接收设备授权与异步审批通知。
+  useEffect(() => {
+    if (!isNativeMyGo()) return;
+    const hubOrigin = hostStatus?.running ? hostStatus.urls?.[0] : syncStatus?.hub_url;
+    if (!hubOrigin) return;
+    return subscribeWorkspaceEvents(() => {}, { baseUrl: hubOrigin });
+  }, [hostStatus?.running, hostStatus?.urls, syncStatus?.hub_url]);
+
+  const handleDeviceLoginDecide = useCallback(
+    async (payload: DeviceLoginApprovePayload) => {
+      await decideDeviceLogin(
+        { baseUrl: resolveActiveHubBaseUrl(), accessToken: getRpcAccessToken() },
+        {
+          request_id: payload.requestId,
+          decision: payload.decision,
+          user_code: payload.confirmedCode,
+          passkey_assertion: payload.passkeyAssertion as PasskeyAssertionPayload | undefined,
+        },
+      );
+    },
+    [resolveActiveHubBaseUrl],
+  );
+
+  const handleDeviceLoginPasskeyStepUp = useCallback(async () => {
+    const begin = await beginPasskeyStepUp({
+      baseUrl: resolveActiveHubBaseUrl(),
+      accessToken: getRpcAccessToken(),
+    });
+    return getPasskeyAssertion(begin.publicKey);
+  }, [resolveActiveHubBaseUrl]);
 
   useEffect(() => {
     const parseQuickHash = () => {
@@ -1348,6 +1464,17 @@ export default function App() {
                     aria-hidden="true"
                   />
                   {!sidebarCollapsed && <span className="truncate">{n.label}</span>}
+                  {n.route === "agents" && pendingApprovalsCount > 0 && (
+                    <span
+                      data-testid="nav-agents-approval-badge"
+                      className={cn(
+                        "num rounded-full bg-warning-bg px-1.5 py-0.5 text-2xs leading-none font-semibold text-warning",
+                        sidebarCollapsed ? "absolute top-1 right-1" : "ml-auto shrink-0",
+                      )}
+                    >
+                      {pendingApprovalsCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1560,7 +1687,7 @@ export default function App() {
         primary={MOBILE_PRIMARY}
         route={route}
         moreOpen={moreOpen}
-        moreBadge={openConflictsCount}
+        moreBadge={openConflictsCount + pendingApprovalsCount}
         onNavigate={goMobile}
         onOpenMore={() => setMoreOpen(true)}
         onOpenSearch={() => setSearchOpen(true)}
@@ -1570,7 +1697,14 @@ export default function App() {
         onOpenChange={setMoreOpen}
         items={NAV}
         route={route}
-        badges={openConflictsCount > 0 ? { settings: openConflictsCount } : undefined}
+        badges={
+          openConflictsCount > 0 || pendingApprovalsCount > 0
+            ? {
+                ...(openConflictsCount > 0 ? { settings: openConflictsCount } : {}),
+                ...(pendingApprovalsCount > 0 ? { agents: pendingApprovalsCount } : {}),
+              }
+            : undefined
+        }
         onNavigate={goMobile}
       >
         <div className="mt-4 flex flex-col gap-2">
@@ -1612,6 +1746,18 @@ export default function App() {
       </MobileMoreDrawer>
       <Suspense fallback={null}>
         {runtimeKind === "web" && <PwaAuthGate />}
+        {deviceLoginRequest && (
+          <TrustedDeviceApproveSheet
+            open={deviceApproveOpen}
+            onOpenChange={(next) => {
+              setDeviceApproveOpen(next);
+              if (!next) setDeviceLoginRequest(null);
+            }}
+            request={deviceLoginRequest}
+            onDecide={handleDeviceLoginDecide}
+            onRequestPasskeyStepUp={handleDeviceLoginPasskeyStepUp}
+          />
+        )}
         {searchMounted && scopeKey && <GlobalSearchPalette key={scopeKey} open={searchOpen}
           onOpenChange={setSearchOpen} onNavigate={path => { location.hash = path; }} />}
         {shortcutHelpOpen && <ShortcutHelpDialog open onOpenChange={setShortcutHelpOpen}

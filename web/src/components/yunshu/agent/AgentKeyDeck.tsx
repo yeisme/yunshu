@@ -19,7 +19,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SubNav, formatList, type SubNavOption } from "@/components/yunshu/kit";
-import type { StampLabel } from "@/components/yunshu/motion/MotionPrimitives";
 import {
   FlipCard,
   GhostDeck,
@@ -353,7 +352,7 @@ export function AgentKeyCardFront({ item, center, now }: AgentKeyCardFrontProps)
       {stamp && (
         <span className="ys-key-stamp-slot" data-testid={center ? "agent-key-card-stamp" : undefined}>
           <Stamp
-            label={stamp as unknown as StampLabel}
+            label={stamp}
             arc={item.stampedAt ?? null}
             size={56}
             animate={Boolean(item.justStamped)}

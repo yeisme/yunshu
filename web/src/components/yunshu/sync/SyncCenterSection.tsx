@@ -8,11 +8,15 @@ import {
   ChevronDown,
   Cloud,
   Copy,
+  Fingerprint,
   GitMerge,
+  Globe,
   KeyRound,
   Laptop,
   LayoutGrid,
   Lock,
+  LogOut,
+  Plus,
   Power,
   QrCode,
   Radio,
@@ -38,10 +42,12 @@ import {
   type SyncStatus,
   type WidgetPrefs,
 } from "@/mygo";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { Notice, Panel } from "@/components/yunshu/kit";
 import { SpatialCard } from "@/components/yunshu/spatial";
 import {
   WidgetGalleryPreview,
@@ -50,7 +56,23 @@ import {
 import { ConflictReviewDrawer } from "@/components/yunshu/sync/ConflictReviewDrawer";
 import { dispatchSyncStateChanged, isSyncPaired } from "@/components/yunshu/sync/SyncStatusPill";
 import { useWorkspace } from "@/lib/go";
+import { getRpcAccessToken, getRpcBaseUrl } from "@/lib/go-rpc";
 import { decodePairingURI, validateHubUrl } from "@/lib/pairing-uri";
+import {
+  beginPasskeyRegister,
+  createPasskeyCredential,
+  deletePasskey,
+  finishPasskeyRegister,
+  formatNetworkZoneLabel,
+  isPasskeySupported,
+  listPasskeys,
+  listSessions,
+  revokeOtherSessions,
+  revokeSession,
+  type PasskeyRecord,
+  type RemoteClientOptions,
+  type SessionRecord,
+} from "@/lib/remote-auth";
 import { cn } from "@/lib/utils";
 
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -235,6 +257,387 @@ function formatShortTime(iso?: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(0, 16);
   return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function formatAuthMethodLabel(method: string): string {
+  switch (method.trim().toLowerCase()) {
+    case "device_approve":
+      return "设备批准";
+    case "passkey":
+      return "Passkey";
+    case "proof":
+      return "零明文口令";
+    default:
+      return method || "会话";
+  }
+}
+
+export async function registerPasskey(
+  options: RemoteClientOptions,
+  label?: string,
+  credentialsContainer?: Pick<CredentialsContainer, "create">,
+): Promise<PasskeyRecord> {
+  const begin = await beginPasskeyRegister(options, label?.trim() ? { label: label.trim() } : undefined);
+  const credential = await createPasskeyCredential(begin.publicKey, {
+    signal: options.signal,
+    credentialsContainer,
+  });
+  return finishPasskeyRegister(options, {
+    challenge_id: begin.challenge_id,
+    credential,
+    label: label?.trim() || undefined,
+  });
+}
+
+export interface ActiveSessionsPasskeysPanelProps {
+  hubBaseUrl?: string;
+  initialSessions?: readonly SessionRecord[];
+  initialPasskeys?: readonly PasskeyRecord[];
+  passkeySupportedOverride?: boolean;
+  disableAutoLoad?: boolean;
+  onAnnounce?: (msg: string) => void;
+}
+
+/**
+ * UI-SYSTEM-V3 安静台面：「活跃会话与 Passkey 钥匙」分区。
+ * 管理远程会话列表、单会话踢出、一键踢出其他会话以及 WebAuthn Passkey 绑定与移除。
+ */
+export function ActiveSessionsPasskeysPanel({
+  hubBaseUrl,
+  initialSessions,
+  initialPasskeys,
+  passkeySupportedOverride,
+  disableAutoLoad = false,
+  onAnnounce,
+}: ActiveSessionsPasskeysPanelProps) {
+  const [sessions, setSessions] = useState<SessionRecord[]>(() => [...(initialSessions ?? [])]);
+  const [passkeys, setPasskeys] = useState<PasskeyRecord[]>(() => [...(initialPasskeys ?? [])]);
+  const [loading, setLoading] = useState(!disableAutoLoad && initialSessions === undefined);
+  const [unavailableHint, setUnavailableHint] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [passkeyLabel, setPasskeyLabel] = useState("");
+
+  const passkeyAvailable = useMemo(() => {
+    if (passkeySupportedOverride !== undefined) return passkeySupportedOverride;
+    const secureOk = typeof window === "undefined" ? true : Boolean(window.isSecureContext);
+    return secureOk && isPasskeySupported();
+  }, [passkeySupportedOverride]);
+
+  const clientOpts = useCallback(
+    (): RemoteClientOptions => ({
+      baseUrl: hubBaseUrl || getRpcBaseUrl(),
+      accessToken: getRpcAccessToken(),
+    }),
+    [hubBaseUrl],
+  );
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setUnavailableHint(null);
+    const opts = clientOpts();
+    try {
+      const [sessRes, pkRes] = await Promise.allSettled([
+        listSessions(opts),
+        listPasskeys(opts),
+      ]);
+      if (sessRes.status === "rejected" && pkRes.status === "rejected") {
+        setUnavailableHint("当前未登录远程中枢会话，通过远程 Web 或宿主机登录后可管理活跃会话与 Passkey。");
+        return;
+      }
+      if (sessRes.status === "fulfilled") setSessions(sessRes.value.sessions ?? []);
+      if (pkRes.status === "fulfilled") setPasskeys(pkRes.value.passkeys ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [clientOpts]);
+
+  useEffect(() => {
+    if (disableAutoLoad) return;
+    void loadAll();
+  }, [disableAutoLoad, loadAll]);
+
+  const otherSessionsCount = useMemo(
+    () => sessions.filter((s) => !s.current && s.status !== "revoked").length,
+    [sessions],
+  );
+
+  const handleRevokeSession = async (session: SessionRecord) => {
+    if (busyKey || session.current) return;
+    setBusyKey(`sess:${session.session_id}`);
+    setError(null);
+    try {
+      await revokeSession(clientOpts(), session.session_id);
+      setSessions((prev) => prev.filter((s) => s.session_id !== session.session_id));
+      onAnnounce?.(`已踢出会话「${session.device_name}」`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRevokeOthers = async () => {
+    if (busyKey || otherSessionsCount === 0) return;
+    setBusyKey("revoke-others");
+    setError(null);
+    try {
+      const res = await revokeOtherSessions(clientOpts());
+      setSessions((prev) => prev.filter((s) => s.current));
+      onAnnounce?.(`已踢出 ${res.revoked_count} 个其他活跃会话`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRegisterPasskey = async () => {
+    if (busyKey || !passkeyAvailable) return;
+    setBusyKey("reg-passkey");
+    setError(null);
+    try {
+      const created = await registerPasskey(clientOpts(), passkeyLabel.trim() || undefined);
+      setPasskeys((prev) => [created, ...prev]);
+      setPasskeyLabel("");
+      onAnnounce?.(`已绑定 Passkey「${created.label || "本机密钥"}」`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDeletePasskey = async (pk: PasskeyRecord) => {
+    if (busyKey) return;
+    setBusyKey(`pk:${pk.credential_id}`);
+    setError(null);
+    try {
+      await deletePasskey(clientOpts(), pk.credential_id);
+      setPasskeys((prev) => prev.filter((item) => item.credential_id !== pk.credential_id));
+      onAnnounce?.(`已移除 Passkey「${pk.label || pk.credential_id}」`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  return (
+    <Panel
+      padding="default"
+      id="sync-sessions-passkeys"
+      data-testid="sync-sessions-passkeys-panel"
+      className="flex flex-col gap-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
+            <Fingerprint className="size-4" strokeWidth={1.75} aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-foreground">活跃会话与 Passkey</h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              查看已授信登录会话并随时踢出异地设备，或绑定 Face ID / Touch ID 实现免密复登与 C 级步进确认。
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {otherSessionsCount > 0 && (
+            <Button
+              type="button"
+              size="xs"
+              variant="destructive"
+              disabled={busyKey !== null}
+              aria-busy={busyKey === "revoke-others" || undefined}
+              data-testid="sync-revoke-other-sessions-btn"
+              onClick={() => void handleRevokeOthers()}
+            >
+              <LogOut className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              踢出其他全部 ({otherSessionsCount})
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={loading}
+            aria-busy={loading || undefined}
+            onClick={() => void loadAll()}
+          >
+            <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            刷新
+          </Button>
+        </div>
+      </div>
+
+      {unavailableHint && (
+        <Notice tone="neutral" title={unavailableHint} testId="sync-sessions-unavailable" />
+      )}
+      {error && <Notice tone="negative" role="alert" title={error} testId="sync-sessions-error" />}
+
+      {/* 活跃会话列表 */}
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-muted-foreground">活跃设备会话</span>
+          <span className="num text-2xs text-muted-foreground">{sessions.length} 个会话</span>
+        </div>
+
+        {loading && sessions.length === 0 ? (
+          <Skeleton className="h-14 w-full rounded-md" />
+        ) : sessions.length === 0 ? (
+          <p className="py-1 text-xs text-muted-foreground" data-testid="sync-sessions-empty">
+            暂无可展示的远端活跃会话。
+          </p>
+        ) : (
+          <ul className="divide-y divide-border-hairline" data-testid="sync-sessions-list">
+            {sessions.map((sess) => (
+              <li
+                key={sess.session_id}
+                data-testid={`sync-session-row-${sess.session_id}`}
+                className="ys-desk-row flex flex-wrap items-center justify-between gap-2 rounded-sm px-2 py-2 text-xs"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-foreground">
+                      <bdi>{sess.device_name || "未命名设备"}</bdi>
+                    </span>
+                    <Badge variant="outline" className="text-2xs">
+                      {platformBadgeLabel(sess.platform)}
+                    </Badge>
+                    <Badge variant="secondary" className="text-2xs">
+                      {formatAuthMethodLabel(sess.auth_method)}
+                    </Badge>
+                    {sess.current && (
+                      <Badge
+                        variant="outline"
+                        className="border-positive/35 bg-positive-bg text-2xs text-positive"
+                      >
+                        当前会话
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="num mt-0.5 flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1">
+                      <Globe className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                      {formatNetworkZoneLabel(sess.network_zone)}
+                    </span>
+                    {sess.client_ip && <span className="font-mono">{sess.client_ip}</span>}
+                    <span>最近活跃 {formatShortTime(sess.last_used_at || sess.last_seen_at || sess.created_at)}</span>
+                  </p>
+                </div>
+
+                {!sess.current && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={busyKey !== null}
+                    aria-busy={busyKey === `sess:${sess.session_id}` || undefined}
+                    data-testid={`sync-revoke-session-${sess.session_id}`}
+                    onClick={() => void handleRevokeSession(sess)}
+                  >
+                    <LogOut className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                    踢出
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {/* Passkey 钥匙列表与注册 */}
+      <div className="flex flex-col gap-2.5 border-t border-border-hairline pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-medium text-muted-foreground">已绑定 Passkey 钥匙</span>
+          <span className="num text-2xs text-muted-foreground">{passkeys.length} 把</span>
+        </div>
+
+        {!passkeyAvailable ? (
+          <Notice
+            tone="warning"
+            title="当前浏览器或非 HTTPS 来源暂不支持注册 Passkey"
+            points={["请在 HTTPS 域名或 localhost 下绑定生物识别钥匙"]}
+            testId="sync-passkey-unsupported"
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <Input
+              aria-label="Passkey 名称（可选）"
+              data-testid="sync-passkey-label-input"
+              value={passkeyLabel}
+              disabled={busyKey !== null}
+              onChange={(e) => setPasskeyLabel(e.target.value)}
+              placeholder="例如：MacBook Touch ID / iPhone Face ID"
+              className="h-8 text-xs"
+            />
+            <Button
+              type="button"
+              size="xs"
+              disabled={busyKey !== null}
+              aria-busy={busyKey === "reg-passkey" || undefined}
+              data-testid="sync-register-passkey-btn"
+              onClick={() => void handleRegisterPasskey()}
+            >
+              <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              绑定 Passkey
+            </Button>
+          </div>
+        )}
+
+        {passkeys.length === 0 ? (
+          <p className="py-1 text-xs text-muted-foreground" data-testid="sync-passkeys-empty">
+            尚未绑定 Passkey；绑定后可一键刷脸/指纹复登及确认远程 C 级审批。
+          </p>
+        ) : (
+          <ul className="divide-y divide-border-hairline" data-testid="sync-passkeys-list">
+            {passkeys.map((pk) => (
+              <li
+                key={pk.credential_id}
+                data-testid={`sync-passkey-row-${pk.credential_id}`}
+                className="ys-desk-row flex flex-wrap items-center justify-between gap-2 rounded-sm px-2 py-2 text-xs"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Fingerprint className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                    <span className="font-medium text-foreground">
+                      <bdi>{pk.label || "Passkey 钥匙"}</bdi>
+                    </span>
+                    {pk.transports && pk.transports.length > 0 && (
+                      <Badge variant="outline" className="font-mono text-2xs">
+                        {pk.transports[0]}
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="num mt-0.5 text-2xs text-muted-foreground">
+                    创建 {formatShortTime(pk.created_at)}
+                    {pk.last_used_at ? ` · 最近使用 ${formatShortTime(pk.last_used_at)}` : ""}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  aria-label={`移除 ${pk.label || pk.credential_id}`}
+                  disabled={busyKey !== null}
+                  aria-busy={busyKey === `pk:${pk.credential_id}` || undefined}
+                  data-testid={`sync-delete-passkey-${pk.credential_id}`}
+                  onClick={() => void handleDeletePasskey(pk)}
+                >
+                  <Trash2 className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Panel>
+  );
 }
 
 export function SyncCenterSection({
@@ -1984,6 +2387,12 @@ export function SyncCenterSection({
           />
         </section>
       )}
+
+      {/* 3D. 安静台面：活跃会话与 Passkey 钥匙管理 */}
+      <ActiveSessionsPasskeysPanel
+        hubBaseUrl={shortcutOrigin || undefined}
+        onAnnounce={onAnnounce}
+      />
 
       <ConflictReviewDrawer
         open={conflictDrawerOpen}

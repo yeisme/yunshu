@@ -5,6 +5,7 @@
 @import "./styles/kit.css";
 @import "./styles/motion.css";
 @import "./styles/shell.css";
+@import "./styles/remote-v3.css";
 
 @keyframes ys-refresh-rotate {
   from { transform: rotate(0deg); }

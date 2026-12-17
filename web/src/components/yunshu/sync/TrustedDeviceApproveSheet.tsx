@@ -24,7 +24,6 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Notice } from "@/components/yunshu/kit";
-import type { StampLabel } from "@/components/yunshu/motion/MotionPrimitives";
 import { FlipCard, ObjectSurface, Stamp } from "@/components/yunshu/objects";
 import { cn } from "@/lib/utils";
 
@@ -468,7 +467,7 @@ export function TrustedDeviceApproveVoucher({
             {stampText && (
               <span className="ys-voucher-stamp-slot" data-testid="device-approve-stamp">
                 <Stamp
-                  label={stampText as unknown as StampLabel}
+                  label={stampText}
                   arc={stampArc}
                   size={64}
                   animate={justDecided}

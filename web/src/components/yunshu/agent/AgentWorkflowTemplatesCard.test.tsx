@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   AgentWorkflowTemplatesCard,
   buildAgentWorkflowTemplates,
+  buildRemoteWorkflowTemplates,
   detectAgentTemplatePlatform,
 } from "./AgentWorkflowTemplatesCard";
 
@@ -114,5 +115,33 @@ describe("AgentWorkflowTemplatesCard", () => {
       .split(/\r?\n/)
       .filter((line) => line.includes(bareToken) && !line.includes("focus-visible:"));
     expect(bareFocusLines).toEqual([]);
+  });
+
+  test("generates Streamable HTTP (/v1/mcp) templates for Claude, Codex, DSH, and remote CLI", () => {
+    const remote = buildRemoteWorkflowTemplates({
+      hubUrl: "https://mac.tail1234.ts.net:8787/",
+      platform: "macos",
+    });
+    expect(remote.map((t) => t.id)).toEqual(["claude", "codex", "feishu-deepseek", "cli-sqlite"]);
+    const claudeCfg = JSON.parse(remote[0]!.snippet) as {
+      mcpServers: { yunshu: { type: string; url: string; headers: { Authorization: string } } };
+    };
+    expect(claudeCfg.mcpServers.yunshu.type).toBe("http");
+    expect(claudeCfg.mcpServers.yunshu.url).toBe("https://mac.tail1234.ts.net:8787/v1/mcp");
+    expect(claudeCfg.mcpServers.yunshu.headers.Authorization.startsWith("Bearer ")).toBe(true);
+    expect(remote[1]!.snippet.includes("https://mac.tail1234.ts.net:8787/v1/mcp")).toBe(true);
+    expect(remote[2]!.snippet.includes("/v1/ingress/capture")).toBe(true);
+    expect(remote[3]!.snippet.includes("yunshu agent worker --hub")).toBe(true);
+
+    const html = renderToStaticMarkup(
+      <AgentWorkflowTemplatesCard
+        defaultTransport="remote"
+        hubUrl="https://mac.tail1234.ts.net:8787"
+      />,
+    );
+    expect(html.includes('data-transport="remote"')).toBe(true);
+    expect(html.includes('data-testid="agent-workflow-transport-local"')).toBe(true);
+    expect(html.includes('data-testid="agent-workflow-transport-remote"')).toBe(true);
+    expect(html.includes("https://mac.tail1234.ts.net:8787/v1/mcp")).toBe(true);
   });
 });

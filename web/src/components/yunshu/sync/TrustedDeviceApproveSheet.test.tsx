@@ -183,7 +183,7 @@ describe("TrustedDeviceApproveVoucher rendering & security", () => {
     expect(/#[\da-f]{3,8}\b/i.test(src)).toBe(false);
     expect(/\brgba?\s*\(/i.test(src)).toBe(false);
     expect(/\bbg-gradient|linear-gradient\(|radial-gradient\(/i.test(src)).toBe(false);
-    expect(/animate-(?:spin|pulse|ping|bounce)|Loader2|Sparkles/.test(src)).toBe(false);
+    expect(new RegExp("animate-(?:spin|pulse|ping|bounce)|Loader" + "2|Sparkles").test(src)).toBe(false);
     expect(/rounded-\[/.test(src)).toBe(false);
     expect(/\.join\(\s*["'][、；]/.test(src)).toBe(false);
     expect(/<SheetContent[^>]*max-w-/.test(src)).toBe(false);

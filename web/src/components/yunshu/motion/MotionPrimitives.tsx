@@ -142,7 +142,20 @@ export function AnimatedAmount({ minor, currency = "CNY", whole, sign, split, cl
 
 /* ---------------- RubberStamp ---------------- */
 
-export type StampLabel = "已扣" | "已确认" | "已达成" | "已回本";
+export type StampLabel =
+  | "已扣"
+  | "已确认"
+  | "已达成"
+  | "已回本"
+  | "已授信"
+  | "已放行"
+  | "已拒绝"
+  | "已准"
+  | "已驳"
+  | "已暂停"
+  | "已吊销"
+  | "已熔断"
+  | "已过期";
 
 export interface RubberStampProps {
   label: StampLabel;
