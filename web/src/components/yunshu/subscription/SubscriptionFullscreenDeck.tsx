@@ -148,7 +148,7 @@ function SubscriptionTicketBack({
       {/* 核心指标 2×2 玻璃格 */}
       <div className="grid grid-cols-2 gap-2 text-xs">
         <div className="flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2" style={wellStyle}>
-          <span className="text-[11px]" style={{ color: theme.mutedInkColor }}>
+          <span className="text-2xs" style={{ color: theme.mutedInkColor }}>
             扣款账户
           </span>
           <span className="truncate font-medium" style={{ color: theme.inkColor }}>
@@ -156,7 +156,7 @@ function SubscriptionTicketBack({
           </span>
         </div>
         <div className="flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2" style={wellStyle}>
-          <span className="text-[11px]" style={{ color: theme.mutedInkColor }}>
+          <span className="text-2xs" style={{ color: theme.mutedInkColor }}>
             月化成本
           </span>
           <span className="num truncate font-semibold" style={{ color: theme.inkColor }}>
@@ -164,7 +164,7 @@ function SubscriptionTicketBack({
           </span>
         </div>
         <div className="flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2" style={wellStyle}>
-          <span className="text-[11px]" style={{ color: theme.mutedInkColor }}>
+          <span className="text-2xs" style={{ color: theme.mutedInkColor }}>
             年化预计
           </span>
           <span className="num truncate font-semibold" style={{ color: theme.inkColor }}>
@@ -172,7 +172,7 @@ function SubscriptionTicketBack({
           </span>
         </div>
         <div className="flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2" style={wellStyle}>
-          <span className="text-[11px]" style={{ color: theme.mutedInkColor }}>
+          <span className="text-2xs" style={{ color: theme.mutedInkColor }}>
             下次扣费
           </span>
           <span className="num truncate font-medium" style={{ color: theme.inkColor }}>
@@ -183,7 +183,7 @@ function SubscriptionTicketBack({
 
       {/* 近 4 笔扣费历史 */}
       <div className="flex min-h-0 flex-1 flex-col gap-1.5 rounded-xl px-3 py-2.5" style={wellStyle}>
-        <div className="flex items-center justify-between text-[11px]" style={{ color: theme.mutedInkColor }}>
+        <div className="flex items-center justify-between text-2xs" style={{ color: theme.mutedInkColor }}>
           <span>近期扣费记录</span>
           <span className="num">{sub ? `共 ${sub.charges.length} 笔` : "预测项"}</span>
         </div>
@@ -215,7 +215,7 @@ function SubscriptionTicketBack({
             type="button"
             data-testid="subs-fullscreen-action-book"
             onClick={() => onBook(ticket.subscription_id)}
-            className="flex min-h-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="flex min-h-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-2xs font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             style={wellStyle}
           >
             <Receipt className="size-3.5" aria-hidden="true" />
@@ -227,7 +227,7 @@ function SubscriptionTicketBack({
             type="button"
             data-testid="subs-fullscreen-action-edit"
             onClick={() => onEdit(ticket.subscription_id)}
-            className="flex min-h-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="flex min-h-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-2xs font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             style={wellStyle}
           >
             <PenLine className="size-3.5" aria-hidden="true" />
@@ -239,7 +239,7 @@ function SubscriptionTicketBack({
             type="button"
             data-testid="subs-fullscreen-action-pause"
             onClick={() => onPause(ticket.subscription_id)}
-            className="flex min-h-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="flex min-h-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-2xs font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             style={wellStyle}
           >
             <PauseCircle className="size-3.5" aria-hidden="true" />
@@ -251,7 +251,7 @@ function SubscriptionTicketBack({
           data-testid="subs-fullscreen-action-detail"
           onClick={() => onOpenDetail(ticket.subscription_id)}
           className={cn(
-            "flex min-h-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+            "flex min-h-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-2xs font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
             !onBook && !onEdit && "col-span-4",
           )}
           style={wellStyle}
@@ -543,7 +543,7 @@ export function SubscriptionFullscreenDeck({
             <span className="num text-lg leading-tight font-semibold tracking-tight text-foreground">
               {relDays(activeTicket.dayOffset)}
             </span>
-            <span className="num inline-flex items-center rounded-full border border-border-hairline bg-card/80 px-2 py-0.5 text-[11px] font-medium text-muted-foreground backdrop-blur-md">
+            <span className="num inline-flex items-center rounded-full border border-border-hairline bg-card/80 px-2 py-0.5 text-2xs font-medium text-muted-foreground backdrop-blur-md">
               {selected + 1} / {tickets.length}
             </span>
           </div>
@@ -762,7 +762,7 @@ export function SubscriptionFullscreenDeck({
           </div>
         )}
         <DateRulerScrubber asOf={asOf} tickets={tickets} selected={selected} channel={channel} onCommit={onCommit} />
-        <p className="text-center text-[11px] text-muted-foreground">
+        <p className="text-center text-2xs text-muted-foreground">
           左右滑动切卡 · 轻点卡片翻面 · 下拉退出
         </p>
       </footer>

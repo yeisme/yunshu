@@ -69,7 +69,7 @@ export function ProfileList({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <p className="break-all text-sm font-medium text-foreground">{profile.name}</p>
-                  <span className="inline-flex w-fit rounded-full border border-border-hairline bg-muted px-1.5 py-0.5 text-[11px] leading-none text-muted-foreground">
+                  <span className="inline-flex w-fit rounded-full border border-border-hairline bg-muted px-1.5 py-0.5 text-2xs leading-none text-muted-foreground">
                     {profileSharingLabel(profile)}
                   </span>
                 </div>

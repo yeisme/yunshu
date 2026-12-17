@@ -20,7 +20,7 @@ function CountBubble({ count, className, testId }: { count: number; className?: 
       aria-hidden="true"
       data-testid={testId}
       className={cn(
-        "num absolute inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-1 text-[11px] leading-none font-semibold text-background",
+        "num absolute inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-1 text-2xs leading-none font-semibold text-background",
         className,
       )}
     >
@@ -95,7 +95,7 @@ export function MobileTabBar<R extends string>({
                   aria-current={active ? "page" : undefined}
                   aria-label={displayLabel !== item.label ? item.label : undefined}
                   onClick={() => onNavigate(r)}
-                  className="mobile-tab ys-dock-tab h-12 text-[11px] leading-none font-medium"
+                  className="mobile-tab ys-dock-tab h-12 text-2xs leading-none font-medium"
                 >
                   <Icon className="size-5 shrink-0" strokeWidth={active ? 2 : 1.6} aria-hidden="true" />
                   <span className="max-w-full truncate">{displayLabel}</span>
@@ -112,7 +112,7 @@ export function MobileTabBar<R extends string>({
               aria-expanded={moreOpen}
               aria-label={moreBadge > 0 ? `${moreBase}，${moreBadge} 条同步冲突未读` : moreBase}
               onClick={onOpenMore}
-              className="mobile-tab ys-dock-tab h-12 text-[11px] leading-none font-medium"
+              className="mobile-tab ys-dock-tab h-12 text-2xs leading-none font-medium"
             >
               <span className="relative inline-flex">
                 <LayoutGrid className="size-5 shrink-0" strokeWidth={inMore ? 2 : 1.6} aria-hidden="true" />

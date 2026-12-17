@@ -490,7 +490,7 @@ export function NetWorthBridgeChart({
               idx === drill.activeIndex ? "border-primary/50 bg-muted/40" : "border-border/80 bg-card",
             )}
           >
-            <span className="text-[11px] text-muted-foreground">{step.label}</span>
+            <span className="text-2xs text-muted-foreground">{step.label}</span>
             <span className={cn("num inline-flex w-fit rounded px-1 py-0.5 text-xs font-semibold", STEP_BADGE_CLS[step.tone])}>
               {money(step.impactMinor, "CNY", { whole: true, sign: !step.isTotal })}
             </span>

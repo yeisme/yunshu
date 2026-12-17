@@ -147,7 +147,7 @@ export function WorkspaceAccountMenu({
         ? profileSharingLabel(active)
         : "";
   const sharingPill = activeSharingLabel ? (
-    <span className="shrink-0 rounded-full border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[11px] leading-none font-medium text-primary">
+    <span className="shrink-0 rounded-full border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-2xs leading-none font-medium text-primary">
       {activeSharingLabel}
     </span>
   ) : null;
@@ -268,7 +268,7 @@ export function WorkspaceAccountMenu({
                   </span>
                 )}
               </span>
-              <span className="flex min-w-0 items-center gap-1.5 text-[11px] leading-tight text-muted-foreground">
+              <span className="flex min-w-0 items-center gap-1.5 text-2xs leading-tight text-muted-foreground">
                 <span
                   aria-hidden="true"
                   className={cn("size-1.5 shrink-0 rounded-full", statusDotClass)}
@@ -321,7 +321,7 @@ export function WorkspaceAccountMenu({
                 </span>
               </div>
               {info && (
-                <p className="num text-[11px] text-muted-foreground">
+                <p className="num text-2xs text-muted-foreground">
                   数据截至 {mmdd(info.as_of)} {timeHM(info.as_of)}
                   {preview ? " · 浏览器快照" : ""}
                 </p>
@@ -417,7 +417,7 @@ export function WorkspaceAccountMenu({
                           ? "本机宿主机运行中"
                           : "本机离线账本"}
                     </p>
-                    <p className="num truncate text-[11px] text-muted-foreground">
+                    <p className="num truncate text-2xs text-muted-foreground">
                       {conflictsCount > 0
                         ? `${conflictsCount} 条冲突待处理`
                         : paired
@@ -450,7 +450,7 @@ export function WorkspaceAccountMenu({
                       setOpen(false);
                       onNavigateSettings?.("sync");
                     }}
-                    className="h-7 shrink-0 cursor-pointer rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    className="h-7 shrink-0 cursor-pointer rounded-md border border-border bg-background px-2 text-2xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                   >
                     {paired || hosting ? "管理" : "配置"}
                   </button>
@@ -463,7 +463,7 @@ export function WorkspaceAccountMenu({
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-muted-foreground">默认支付账户</span>
                 {defaultAccount && (
-                  <span className="num text-[11px] text-muted-foreground">{defaultAccount.currency}</span>
+                  <span className="num text-2xs text-muted-foreground">{defaultAccount.currency}</span>
                 )}
               </div>
               <AccountSelect
@@ -491,7 +491,7 @@ export function WorkspaceAccountMenu({
                   setOpen(false);
                   onNavigateSettings?.("accounts");
                 }}
-                className="ys-btn-tactile flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-border-hairline bg-background px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="ys-btn-tactile flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-border-hairline bg-background px-1.5 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <Landmark className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span>账户</span>
@@ -504,7 +504,7 @@ export function WorkspaceAccountMenu({
                   if (onOpenAppearance) onOpenAppearance();
                   else onNavigateSettings?.("appearance");
                 }}
-                className="ys-btn-tactile flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-border-hairline bg-background px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="ys-btn-tactile flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-border-hairline bg-background px-1.5 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <Palette className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span>外观</span>
@@ -516,7 +516,7 @@ export function WorkspaceAccountMenu({
                   setOpen(false);
                   onOpenShortcuts?.();
                 }}
-                className="ys-btn-tactile flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-border-hairline bg-background px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="ys-btn-tactile flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-border-hairline bg-background px-1.5 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <Keyboard className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span className="inline-flex items-center gap-1">

@@ -287,7 +287,7 @@ export function CategoryRulesPanel({
               : `${suite.rangeLabel} · 点击任意分类段直接打开该分类分析`
           }
           action={
-            <span className="rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+            <span className="rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-2xs font-medium text-muted-foreground">
               当前口径：{suite.direction === "expense" ? "已确认支出" : "已确认收入"}
             </span>
           }
@@ -433,7 +433,7 @@ export function CategoryRulesPanel({
             activeCategories.some((c) => categoryCompatibleWithDirection(c.kind, g.direction)),
           ) && (
             <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/20 p-3">
-              <span className="text-[11px] font-medium text-muted-foreground">
+              <span className="text-2xs font-medium text-muted-foreground">
                 高频同商户批量归类（逐笔写入审计日志）
               </span>
               <ul className="flex flex-col gap-2">
@@ -731,7 +731,7 @@ export function CategoryRulesPanel({
                         {r.category_name}
                       </button>
                     </span>
-                    <span className="num shrink-0 text-[11px] text-muted-foreground max-md:whitespace-nowrap">
+                    <span className="num shrink-0 text-2xs text-muted-foreground max-md:whitespace-nowrap">
                       {r.confirmed_count} 笔 · {mmdd(r.last_date)}
                     </span>
                   </li>

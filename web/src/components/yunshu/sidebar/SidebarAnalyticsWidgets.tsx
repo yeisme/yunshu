@@ -95,7 +95,7 @@ export function SidebarMetricStrip({ items, className, ariaLabel = "核心指标
         const iconTone = resolveMetricIconTone(item.tone, item.iconTone);
         return (
           <div key={item.id ?? `${item.label}-${idx}`} className="flex min-w-0 flex-col gap-1 px-3 py-2.5">
-            <span className="flex items-center gap-1.5 text-[11px] leading-4 text-muted-foreground">
+            <span className="flex items-center gap-1.5 text-2xs leading-4 text-muted-foreground">
               {Icon && <YunshuIcon icon={Icon} size="xs" plate="tinted" tone={iconTone} decorative />}
               {/* 窄屏三格各只有 ~100px：标签与注脚允许折行（平衡换行），不再截成「平均每 19 天 1 …」 */}
               <span className="truncate max-md:whitespace-normal max-md:text-balance">{item.label}</span>
@@ -112,7 +112,7 @@ export function SidebarMetricStrip({ items, className, ariaLabel = "核心指标
             {item.sublabel ? (
               <span
                 className={cn(
-                  "num truncate text-[11px] leading-4 max-md:whitespace-normal max-md:text-balance",
+                  "num truncate text-2xs leading-4 max-md:whitespace-normal max-md:text-balance",
                   METRIC_TONE_CLASS[item.sublabelTone ?? "muted"],
                 )}
                 title={item.sublabel}
@@ -186,7 +186,7 @@ export function SidebarSignalList({ signals, className }: SidebarSignalListProps
             />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="text-xs leading-4 font-medium text-foreground">{signal.title}</span>
-              <span className="text-[11px] leading-4 text-muted-foreground">{signal.detail}</span>
+              <span className="text-2xs leading-4 text-muted-foreground">{signal.detail}</span>
             </div>
           </li>
         );
@@ -229,12 +229,12 @@ export function MerchantTrendChart({
             <YunshuIcon icon={Activity} size="xs" plate="tinted" tone="accent" decorative />
             <span>{title}</span>
           </h3>
-          <span className="text-[11px] text-muted-foreground">单笔基准</span>
+          <span className="text-2xs text-muted-foreground">单笔基准</span>
         </div>
         {single ? (
           <div className="mt-2.5 flex flex-col gap-2">
             <div className="flex items-center gap-2.5">
-              <span className="num shrink-0 text-[11px] text-muted-foreground">{mmdd(single.date)}</span>
+              <span className="num shrink-0 text-2xs text-muted-foreground">{mmdd(single.date)}</span>
               <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden="true">
                 <div
                   className="h-full w-full rounded-full"
@@ -245,12 +245,12 @@ export function MerchantTrendChart({
                 {money(single.amountMinor, currency)}
               </span>
             </div>
-            <p className="text-[11px] leading-4 text-muted-foreground">
+            <p className="text-2xs leading-4 text-muted-foreground">
               首次出现 · 累积 2 笔以上自动生成走势
             </p>
           </div>
         ) : (
-          <p className="mt-2 text-[11px] leading-4 text-muted-foreground">
+          <p className="mt-2 text-2xs leading-4 text-muted-foreground">
             首次出现 · 累积 2 笔以上自动生成走势
           </p>
         )}
@@ -328,7 +328,7 @@ export function MerchantTrendChart({
           <YunshuIcon icon={Activity} size="xs" plate="tinted" tone="accent" decorative />
           <span>{title}</span>
         </h3>
-        <span className="num text-[11px] text-muted-foreground">
+        <span className="num text-2xs text-muted-foreground">
           {avgMinor != null ? `均值 ${moneyLabel(avgMinor, currency)}` : "—"}
         </span>
       </div>
@@ -431,7 +431,7 @@ export function MerchantTrendChart({
             <span
               key={`lbl-${c.point.entryId}`}
               className={cn(
-                "num truncate text-center text-[11px] leading-4 max-md:overflow-visible max-md:text-clip",
+                "num truncate text-center text-2xs leading-4 max-md:overflow-visible max-md:text-clip",
                 c.isHighlighted ? "font-medium text-foreground" : "text-muted-foreground",
                 !c.isHighlighted && !phoneLabelIdx.has(c.idx) && "max-md:invisible",
               )}
@@ -483,10 +483,10 @@ export function CategorySharePanel({
         <h3 className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
           <YunshuIcon icon={PieChart} size="xs" plate="tinted" tone="accent" decorative />
           <span className="shrink-0">本月分类占比</span>
-          <span className="truncate text-[11px] font-normal text-muted-foreground">· {category.name}</span>
+          <span className="truncate text-2xs font-normal text-muted-foreground">· {category.name}</span>
         </h3>
         {category.categoryRankInMonth != null && category.totalCategoriesInMonth > 0 ? (
-          <span className="num shrink-0 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground">
+          <span className="num shrink-0 rounded-full border border-border bg-card px-2 py-0.5 text-2xs font-medium text-foreground">
             第 {category.categoryRankInMonth} / {category.totalCategoriesInMonth} 位
           </span>
         ) : null}
@@ -497,11 +497,11 @@ export function CategorySharePanel({
           <span className="num text-base leading-snug font-semibold text-foreground">
             {percent(category.shareRatio, 1)}
           </span>
-          <span className="truncate text-[11px] text-muted-foreground">
+          <span className="truncate text-2xs text-muted-foreground">
             {category.isProjected ? "确认后预计占比" : "占本月该类已确认"}
           </span>
         </div>
-        <span className="num shrink-0 text-[11px] text-muted-foreground">
+        <span className="num shrink-0 text-2xs text-muted-foreground">
           {money(currentAmountMinor, currency)} / {denominatorMinor > 0 ? money(denominatorMinor, currency) : "—"}
         </span>
       </div>
@@ -534,7 +534,7 @@ export function CategorySharePanel({
         ) : null}
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
         <span className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1">
             <span
@@ -567,7 +567,7 @@ export function CategorySharePanel({
       {/* 本月该分类 Top 3 商户 */}
       {category.topMerchantsInCategory.length > 0 && (
         <div className="mt-3 border-t border-border/80 pt-2.5">
-          <div className="mb-2 flex items-center justify-between text-[11px] text-muted-foreground">
+          <div className="mb-2 flex items-center justify-between text-2xs text-muted-foreground">
             <span className="flex items-center gap-1.5 font-medium text-foreground">
               <Store className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
               <span>本月该类主要商户</span>
@@ -592,7 +592,7 @@ export function CategorySharePanel({
                         {item.name}
                       </span>
                       {item.isCurrentMerchant ? (
-                        <span className="shrink-0 rounded border border-border bg-card px-1 py-0 text-[11px] leading-4 text-foreground">
+                        <span className="shrink-0 rounded border border-border bg-card px-1 py-0 text-2xs leading-4 text-foreground">
                           当前
                         </span>
                       ) : null}
@@ -601,7 +601,7 @@ export function CategorySharePanel({
                       <span className="font-medium text-foreground">
                         {money(item.amountMinor, currency)}
                       </span>
-                      <span className="text-[11px] text-muted-foreground">
+                      <span className="text-2xs text-muted-foreground">
                         {percent(item.ratio, 0)}
                       </span>
                     </span>
@@ -656,7 +656,7 @@ export function DayCategoryDistribution({
           <YunshuIcon icon={Layers} size="xs" plate="tinted" tone="accent" decorative />
           <span>当日分类构成</span>
         </h3>
-        {basisLabel ? <span className="text-[11px] text-muted-foreground">{basisLabel}</span> : null}
+        {basisLabel ? <span className="text-2xs text-muted-foreground">{basisLabel}</span> : null}
       </div>
 
       {items.length === 0 ? (
@@ -672,13 +672,13 @@ export function DayCategoryDistribution({
                   <span className="flex min-w-0 items-center gap-2">
                     <CategoryIconBadge categoryId={item.categoryId} size="sm" />
                     <span className="truncate font-medium text-foreground">{item.categoryName}</span>
-                    <span className="num shrink-0 text-[11px] text-muted-foreground">{item.count} 笔</span>
+                    <span className="num shrink-0 text-2xs text-muted-foreground">{item.count} 笔</span>
                   </span>
                   <span className="num flex shrink-0 items-baseline gap-1.5">
                     <span className="font-medium text-foreground">
                       {money(item.amountMinor, currency)}
                     </span>
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-2xs text-muted-foreground">
                       {percent(item.ratio, 0)}
                     </span>
                   </span>
@@ -797,7 +797,7 @@ export function CollapsibleSourceDisclosure({
 
       {open && (
         <div id={panelId} className="border-t border-border px-3.5 py-3">
-          <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 text-[11px]">
+          <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 text-2xs">
             {entryId ? (
               <>
                 <dt className="text-muted-foreground">账目编号</dt>
@@ -808,7 +808,7 @@ export function CollapsibleSourceDisclosure({
                   <button
                     type="button"
                     onClick={() => void handleCopyId()}
-                    className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-border bg-card px-1.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-border bg-card px-1.5 text-2xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={copyState === "copied" ? "已复制账目编号" : "复制账目编号"}
                   >
                     {copyState === "copied" ? (

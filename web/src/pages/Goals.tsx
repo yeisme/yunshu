@@ -359,7 +359,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
               aria-label="月可支配结余增减试算"
               className={SLIDER_TOUCH}
             />
-            <div className="num flex justify-between text-[11px] text-muted-foreground">
+            <div className="num flex justify-between text-2xs text-muted-foreground">
               <span>−¥5,000/月</span>
               <span>基准 ¥0</span>
               <span>+¥15,000/月</span>
@@ -485,7 +485,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
                 <span>暂缺多目标统筹基线</span>
               </div>
               <p className="text-xs leading-5 text-muted-foreground">{coordEmptyReason}</p>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2.5 text-[11px] text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2.5 text-2xs text-muted-foreground">
                 <span className="num">已勾选 {order.filter((id) => enabled[id] !== false).length} / {order.length} 项目标</span>
                 <span className="num">当前试算池余 {money(poolAfterLoans, "CNY", { whole: true })}/月</span>
               </div>
@@ -568,7 +568,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
               )}
 
               {result.feasibility.reasons.length > 0 && (
-                <p className="text-[11px] leading-5 text-muted-foreground">
+                <p className="text-2xs leading-5 text-muted-foreground">
                   结论：{result.feasibility.reasons.join("；")}
                 </p>
               )}
@@ -1748,7 +1748,7 @@ export default function GoalsPage() {
                         {(
                           <span
                             data-testid="goals-baseline-source-pill"
-                            className={cn("inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium", sourcePill.cls)}
+                            className={cn("inline-flex h-5 items-center rounded-full px-2 text-2xs font-medium", sourcePill.cls)}
                           >
                             {sourcePill.label}
                           </span>
@@ -1984,7 +1984,7 @@ export default function GoalsPage() {
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           <span className="truncate font-medium text-muted-foreground line-through">{g.name}</span>
-                          <Badge variant="outline" className="h-5 px-1.5 text-[11px] text-muted-foreground">
+                          <Badge variant="outline" className="h-5 px-1.5 text-2xs text-muted-foreground">
                             {goalStatusLabel(g.status)}
                           </Badge>
                         </div>

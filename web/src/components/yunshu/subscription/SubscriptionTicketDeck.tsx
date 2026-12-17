@@ -213,7 +213,7 @@ export function SubscriptionTicketFace({
         data-field="cadence"
         data-testid={!isFullscreen && center && cadenceText ? "subs-ticket-cadence-pill" : undefined}
         hidden={!cadenceText}
-        className="absolute top-3 left-3 z-2 inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium backdrop-blur-xs"
+        className="absolute top-3 left-3 z-2 inline-flex items-center rounded-full px-2.5 py-0.5 text-2xs font-medium backdrop-blur-xs"
         style={pillStyle}
       >
         {cadenceText}
@@ -222,7 +222,7 @@ export function SubscriptionTicketFace({
         data-field="same-day"
         data-testid={!isFullscreen && center && sameDayTotal > 1 ? "subs-ticket-same-day-pill" : undefined}
         hidden={sameDayTotal <= 1}
-        className="num absolute top-3 right-3 z-2 inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium backdrop-blur-xs"
+        className="num absolute top-3 right-3 z-2 inline-flex items-center rounded-full px-2.5 py-0.5 text-2xs font-medium backdrop-blur-xs"
         style={pillStyle}
       >
         {sameDayTotal > 1 ? `同日 ${sameDayIndex}/${sameDayTotal}` : ""}
@@ -258,7 +258,7 @@ export function SubscriptionTicketFace({
           data-field="date"
           className={cn(
             "num mt-0.5 rounded-full font-medium",
-            isFullscreen ? "px-3 py-1 text-xs" : "px-2.5 py-0.5 text-[11px]",
+            isFullscreen ? "px-3 py-1 text-xs" : "px-2.5 py-0.5 text-2xs",
           )}
           style={pillStyle}
         >
@@ -290,7 +290,7 @@ export function SubscriptionTicketFace({
           data-field="kind"
           className={cn(
             "inline-flex items-center gap-1 rounded-full font-medium",
-            isFullscreen ? "px-3 py-1 text-xs" : "px-2.5 py-0.5 text-[11px]",
+            isFullscreen ? "px-3 py-1 text-xs" : "px-2.5 py-0.5 text-2xs",
           )}
           style={pillStyle}
           data-alert={ticket.kind === "after_cancel" || undefined}
@@ -303,7 +303,7 @@ export function SubscriptionTicketFace({
         <span
           data-field="stub-micro-row"
           hidden={!microText && ticket.currency === "CNY"}
-          className="num flex max-w-full items-center justify-center gap-1 text-[11px] leading-tight"
+          className="num flex max-w-full items-center justify-center gap-1 text-2xs leading-tight"
           style={{ color: theme.mutedInkColor }}
         >
           <span
@@ -331,7 +331,7 @@ export function SubscriptionTicketFace({
         </span>
         {footerHint && (
           <span
-            className="mt-1 text-[11px] font-medium tracking-wide opacity-80"
+            className="mt-1 text-2xs font-medium tracking-wide opacity-80"
             style={{ color: theme.mutedInkColor }}
           >
             {footerHint}

@@ -102,7 +102,7 @@ export function SameDayTicketChips({
               style={{ backgroundColor: itemTheme?.surfaceColor ?? "var(--primary)" }}
             />
             <span className="max-w-36 truncate">{item.merchant_name}</span>
-            <span className="num shrink-0 text-[11px] text-muted-foreground">
+            <span className="num shrink-0 text-2xs text-muted-foreground">
               {sameDayChipAmount(item, masked)}
             </span>
           </button>
@@ -306,7 +306,7 @@ export function SubscriptionTicketHero({
               {sameDayTickets.length > 1 && sameDaySummary && (
                 <span
                   data-testid="subs-same-day-summary"
-                  className="num inline-flex min-h-7 max-w-full items-center rounded-full border border-primary/25 bg-primary/10 px-2.5 text-[11px] font-medium text-primary"
+                  className="num inline-flex min-h-7 max-w-full items-center rounded-full border border-primary/25 bg-primary/10 px-2.5 text-2xs font-medium text-primary"
                 >
                   {sameDaySummary}
                 </span>
@@ -314,7 +314,7 @@ export function SubscriptionTicketHero({
               {tickets.length > 1 && (
                 <span
                   data-testid="subs-deck-counter"
-                  className="num inline-flex min-h-7 items-center rounded-full border border-border-hairline bg-muted/45 px-2.5 text-[11px] font-medium text-muted-foreground"
+                  className="num inline-flex min-h-7 items-center rounded-full border border-border-hairline bg-muted/45 px-2.5 text-2xs font-medium text-muted-foreground"
                 >
                   {selected + 1} / {tickets.length}
                 </span>
@@ -402,7 +402,7 @@ export function SubscriptionTicketHero({
           {allMonthSettled && (
             <span
               data-testid="subs-month-settled-pill"
-              className="inline-flex items-center rounded-full border border-positive/25 bg-positive-bg px-2 py-0.5 text-[11px] font-medium text-positive"
+              className="inline-flex items-center rounded-full border border-positive/25 bg-positive-bg px-2 py-0.5 text-2xs font-medium text-positive"
             >
               本月待扣已结清
             </span>

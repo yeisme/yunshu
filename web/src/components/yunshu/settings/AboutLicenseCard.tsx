@@ -122,7 +122,7 @@ function LicenseInventoryBody() {
         <p className="leading-5">
           云枢内置的全部 5 套离线字体均遵循 <strong>SIL Open Font License 1.1 (SIL OFL 1.1)</strong>
           ，允许随商业软件离线打包、嵌入与对外销售（不单独出售字体文件），且运行时零外部 CDN 请求。完整英文许可证全文随仓库{" "}
-          <code className="rounded bg-card px-1 py-0.5 font-mono text-[11px]">THIRD_PARTY_FONT_LICENSES.md</code> 附带。
+          <code className="rounded bg-card px-1 py-0.5 font-mono text-2xs">THIRD_PARTY_FONT_LICENSES.md</code> 附带。
         </p>
       </div>
 
@@ -139,15 +139,15 @@ function LicenseInventoryBody() {
                 {font.chineseName && (
                   <span className="text-xs text-muted-foreground">({font.chineseName})</span>
                 )}
-                <span className="num font-mono text-[11px] text-muted-foreground">{font.version}</span>
+                <span className="num font-mono text-2xs text-muted-foreground">{font.version}</span>
               </div>
-              <span className="inline-flex items-center gap-1 rounded-full border border-positive/30 bg-positive-bg px-2 py-0.5 text-[11px] font-medium text-positive">
+              <span className="inline-flex items-center gap-1 rounded-full border border-positive/30 bg-positive-bg px-2 py-0.5 text-2xs font-medium text-positive">
                 <ShieldCheck className="size-3 shrink-0" strokeWidth={1.85} aria-hidden="true" />
                 {font.license}
               </span>
             </div>
             <p className="text-xs leading-5 text-muted-foreground">{font.note}</p>
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-2xs text-muted-foreground">
               <span>字重：{font.weights}</span>
               <span className="font-mono">{font.copyright}</span>
             </div>
@@ -187,13 +187,13 @@ export function AboutLicenseCard({
               <h2 className="text-base font-semibold text-foreground">关于云枢 Yunshu</h2>
               <span
                 data-testid="about-version-badge"
-                className="num inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary"
+                className="num inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 font-mono text-2xs font-semibold text-primary"
               >
                 v{version}
               </span>
               <span
                 data-testid="about-platform-badge"
-                className="inline-flex items-center rounded-full border border-border-hairline bg-muted/45 px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+                className="inline-flex items-center rounded-full border border-border-hairline bg-muted/45 px-2 py-0.5 text-2xs font-medium text-muted-foreground"
               >
                 macOS · Linux · Windows 本地桌面版
               </span>
@@ -241,7 +241,7 @@ export function AboutLicenseCard({
               <Icon className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-foreground">{item.title}</p>
-                <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{item.detail}</p>
+                <p className="mt-0.5 text-2xs leading-4 text-muted-foreground">{item.detail}</p>
               </div>
             </div>
           );

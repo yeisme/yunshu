@@ -406,11 +406,11 @@ export default function InvestmentsPage() {
                         <span className="truncate text-sm font-semibold text-foreground">
                           {h.name}
                         </span>
-                        <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
+                        <Badge variant="outline" className="h-5 px-1.5 text-2xs">
                           {ASSET_CLASS_LABEL[h.asset_class] ?? h.asset_class}
                         </Badge>
                         {h.currency && h.currency !== "CNY" && (
-                          <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px]">
+                          <Badge variant="outline" className="h-5 px-1.5 font-mono text-2xs">
                             {h.currency}
                           </Badge>
                         )}
@@ -484,10 +484,10 @@ export default function InvestmentsPage() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="truncate text-sm font-semibold text-foreground">{pos.name}</span>
-                    <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px]">
+                    <Badge variant="outline" className="h-5 px-1.5 font-mono text-2xs">
                       {pos.symbol}
                     </Badge>
-                    <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
+                    <Badge variant="outline" className="h-5 px-1.5 text-2xs">
                       {pos.market}
                     </Badge>
                   </div>

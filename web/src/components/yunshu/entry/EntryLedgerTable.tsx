@@ -103,7 +103,7 @@ function EntryAmountDisplay({ row, className }: { row: EntryRow; className?: str
         />
         <span
           data-testid={`entry-settled-sub-${row.entry_id}`}
-          className="num font-mono text-[11px] leading-4 text-muted-foreground whitespace-nowrap"
+          className="num font-mono text-2xs leading-4 text-muted-foreground whitespace-nowrap"
         >
           {masked ? PRIVACY_MASK_TEXT : `${origText}${rateShort && rateShort !== "—" ? ` · @${rateShort}` : ""}`}
         </span>
@@ -131,7 +131,7 @@ function EntryAmountDisplay({ row, className }: { row: EntryRow; className?: str
         </span>
         <span
           data-testid={`entry-unsettled-tag-${row.entry_id}`}
-          className="text-[11px] leading-4 text-warning whitespace-nowrap"
+          className="text-2xs leading-4 text-warning whitespace-nowrap"
         >
           待结算
         </span>
@@ -220,7 +220,7 @@ function PhoneEntryRow({
               <span
                 aria-label={`包含 ${attachmentCount} 份凭证`}
                 data-testid={`entry-mobile-attachment-badge-${r.entry_id}`}
-                className="num inline-flex shrink-0 items-center gap-0.5 rounded border border-border/70 bg-muted/40 px-1 py-0.5 text-[11px] leading-none text-muted-foreground"
+                className="num inline-flex shrink-0 items-center gap-0.5 rounded border border-border/70 bg-muted/40 px-1 py-0.5 text-2xs leading-none text-muted-foreground"
               >
                 <Paperclip className="size-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span>{attachmentCount}</span>
@@ -235,13 +235,13 @@ function PhoneEntryRow({
           <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
             <PhoneStatusBadge row={r} />
             {(r as AppEntryRow).transfer_group_id && (
-              <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+              <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
                 <ArrowRightLeft className="size-2.5" aria-hidden="true" />
                 互转
               </span>
             )}
             {((r as AppEntryRow).split_count ?? 0) > 0 && (
-              <span className="num inline-flex items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+              <span className="num inline-flex items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-2xs font-medium text-primary">
                 <Split className="size-2.5" aria-hidden="true" />
                 已拆 {(r as AppEntryRow).split_count}
               </span>
@@ -249,7 +249,7 @@ function PhoneEntryRow({
             {((r as AppEntryRow).tags ?? []).slice(0, 2).map((t) => (
               <span
                 key={t.tag_id}
-                className="inline-flex items-center rounded-full border border-border-hairline bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                className="inline-flex items-center rounded-full border border-border-hairline bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground"
               >
                 #{t.name}
               </span>
@@ -387,14 +387,14 @@ export function EntryLedgerTable({
                   }}
                   aria-label={`包含 ${attachmentCount} 份凭证`}
                   data-testid={`entry-attachment-badge-${r.entry_id}`}
-                  className="num inline-flex shrink-0 items-center gap-0.5 rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 text-[11px] leading-4 font-medium text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  className="num inline-flex shrink-0 items-center gap-0.5 rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 text-2xs leading-4 font-medium text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   <Paperclip className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   <span>{attachmentCount}</span>
                 </button>
               )}
               {(r as AppEntryRow).transfer_group_id && (
-                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[11px] leading-4 font-medium text-muted-foreground">
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-2xs leading-4 font-medium text-muted-foreground">
                   <ArrowRightLeft className="size-2.5 shrink-0" aria-hidden="true" />
                   互转
                 </span>
@@ -406,7 +406,7 @@ export function EntryLedgerTable({
                     e.stopPropagation();
                     onSplitTags?.(r as AppEntryRow);
                   }}
-                  className="num inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] leading-4 font-medium text-primary hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  className="num inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-2xs leading-4 font-medium text-primary hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   <Split className="size-2.5 shrink-0" aria-hidden="true" />
                   已拆 {(r as AppEntryRow).split_count}
@@ -415,7 +415,7 @@ export function EntryLedgerTable({
               {((r as AppEntryRow).tags ?? []).slice(0, 3).map((t) => (
                 <span
                   key={t.tag_id}
-                  className="inline-flex shrink-0 items-center rounded-full border border-border-hairline bg-muted/60 px-1.5 py-0.5 text-[11px] leading-4 text-muted-foreground"
+                  className="inline-flex shrink-0 items-center rounded-full border border-border-hairline bg-muted/60 px-1.5 py-0.5 text-2xs leading-4 text-muted-foreground"
                 >
                   #{t.name}
                 </span>

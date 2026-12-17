@@ -196,7 +196,7 @@ function MultiCurrencyTodayCard({
             {report && (
               <span
                 className={cn(
-                  "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                  "inline-flex items-center rounded-full border px-2 py-0.5 text-2xs font-medium",
                   report.state === "complete"
                     ? "border-positive/35 bg-positive-bg text-positive"
                     : "border-warning/40 bg-warning-bg text-warning",
@@ -309,7 +309,7 @@ function MultiCurrencyTodayCard({
                           )}
                         </div>
                         {(item.ref || item.snapshot_id || item.rate_ref) && (
-                          <p className="num mt-0.5 truncate text-[11px] text-muted-foreground">
+                          <p className="num mt-0.5 truncate text-2xs text-muted-foreground">
                             {[
                               matchedEntry?.merchant_name || item.ref,
                               item.rate_ref,
@@ -333,7 +333,7 @@ function MultiCurrencyTodayCard({
                       ) : !item.converted && item.source_currency !== reportingCurrency ? (
                         <a
                           href="#/ledger"
-                          className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-foreground hover:underline"
+                          className="inline-flex shrink-0 items-center gap-0.5 text-2xs font-medium text-foreground hover:underline"
                         >
                           去账本结算
                           <ChevronRight className="size-3" aria-hidden="true" />
@@ -346,7 +346,7 @@ function MultiCurrencyTodayCard({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
             <span className="num truncate">
               {report.refs.length > 0 ? `引用快照：${report.refs.join(" · ")}` : "尚未引用外部汇率快照"}
             </span>
@@ -798,7 +798,7 @@ function DailySpendPanel({
               aria-pressed={lineMode === opt.id}
               onClick={() => setLineMode(opt.id)}
               className={cn(
-                "min-h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
+                "min-h-6 rounded-sm px-2 text-2xs font-medium transition-colors",
                 lineMode === opt.id ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -806,7 +806,7 @@ function DailySpendPanel({
             </button>
           ))}
         </div>
-        <span className="text-[11px] text-muted-foreground">点按或 ←→ + Enter 查看当日流水</span>
+        <span className="text-2xs text-muted-foreground">点按或 ←→ + Enter 查看当日流水</span>
       </div>
       <div className="w-full min-w-0">
         <NativeAreaLineChart

@@ -175,7 +175,7 @@ export function TopbarSubnavSlot({ className }: { className?: string }) {
             {item.badge != null && item.badge !== "" ? (
               <span
                 className={cn(
-                  "num rounded-full px-1.5 py-0.5 text-[11px] leading-none font-medium",
+                  "num rounded-full px-1.5 py-0.5 text-2xs leading-none font-medium",
                   active ? "bg-primary/12 text-primary" : "bg-muted text-muted-foreground",
                 )}
               >

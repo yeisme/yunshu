@@ -78,13 +78,17 @@
     --color-card: var(--card);
     --color-foreground: var(--foreground);
     --color-background: var(--background);
+    /* UI-SYSTEM-V3 圆角只有 5 档：6 / 10 / 14 / 20 / full；xl 与 lg 同档、3xl/4xl 封顶 20 */
     --radius-sm: 6px;
-    --radius-md: 8px;
-    --radius-lg: 12px;
-    --radius-xl: 16px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --radius-xl: 14px;
     --radius-2xl: 20px;
-    --radius-3xl: 24px;
-    --radius-4xl: 28px;
+    --radius-3xl: 20px;
+    --radius-4xl: 20px;
+    /* UI-SYSTEM-V3 字号梯级 11 / 12 / 14 / 16 / 20 / 30（+ 器物展示数 40）；2xs 不带行高，沿用继承行高 */
+    --text-2xs: 0.6875rem;
+    --text-display: 2.5rem;
 }
 
 :root {
@@ -99,10 +103,15 @@
     --surface-elevated: #faf9f6;
     --surface-glass: color-mix(in oklab, #f6f5f1 84%, transparent);
     --surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0) 56%);
-    --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 22px -10px rgba(15, 23, 42, 0.07);
-    --shadow-card-hover: 0 2px 6px rgba(15, 23, 42, 0.06), 0 14px 30px -12px rgba(15, 23, 42, 0.11);
-    --shadow-model-bevel: inset 0 1px 0 color-mix(in oklab, var(--card) 82%, transparent), inset 0 -2px 0 color-mix(in oklab, var(--foreground) 7%, transparent), var(--shadow-card);
-    --shadow-sheet: 0 24px 64px -16px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.06);
+    /* UI-SYSTEM-V3 阴影只有 4 个：面板 / 抬升 / 器物 / 浮层；旧名保留为别名，P5 收口时删除 */
+    --shadow-panel: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 22px -12px rgba(15, 23, 42, 0.08);
+    --shadow-raised: 0 2px 6px rgba(15, 23, 42, 0.06), 0 16px 32px -14px rgba(15, 23, 42, 0.14);
+    --shadow-object: 0 1px 1px rgba(15, 23, 42, 0.05), 0 12px 24px -12px rgba(15, 23, 42, 0.2), 0 32px 56px -30px rgba(15, 23, 42, 0.28);
+    --shadow-overlay: 0 24px 64px -16px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.06);
+    --shadow-card: var(--shadow-panel);
+    --shadow-card-hover: var(--shadow-raised);
+    --shadow-model-bevel: var(--shadow-panel);
+    --shadow-sheet: var(--shadow-overlay);
     /* 强调色预设（浅色态：全部满足 >= 4.5:1 WCAG AA） */
     --accent-preset-blue: #0066e6;
     --accent-preset-cyan: #0369a1;
@@ -121,6 +130,16 @@
     --m-panel: 200ms;
     --m-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
     --m-ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+    /* UI-SYSTEM-V3 动效时长与曲线（唯一一套；旧 --m-* 名称保留为别名，P5 收口时删除） */
+    --dur-press: 90ms;
+    --dur-micro: 140ms;
+    --dur-panel: 200ms;
+    --dur-enter: 240ms;
+    --dur-tween: 280ms;
+    --dur-deal: 480ms;
+    --dur-idle: 7s;
+    --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --ease-emphasized: cubic-bezier(0.22, 1, 0.36, 1);
     --primary: var(--accent-user, #0066e6);
     --primary-foreground: var(--accent-user-fg, #ffffff);
     --secondary: #efeee9;
@@ -252,10 +271,10 @@
     --surface-elevated: #1c212d;
     --surface-glass: color-mix(in oklab, #0b0d11 82%, transparent);
     --surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0) 48%);
-    --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.065), 0 8px 24px -12px rgba(0, 0, 0, 0.58);
-    --shadow-card-hover: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 14px 32px -12px rgba(0, 0, 0, 0.72);
-    --shadow-model-bevel: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 -2px 0 rgba(0, 0, 0, 0.35), var(--shadow-card);
-    --shadow-sheet: inset 0 1px 0 rgba(255, 255, 255, 0.095), 0 30px 72px -16px rgba(0, 0, 0, 0.85);
+    --shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 24px -12px rgba(0, 0, 0, 0.58);
+    --shadow-raised: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 16px 34px -14px rgba(0, 0, 0, 0.72);
+    --shadow-object: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 28px -12px rgba(0, 0, 0, 0.62), 0 36px 64px -30px rgba(0, 0, 0, 0.75);
+    --shadow-overlay: inset 0 1px 0 rgba(255, 255, 255, 0.095), 0 30px 72px -16px rgba(0, 0, 0, 0.85);
     /* 强调色预设（深色态：全部满足高可读 WCAG AA） */
     --accent-preset-blue: #4da3ff;
     --accent-preset-cyan: #38bdf8;
@@ -410,9 +429,6 @@ html[data-density="compact"] {
     @apply border-border outline-ring/50;
   }
   body {
-    background-color: var(--background);
-    background-image: radial-gradient(circle at 1px 1px, color-mix(in oklab, var(--foreground) 5%, transparent) 0.6px, transparent 0.7px), repeating-linear-gradient(0deg, transparent 0 23px, color-mix(in oklab, var(--foreground) 4%, transparent) 24px), repeating-linear-gradient(90deg, transparent 0 119px, color-mix(in oklab, var(--foreground) 4%, transparent) 120px);
-    background-size: 12px 12px, 24px 24px, 120px 120px;
     @apply bg-background text-foreground;
     line-height: var(--density-leading);
     transition: background-color 160ms ease, color 160ms ease;
@@ -469,57 +485,15 @@ body,
 .ys-app-shell {
   font-variant-numeric: tabular-nums;
 }
-.dark body,
-.dark .ys-app-shell {
-  background-color: var(--background);
-  background-image: radial-gradient(ellipse at 50% -12%, color-mix(in oklab, var(--primary) 10%, transparent), transparent 58%), repeating-linear-gradient(0deg, transparent 0 23px, color-mix(in oklab, var(--foreground) 5%, transparent) 24px), repeating-linear-gradient(90deg, transparent 0 119px, color-mix(in oklab, var(--foreground) 5%, transparent) 120px);
-  background-size: 100% 100%, 24px 24px, 120px 120px;
-}
 
 h1, h2, h3 {
   letter-spacing: -0.02em;
   line-height: 1.2;
 }
 
-:is(.ys-card, [data-slot="card"], [data-slot="dialog-content"], [data-slot="sheet-content"]) {
-  border: 1.5px solid color-mix(in oklab, var(--foreground) 12%, var(--border));
-  box-shadow: var(--shadow-model-bevel);
-  transition: transform var(--m-in) var(--m-ease), box-shadow var(--m-in) var(--m-ease);
-}
-:is(.ys-card, [data-slot="card"], [data-slot="dialog-content"], [data-slot="sheet-content"]):is(:hover, :focus-within) {
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-card-hover);
-}
-
-:is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]) {
-  border-width: 1.5px;
-  box-shadow: inset 0 2px 4px color-mix(in oklab, var(--foreground) 14%, transparent), inset 0 -1px 0 color-mix(in oklab, var(--card) 75%, transparent);
-}
-:is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):focus-visible {
-  box-shadow: inset 0 1px 2px color-mix(in oklab, var(--foreground) 10%, transparent), 0 0 0 3px color-mix(in oklab, var(--ring) 25%, transparent);
-}
-[data-slot="button"] {
-  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--card) 70%, transparent), inset 0 -2px 0 color-mix(in oklab, var(--foreground) 14%, var(--border));
-}
-[data-slot="button"]:active { transform: translateY(2px); }
-
-.ys-progress-track {
-  background-image: linear-gradient(90deg, transparent 24.7%, color-mix(in oklab, currentColor 28%, transparent) 24.7% 25.3%, transparent 25.3% 49.7%, color-mix(in oklab, currentColor 28%, transparent) 49.7% 50.3%, transparent 50.3% 74.7%, color-mix(in oklab, currentColor 28%, transparent) 74.7% 75.3%, transparent 75.3%), repeating-linear-gradient(38deg, transparent 0 5px, color-mix(in oklab, currentColor 22%, transparent) 5px 6px);
-  box-shadow: inset 0 2px 3px color-mix(in oklab, var(--foreground) 16%, transparent), inset 0 1px 0 color-mix(in oklab, var(--card) 60%, transparent);
-}
-.ys-progress-fill { box-shadow: inset 0 1px 0 color-mix(in oklab, var(--card) 48%, transparent); }
-.ys-split { min-height: 2.25rem; }
+/* UI-SYSTEM-V3 台面：表面一律不透明平涂，不画底纹、不做斜面；面板/浮层的边与影由各自组件的 token 决定 */
 .ys-chart-sketch-frame {
-  background-color: color-mix(in oklab, var(--card) 94%, var(--background));
-  background-image: radial-gradient(circle at 1px 1px, color-mix(in oklab, var(--foreground) 4%, transparent) 0.5px, transparent 0.7px);
-  background-size: 12px 12px;
-  border: 1px solid color-mix(in oklab, var(--border) 78%, transparent);
-  box-shadow: var(--shadow-model-bevel);
-  padding: 0.5rem;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :is(.ys-card, [data-slot="card"], [data-slot="dialog-content"], [data-slot="sheet-content"]):is(:hover, :focus-within) { transform: none; }
+  border-radius: var(--radius-md);
 }
 
 /* 跳到正文：只在键盘聚焦时可见（Tab 第一下） */
@@ -570,13 +544,6 @@ h1, h2, h3 {
 }
 .yunshu-shell {
   background-color: var(--background);
-  background-image: radial-gradient(circle at 1px 1px, color-mix(in oklab, var(--foreground) 8%, transparent) 0.7px, transparent 0.9px), repeating-linear-gradient(0deg, transparent 0 23px, color-mix(in oklab, var(--foreground) 12%, transparent) 24px), repeating-linear-gradient(90deg, transparent 0 119px, color-mix(in oklab, var(--foreground) 12%, transparent) 120px);
-  background-size: 12px 12px, 24px 24px, 120px 120px;
-}
-.dark .yunshu-shell {
-  background-color: var(--background);
-  background-image: radial-gradient(ellipse at 50% -10%, color-mix(in oklab, var(--primary) 14%, transparent), transparent 58%), repeating-linear-gradient(0deg, transparent 0 23px, color-mix(in oklab, var(--primary) 14%, transparent) 24px), repeating-linear-gradient(90deg, transparent 0 119px, color-mix(in oklab, var(--primary) 14%, transparent) 120px);
-  background-size: 100% 100%, 24px 24px, 120px 120px;
 }
 
 /* Frameless macOS TitleBar 拖拽区与红绿灯安全区（桌面端注入 --mygo-titlebar-*，浏览器预览保持 0px 不影响既有像素） */
@@ -649,16 +616,15 @@ h1, h2, h3 {
 [data-ys-icon][data-tone="info"] { --ys-plate-color: var(--state-info-text); }
 
 .ys-icon-plate {
-  background-color: color-mix(in oklab, var(--ys-plate-color, var(--primary)) 16%, var(--card));
-  border: 1.5px solid color-mix(in oklab, var(--ys-plate-color, var(--primary)) 42%, transparent);
-  border-radius: 10px 7px 11px 8px / 8px 11px 7px 10px;
+  background-color: color-mix(in oklab, var(--ys-plate-color, var(--primary)) 13%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--ys-plate-color, var(--primary)) 24%, transparent);
   color: var(--ys-plate-color, var(--primary));
-  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--card) 65%, transparent), 0 2px 0 color-mix(in oklab, var(--ys-plate-color, var(--foreground)) 26%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--card) 58%, transparent);
 }
 .dark .ys-icon-plate {
-  background-color: color-mix(in oklab, var(--ys-plate-color, var(--primary)) 20%, var(--card));
-  border-color: color-mix(in oklab, var(--ys-plate-color, var(--primary)) 45%, transparent);
-  box-shadow: inset 0 1px 0 oklch(1 0 0 / 12%), 0 2px 0 color-mix(in oklab, var(--ys-plate-color, var(--primary)) 28%, oklch(0 0 0 / 45%));
+  background-color: color-mix(in oklab, var(--ys-plate-color, var(--primary)) 16%, var(--card));
+  border-color: color-mix(in oklab, var(--ys-plate-color, var(--primary)) 28%, transparent);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 10%);
 }
 .ys-icon-plate-glass {
   background-color: color-mix(in oklab, var(--card) 74%, transparent);
@@ -802,10 +768,10 @@ html[data-density="compact"] [data-testid="settings-page"] .py-4 {
   gap: 0;
   align-items: start;
   padding: var(--density-pad);
-  border-radius: var(--radius-xl);
-  background-color: color-mix(in oklab, var(--card) 96%, var(--background));
-  border: 1.5px solid color-mix(in oklab, var(--foreground) 12%, var(--border));
-  box-shadow: var(--shadow-model-bevel);
+  border-radius: var(--radius-lg);
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-panel);
 }
 .today-main {
   display: flex;
@@ -863,7 +829,6 @@ html[data-density="compact"] [data-testid="settings-page"] .py-4 {
   .today-split {
     display: block;
     padding: 0.875rem;
-    border-radius: var(--radius-lg);
   }
   .today-main {
     padding-right: 0;
@@ -1229,6 +1194,9 @@ html {
 
 /* 动效三档：expressive（默认，不写规则）/ subtle / reduced。系统 prefers-reduced-motion 永远优先（见 2.4.4） */
 html[data-motion="subtle"] {
+  --dur-enter: 180ms;
+  --dur-tween: 200ms;
+  --dur-deal: 300ms;
   --ease-spring-snap: var(--m-ease-enter);
   --ease-spring-glide: var(--m-ease-enter);
   --ease-spring-pop: var(--m-ease-enter);
@@ -2604,21 +2572,15 @@ input[type="number"] {
 
 /* 空间侧栏激活态（统一手绘 3D 浮雕书签边线） */
 .ys-nav-pill[aria-current="page"] {
-  background-color: color-mix(in oklab, var(--card) 96%, var(--primary) 4%);
+  background-color: var(--card);
   color: var(--foreground);
-  border: 1.5px solid color-mix(in oklab, var(--primary) 34%, var(--border));
-  box-shadow:
-    inset 3px 0 0 var(--primary),
-    inset 0 1px 0 color-mix(in oklab, var(--card) 90%, var(--foreground)),
-    0 2px 0 color-mix(in oklab, var(--foreground) 8%, transparent);
+  box-shadow: 0 1px 3px color-mix(in oklab, var(--foreground) 8%, transparent), inset 0 1px 0 color-mix(in oklab, var(--card) 90%, var(--foreground));
+  border: 1px solid var(--border-hairline);
 }
 .dark .ys-nav-pill[aria-current="page"] {
-  background-color: color-mix(in oklab, var(--card) 88%, var(--primary) 12%);
-  border-color: color-mix(in oklab, var(--primary) 46%, var(--border));
-  box-shadow:
-    inset 3px 0 0 var(--primary),
-    inset 0 1px 0 color-mix(in oklab, var(--foreground) 9%, transparent),
-    0 4px 12px -4px color-mix(in oklab, var(--background) 80%, transparent);
+  background-color: color-mix(in oklab, var(--card) 90%, var(--primary) 10%);
+  border-color: color-mix(in oklab, var(--foreground) 11%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 9%, transparent), 0 4px 12px -4px color-mix(in oklab, var(--background) 80%, transparent);
 }
 
 /* ============================================================================================
@@ -2629,10 +2591,10 @@ input[type="number"] {
 .ys-sidebar-capsule {
   position: relative;
   border-radius: 22px;
-  background-color: color-mix(in oklab, var(--sidebar) 92%, transparent);
+  background-color: color-mix(in oklab, var(--sidebar) 90%, transparent);
   background-image: var(--surface-sheen);
-  border: 1.5px solid color-mix(in oklab, var(--foreground) 12%, var(--border));
-  box-shadow: var(--shadow-model-bevel);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-panel);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   backdrop-filter: saturate(180%) blur(20px);
   transition: width var(--m-panel) var(--m-ease), box-shadow var(--m-in) var(--m-ease), border-color var(--m-in) var(--m-ease);

@@ -58,7 +58,7 @@ function WalletFace({ card, appearance, index, active, afterActive, last, onClic
               <span className="block truncate text-sm font-medium">{account.name}</span>
               <span className="ys-enamel-muted block truncate text-xs">{account.institution || accountTypeLabel(account.account_type)}</span>
             </span>
-            <span className="ys-enamel-chip text-[11px]">{account.currency}</span>
+            <span className="ys-enamel-chip text-2xs">{account.currency}</span>
           </span>
           <span className="block">
             <AnimatedAmount split="ticket" minor={card.balanceMinor} className="font-semibold" />

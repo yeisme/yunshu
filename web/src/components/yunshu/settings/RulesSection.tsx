@@ -327,7 +327,7 @@ export function RulesSection({
             >
               {c.name}
               {!c.is_system && (
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-2xs text-muted-foreground">
                   · {CATEGORY_KIND_LABEL[c.kind]}
                 </span>
               )}

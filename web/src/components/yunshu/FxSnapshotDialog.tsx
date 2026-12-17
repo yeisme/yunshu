@@ -396,7 +396,7 @@ export function FxSnapshotDialog({
                       setFieldErrors((prev) => ({ ...prev, staleAfterSeconds: undefined }));
                       resetIdempotency();
                     }}
-                    className="rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="rounded border border-border px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {preset.label}
                   </button>

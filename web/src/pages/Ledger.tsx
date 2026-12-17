@@ -1467,7 +1467,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
                     setSelectedChartDate(null);
                   }}
                   className={cn(
-                    "min-h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
+                    "min-h-6 rounded-sm px-2 text-2xs font-medium transition-colors",
                     dailyWindowDays === d ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
                   )}
                 >

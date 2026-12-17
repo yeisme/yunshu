@@ -579,7 +579,7 @@ export function ChartDetailSheet({
                       {item.deltaLabel ? (
                         <span
                           className={cn(
-                            "num shrink-0 rounded-full border px-1.5 py-0 text-[11px] font-medium",
+                            "num shrink-0 rounded-full border px-1.5 py-0 text-2xs font-medium",
                             DELTA_PILL_TONE[item.deltaTone ?? "muted"],
                           )}
                         >
@@ -625,7 +625,7 @@ export function ChartDetailSheet({
         <p>
           {payload.source || "本地账本"} · {payload.statusLabel}
         </p>
-        {payload.formula && <p className="font-mono text-[11px]">计算口径：{payload.formula}</p>}
+        {payload.formula && <p className="font-mono text-2xs">计算口径：{payload.formula}</p>}
       </div>
     ) : undefined);
 
@@ -636,8 +636,8 @@ export function ChartDetailSheet({
     footer ??
     actions ?? (
       <div className="flex w-full items-center justify-between gap-2">
-        <span className="text-[11px] text-muted-foreground">
-          按 <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px]">Esc</kbd> 关闭
+        <span className="text-2xs text-muted-foreground">
+          按 <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-2xs">Esc</kbd> 关闭
         </span>
         <Button size="sm" variant="outline" onClick={onClose}>
           关闭
@@ -746,7 +746,7 @@ export function ChartDetailSheet({
                       >
                         <ChevronLeft className="size-3.5" aria-hidden="true" />
                       </Button>
-                      <span className="num px-1 text-[11px] text-muted-foreground">
+                      <span className="num px-1 text-2xs text-muted-foreground">
                         {navigation.index + 1}/{navigation.total}
                       </span>
                       <Button

@@ -136,7 +136,7 @@ export function CategoryStabilityChart({
         </ul>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-2xs text-muted-foreground">
         <span>
           口径：基于近 {coveredMonthCount} 个已覆盖月份计算变异系数（CV &lt; 15% 刚性 · 15%–45% 中度波动 · ≥ 45% 高度弹性）
         </span>
@@ -259,7 +259,7 @@ function StabilityRow({
               <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
               <span
                 className={cn(
-                  "inline-flex shrink-0 items-center rounded border px-1 py-0 text-[11px] leading-4 whitespace-nowrap",
+                  "inline-flex shrink-0 items-center rounded border px-1 py-0 text-2xs leading-4 whitespace-nowrap",
                   TIER_BADGE_CLS[item.tier],
                 )}
               >
@@ -270,7 +270,7 @@ function StabilityRow({
               </span>
             </span>
             {track}
-            <span className="num flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+            <span className="num flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
               <span className="whitespace-nowrap">
                 区间 {item.minMinor != null ? moneyCompact(item.minMinor) : "—"}–
                 {item.maxMinor != null ? moneyCompact(item.maxMinor) : "—"}
@@ -289,14 +289,14 @@ function StabilityRow({
                 <span className="flex items-center gap-1">
                   <span
                     className={cn(
-                      "inline-flex items-center rounded border px-1 py-0 text-[11px] leading-4",
+                      "inline-flex items-center rounded border px-1 py-0 text-2xs leading-4",
                       TIER_BADGE_CLS[item.tier],
                     )}
                   >
                     {item.tierLabel}
                   </span>
                   {item.groupTag && (
-                    <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
+                    <span className="hidden truncate text-2xs text-muted-foreground sm:inline">
                       {CATEGORY_GROUP_LABEL[item.groupTag]}
                     </span>
                   )}
@@ -307,7 +307,7 @@ function StabilityRow({
             {/* 极差轨道 + 月均刻度 + 最新月点 + 预算上限虚线 */}
             <span className="flex flex-col gap-1">
               {track}
-              <span className="num flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+              <span className="num flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                 <span>
                   区间 {item.minMinor != null ? moneyCompact(item.minMinor) : "—"}–
                   {item.maxMinor != null ? moneyCompact(item.maxMinor) : "—"}
@@ -325,7 +325,7 @@ function StabilityRow({
               </span>
               <span
                 className={cn(
-                  "num text-[11px]",
+                  "num text-2xs",
                   overBudget
                     ? "font-medium text-negative"
                     : nearBudget
@@ -473,7 +473,7 @@ export function CategoryMerchantConcentrationChart({
         </ul>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-2xs text-muted-foreground">
         <span>判定：第 1 商户 ≥ 60% 为单一主导；前 3 名 ≥ 75% 为头部集中；其余为分散消费</span>
         <span>点按任意分类查全部商户明细</span>
       </div>
@@ -507,7 +507,7 @@ function MerchantConcentrationRow({
           <span className="flex min-w-0 items-center gap-2">
             <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="xs" />
             <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
-            <span className={cn("shrink-0 rounded border px-1.5 py-0 text-[11px] leading-4 max-md:whitespace-nowrap", CONC_BADGE_CLS[item.tier])}>
+            <span className={cn("shrink-0 rounded border px-1.5 py-0 text-2xs leading-4 max-md:whitespace-nowrap", CONC_BADGE_CLS[item.tier])}>
               {item.tierLabel}
             </span>
           </span>
@@ -518,7 +518,7 @@ function MerchantConcentrationRow({
               <span className="truncate">{item.top1Name}</span>
             </span>
             <span className="font-medium text-foreground">{percent(item.top1Share, 0)}</span>
-            <span className="text-[11px] text-muted-foreground">{item.distinctMerchants} 家</span>
+            <span className="text-2xs text-muted-foreground">{item.distinctMerchants} 家</span>
           </span>
         </div>
 
@@ -544,7 +544,7 @@ function MerchantConcentrationRow({
           )}
         </div>
 
-        <div className="num flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <div className="num flex items-center justify-between gap-2 text-2xs text-muted-foreground">
           <span className="truncate">
             {item.topMerchants
               .slice(0, 3)

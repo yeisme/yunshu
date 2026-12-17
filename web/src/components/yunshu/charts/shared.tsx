@@ -447,7 +447,7 @@ export function ChartUnitBar({
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pr-1 text-[11px] text-muted-foreground",
+        "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pr-1 text-2xs text-muted-foreground",
         className,
       )}
     >
@@ -1040,7 +1040,7 @@ export function ChartTooltipCard({
         </span>
         {value != null && <span className="num shrink-0 font-semibold">{value}</span>}
       </div>
-      {subtitle != null && <div className="mt-0.5 text-[11px] text-muted-foreground">{subtitle}</div>}
+      {subtitle != null && <div className="mt-0.5 text-2xs text-muted-foreground">{subtitle}</div>}
       {children != null && (
         <div className="mt-1.5 flex flex-col gap-1 border-t border-border/70 pt-1.5">{children}</div>
       )}
@@ -1100,7 +1100,7 @@ export function ChartTooltipRow({
         ) : null}
         <span className="truncate">{label}</span>
         {badge && (
-          <span className="shrink-0 rounded bg-muted px-1 py-0 text-[11px] font-normal text-muted-foreground">
+          <span className="shrink-0 rounded bg-muted px-1 py-0 text-2xs font-normal text-muted-foreground">
             {badge}
           </span>
         )}
@@ -1347,7 +1347,7 @@ export function InteractiveChartLegend({
               />
             )}
             <span className="truncate">{item.label}</span>
-            {item.meta && !isMuted && <span className="num text-[11px] text-muted-foreground">{item.meta}</span>}
+            {item.meta && !isMuted && <span className="num text-2xs text-muted-foreground">{item.meta}</span>}
           </button>
         );
       })}
@@ -1355,7 +1355,7 @@ export function InteractiveChartLegend({
         <button
           type="button"
           onClick={onReset}
-          className="inline-flex h-6 items-center rounded-full border border-border/80 bg-muted/40 px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-8 max-md:px-2.5"
+          className="inline-flex h-6 items-center rounded-full border border-border/80 bg-muted/40 px-2 text-2xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-8 max-md:px-2.5"
         >
           重置筛选
         </button>
@@ -1424,7 +1424,7 @@ export function MobileChartReadoutBar({
             <span className="num shrink-0 font-semibold text-foreground">{activeItem.value}</span>
           </div>
           {activeItem.subtitle && (
-            <div className="num truncate text-[11px] text-muted-foreground">{activeItem.subtitle}</div>
+            <div className="num truncate text-2xs text-muted-foreground">{activeItem.subtitle}</div>
           )}
         </div>
       </div>
@@ -1443,7 +1443,7 @@ export function MobileChartReadoutBar({
             type="button"
             onClick={onDismiss}
             aria-label="收起读数条"
-            className="inline-flex h-6 items-center rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-8"
+            className="inline-flex h-6 items-center rounded-md px-1.5 text-2xs text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-8"
           >
             收起
           </button>
@@ -1484,7 +1484,7 @@ export function ChartInteractiveLegend({
             aria-pressed={!hidden}
             onClick={() => onToggle(item.key)}
             className={cn(
-              "inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-8",
+              "inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-2xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-8",
               hidden
                 ? "border-border/60 bg-muted/30 text-muted-foreground line-through opacity-65 hover:opacity-90"
                 : "border-border bg-card text-foreground hover:bg-muted/50",
@@ -1543,7 +1543,7 @@ export function ChartFocusBar({
       <div className="flex min-w-0 items-center gap-2">
         <span className="truncate font-medium text-foreground">{label}</span>
         {value && <span className="num shrink-0 font-semibold text-foreground">{value}</span>}
-        <span className="hidden text-[11px] text-muted-foreground sm:inline">· {hint}</span>
+        <span className="hidden text-2xs text-muted-foreground sm:inline">· {hint}</span>
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {onPrev && onNext && index != null && total != null && total > 1 && (
@@ -1572,7 +1572,7 @@ export function ChartFocusBar({
           <button
             type="button"
             onClick={onInspect}
-            className="h-6 rounded border border-border bg-card px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted max-md:h-8"
+            className="h-6 rounded border border-border bg-card px-2 text-2xs font-medium text-foreground transition-colors hover:bg-muted max-md:h-8"
           >
             明细
           </button>

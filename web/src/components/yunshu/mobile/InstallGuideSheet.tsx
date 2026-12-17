@@ -82,7 +82,7 @@ export function MobileInstallPromptCard() {
           <Smartphone className="size-4 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
           <span className="truncate">添加到桌面</span>
         </span>
-        <span className="shrink-0 text-[11px] text-primary">
+        <span className="shrink-0 text-2xs text-primary">
           {deferredPrompt ? "一键安装" : "查看步骤"}
         </span>
       </button>

@@ -139,7 +139,7 @@ export function StructureBarsView({
           }
         />
         <div className="flex items-center gap-1.5 max-md:ml-auto">
-          <span className="text-[11px] text-muted-foreground" aria-hidden="true">
+          <span className="text-2xs text-muted-foreground" aria-hidden="true">
             排序
           </span>
           {/* 迷你分段控件：与顶栏 / 视图切换同一轨道语言（灰轨 + 凸起白片），字重不随选中变化 */}
@@ -154,7 +154,7 @@ export function StructureBarsView({
                   data-testid={`bars-sort-${opt.key}`}
                   onClick={() => onSortChange(opt.key)}
                   className={cn(
-                    "h-6 rounded-sm px-1.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-9 max-md:px-2.5",
+                    "h-6 rounded-sm px-1.5 text-2xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-9 max-md:px-2.5",
                     active
                       ? "bg-background text-foreground shadow-sm dark:bg-foreground/15"
                       : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
@@ -214,12 +214,12 @@ export function StructureBarsView({
                           检视中
                         </span>
                       ) : isAccent ? (
-                        <span className="hidden shrink-0 rounded border border-border bg-muted/60 px-1 py-0 text-[11px] leading-4 text-muted-foreground sm:inline">
+                        <span className="hidden shrink-0 rounded border border-border bg-muted/60 px-1 py-0 text-2xs leading-4 text-muted-foreground sm:inline">
                           主项
                         </span>
                       ) : null}
                     </span>
-                    <span className="num text-[11px] text-muted-foreground">
+                    <span className="num text-2xs text-muted-foreground">
                       {item.entryCount} 笔
                       {item.pendingCount > 0 ? ` · +${item.pendingCount} 待确认` : ""}
                     </span>
@@ -234,7 +234,7 @@ export function StructureBarsView({
                       style={{ width: `${barPct}%`, backgroundColor: barColor }}
                     />
                   </span>
-                  <span className="num flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                  <span className="num flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                     <span>
                       占 {percent(item.share, 1)}
                       {item.monthlyBudgetMinor != null && (
@@ -251,7 +251,7 @@ export function StructureBarsView({
 
                 <span className="flex min-w-24 flex-col items-end max-md:order-2">
                   <span className="num text-sm font-medium text-foreground">{money(item.amountMinor, suite.currency)}</span>
-                  <span className={cn("num text-[11px]", DELTA_TEXT_CLASS[deltaTone(item.deltaMinor, suite.direction)])}>
+                  <span className={cn("num text-2xs", DELTA_TEXT_CLASS[deltaTone(item.deltaMinor, suite.direction)])}>
                     {deltaText}
                   </span>
                 </span>

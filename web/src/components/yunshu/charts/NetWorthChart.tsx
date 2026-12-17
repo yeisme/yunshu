@@ -566,7 +566,7 @@ export function NetWorthChart({
       </div>
 
       {windowMode !== "ALL" && maxOffset > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border border-border/70 bg-muted/15 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-border/70 bg-muted/15 px-2.5 py-1.5 text-2xs text-muted-foreground">
           <span className="num">
             滑窗：{firstVis?.d ?? "—"} → {lastVis?.d ?? "—"}
           </span>
@@ -591,7 +591,7 @@ export function NetWorthChart({
         unit={unit}
         right={
           flaggedRows.length > 0 ? (
-            <span className="inline-flex items-center gap-1.5 text-[11px] text-warning">
+            <span className="inline-flex items-center gap-1.5 text-2xs text-warning">
               <GapLegendSwatch />
               琥珀虚线 = 月末估值有缺项（不补 0）
             </span>

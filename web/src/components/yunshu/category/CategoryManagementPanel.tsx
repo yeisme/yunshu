@@ -109,7 +109,7 @@ function CategoryRowMenuItems({
         <GitMerge className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className="flex min-w-0 flex-col">
           <span className="text-xs font-medium text-foreground">合并并迁移账目…</span>
-          <span className="text-[11px] text-muted-foreground">将全部流水并入同类并逐笔留审计</span>
+          <span className="text-2xs text-muted-foreground">将全部流水并入同类并逐笔留审计</span>
         </span>
       </DropdownMenuItem>
 
@@ -122,7 +122,7 @@ function CategoryRowMenuItems({
           <Plus className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="flex min-w-0 flex-col">
             <span className="text-xs font-medium text-foreground">记一笔该分类</span>
-            <span className="text-[11px] text-muted-foreground">预填「{cat.name}」快速记账</span>
+            <span className="text-2xs text-muted-foreground">预填「{cat.name}」快速记账</span>
           </span>
         </DropdownMenuItem>
       )}
@@ -134,7 +134,7 @@ function CategoryRowMenuItems({
           <Lock className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="flex min-w-0 flex-col">
             <span className="text-xs font-medium">系统内置 · 不可归档</span>
-            <span className="text-[11px] text-muted-foreground">内置分类受保护，可改名、调序或合并</span>
+            <span className="text-2xs text-muted-foreground">内置分类受保护，可改名、调序或合并</span>
           </span>
         </DropdownMenuItem>
       ) : cat.status === "active" ? (
@@ -146,7 +146,7 @@ function CategoryRowMenuItems({
           <EyeOff className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden="true" />
           <span className="flex min-w-0 flex-col">
             <span className="text-xs font-medium text-warning">停用并归档…</span>
-            <span className="text-[11px] text-muted-foreground">新记账不再显示，历史账目完整保留</span>
+            <span className="text-2xs text-muted-foreground">新记账不再显示，历史账目完整保留</span>
           </span>
         </DropdownMenuItem>
       ) : (
@@ -158,7 +158,7 @@ function CategoryRowMenuItems({
           <RotateCcw className="mt-0.5 size-3.5 shrink-0 text-positive" aria-hidden="true" />
           <span className="flex min-w-0 flex-col">
             <span className="text-xs font-medium text-positive">重新启用分类</span>
-            <span className="text-[11px] text-muted-foreground">恢复出现在记账表单与筛选列表</span>
+            <span className="text-2xs text-muted-foreground">恢复出现在记账表单与筛选列表</span>
           </span>
         </DropdownMenuItem>
       )}
@@ -228,17 +228,17 @@ function CategoryMobileRow({
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-sm font-medium text-foreground">{cat.name}</span>
             {cat.is_system ? (
-              <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border bg-muted/50 px-1.5 text-[11px] whitespace-nowrap text-muted-foreground">
+              <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border bg-muted/50 px-1.5 text-2xs whitespace-nowrap text-muted-foreground">
                 <Lock className="size-2.5" aria-hidden="true" />
                 系统
               </span>
             ) : (
-              <span className="inline-flex shrink-0 items-center rounded border border-info/30 bg-info-bg px-1.5 text-[11px] whitespace-nowrap text-info-text">
+              <span className="inline-flex shrink-0 items-center rounded border border-info/30 bg-info-bg px-1.5 text-2xs whitespace-nowrap text-info-text">
                 自定义
               </span>
             )}
           </span>
-          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
+          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-2xs text-muted-foreground">
             <span className="whitespace-nowrap">{CATEGORY_KIND_LABEL[cat.kind]}</span>
             {cat.status === "active" ? (
               <span className="inline-flex shrink-0 items-center rounded-full border border-positive/30 bg-positive-bg px-2 py-0.5 font-medium whitespace-nowrap text-positive">
@@ -265,7 +265,7 @@ function CategoryMobileRow({
           <span className="text-sm font-medium whitespace-nowrap text-foreground">
             {monthMinor > 0 ? money(monthMinor) : "—"}
           </span>
-          <span className="text-[11px] whitespace-nowrap text-muted-foreground">
+          <span className="text-2xs whitespace-nowrap text-muted-foreground">
             {stats ? `${stats.confirmedCount} 笔` : "0 笔"}
           </span>
         </span>
@@ -294,7 +294,7 @@ function CategoryMobileRow({
             <PenLine className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="flex min-w-0 flex-col">
               <span className="text-xs font-medium text-foreground">编辑分类</span>
-              <span className="text-[11px] text-muted-foreground">名称、图标、分组与月度参考上限</span>
+              <span className="text-2xs text-muted-foreground">名称、图标、分组与月度参考上限</span>
             </span>
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -306,7 +306,7 @@ function CategoryMobileRow({
             <ArrowUp className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="flex min-w-0 flex-col">
               <span className="text-xs font-medium text-foreground">上移一位</span>
-              {sortHint && <span className="text-[11px] text-muted-foreground">{sortHint}</span>}
+              {sortHint && <span className="text-2xs text-muted-foreground">{sortHint}</span>}
             </span>
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -318,7 +318,7 @@ function CategoryMobileRow({
             <ArrowDown className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="flex min-w-0 flex-col">
               <span className="text-xs font-medium text-foreground">下移一位</span>
-              {sortHint && <span className="text-[11px] text-muted-foreground">{sortHint}</span>}
+              {sortHint && <span className="text-2xs text-muted-foreground">{sortHint}</span>}
             </span>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
@@ -662,7 +662,7 @@ export function CategoryManagementPanel({
                 <Plus className="size-3 text-muted-foreground" aria-hidden="true" />
                 <CategoryIconBadge iconKey={preset.icon_key} size="xs" />
                 <span>{preset.name}</span>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-2xs text-muted-foreground">
                   {CATEGORY_KIND_LABEL[preset.kind]}
                 </span>
               </button>
@@ -673,7 +673,7 @@ export function CategoryManagementPanel({
                 className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/20 py-2"
                 data-testid="cat-quick-presets"
               >
-                <span className="px-3 text-[11px] font-medium text-muted-foreground">快捷新增模板（左右滑动）</span>
+                <span className="px-3 text-2xs font-medium text-muted-foreground">快捷新增模板（左右滑动）</span>
                 <div
                   data-mobile-scroll="cat-presets"
                   className="overflow-x-auto overscroll-x-contain px-3 [scrollbar-width:none]"
@@ -686,7 +686,7 @@ export function CategoryManagementPanel({
                 className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/20 px-3 py-2"
                 data-testid="cat-quick-presets"
               >
-                <span className="text-[11px] font-medium text-muted-foreground">快捷新增模板：</span>
+                <span className="text-2xs font-medium text-muted-foreground">快捷新增模板：</span>
                 {presetChips}
               </div>
             );
@@ -810,7 +810,7 @@ export function CategoryManagementPanel({
           />
         ) : isMobile ? (
           <div className="flex flex-col gap-1" data-testid="category-management-list">
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
               <span className="num">共 {filtered.length} 个分类</span>
               <span>金额：本月已确认 · 笔数：历史累计</span>
             </div>
@@ -977,22 +977,22 @@ export function CategoryManagementPanel({
                                 {cat.name}
                               </span>
                               {cat.is_system ? (
-                                <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border bg-muted/50 px-1.5 py-0 text-[11px] text-muted-foreground">
+                                <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border bg-muted/50 px-1.5 py-0 text-2xs text-muted-foreground">
                                   <Lock className="size-2.5" aria-hidden="true" />
                                   系统
                                 </span>
                               ) : (
-                                <span className="inline-flex shrink-0 items-center rounded border border-info/30 bg-info-bg px-1.5 py-0 text-[11px] text-info-text">
+                                <span className="inline-flex shrink-0 items-center rounded border border-info/30 bg-info-bg px-1.5 py-0 text-2xs text-info-text">
                                   自定义
                                 </span>
                               )}
                               {cat.group_tag && (
-                                <span className="hidden shrink-0 rounded border border-border/70 bg-background px-1.5 py-0 text-[11px] text-muted-foreground sm:inline-flex">
+                                <span className="hidden shrink-0 rounded border border-border/70 bg-background px-1.5 py-0 text-2xs text-muted-foreground sm:inline-flex">
                                   {CATEGORY_GROUP_LABEL[cat.group_tag]}
                                 </span>
                               )}
                             </span>
-                            <span className="num truncate text-[11px] text-muted-foreground">
+                            <span className="num truncate text-2xs text-muted-foreground">
                               第 {cat.revision} 版{cat.note ? ` · ${cat.note}` : ""}
                             </span>
                           </span>
@@ -1006,11 +1006,11 @@ export function CategoryManagementPanel({
                             {CATEGORY_KIND_LABEL[cat.kind]}
                           </span>
                           {cat.status === "active" ? (
-                            <span className="inline-flex items-center rounded-full border border-positive/30 bg-positive-bg px-2 py-0.5 text-[11px] font-medium text-positive">
+                            <span className="inline-flex items-center rounded-full border border-positive/30 bg-positive-bg px-2 py-0.5 text-2xs font-medium text-positive">
                               启用中
                             </span>
                           ) : (
-                            <span className="inline-flex items-center rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                            <span className="inline-flex items-center rounded-full border border-border bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground">
                               已归档
                             </span>
                           )}
@@ -1179,7 +1179,7 @@ export function CategoryManagementPanel({
                     归档与合并
                   </ToggleGroupItem>
                 </ToggleGroup>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-2xs text-muted-foreground">
                   每条变更携带幂等键与 SHA-256 链式摘要
                 </span>
               </div>
@@ -1197,12 +1197,12 @@ export function CategoryManagementPanel({
                   <li key={item.audit_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
                     <div className="flex min-w-0 items-center gap-2">
                       <History className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <span className="shrink-0 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+                      <span className="shrink-0 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-2xs font-medium text-foreground">
                         {ACTION_LABEL[item.action]}
                       </span>
                       <span className="truncate text-foreground">{item.summary}</span>
                     </div>
-                    <div className="num flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
+                    <div className="num flex shrink-0 items-center gap-2 text-2xs text-muted-foreground">
                       <span>v{item.revision}</span>
                       <span className="font-mono">{item.audit_id}</span>
                       <span className="hidden font-mono md:inline" title={item.event_hash}>

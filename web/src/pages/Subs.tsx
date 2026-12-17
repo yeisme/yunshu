@@ -1100,7 +1100,7 @@ export default function SubsPage() {
             action={
               <span className="flex flex-wrap items-center justify-end gap-1.5">
                 {urgentDecisionCount > 0 && (
-                  <span className="num inline-flex items-center rounded-full bg-[var(--state-warning-bg)] px-2 py-0.5 text-[11px] font-medium text-warning">
+                  <span className="num inline-flex items-center rounded-full bg-[var(--state-warning-bg)] px-2 py-0.5 text-2xs font-medium text-warning">
                     {urgentDecisionCount} 项待处理
                   </span>
                 )}
@@ -1234,7 +1234,7 @@ export default function SubsPage() {
                             </span>
                             <span
                               className={cn(
-                                "inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[11px] leading-none font-medium whitespace-nowrap",
+                                "inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-2xs leading-none font-medium whitespace-nowrap",
                                 kindBadge.cls,
                               )}
                             >
@@ -1245,7 +1245,7 @@ export default function SubsPage() {
                             <span className="truncate">{subtitleText}</span>
                             <span
                               className={cn(
-                                "inline-flex shrink-0 items-center rounded border px-1.5 py-0 text-[11px] leading-4 whitespace-nowrap",
+                                "inline-flex shrink-0 items-center rounded border px-1.5 py-0 text-2xs leading-4 whitespace-nowrap",
                                 linkedAccount
                                   ? "border-border-hairline bg-muted/50 text-foreground/80"
                                   : "border-dashed border-border-hairline text-muted-foreground",
@@ -1268,7 +1268,7 @@ export default function SubsPage() {
                           </span>
                           <span
                             className={cn(
-                              "num inline-flex items-center rounded-full px-2 py-0.5 text-[11px] leading-none font-medium whitespace-nowrap",
+                              "num inline-flex items-center rounded-full px-2 py-0.5 text-2xs leading-none font-medium whitespace-nowrap",
                               urgencyCls,
                             )}
                           >
@@ -1306,7 +1306,7 @@ export default function SubsPage() {
                   {Number.isSafeInteger(totalMonthlyNormalizedMinor) ? money(totalMonthlyNormalizedMinor) : "—"}
                 </strong>
               </span>
-              <span className="num rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
+              <span className="num rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-foreground">
                 年化预计{" "}
                 {Number.isSafeInteger(totalAnnualizedNormalizedMinor) ? money(totalAnnualizedNormalizedMinor) : "—"}
               </span>
@@ -1392,7 +1392,7 @@ export default function SubsPage() {
                 )}
               >
                 <span>{chip.label}</span>
-                <span className="num text-[11px] font-medium">{chip.count}</span>
+                <span className="num text-2xs font-medium">{chip.count}</span>
               </button>
             );
           })}

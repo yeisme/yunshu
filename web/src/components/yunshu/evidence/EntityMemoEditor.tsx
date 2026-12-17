@@ -162,7 +162,7 @@ export function EntityMemoFields({
       {/* 2列结构化字段 */}
       <div className={cn("grid gap-2.5", compact ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1 sm:grid-cols-2")}>
         <div className="flex flex-col gap-1">
-          <label htmlFor={orderId} className="text-[11px] font-medium text-muted-foreground">
+          <label htmlFor={orderId} className="text-2xs font-medium text-muted-foreground">
             订单号
           </label>
           <Input
@@ -178,7 +178,7 @@ export function EntityMemoFields({
         </div>
 
         <div className="flex flex-col gap-1">
-          <label htmlFor={warrantyId} className="text-[11px] font-medium text-muted-foreground">
+          <label htmlFor={warrantyId} className="text-2xs font-medium text-muted-foreground">
             质保到期
           </label>
           <Input
@@ -193,7 +193,7 @@ export function EntityMemoFields({
         </div>
 
         <div className="flex flex-col gap-1">
-          <label htmlFor={companionId} className="text-[11px] font-medium text-muted-foreground">
+          <label htmlFor={companionId} className="text-2xs font-medium text-muted-foreground">
             同行人
           </label>
           <Input
@@ -209,7 +209,7 @@ export function EntityMemoFields({
         </div>
 
         <div className="flex flex-col gap-1">
-          <label htmlFor={locationId} className="text-[11px] font-medium text-muted-foreground">
+          <label htmlFor={locationId} className="text-2xs font-medium text-muted-foreground">
             地点
           </label>
           <Input
@@ -228,7 +228,7 @@ export function EntityMemoFields({
       {/* 参考链接 */}
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between gap-2">
-          <label htmlFor={urlId} className="text-[11px] font-medium text-muted-foreground">
+          <label htmlFor={urlId} className="text-2xs font-medium text-muted-foreground">
             参考链接
           </label>
           {value.external_url.trim() && /^https?:\/\//i.test(value.external_url.trim()) && (
@@ -236,7 +236,7 @@ export function EntityMemoFields({
               href={value.external_url.trim()}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex min-h-6 items-center gap-1 rounded px-1 text-[11px] text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex min-h-6 items-center gap-1 rounded px-1 text-2xs text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               打开链接
               <ExternalLink className="size-3" aria-hidden="true" />
@@ -257,7 +257,7 @@ export function EntityMemoFields({
 
       {/* 备注正文 */}
       <div className="flex flex-col gap-1">
-        <label htmlFor={markdownId} className="text-[11px] font-medium text-muted-foreground">
+        <label htmlFor={markdownId} className="text-2xs font-medium text-muted-foreground">
           备注正文
         </label>
         <textarea
@@ -375,7 +375,7 @@ export function EntityMemoEditor({
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-foreground">结构化标签与备注</span>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-2xs text-muted-foreground">
           {loading ? "加载中…" : "可全局检索"}
         </span>
       </div>

@@ -90,7 +90,7 @@ export function StructureDeltaView({
       <div className="grid grid-cols-3 divide-x divide-border rounded-lg border border-border bg-muted/20">
         {summary.map((cell) => (
           <div key={cell.key} className="flex flex-col gap-0.5 px-3 py-2">
-            <span className="text-[11px] text-muted-foreground">{cell.label}</span>
+            <span className="text-2xs text-muted-foreground">{cell.label}</span>
             <span className={cn("num text-sm font-semibold max-md:whitespace-nowrap", cell.cls)}>{cell.text}</span>
           </div>
         ))}
@@ -146,7 +146,7 @@ export function StructureDeltaView({
                       {isUp && <span className="block h-full rounded-r-full" style={barStyle} />}
                     </span>
                   </span>
-                  <span className="num flex items-center justify-between text-[11px] text-muted-foreground">
+                  <span className="num flex items-center justify-between text-2xs text-muted-foreground">
                     <span>上期 {moneyCompact(item.prevMinor)}</span>
                     <span>本期 {moneyCompact(item.currentMinor)}</span>
                   </span>
@@ -157,7 +157,7 @@ export function StructureDeltaView({
                     {isUp ? "+" : "−"}
                     {money(Math.abs(item.deltaMinor), suite.currency)}
                   </span>
-                  <span className="num text-[11px] text-muted-foreground">
+                  <span className="num text-2xs text-muted-foreground">
                     {item.deltaRatio != null ? percent(item.deltaRatio, 1, true) : "新增发生"}
                   </span>
                 </span>

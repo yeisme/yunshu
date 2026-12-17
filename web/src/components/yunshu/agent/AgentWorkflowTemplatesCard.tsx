@@ -318,7 +318,7 @@ export function AgentWorkflowTemplatesCard({
                   data-testid={`agent-workflow-platform-${opt.id}`}
                   onClick={() => handleSelectPlatform(opt.id)}
                   className={cn(
-                    "min-h-7 cursor-pointer rounded-md px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                    "min-h-7 cursor-pointer rounded-md px-2.5 text-2xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                     selected
                       ? "bg-card text-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground",
@@ -362,7 +362,7 @@ export function AgentWorkflowTemplatesCard({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-semibold text-foreground">{active.title}</h3>
-                <span className="rounded-full border border-border-hairline bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                <span className="rounded-full border border-border-hairline bg-card px-2 py-0.5 text-2xs font-medium text-muted-foreground">
                   {active.badge}
                 </span>
               </div>
@@ -393,7 +393,7 @@ export function AgentWorkflowTemplatesCard({
         </div>
 
         <div className="min-w-0 overflow-hidden rounded-xl border border-border-hairline bg-card">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline bg-muted/35 px-3 py-1.5 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline bg-muted/35 px-3 py-1.5 text-2xs text-muted-foreground">
             <span className="font-mono font-medium">{active.languageLabel}</span>
             <span>
               {platformPaths[platform].label}
@@ -407,7 +407,7 @@ export function AgentWorkflowTemplatesCard({
           </pre>
         </div>
 
-        <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-muted-foreground">
+        <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-2xs text-muted-foreground">
           {active.highlights.map((item) => (
             <li key={item} className="inline-flex items-center gap-1.5">
               <ShieldCheck className="size-3.5 shrink-0 text-positive" strokeWidth={1.8} aria-hidden="true" />

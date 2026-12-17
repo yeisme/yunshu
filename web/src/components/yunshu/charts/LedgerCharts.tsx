@@ -422,7 +422,7 @@ export function LedgerDailyChart({
                 aria-pressed={scaleMode === opt.id}
                 onClick={() => setScaleMode(opt.id)}
                 className={cn(
-                  "min-h-6 rounded-sm px-2 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-8",
+                  "min-h-6 rounded-sm px-2 text-2xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-8",
                   scaleMode === opt.id
                     ? "bg-background text-foreground shadow-sm dark:bg-foreground/15"
                     : "text-muted-foreground hover:text-foreground",
@@ -974,7 +974,7 @@ export function MerchantCompareBars({
       </ul>
       {/* 底部金额刻度尺 */}
       {isMobile ? (
-        <div className="grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-x-3 px-1.5 text-[11px] text-muted-foreground" aria-hidden="true">
+        <div className="grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-x-3 px-1.5 text-2xs text-muted-foreground" aria-hidden="true">
           <div className="num flex justify-between border-t border-border/60 pt-1">
             <span>{formatChartMoneyAxis(0)}</span>
             <span>{formatChartMoneyAxis(maxScaledMinor / 2)}</span>
@@ -985,7 +985,7 @@ export function MerchantCompareBars({
       ) : (
         <div
           className={cn(
-            "grid items-center gap-2.5 px-1.5 text-[11px] text-muted-foreground",
+            "grid items-center gap-2.5 px-1.5 text-2xs text-muted-foreground",
             compact ? "grid-cols-[minmax(0,6.5rem)_1fr_auto]" : "grid-cols-[minmax(0,8rem)_1fr_auto]",
           )}
           aria-hidden="true"

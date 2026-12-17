@@ -241,7 +241,7 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
             <ChartTooltipCard
               title={readout.merchant}
               value={
-                <span className={cn("rounded-full px-1.5 py-0.5 text-[11px] font-medium", READOUT_TONE_CLS[readout.tone])}>
+                <span className={cn("rounded-full px-1.5 py-0.5 text-2xs font-medium", READOUT_TONE_CLS[readout.tone])}>
                   {readout.badge}
                 </span>
               }

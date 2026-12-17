@@ -766,7 +766,7 @@ export function FloatingQuickDock({
                     {action.hint && (
                       <kbd
                         aria-hidden="true"
-                        className="ys-kbd num shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground"
+                        className="ys-kbd num shrink-0 rounded px-1.5 py-0.5 font-mono text-2xs leading-none text-muted-foreground"
                       >
                         {action.hint}
                       </kbd>

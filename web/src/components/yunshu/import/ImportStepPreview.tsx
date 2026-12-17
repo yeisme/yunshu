@@ -90,22 +90,22 @@ export function ImportStepPreview({ preview, pairSuggestions = [] }: ImportStepP
               <GitCompareArrows className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
               疑似内部转账 / 退款配对建议（{pairSuggestions.length} 组）
             </span>
-            <span className="text-[11px] font-normal text-muted-foreground">展开核对</span>
+            <span className="text-2xs font-normal text-muted-foreground">展开核对</span>
           </summary>
           <ul className="mt-2.5 flex flex-col divide-y divide-border/70 border-t border-border/70 pt-2">
             {pairSuggestions.map((pair) => (
               <li key={`${pair.kind}-${pair.first_row}-${pair.second_row}`} className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <div className="flex items-center gap-1.5">
-                    <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
+                    <Badge variant="outline" className="h-5 px-1.5 text-2xs">
                       {pair.kind === "refund_pair" ? "疑似退款配对" : "疑似内部转账"}
                     </Badge>
                     <span className="truncate font-medium text-foreground">{pair.merchant}</span>
-                    <span className="num text-[11px] text-muted-foreground">
+                    <span className="num text-2xs text-muted-foreground">
                       第 {pair.first_row} 行 ↔ 第 {pair.second_row} 行
                     </span>
                   </div>
-                  <p className="text-[11px] text-muted-foreground">{pair.reason}</p>
+                  <p className="text-2xs text-muted-foreground">{pair.reason}</p>
                 </div>
                 <span className="num shrink-0 font-medium text-foreground">{money(pair.amount_minor)}</span>
               </li>
@@ -160,7 +160,7 @@ export function ImportStepPreview({ preview, pairSuggestions = [] }: ImportStepP
                     <Badge
                       variant="outline"
                       className={cn(
-                        "h-5 px-1.5 text-[11px]",
+                        "h-5 px-1.5 text-2xs",
                         isDup ? "border-warning/35 bg-warning-bg text-warning" : "border-border text-muted-foreground",
                       )}
                     >
@@ -208,7 +208,7 @@ export function ImportStepPreview({ preview, pairSuggestions = [] }: ImportStepP
                         <Badge
                           variant="outline"
                           className={cn(
-                            "h-5 px-1.5 text-[11px]",
+                            "h-5 px-1.5 text-2xs",
                             isDup
                               ? "border-warning/35 bg-warning-bg text-warning"
                               : "border-border text-muted-foreground",
@@ -261,7 +261,7 @@ export function PreviewCountCard({
       >
         {value}
       </span>
-      <span className="text-[11px] text-muted-foreground">{hint}</span>
+      <span className="text-2xs text-muted-foreground">{hint}</span>
     </div>
   );
 }

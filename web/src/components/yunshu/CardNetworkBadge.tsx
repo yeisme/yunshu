@@ -45,7 +45,7 @@ export function CardNetworkBadge({
               "inline-flex items-center gap-1 rounded-[5px] ring-1 ring-inset",
               isCard
                 ? "h-6 bg-background/15 px-1.5 text-current ring-current/25 backdrop-blur-xs"
-                : "h-5 px-1.5 text-[11px] font-medium ring-foreground/[0.08]",
+                : "h-5 px-1.5 text-2xs font-medium ring-foreground/[0.08]",
             )}
             style={bg ? { background: bg } : undefined}
           >
@@ -62,7 +62,7 @@ export function CardNetworkBadge({
               data-brand-registered="true"
               className={cn(
                 "leading-none whitespace-nowrap",
-                isCard ? "text-[11px] font-semibold tracking-tight" : "text-[11px]",
+                isCard ? "text-2xs font-semibold tracking-tight" : "text-2xs",
               )}
               style={isCard ? undefined : { color: fg }}
             >

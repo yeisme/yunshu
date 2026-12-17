@@ -166,7 +166,7 @@ export function WidgetGalleryPreview({
             <div className="text-sm font-semibold text-foreground">桌面组件隐私遮罩</div>
             <p className="text-xs text-muted-foreground">
               开启后共享快照{" "}
-              <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
+              <code className="rounded bg-muted px-1 py-0.5 font-mono text-2xs text-foreground">
                 widget_snapshot.json
               </code>{" "}
               仅写入脱敏文本与进度环，不暴露具体余额。
@@ -192,18 +192,18 @@ export function WidgetGalleryPreview({
               <Wallet className="size-3.5 text-primary" aria-hidden="true" />
               今日速记与月度概览
             </span>
-            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px]">2×2 / 4×2</span>
+            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-2xs">2×2 / 4×2</span>
           </div>
 
           <div className="grid min-w-0 grid-cols-1 gap-3 min-[420px]:grid-cols-2">
             <div className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-border-hairline bg-card/80 p-3">
               <div className="flex flex-col gap-0.5">
-                <span className="text-[11px] text-muted-foreground">本月已支</span>
+                <span className="text-2xs text-muted-foreground">本月已支</span>
                 <span data-testid="widget-preview-month-spend" className="num truncate text-xl font-semibold text-foreground">
                   {view.today.state === "empty" ? "待记账" : view.today.month_expense_text}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+              <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                 <span className="truncate">可支配 {view.today.safe_to_spend_text}</span>
                 {view.today.pending_count > 0 && (
                   <span className="num shrink-0 rounded-full bg-warning-bg px-1.5 py-0.5 font-medium text-warning">
@@ -214,7 +214,7 @@ export function WidgetGalleryPreview({
             </div>
 
             <div className="flex min-w-0 flex-col justify-between gap-2">
-              <span className="text-[11px] font-medium text-muted-foreground">快捷场景（点击预填分类）</span>
+              <span className="text-2xs font-medium text-muted-foreground">快捷场景（点击预填分类）</span>
               <div className="grid grid-cols-2 gap-1.5">
                 {(view.quick_presets.length > 0
                   ? view.quick_presets.slice(0, 4)
@@ -247,7 +247,7 @@ export function WidgetGalleryPreview({
               <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
               预算与现金流跑道
             </span>
-            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px]">4×2 / 4×4</span>
+            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-2xs">4×2 / 4×4</span>
           </div>
 
           <div className="flex flex-col gap-2">
@@ -289,7 +289,7 @@ export function WidgetGalleryPreview({
               <CalendarClock className="size-3.5 text-primary" aria-hidden="true" />
               近期订阅与账单倒计时
             </span>
-            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px]">未来 14 天</span>
+            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-2xs">未来 14 天</span>
           </div>
 
           <ul className="divide-y divide-border-hairline text-xs">
@@ -297,7 +297,7 @@ export function WidgetGalleryPreview({
               <li key={bill.id} className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
                 <div className="min-w-0">
                   <div className="truncate font-medium text-foreground">{bill.title}</div>
-                  <div className="num text-[11px] text-muted-foreground">
+                  <div className="num text-2xs text-muted-foreground">
                     {bill.due_date} · {bill.days_left === 0 ? "今日到期" : `${bill.days_left} 天后`}
                   </div>
                 </div>
@@ -317,7 +317,7 @@ export function WidgetGalleryPreview({
               <Lock className="size-3.5 text-primary" aria-hidden="true" />
               锁屏组件 · 控制中心 · 快捷指令
             </span>
-            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px]">iOS / Android</span>
+            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-2xs">iOS / Android</span>
           </div>
 
           <div className="flex flex-col gap-2.5 text-xs">
@@ -328,7 +328,7 @@ export function WidgetGalleryPreview({
                   可支配 {view.today.safe_to_spend_text} · 预算 {pct}%
                 </span>
               </span>
-              <span className="num shrink-0 text-[11px] text-muted-foreground">锁屏预览</span>
+              <span className="num shrink-0 text-2xs text-muted-foreground">锁屏预览</span>
             </div>
             <p className="leading-relaxed text-muted-foreground">
               原生包内置 iOS WidgetKit / Android Glance 小组件与下拉磁贴；也可通过 iOS「快捷指令」接入快速记账接口。

@@ -1006,7 +1006,7 @@ export function EntryFormDialog({
                     <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
                     <span className="truncate">{savedState.banner}</span>
                   </span>
-                  {savedState.count > 0 && <span className="num shrink-0 text-[11px] font-medium">已连续记 {savedState.count} 笔</span>}
+                  {savedState.count > 0 && <span className="num shrink-0 text-2xs font-medium">已连续记 {savedState.count} 笔</span>}
                 </div>
               )}
             </div>
@@ -1098,7 +1098,7 @@ export function EntryFormDialog({
                   <span className="text-negative" aria-hidden="true"> *</span>
                 </label>
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-2xs text-muted-foreground">
                     {parsedAmount.ok ? (amountExp === 0 ? "零小数 · 整数存储" : "精确到分 · 整数存储") : amountExp === 0 ? "正整数" : "正数，最多两位小数"}
                   </span>
                   <Select value={form.currency} disabled={busy} onValueChange={handleCurrencyChange}>
@@ -1211,7 +1211,7 @@ export function EntryFormDialog({
                             patchForm({ businessDate: q.ymd }, ["businessDate", "general"]);
                           }}
                           className={cn(
-                            "rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 max-md:min-h-8 max-md:px-3",
+                            "rounded-md px-1.5 py-0.5 text-2xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 max-md:min-h-8 max-md:px-3",
                             form.businessDate === q.ymd ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
                           )}
                         >
@@ -1249,9 +1249,9 @@ export function EntryFormDialog({
                   <div className="flex items-center gap-1.5">
                     <ArrowRightLeft className="size-3.5 text-muted-foreground" aria-hidden="true" />
                     <span className="text-xs font-semibold text-foreground">人民币结算</span>
-                    <span className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">{form.currency} → CNY</span>
+                    <span className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">{form.currency} → CNY</span>
                   </div>
-                  <span className="text-[11px] text-muted-foreground">原币金额保持不变，同步锁定人民币统计口径</span>
+                  <span className="text-2xs text-muted-foreground">原币金额保持不变，同步锁定人民币统计口径</span>
                 </div>
 
                 <div role="radiogroup" aria-label="人民币结算方式" className="grid grid-cols-1 gap-1 rounded-lg border border-border bg-background/70 p-1 sm:grid-cols-3">
@@ -1272,7 +1272,7 @@ export function EntryFormDialog({
                         )}
                       >
                         <span className="truncate">{tab.label}</span>
-                        {tab.badge && <span className="rounded bg-positive-bg px-1 py-0.5 text-[11px] font-medium text-positive">{tab.badge}</span>}
+                        {tab.badge && <span className="rounded bg-positive-bg px-1 py-0.5 text-2xs font-medium text-positive">{tab.badge}</span>}
                       </button>
                     );
                   })}
@@ -1285,7 +1285,7 @@ export function EntryFormDialog({
                         <label htmlFor={id("stl-cny")} className="text-xs font-medium text-foreground">
                           实付人民币（元）<span className="text-negative" aria-hidden="true"> *</span>
                         </label>
-                        <span className="num text-[11px] text-muted-foreground" data-testid="entry-settlement-implied-rate">
+                        <span className="num text-2xs text-muted-foreground" data-testid="entry-settlement-implied-rate">
                           {effectiveImpliedRate ? `隐含汇率：1 ${form.currency} ≈ ${effectiveImpliedRate} CNY` : "输入原币与实付人民币后自动反推汇率"}
                         </span>
                       </div>
@@ -1314,7 +1314,7 @@ export function EntryFormDialog({
                     </div>
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                       <div className="flex flex-col gap-1">
-                        <label htmlFor={id("stl-date")} className="text-[11px] font-medium text-muted-foreground">入账/结算日期（默认同业务日期）</label>
+                        <label htmlFor={id("stl-date")} className="text-2xs font-medium text-muted-foreground">入账/结算日期（默认同业务日期）</label>
                         <DatePicker
                           id={id("stl-date")}
                           size="sm"
@@ -1330,7 +1330,7 @@ export function EntryFormDialog({
                         <FieldError id={id("stl-date-err")} message={fieldErrors.settlementDate} />
                       </div>
                       <div className="flex flex-col gap-1">
-                        <label htmlFor={id("stl-note")} className="text-[11px] font-medium text-muted-foreground">结算说明（可选）</label>
+                        <label htmlFor={id("stl-note")} className="text-2xs font-medium text-muted-foreground">结算说明（可选）</label>
                         <Input
                           id={id("stl-note")}
                           type="text"
@@ -1359,7 +1359,7 @@ export function EntryFormDialog({
                             <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
                             <span>{formatRate(form.currency, "CNY", fxLookup.result.snapshot.rate_num, fxLookup.result.snapshot.rate_den)}</span>
                           </span>
-                          <span className="num text-[11px] text-muted-foreground">{fxLookup.result.snapshot.rate_ref}</span>
+                          <span className="num text-2xs text-muted-foreground">{fxLookup.result.snapshot.rate_ref}</span>
                         </div>
                         <p className="num text-xs text-foreground" data-testid="entry-settlement-fx-preview">
                           {fxPreviewCnyMinor != null ? `预计锁定人民币结算：${formatCurrencyAmount(fxPreviewCnyMinor, "CNY")}` : "输入原币金额后显示预计人民币结算金额"}
@@ -1440,7 +1440,7 @@ export function EntryFormDialog({
             <div className="flex flex-col gap-1.5">
               <div className="flex items-baseline justify-between gap-2">
                 <span id={id("category-label")} className="text-xs font-medium text-foreground">分类</span>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-2xs text-muted-foreground">
                   {isCategoryDisabled ? `暂无${directionLabel(form.direction)}类分类，可在「分类 → 分类管理」新建` : flags.catSuggested ? "已按常用商户自动推荐" : "点选或方向键切换"}
                 </span>
               </div>
@@ -1520,7 +1520,7 @@ export function EntryFormDialog({
                     }
                   }}
                 />
-                {accountSwitchHint && <p className="text-[11px] text-muted-foreground">{accountSwitchHint}</p>}
+                {accountSwitchHint && <p className="text-2xs text-muted-foreground">{accountSwitchHint}</p>}
                 <FieldError id={id("account-err")} testId="entry-account-error" message={fieldErrors.account} />
               </div>
 
@@ -1552,7 +1552,7 @@ export function EntryFormDialog({
               >
                 <ChevronDown className={cn("size-3.5 transition-transform", flags.showSource && "rotate-180")} aria-hidden="true" />
                 <span>{isEdit ? "补充修改原因" : "补充来源说明"}</span>
-                {form.sourceNote.trim() && <span className="text-[11px] text-foreground">（已填写）</span>}
+                {form.sourceNote.trim() && <span className="text-2xs text-foreground">（已填写）</span>}
               </button>
               {flags.showSource && (
                 <div id={id("source-panel")} className="flex flex-col gap-1.5">
@@ -1588,7 +1588,7 @@ export function EntryFormDialog({
                 <Paperclip className="size-3.5" aria-hidden="true" />
                 <span>凭证截图与备注</span>
                 {(queuedFiles.length > 0 || editAttachments.length > 0 || !isMemoDraftEmpty(memoDraft)) && (
-                  <span className="num rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+                  <span className="num rounded bg-muted px-1.5 py-0.5 text-2xs font-medium text-foreground">
                     {isEdit ? `${editAttachments.length} 份凭证` : `${queuedFiles.length} 份待归档`}
                   </span>
                 )}
@@ -1672,7 +1672,7 @@ export function EntryFormDialog({
                               )}
                               <div className="min-w-0 flex-1">
                                 <p className="truncate text-xs font-medium text-foreground">{q.caption || q.file.name}</p>
-                                <p className="num truncate text-[11px] text-muted-foreground">{evidenceRoleLabel(q.role)} · {formatEvidenceSize(q.file.size)}</p>
+                                <p className="num truncate text-2xs text-muted-foreground">{evidenceRoleLabel(q.role)} · {formatEvidenceSize(q.file.size)}</p>
                               </div>
                               <Button
                                 type="button"
@@ -1700,7 +1700,7 @@ export function EntryFormDialog({
                       {queuedFiles.some(isOcrRecognizableImage) && (
                         <div data-testid="entry-ocr-panel" className="flex flex-col gap-2 rounded-lg border border-border bg-card p-2.5 text-xs">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                            <span className="inline-flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
                               <ScanText className={cn("size-3.5 shrink-0 text-info-text", ocr.busy && "animate-pulse")} aria-hidden="true" />
                               <span>纯本地 Apple Vision 识别 · 仅填充空白字段</span>
                             </span>
@@ -1712,7 +1712,7 @@ export function EntryFormDialog({
                                 disabled={busy}
                                 data-testid="entry-ocr-auto-toggle"
                                 onClick={() => setOcr((p) => ({ ...p, auto: !p.auto }))}
-                                className="text-[11px] text-muted-foreground"
+                                className="text-2xs text-muted-foreground"
                               >
                                 {ocr.auto ? "自动识别：开" : "自动识别：关"}
                               </Button>
@@ -1769,7 +1769,7 @@ export function EntryFormDialog({
                                           ocr.result.occurred_date || null,
                                         ].filter(Boolean).join(" · ") || "已完成离线文本识别"}
                                       </span>
-                                      {ocr.summary && <span className="text-[11px] text-muted-foreground">{ocr.summary}</span>}
+                                      {ocr.summary && <span className="text-2xs text-muted-foreground">{ocr.summary}</span>}
                                     </>
                                   ) : (
                                     <span className="leading-relaxed text-warning">
@@ -1777,7 +1777,7 @@ export function EntryFormDialog({
                                     </span>
                                   )}
                                   {ocr.result.supported && ocr.result.warnings.length > 0 && (
-                                    <span className="text-[11px] text-warning">{ocr.result.warnings.join("；")}</span>
+                                    <span className="text-2xs text-warning">{ocr.result.warnings.join("；")}</span>
                                   )}
                                 </div>
                                 <Button type="button" size="icon-xs" variant="ghost" aria-label="收起识别结果" onClick={() => setOcr((p) => ({ ...p, dismissed: true }))}>
@@ -1801,7 +1801,7 @@ export function EntryFormDialog({
               <section aria-label="修改前后对比" data-testid="entry-edit-diff" className="rounded-lg border border-border bg-muted/25 p-3">
                 <div className="mb-2 flex items-center justify-between text-xs">
                   <span className="font-medium text-foreground">修改前后对比</span>
-                  <span className="num text-[11px] text-muted-foreground">{diffs.length > 0 ? `共 ${diffs.length} 项变更` : "暂无变更"}</span>
+                  <span className="num text-2xs text-muted-foreground">{diffs.length > 0 ? `共 ${diffs.length} 项变更` : "暂无变更"}</span>
                 </div>
                 {diffs.length === 0 ? (
                   <p className="text-xs text-muted-foreground">调整上方任意字段后，这里会实时展示修改前后对比。</p>
@@ -1824,8 +1824,8 @@ export function EntryFormDialog({
           </div>
 
           <DialogFooter className="shrink-0 flex-row items-center justify-between gap-2 border-t bg-popover px-6 py-3 max-md:px-4 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:justify-between">
-            <span className="hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:inline-flex">
-              <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">⌘↵</kbd>
+            <span className="hidden items-center gap-1.5 text-2xs text-muted-foreground sm:inline-flex">
+              <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-2xs text-foreground">⌘↵</kbd>
               <span>快速保存</span>
             </span>
             <div className="flex items-center gap-2 max-md:w-full">

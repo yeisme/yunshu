@@ -111,7 +111,7 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="outline" data-testid="settings-keymap-platform" className="h-6 gap-1.5 px-2.5 text-[11px] font-normal text-muted-foreground">
+          <Badge variant="outline" data-testid="settings-keymap-platform" className="h-6 gap-1.5 px-2.5 text-2xs font-normal text-muted-foreground">
             <Monitor className="size-3 shrink-0" aria-hidden="true" />
             <span>{PLATFORM_LABEL[platform]}</span>
           </Badge>
@@ -182,7 +182,7 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
         >
           <span className="min-w-0">
             <span className="block text-xs font-medium text-foreground">宽屏并排悬浮检视</span>
-            <span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">
+            <span className="mt-0.5 block text-2xs leading-4 text-muted-foreground">
               视口 ≥ 1600px 时右侧详情卡自动并排停靠，主画布可同时操作
             </span>
           </span>
@@ -203,7 +203,7 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
         >
           <span className="min-w-0">
             <span className="block text-xs font-medium text-foreground">左侧精简图标胶囊</span>
-            <span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">
+            <span className="mt-0.5 block text-2xs leading-4 text-muted-foreground">
               收起为 64px 悬浮图标条，随时可用 {formatKeyBinding(bindings["toggle-sidebar"], platform)} 切换
             </span>
           </span>
@@ -252,7 +252,7 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
                   <span>{preset.label}</span>
                   {active && <Check className="size-3.5 text-primary" aria-hidden="true" />}
                 </span>
-                <span className="text-[11px] leading-4 text-muted-foreground">{preset.description}</span>
+                <span className="text-2xs leading-4 text-muted-foreground">{preset.description}</span>
               </button>
             );
           })}
@@ -293,12 +293,12 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium text-foreground">{action.label}</span>
                   {isCustom && (
-                    <Badge variant="outline" className="h-5 px-1.5 text-[11px] font-normal text-primary">
+                    <Badge variant="outline" className="h-5 px-1.5 text-2xs font-normal text-primary">
                       已自定义
                     </Badge>
                   )}
                   {isSaved && (
-                    <span className="text-[11px] font-medium text-positive">已保存</span>
+                    <span className="text-2xs font-medium text-positive">已保存</span>
                   )}
                 </div>
                 <p className="mt-0.5 text-xs text-muted-foreground">{action.description}</p>
@@ -317,7 +317,7 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
                     {tokens.map((tok, i) => (
                       <kbd
                         key={`${action.id}-${tok}-${i}`}
-                        className="ys-kbd num inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 font-mono text-[11px] font-medium"
+                        className="ys-kbd num inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 font-mono text-2xs font-medium"
                       >
                         {tok}
                       </kbd>

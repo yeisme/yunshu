@@ -1028,7 +1028,7 @@ export function SyncCenterSection({
               </div>
             </div>
             {isPaired && (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-primary">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-2xs font-medium text-primary">
                 <ShieldCheck className="size-3.5" aria-hidden="true" />
                 {custodyLabel(syncStatus?.custody_mode)}
               </span>
@@ -1039,25 +1039,25 @@ export function SyncCenterSection({
             <div className="flex flex-col gap-4">
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <div className="ys-spatial-well flex min-w-0 flex-col gap-0.5 rounded-xl p-3">
-                  <span className="text-[11px] text-muted-foreground">同步目标</span>
+                  <span className="text-2xs text-muted-foreground">同步目标</span>
                   <span className="truncate text-sm font-semibold text-foreground">
                     {syncStatus.hub_name || "云枢同步服务端"}
                   </span>
-                  <span className="num truncate font-mono text-[11px] text-muted-foreground">
+                  <span className="num truncate font-mono text-2xs text-muted-foreground">
                     {syncStatus.hub_url || "—"}
                   </span>
                 </div>
                 <div className="ys-spatial-well flex min-w-0 flex-col gap-0.5 rounded-xl p-3">
-                  <span className="text-[11px] text-muted-foreground">上次同步</span>
+                  <span className="text-2xs text-muted-foreground">上次同步</span>
                   <span className="num text-sm font-semibold text-foreground">
                     {formatShortTime(syncStatus.last_synced_at)}
                   </span>
-                  <span className="num text-[11px] text-muted-foreground">
+                  <span className="num text-2xs text-muted-foreground">
                     待推送 {syncStatus.pending_push_count} · 远端版本 #{syncStatus.last_pulled_seq}
                   </span>
                 </div>
                 <div className="ys-spatial-well flex min-w-0 flex-col gap-0.5 rounded-xl p-3">
-                  <span className="text-[11px] text-muted-foreground">数据状态</span>
+                  <span className="text-2xs text-muted-foreground">数据状态</span>
                   <span
                     className={cn(
                       "num text-sm font-semibold",
@@ -1066,7 +1066,7 @@ export function SyncCenterSection({
                   >
                     {openConflicts.length > 0 ? `${openConflicts.length} 条冲突` : "一致 · 无冲突"}
                   </span>
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-2xs text-muted-foreground">
                     {syncStatus.separate_e2ee ? "双密码分离加密" : "端到端加密"}
                   </span>
                 </div>
@@ -1159,28 +1159,28 @@ export function SyncCenterSection({
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate font-medium text-foreground">{dev.device_name}</span>
-                              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                              <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
                                 {platformBadgeLabel(dev.platform)}
                               </span>
                               {dev.current && (
-                                <span className="rounded bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                                <span className="rounded bg-primary/12 px-1.5 py-0.5 text-2xs font-medium text-primary">
                                   本机
                                 </span>
                               )}
                               {dev.status !== "active" && (
-                                <span className="rounded bg-negative-bg px-1.5 py-0.5 text-[11px] text-negative">
+                                <span className="rounded bg-negative-bg px-1.5 py-0.5 text-2xs text-negative">
                                   已吊销
                                 </span>
                               )}
                             </div>
-                            <div className="num mt-0.5 truncate text-[11px] text-muted-foreground">
+                            <div className="num mt-0.5 truncate text-2xs text-muted-foreground">
                               最近活跃 {formatShortTime(dev.last_seen_at)} · IP {dev.last_ip || "—"}
                             </div>
                           </div>
                           {!dev.current && dev.status === "active" && (
                             confirming ? (
                               <div className="flex items-center gap-1 rounded-lg border border-negative/30 bg-negative-bg px-2 py-1">
-                                <span className="text-[11px] text-negative">确认移除？</span>
+                                <span className="text-2xs text-negative">确认移除？</span>
                                 <Button
                                   type="button"
                                   size="xs"
@@ -1357,7 +1357,7 @@ export function SyncCenterSection({
                           {probeResult.health.hub_name || "云枢同步服务端"}
                         </span>
                       </span>
-                      <span className="num shrink-0 font-mono text-[11px]">
+                      <span className="num shrink-0 font-mono text-2xs">
                         延迟 {probeResult.latencyMs}ms
                       </span>
                     </div>
@@ -1550,12 +1550,12 @@ export function SyncCenterSection({
                       正在生成二维码…
                     </div>
                   )}
-                  <span className="max-w-44 text-center text-[11px] leading-snug text-muted-foreground">
+                  <span className="max-w-44 text-center text-2xs leading-snug text-muted-foreground">
                     仅含地址与 TLS 指纹，不含密码
                   </span>
                   {pairingInfo?.pair_code && (
                     <div className="flex flex-col items-center rounded-lg border border-primary/30 bg-primary/10 px-3 py-1.5">
-                      <span className="text-[11px] text-muted-foreground">6 位配对确认码</span>
+                      <span className="text-2xs text-muted-foreground">6 位配对确认码</span>
                       <span className="num font-mono text-base font-semibold tracking-widest text-primary">
                         {pairingInfo.pair_code}
                       </span>
@@ -1567,7 +1567,7 @@ export function SyncCenterSection({
                   <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-medium text-foreground">可用连接地址</span>
-                      <span className="num text-[11px] text-muted-foreground">
+                      <span className="num text-2xs text-muted-foreground">
                         已存密文 {hostStatus.envelope_count} · 附件 {hostStatus.blob_count}
                       </span>
                     </div>
@@ -1601,7 +1601,7 @@ export function SyncCenterSection({
                       ))}
                     </ul>
                     {hostStatus.cert_fp && (
-                      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
                         <ShieldCheck className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
                         <span className="num min-w-0 truncate font-mono">TLS 指纹：{hostStatus.cert_fp}</span>
                       </div>
@@ -1648,7 +1648,7 @@ export function SyncCenterSection({
                       <label htmlFor="sync-host-web-live" className="text-xs font-semibold text-foreground">
                         允许手机浏览器 / PWA 访问
                       </label>
-                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      <p className="mt-0.5 text-2xs text-muted-foreground">
                         开启后手机可直接打开上述地址使用网页版或安装桌面应用。
                       </p>
                     </div>
@@ -1705,23 +1705,23 @@ export function SyncCenterSection({
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate font-medium text-foreground">{dev.device_name}</span>
-                              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                              <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
                                 {platformBadgeLabel(dev.platform)}
                               </span>
                               {dev.status !== "active" && (
-                                <span className="rounded bg-negative-bg px-1.5 py-0.5 text-[11px] text-negative">
+                                <span className="rounded bg-negative-bg px-1.5 py-0.5 text-2xs text-negative">
                                   已吊销
                                 </span>
                               )}
                             </div>
-                            <div className="num mt-0.5 truncate text-[11px] text-muted-foreground">
+                            <div className="num mt-0.5 truncate text-2xs text-muted-foreground">
                               最近同步 {formatShortTime(dev.last_seen_at)} · IP {dev.last_ip || "—"}
                             </div>
                           </div>
                           {dev.status === "active" && (
                             confirming ? (
                               <div className="flex items-center gap-1 rounded-lg border border-negative/30 bg-negative-bg px-2 py-1">
-                                <span className="text-[11px] text-negative">确认移除？</span>
+                                <span className="text-2xs text-negative">确认移除？</span>
                                 <Button
                                   type="button"
                                   size="xs"
@@ -1841,7 +1841,7 @@ export function SyncCenterSection({
                       <label htmlFor="host-web-toggle" className="font-medium text-foreground">
                         启用手机浏览器 / PWA 访问
                       </label>
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-2xs text-muted-foreground">
                         开启后可用手机浏览器直接打开并添加到桌面。
                       </p>
                     </div>
@@ -1852,7 +1852,7 @@ export function SyncCenterSection({
                       <label htmlFor="host-approval-toggle" className="font-medium text-foreground">
                         新设备配对需 6 位确认码
                       </label>
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-2xs text-muted-foreground">
                         除密码外，新设备还需输入本机屏幕显示的 6 位短码。
                       </p>
                     </div>
@@ -1921,7 +1921,7 @@ export function SyncCenterSection({
 
             {headlessGuideOpen && (
               <div className="mt-2.5 flex flex-col gap-2 rounded-xl border border-border-hairline bg-muted/30 p-3">
-                <pre className="overflow-x-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-foreground">
+                <pre className="overflow-x-auto font-mono text-2xs leading-relaxed whitespace-pre-wrap break-all text-foreground">
                   {HEADLESS_DEPLOY_SNIPPET}
                 </pre>
                 <Button

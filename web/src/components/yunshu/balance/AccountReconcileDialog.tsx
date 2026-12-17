@@ -179,7 +179,7 @@ export function AccountReconcileDialog({
               )}
             >
               <span className="text-xs font-semibold">仅更新余额锚点</span>
-              <span className="text-[11px] text-muted-foreground">不新增收支流水，推荐</span>
+              <span className="text-2xs text-muted-foreground">不新增收支流水，推荐</span>
             </button>
             <button
               type="button"
@@ -194,7 +194,7 @@ export function AccountReconcileDialog({
               )}
             >
               <span className="text-xs font-semibold">补记差额流水</span>
-              <span className="text-[11px] text-muted-foreground">把差额记入一笔校准账目</span>
+              <span className="text-2xs text-muted-foreground">把差额记入一笔校准账目</span>
             </button>
           </div>
 

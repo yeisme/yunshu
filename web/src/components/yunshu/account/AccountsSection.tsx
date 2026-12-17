@@ -143,7 +143,7 @@ export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSection
             </div>
             <div className="flex flex-wrap items-center gap-1">
               {analytics.structure.byCurrency.map((b) => (
-                <Badge key={b.currency} variant="outline" className="num h-5 px-1.5 font-mono text-[11px] font-normal">
+                <Badge key={b.currency} variant="outline" className="num h-5 px-1.5 font-mono text-2xs font-normal">
                   {b.currency} · {b.count}
                 </Badge>
               ))}
@@ -258,14 +258,14 @@ export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSection
                       <span className={cn("truncate text-sm font-medium text-foreground", isArchived && "line-through text-muted-foreground")}>
                         {acct.name}
                       </span>
-                      <Badge variant="outline" className="h-5 px-1.5 text-[11px] font-normal">
+                      <Badge variant="outline" className="h-5 px-1.5 text-2xs font-normal">
                         {accountTypeLabel(acct.account_type)}
                       </Badge>
                       <CardNetworkBadge network={acct.card_network} variant="compact" />
                       <Badge
                         variant="outline"
                         className={cn(
-                          "h-5 px-1.5 text-[11px] font-normal",
+                          "h-5 px-1.5 text-2xs font-normal",
                           isArchived
                             ? "bg-muted text-muted-foreground"
                             // 窄屏：「启用中」是常态，视觉上收起（读屏仍会读到），只让「已停用」这类例外亮出来；名称与类型标签才不会被挤到换行
@@ -296,12 +296,12 @@ export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSection
                         className="hidden w-32 flex-col items-end gap-1 sm:flex"
                         data-testid={`account-spend-share-${acct.account_id}`}
                       >
-                        <div className="flex items-baseline gap-1.5 text-[11px]">
+                        <div className="flex items-baseline gap-1.5 text-2xs">
                           <span className="num font-medium text-foreground">{money(st.settledCnyMinor, "CNY", { whole: true })}</span>
                           <span className="num text-muted-foreground">{formatShareBps(st.shareBps)}</span>
                         </div>
                         {st.unsettledForeignCount > 0 && (
-                          <span className="num text-[11px] text-warning">
+                          <span className="num text-2xs text-warning">
                             +{st.unsettledForeignCount} 笔外币未结算
                           </span>
                         )}

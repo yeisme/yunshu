@@ -492,7 +492,7 @@ export function AgentsOverviewPanel({
             </span>
             <span className="text-xs text-muted-foreground">把启用中</span>
           </div>
-          <p className="num text-[11px] text-muted-foreground">
+          <p className="num text-2xs text-muted-foreground">
             暂停 {stats.paused_keys} · 吊销 {stats.revoked_keys}
           </p>
         </SpatialCard>
@@ -510,7 +510,7 @@ export function AgentsOverviewPanel({
             </span>
             <span className="text-xs text-muted-foreground">笔账目</span>
           </div>
-          <p className="num text-[11px] text-muted-foreground">
+          <p className="num text-2xs text-muted-foreground">
             近 7 日累计调用 {stats.total_calls_7d} 次
           </p>
         </SpatialCard>
@@ -551,7 +551,7 @@ export function AgentsOverviewPanel({
               打开审阅
             </Button>
           </div>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             Agent 提交的敏感变更需人工核对。
           </p>
         </SpatialCard>
@@ -584,7 +584,7 @@ export function AgentsOverviewPanel({
               {stats.kill_switch ? "已熔断阻断" : "正常放行"}
             </span>
           </div>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             MCP 鉴权{stats.require_mcp_key ? "强制" : "默认"} · CLI 鉴权
             {stats.require_cli_key ? "强制" : "可选"}
           </p>
@@ -623,7 +623,7 @@ export function AgentsOverviewPanel({
                 总调用次
               </button>
             </div>
-            <Badge variant="outline" className="text-[11px]">
+            <Badge variant="outline" className="text-2xs">
               {source === "native" ? "实时统计引擎" : "审计回放聚合"}
             </Badge>
             <Button
@@ -685,15 +685,15 @@ export function AgentsOverviewPanel({
                           {row.name}
                         </span>
                         <div className="flex shrink-0 items-center gap-1">
-                          <Badge variant="outline" className="text-[11px]">
+                          <Badge variant="outline" className="text-2xs">
                             {channelBadgeLabel(row.channel)}
                           </Badge>
-                          <Badge variant="outline" className={cn("text-[11px]", st.className)}>
+                          <Badge variant="outline" className={cn("text-2xs", st.className)}>
                             {st.label}
                           </Badge>
                         </div>
                       </div>
-                      <div className="num flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                      <div className="num flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-2xs text-muted-foreground">
                         <span>
                           调用 {row.calls} · 写入 {row.entries_written}
                         </span>
@@ -706,7 +706,7 @@ export function AgentsOverviewPanel({
               <div className="hidden overflow-x-auto sm:block">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
-                    <tr className="border-b border-border text-[11px] text-muted-foreground">
+                    <tr className="border-b border-border text-2xs text-muted-foreground">
                       <th className="min-w-[220px] py-2 pr-3 font-medium whitespace-nowrap">密钥名称</th>
                       <th className="px-1.5 py-2 font-medium whitespace-nowrap">渠道</th>
                       <th className="px-1.5 py-2 font-medium whitespace-nowrap">状态</th>
@@ -727,12 +727,12 @@ export function AgentsOverviewPanel({
                             {row.name}
                           </td>
                           <td className="px-1.5 py-2.5 whitespace-nowrap">
-                            <Badge variant="outline" className="text-[11px]">
+                            <Badge variant="outline" className="text-2xs">
                               {channelBadgeLabel(row.channel)}
                             </Badge>
                           </td>
                           <td className="px-1.5 py-2.5 whitespace-nowrap">
-                            <Badge variant="outline" className={cn("text-[11px]", st.className)}>
+                            <Badge variant="outline" className={cn("text-2xs", st.className)}>
                               {st.label}
                             </Badge>
                           </td>
@@ -740,7 +740,7 @@ export function AgentsOverviewPanel({
                           <td className="num px-1.5 py-2.5 text-right font-medium text-foreground whitespace-nowrap">
                             {row.entries_written}
                           </td>
-                          <td className="num py-2.5 pl-2 text-right text-[11px] text-muted-foreground whitespace-nowrap">
+                          <td className="num py-2.5 pl-2 text-right text-2xs text-muted-foreground whitespace-nowrap">
                             {formatShortTimestamp(row.last_used_at)}
                           </td>
                         </tr>
@@ -759,7 +759,7 @@ export function AgentsOverviewPanel({
               <Clock className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
               <h3 className="text-sm font-semibold text-foreground">近期 Agent 写入与操作审计</h3>
             </div>
-            <span className="num text-[11px] text-muted-foreground">
+            <span className="num text-2xs text-muted-foreground">
               最近 {stats.recent_activity.length} 条
             </span>
           </div>
@@ -780,18 +780,18 @@ export function AgentsOverviewPanel({
                 >
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge variant="outline" className="text-[11px]">
+                      <Badge variant="outline" className="text-2xs">
                         {item.entity_type || "agent"}
                       </Badge>
                       <span className="font-medium text-foreground">
                         {formatAuditActionLabel(item.action)}
                       </span>
                     </div>
-                    <p className="truncate text-[11px] text-muted-foreground">
+                    <p className="truncate text-2xs text-muted-foreground">
                       {item.summary || item.entity_id || "—"}
                     </p>
                   </div>
-                  <span className="num shrink-0 text-[11px] text-muted-foreground">
+                  <span className="num shrink-0 text-2xs text-muted-foreground">
                     {formatShortTimestamp(item.created_at)}
                   </span>
                 </li>
@@ -887,7 +887,7 @@ export function AgentsConnectPanel({
                 <Inbox className="size-3" strokeWidth={1.75} aria-hidden="true" />
                 待人类审阅队列
                 {pendingCount > 0 && (
-                  <Badge variant="secondary" className="num text-[11px]">
+                  <Badge variant="secondary" className="num text-2xs">
                     {pendingCount}
                   </Badge>
                 )}
@@ -1138,7 +1138,7 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
             <Inbox className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             待人类审阅队列
             {pendingBadgeCount > 0 && (
-              <Badge variant="secondary" className="num text-[11px]">
+              <Badge variant="secondary" className="num text-2xs">
                 {pendingBadgeCount}
               </Badge>
             )}

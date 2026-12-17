@@ -165,7 +165,7 @@ function InlineAttachmentPill({ count }: { count?: number }) {
     <span
       data-testid="search-item-attachment-badge"
       title={`含 ${count} 份凭证`}
-      className="num inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border-hairline bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
+      className="num inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border-hairline bg-muted/60 px-1.5 py-0.5 text-2xs font-medium text-muted-foreground"
     >
       <Paperclip className="size-3" strokeWidth={1.75} aria-hidden="true" />
       {count}
@@ -339,12 +339,12 @@ function SearchPreviewPanel({
     return (
       <div data-testid="search-preview-panel" className="hidden w-60 shrink-0 flex-col justify-between border-l border-border/80 bg-muted/20 p-3.5 md:flex">
         <div className="flex flex-col gap-2">
-          <span className="text-[11px] font-medium text-muted-foreground">实时预览</span>
+          <span className="text-2xs font-medium text-muted-foreground">实时预览</span>
           <p className="text-xs leading-relaxed text-muted-foreground">
             使用方向键或悬停选择账目、账户、资产、目标或命令，可在此预览详细字段与凭证缩略图。
           </p>
         </div>
-        <div className="flex flex-col gap-1 border-t border-border/70 pt-2.5 text-[11px] text-muted-foreground">
+        <div className="flex flex-col gap-1 border-t border-border/70 pt-2.5 text-2xs text-muted-foreground">
           <span>前缀语法：</span>
           <span>@ 账户 · # 分类 · $ 外币 · ! 凭证 · &gt; 命令</span>
         </div>
@@ -367,12 +367,12 @@ function SearchPreviewPanel({
           <ItemGlyph item={item} />
           <div className="flex flex-wrap items-center justify-end gap-1">
             {attachmentCount > 0 && (
-              <Badge variant="secondary" data-testid="search-preview-attachment-badge" className="h-5 gap-1 px-1.5 text-[11px] font-normal">
+              <Badge variant="secondary" data-testid="search-preview-attachment-badge" className="h-5 gap-1 px-1.5 text-2xs font-normal">
                 <Paperclip className="size-3" strokeWidth={1.75} aria-hidden="true" />
                 含 {attachmentCount} 份凭证
               </Badge>
             )}
-            <Badge variant="outline" className="h-5 px-1.5 text-[11px] font-normal">{SEARCH_CATEGORY_LABEL[item.kind]}</Badge>
+            <Badge variant="outline" className="h-5 px-1.5 text-2xs font-normal">{SEARCH_CATEGORY_LABEL[item.kind]}</Badge>
           </div>
         </div>
 
@@ -390,7 +390,7 @@ function SearchPreviewPanel({
           <h3 className="line-clamp-2 text-sm font-semibold text-foreground">{item.title}</h3>
           <p className="line-clamp-3 text-xs text-muted-foreground">{item.subtitle}</p>
           {visionStory && (
-            <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground italic" data-testid="search-preview-vision-story">
+            <p className="line-clamp-2 text-2xs leading-relaxed text-muted-foreground italic" data-testid="search-preview-vision-story">
               「{visionStory}」
             </p>
           )}
@@ -400,7 +400,7 @@ function SearchPreviewPanel({
           <div className="flex items-baseline justify-between gap-2 border-y border-border/70 py-2">
             <span className="num text-base font-semibold text-foreground">{item.amountText ?? "—"}</span>
             {item.statusLabel && (
-              <span className={cn("text-[11px] font-medium", item.statusTone ? TONE_CLS[item.statusTone] : "text-muted-foreground")}>
+              <span className={cn("text-2xs font-medium", item.statusTone ? TONE_CLS[item.statusTone] : "text-muted-foreground")}>
                 {item.statusLabel}
               </span>
             )}
@@ -416,7 +416,7 @@ function SearchPreviewPanel({
           ))}
         </dl>
       </div>
-      <div className="flex items-center justify-between border-t border-border/70 pt-2.5 text-[11px] text-muted-foreground">
+      <div className="flex items-center justify-between border-t border-border/70 pt-2.5 text-2xs text-muted-foreground">
         <span>Enter {item.kind === "command" ? "执行" : "打开"}</span>
         <ArrowRight className="size-3" strokeWidth={1.75} aria-hidden="true" />
       </div>
@@ -449,7 +449,7 @@ function SearchCardItem({ item, onSelect }: { item: SearchItem; onSelect: (item:
         <div className="flex shrink-0 items-center gap-1">
           <InlineAttachmentPill count={item.attachmentCount} />
           {item.statusLabel && (
-            <span className={cn("rounded-full border px-1.5 py-0.5 text-[11px] font-medium", TONE_PILL_CLS[item.statusTone ?? "neutral"])}>
+            <span className={cn("rounded-full border px-1.5 py-0.5 text-2xs font-medium", TONE_PILL_CLS[item.statusTone ?? "neutral"])}>
               {item.statusLabel}
             </span>
           )}
@@ -492,7 +492,7 @@ function SearchListItem({ item, onSelect, showJump }: { item: SearchItem; onSele
         <div className="flex shrink-0 flex-col items-end">
           {item.amountText && <span className="num text-sm font-medium text-foreground">{item.amountText}</span>}
           {item.statusLabel && (
-            <span className={cn("text-[11px]", item.statusTone ? TONE_CLS[item.statusTone] : "text-muted-foreground")}>
+            <span className={cn("text-2xs", item.statusTone ? TONE_CLS[item.statusTone] : "text-muted-foreground")}>
               {item.statusLabel}
             </span>
           )}
@@ -986,7 +986,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                         }
                       }}
                       className={cn(
-                        "shrink-0 cursor-pointer rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                        "shrink-0 cursor-pointer rounded-full border px-2 py-0.5 text-2xs font-medium transition-colors",
                         FOCUS_RING,
                         active
                           ? "border-primary/50 bg-primary/10 text-primary"
@@ -1009,7 +1009,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                       changeInput(next);
                       setDebouncedQuery(next);
                     }}
-                    className={cn("shrink-0 cursor-pointer rounded-full border border-border/70 bg-card px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/35 hover:text-foreground", FOCUS_RING)}
+                    className={cn("shrink-0 cursor-pointer rounded-full border border-border/70 bg-card px-2 py-0.5 text-2xs text-muted-foreground transition-colors hover:border-primary/35 hover:text-foreground", FOCUS_RING)}
                   >
                     + {token}
                   </button>
@@ -1216,7 +1216,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-2 border-t border-border/80 bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground">
+            <div className="flex items-center justify-between gap-2 border-t border-border/80 bg-muted/30 px-3 py-2 text-2xs text-muted-foreground">
               {isMobile ? (
                 <span>轻点结果打开</span>
               ) : (
@@ -1230,7 +1230,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                 <button
                   type="button"
                   onClick={() => setRecentVisits(clearRecentVisits(recentKey))}
-                  className={cn("cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-md:min-h-8 max-md:px-2", FOCUS_RING)}
+                  className={cn("cursor-pointer rounded px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-md:min-h-8 max-md:px-2", FOCUS_RING)}
                 >
                   清空最近记录
                 </button>

@@ -427,11 +427,11 @@ export function AgentKeyDialog({
                     完整明文 Key（{issued.key.name}）
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge variant="outline" className="text-[11px]">
+                    <Badge variant="outline" className="text-2xs">
                       {issued.key.channel.toUpperCase()}
                     </Badge>
                     {issued.key.scopes.map((sc) => (
-                      <Badge key={sc} variant="secondary" className="text-[11px]">
+                      <Badge key={sc} variant="secondary" className="text-2xs">
                         {sc}
                       </Badge>
                     ))}
@@ -590,7 +590,7 @@ export function AgentKeyDialog({
                           {preset.badges.map((badge) => (
                             <span
                               key={badge}
-                              className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                              className="rounded border border-border bg-background px-1.5 py-0.5 text-2xs text-muted-foreground"
                             >
                               {badge}
                             </span>
@@ -672,7 +672,7 @@ export function AgentKeyDialog({
                         )}
                       >
                         <span className="text-xs font-semibold text-foreground">{sc.title}</span>
-                        <span className="text-[11px] text-muted-foreground">{sc.desc}</span>
+                        <span className="text-2xs text-muted-foreground">{sc.desc}</span>
                       </button>
                     );
                   })}
@@ -686,7 +686,7 @@ export function AgentKeyDialog({
                     <span className="text-xs font-medium text-foreground">
                       允许 MCP 工具白名单（留空则按权限级放行）
                     </span>
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-2xs text-muted-foreground">
                       已选 {draft.allowedTools.length} 项
                     </span>
                   </div>
@@ -721,7 +721,7 @@ export function AgentKeyDialog({
                     <span className="text-xs font-medium text-foreground">
                       允许 CLI 命令白名单（留空则按权限级放行）
                     </span>
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-2xs text-muted-foreground">
                       已选 {draft.allowedCommands.length} 项
                     </span>
                   </div>
@@ -757,7 +757,7 @@ export function AgentKeyDialog({
                     <span className="text-xs font-medium text-foreground">
                       限制可见账户范围（不选则默认全部账户）
                     </span>
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-2xs text-muted-foreground">
                       {draft.accountIds.length === 0
                         ? "全部账户"
                         : `仅限 ${draft.accountIds.length} 个账户`}
@@ -787,7 +787,7 @@ export function AgentKeyDialog({
                 <label className="flex cursor-pointer items-center justify-between gap-3">
                   <span className="min-w-0">
                     <span className="block text-xs font-medium text-foreground">允许查看敏感字段</span>
-                    <span className="block text-[11px] text-muted-foreground">
+                    <span className="block text-2xs text-muted-foreground">
                       关闭时自动脱敏账号尾号、备注与敏感商户信息
                     </span>
                   </span>
@@ -805,7 +805,7 @@ export function AgentKeyDialog({
                 <label className="flex cursor-pointer items-center justify-between gap-3">
                   <span className="min-w-0">
                     <span className="block text-xs font-medium text-foreground">允许图表渲染</span>
-                    <span className="block text-[11px] text-muted-foreground">
+                    <span className="block text-2xs text-muted-foreground">
                       允许助手调用图表可视化与汇总视图
                     </span>
                   </span>

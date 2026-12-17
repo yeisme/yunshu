@@ -423,7 +423,7 @@ export default function CategoriesPage({
                 {tab.label}
                 {showUncatDot && (
                   <span
-                    className="num rounded-full border border-warning/40 bg-warning-bg px-1.5 py-0 text-[11px] font-medium text-warning"
+                    className="num rounded-full border border-warning/40 bg-warning-bg px-1.5 py-0 text-2xs font-medium text-warning"
                     aria-label={`${uncategorizedCount} 笔未归类`}
                   >
                     {uncategorizedCount}

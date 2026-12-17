@@ -253,7 +253,7 @@ export function CategoryDetailDrawer({
                       onClose();
                       onEditCategory(managed);
                     }}
-                    className="text-[11px] font-medium text-info-text hover:underline"
+                    className="text-2xs font-medium text-info-text hover:underline"
                   >
                     {analytics.monthlyBudgetMinor != null ? "调整上限" : "去设置上限"}
                   </button>
@@ -308,7 +308,7 @@ export function CategoryDetailDrawer({
                 <Store className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                 该分类主要商户
               </h3>
-              <span className="num text-[11px] text-muted-foreground">
+              <span className="num text-2xs text-muted-foreground">
                 前 {analytics.topMerchants.length} 名
               </span>
             </div>
@@ -322,13 +322,13 @@ export function CategoryDetailDrawer({
                       <span className="flex min-w-0 items-center gap-1.5">
                         <BrandIcon merchant={m.merchant} categoryId={isUncat ? null : analytics.categoryId} size="sm" decorative />
                         <span className="truncate font-medium text-foreground">{m.merchant}</span>
-                        <span className="num shrink-0 text-[11px] text-muted-foreground">{m.count} 笔</span>
+                        <span className="num shrink-0 text-2xs text-muted-foreground">{m.count} 笔</span>
                       </span>
                       <span className="num flex shrink-0 items-baseline gap-1.5">
                         <span className="font-medium text-foreground">
                           {moneyLabel(m.amountMinor, suite.currency)}
                         </span>
-                        <span className="text-[11px] text-muted-foreground">
+                        <span className="text-2xs text-muted-foreground">
                           {percent(m.share, 0)}
                         </span>
                       </span>
@@ -356,7 +356,7 @@ export function CategoryDetailDrawer({
                   <CalendarDays className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                   一周分布
                 </h3>
-                <span className="num text-[11px] text-muted-foreground">
+                <span className="num text-2xs text-muted-foreground">
                   周末占比 {percent(analytics.weekendRatio, 0)}
                 </span>
               </div>
@@ -376,7 +376,7 @@ export function CategoryDetailDrawer({
                           />
                         )}
                       </div>
-                      <span className="text-[11px] text-muted-foreground">{w.label.replace("周", "")}</span>
+                      <span className="text-2xs text-muted-foreground">{w.label.replace("周", "")}</span>
                     </div>
                   );
                 })}
@@ -391,7 +391,7 @@ export function CategoryDetailDrawer({
                 <ReceiptText className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                 区间内流水（最近 {analytics.recentEntries.length} 笔）
               </h3>
-              <span className="text-[11px] text-muted-foreground">点按查看单笔详情</span>
+              <span className="text-2xs text-muted-foreground">点按查看单笔详情</span>
             </div>
             {analytics.recentEntries.length === 0 ? (
               <p className="rounded-lg border border-border bg-muted/20 p-3.5 text-xs text-muted-foreground">
@@ -554,7 +554,7 @@ function CategoryMonthlySparkChart({
           <Activity className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
           近 {series.length} 个月走势
         </h3>
-        <div className="num flex items-center gap-2 text-[11px] text-muted-foreground">
+        <div className="num flex items-center gap-2 text-2xs text-muted-foreground">
           {avgMinor != null && (
             <span className="inline-flex items-center gap-1 text-info-text">
               <i
@@ -570,7 +570,7 @@ function CategoryMonthlySparkChart({
       {/* 交互月度读数条：选中任意月即刻显示精确金额、笔数与较月均偏离 */}
       {activePoint && (
         <div
-          className="num mb-1.5 flex items-center justify-between gap-2 text-[11px]"
+          className="num mb-1.5 flex items-center justify-between gap-2 text-2xs"
           aria-live="polite"
         >
           <span className="font-medium text-foreground">
@@ -704,7 +704,7 @@ function CategoryMonthlySparkChart({
                 onClick={() => setFocusedIdx(idx)}
                 aria-label={`${s.month}，${s.covered ? money(s.amountMinor, currency) : "未覆盖"}`}
                 className={cn(
-                  "num truncate rounded py-0.5 text-center text-[11px] transition-colors",
+                  "num truncate rounded py-0.5 text-center text-2xs transition-colors",
                   selected
                     ? "bg-card font-semibold text-foreground ring-1 ring-border"
                     : "text-muted-foreground hover:text-foreground",
@@ -718,7 +718,7 @@ function CategoryMonthlySparkChart({
       </div>
 
       {series.some((s) => !s.covered) && (
-        <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        <p className="mt-1.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
           <Layers className="size-3 text-warning" aria-hidden="true" />
           斜线柱表示来源未覆盖月份（不补 0）
         </p>

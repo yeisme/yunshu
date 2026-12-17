@@ -235,7 +235,7 @@ export function DateRulerScrubber({
                     if (Number.isFinite(targetDay)) jumpToDay(targetDay, true);
                   }}
                   style={{ left: `calc(${at} * 2.25rem)`, opacity } as CSSProperties}
-                  className="num pointer-events-auto absolute top-0 inline-flex h-4 -translate-x-1/2 cursor-pointer items-center gap-0.5 rounded-full border border-primary/25 bg-primary/10 px-1.5 text-[11px] leading-none font-medium whitespace-nowrap text-primary transition-colors hover:bg-primary/20"
+                  className="num pointer-events-auto absolute top-0 inline-flex h-4 -translate-x-1/2 cursor-pointer items-center gap-0.5 rounded-full border border-primary/25 bg-primary/10 px-1.5 text-2xs leading-none font-medium whitespace-nowrap text-primary transition-colors hover:bg-primary/20"
                 >
                   <span className="inline-flex items-center gap-0.5" aria-hidden="true">
                     <span className="size-1 rounded-full bg-primary" />

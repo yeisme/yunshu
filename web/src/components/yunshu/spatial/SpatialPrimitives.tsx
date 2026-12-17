@@ -100,7 +100,7 @@ export function SpatialSegmentedControl<T extends string>({
             {Icon && <Icon className="size-3.5 shrink-0 max-[400px]:hidden" strokeWidth={1.8} aria-hidden="true" />}
             <span>{opt.label}</span>
             {opt.badge !== undefined && opt.badge !== 0 && (
-              <span className="num rounded-full bg-primary/12 px-1.5 py-0.5 text-[11px] leading-none font-semibold text-primary">
+              <span className="num rounded-full bg-primary/12 px-1.5 py-0.5 text-2xs leading-none font-semibold text-primary">
                 {opt.badge}
               </span>
             )}
@@ -193,7 +193,7 @@ export function SpatialAmountInput({
           aria-describedby={error && errorId ? errorId : undefined}
           className="num w-full min-w-0 rounded-md bg-transparent text-3xl leading-none font-semibold tracking-tight text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none placeholder:text-muted-foreground/45 disabled:opacity-50"
         />
-        <span className="shrink-0 rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
+        <span className="shrink-0 rounded-md bg-muted px-2 py-0.5 font-mono text-2xs font-medium text-muted-foreground">
           {currency.toUpperCase()}
         </span>
       </div>

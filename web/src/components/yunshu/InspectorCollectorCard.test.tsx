@@ -29,12 +29,12 @@ describe("InspectorCollectorCard", () => {
     expect(html.includes('aria-pressed="false"')).toBe(true);
   });
 
-  test("falls back cleanly to default hand-drawn emblem when emblem prop is omitted", () => {
+  test("falls back cleanly to the default lucide emblem when emblem prop is omitted", () => {
     const html = renderToStaticMarkup(
       <InspectorCollectorCard cardKey="summary::default" title="收支明细" />,
     );
     expect(html.includes('data-slot="collector-emblem"')).toBe(true);
-    expect(html.includes("ys-handdrawn-glyph")).toBe(true);
+    expect(html.includes("<svg")).toBe(true);
   });
 
   test("source satisfies hex, gradient, and glow static contracts", () => {

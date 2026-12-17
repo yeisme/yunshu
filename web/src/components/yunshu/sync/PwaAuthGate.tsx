@@ -276,7 +276,7 @@ export function PwaAuthGate() {
                   <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
                   <span className="truncate font-medium">{health.hub_name || "云枢同步服务"}</span>
                 </span>
-                <span className="shrink-0 font-mono text-[11px]">已连通</span>
+                <span className="shrink-0 font-mono text-2xs">已连通</span>
               </div>
             )}
 
@@ -326,7 +326,7 @@ export function PwaAuthGate() {
             </div>
 
             {certFp && (
-              <p className="flex items-center gap-1.5 truncate rounded-lg bg-muted/40 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
+              <p className="flex items-center gap-1.5 truncate rounded-lg bg-muted/40 px-2.5 py-1.5 font-mono text-2xs text-muted-foreground">
                 <ShieldCheck className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
                 <span className="truncate">TLS 指纹：{certFp}</span>
               </p>

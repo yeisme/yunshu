@@ -435,7 +435,7 @@ export function PlanningBaselineDialog({
                   <label htmlFor={incomeId} className="text-xs font-medium text-foreground">
                     月收入基线（元）<span className="text-negative" aria-hidden="true"> *</span>
                   </label>
-                  <span className="num text-[11px] whitespace-nowrap text-muted-foreground">
+                  <span className="num text-2xs whitespace-nowrap text-muted-foreground">
                     {incomePreviewMinor != null ? `${incomePreviewMinor} 分` : "精确到分"}
                   </span>
                 </div>

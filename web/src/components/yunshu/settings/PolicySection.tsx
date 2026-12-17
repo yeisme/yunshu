@@ -576,7 +576,7 @@ export function AppearanceSection({
             外观
           </h2>
           <p className="text-xs text-muted-foreground">
-            选择后立即生效，无需保存；可用 <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">⌘⇧L</kbd> 快速循环切换深浅色
+            选择后立即生效，无需保存；可用 <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-2xs text-foreground">⌘⇧L</kbd> 快速循环切换深浅色
           </p>
         </div>
         <div className="flex items-center gap-3">

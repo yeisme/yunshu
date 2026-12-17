@@ -56,7 +56,7 @@ export default defineConfig({
     tailwindcss(),
     showcaseEntry(),
   ],
-  resolve: { alias: [{ find: /^lucide-react$/, replacement: path.resolve(web, "src/components/yunshu/icons/index.ts") }, { find: "@", replacement: path.resolve(web, "src") }] },
+  resolve: { alias: { "@": path.resolve(web, "src") } },
   build: {
     outDir: "dist-pages",
     emptyOutDir: true,

@@ -131,7 +131,7 @@ export function CategoryArchiveDialog({
                 <CategoryIconBadge categoryId={category.category_id} iconKey={category.icon_key} size="md" />
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-semibold text-foreground">{category.name}</span>
-                  <span className="num block text-[11px] text-muted-foreground">
+                  <span className="num block text-2xs text-muted-foreground">
                     {CATEGORY_KIND_LABEL[category.kind]} · 第 {category.revision} 版
                   </span>
                 </span>

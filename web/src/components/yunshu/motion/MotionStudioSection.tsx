@@ -131,7 +131,7 @@ export function MotionStudioSection({
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-semibold text-foreground">开源动效组件实验室</h3>
-              <Badge variant="secondary" className="text-[11px]">56 项动效原语</Badge>
+              <Badge variant="secondary" className="text-2xs">56 项动效原语</Badge>
             </div>
             <p className="text-xs text-muted-foreground">
               当前生效档位：<span className="font-medium text-foreground">{mode}</span> · 零外部动效库依赖，全量支持减弱动态
@@ -253,7 +253,7 @@ export function MotionStudioSection({
                   <AnimatedCrossMark key={`err-${checkKey}`} played size={28} />
                   <div>
                     <div className="text-xs font-medium">SVG 描边打钩 / 叉号</div>
-                    <div className="text-[11px] text-muted-foreground">stroke-dashoffset 路径绘制</div>
+                    <div className="text-2xs text-muted-foreground">stroke-dashoffset 路径绘制</div>
                   </div>
                 </div>
                 <Button type="button" size="xs" variant="outline" onClick={() => setCheckKey((k) => k + 1)}>
@@ -345,7 +345,7 @@ export function MotionStudioSection({
               </div>
               <div className="mt-3 h-10 rounded-xl bg-muted/50 p-1.5">
                 <div
-                  className="flex h-7 w-16 items-center justify-center rounded-lg bg-primary text-[11px] font-semibold text-primary-foreground"
+                  className="flex h-7 w-16 items-center justify-center rounded-lg bg-primary text-2xs font-semibold text-primary-foreground"
                   style={{ transform: `translate3d(${springPos.toFixed(1)}px, 0, 0)` }}
                 >
                   Spring
@@ -353,7 +353,7 @@ export function MotionStudioSection({
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {Object.keys(EXTENDED_SPRINGS).map((name) => (
-                  <Badge key={name} variant="outline" className="text-[11px]">
+                  <Badge key={name} variant="outline" className="text-2xs">
                     {name}
                   </Badge>
                 ))}
@@ -415,12 +415,12 @@ export function MotionStudioSection({
                       <div className="rounded-lg bg-muted/50 px-3 py-1.5 text-xs">列表项 B</div>
                     </StaggerList>
                     <StaggerGrid columns={3} origin="center" className="mt-2">
-                      <span className="rounded-md bg-muted/40 p-1.5 text-center text-[11px]">1</span>
-                      <span className="rounded-md bg-muted/40 p-1.5 text-center text-[11px]">2</span>
-                      <span className="rounded-md bg-muted/40 p-1.5 text-center text-[11px]">3</span>
+                      <span className="rounded-md bg-muted/40 p-1.5 text-center text-2xs">1</span>
+                      <span className="rounded-md bg-muted/40 p-1.5 text-center text-2xs">2</span>
+                      <span className="rounded-md bg-muted/40 p-1.5 text-center text-2xs">3</span>
                     </StaggerGrid>
                     <AnimatedCollapseRow open={accOpen} className="mt-2">
-                      <div className="rounded-lg bg-muted/40 p-2 text-[11px] text-muted-foreground">折叠行展开中</div>
+                      <div className="rounded-lg bg-muted/40 p-2 text-2xs text-muted-foreground">折叠行展开中</div>
                     </AnimatedCollapseRow>
                   </div>
                   <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4">
@@ -435,7 +435,7 @@ export function MotionStudioSection({
                         renderItem={(it) => <div className="px-4 py-2 text-xs font-medium">{it}</div>}
                       />
                     </PullToRefreshStage>
-                    <MarqueeStrip className="rounded-lg bg-muted/40 py-1.5 text-[11px] text-muted-foreground">
+                    <MarqueeStrip className="rounded-lg bg-muted/40 py-1.5 text-2xs text-muted-foreground">
                       <span>本地优先</span>
                       <span>E2EE 端到端加密</span>
                       <span>零依赖弹簧动效</span>

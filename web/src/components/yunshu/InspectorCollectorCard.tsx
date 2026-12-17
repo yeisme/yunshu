@@ -113,11 +113,11 @@ export function InspectorCollectorCard({
               </span>
 
               <span className="relative z-[1] flex w-full items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-card/85 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
+                <span className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-card/85 px-2.5 py-0.5 text-2xs font-semibold text-primary">
                   <Sparkles className="size-3" strokeWidth={2} aria-hidden="true" />
                   手绘典藏卡
                 </span>
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-hairline bg-card/85 px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors group-hover/collector:border-primary/45 group-hover/collector:text-primary">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-hairline bg-card/85 px-2 py-0.5 text-2xs font-medium text-muted-foreground transition-colors group-hover/collector:border-primary/45 group-hover/collector:text-primary">
                   <RotateCw className="size-3" strokeWidth={2} aria-hidden="true" />
                   点击旋转
                 </span>
@@ -155,7 +155,7 @@ export function InspectorCollectorCard({
                   <ShieldCheck className="size-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
                   手账检视印记
                 </span>
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-hairline bg-card/85 px-2 py-0.5 text-[11px] text-muted-foreground">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-hairline bg-card/85 px-2 py-0.5 text-2xs text-muted-foreground">
                   <RotateCw className="size-3" strokeWidth={2} aria-hidden="true" />
                   翻回正面
                 </span>
@@ -166,12 +166,12 @@ export function InspectorCollectorCard({
                   {backSummary || subtitle || "所有数据均来自本机 SQLite 真实账本，可随时对照左侧高亮条目直接点击切换。"}
                 </span>
                 {backMeta ? (
-                  <span className="truncate rounded-md border border-border-hairline bg-card/70 px-2 py-1 font-mono text-[11px] text-muted-foreground">
+                  <span className="truncate rounded-md border border-border-hairline bg-card/70 px-2 py-1 font-mono text-2xs text-muted-foreground">
                     {backMeta}
                   </span>
                 ) : null}
               </span>
-              <span className="relative z-[1] flex items-center justify-between text-[11px] text-muted-foreground/80">
+              <span className="relative z-[1] flex items-center justify-between text-2xs text-muted-foreground/80">
                 <span>左侧已高亮对照条目</span>
                 <span>云枢 · 实体账本</span>
               </span>

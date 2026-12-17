@@ -5,7 +5,6 @@ import { PrivacyProvider, usePrivacy } from "@/lib/privacy";
 import { ACCENT_PRESETS, ThemeProvider, useTheme } from "@/lib/theme";
 import { ShowcaseCommandPalette } from "./ShowcaseCommandPalette";
 import { accentNames, repository, routes, showcaseFonts, type ShowcaseFont } from "./navigation";
-import { HandDrawnInkFilter } from "@/components/yunshu/icons/HandDrawnInkFilter";
 
 const AgentView = lazy(() => import("./AgentView").then((module) => ({ default: module.AgentView })));
 const ChartsView = lazy(() => import("./ChartsView").then((module) => ({ default: module.ChartsView })));
@@ -181,7 +180,6 @@ export function ShowcaseApp() {
   return (
     <ThemeProvider>
       <PrivacyProvider>
-        <HandDrawnInkFilter />
         <TooltipProvider>
           <Shell />
         </TooltipProvider>

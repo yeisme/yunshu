@@ -61,7 +61,7 @@ export function ImportStepMapping({
             {fileSizeBytes > 0 ? `${Math.max(1, Math.ceil(fileSizeBytes / 1024))} KiB` : "示例文件"} · 共 {table.rows.length} 条数据行
           </span>
           {detection && detection.template !== "generic" && (
-            <Badge variant="outline" className="h-5 border-info/35 bg-info-bg px-1.5 text-[11px] text-info-text">
+            <Badge variant="outline" className="h-5 border-info/35 bg-info-bg px-1.5 text-2xs text-info-text">
               已识别：{detection.label}
               {detection.skipped_lines > 0 ? ` · 跳过 ${detection.skipped_lines} 行账单说明` : ""}
             </Badge>
@@ -111,16 +111,16 @@ export function ImportStepMapping({
                     {field.required && <span className="text-negative"> *</span>}
                   </label>
                   {isDuplicate ? (
-                    <Badge variant="outline" className="h-5 border-negative/40 px-1.5 text-[11px] text-negative">
+                    <Badge variant="outline" className="h-5 border-negative/40 px-1.5 text-2xs text-negative">
                       重复映射
                     </Badge>
                   ) : selectedCol ? (
-                    <Badge variant="outline" className="h-5 border-positive/30 bg-positive-bg px-1.5 text-[11px] text-positive">
+                    <Badge variant="outline" className="h-5 border-positive/30 bg-positive-bg px-1.5 text-2xs text-positive">
                       <CheckCircle2 className="mr-0.5 size-3" aria-hidden="true" />
                       已匹配
                     </Badge>
                   ) : (
-                    <span className="text-[11px] text-muted-foreground">{field.required ? "必选" : "可空"}</span>
+                    <span className="text-2xs text-muted-foreground">{field.required ? "必选" : "可空"}</span>
                   )}
                 </div>
 
@@ -147,7 +147,7 @@ export function ImportStepMapping({
                   </SelectContent>
                 </Select>
 
-                <span className="truncate text-[11px] text-muted-foreground" title={field.hint}>
+                <span className="truncate text-2xs text-muted-foreground" title={field.hint}>
                   {field.hint}
                 </span>
               </div>
@@ -177,7 +177,7 @@ export function ImportStepMapping({
                     <th key={header} className="px-2.5 py-2 text-left font-medium whitespace-nowrap text-foreground">
                       <div className="flex flex-col gap-0.5">
                         <span>{header}</span>
-                        <span className="text-[11px] font-normal text-muted-foreground">
+                        <span className="text-2xs font-normal text-muted-foreground">
                           {targets.length > 0 ? `→ ${targets.join(" / ")}` : "未映射"}
                         </span>
                       </div>

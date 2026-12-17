@@ -221,13 +221,13 @@ export function StructureDonutView({
                 />
               )
             )}
-            <span className="max-w-full truncate text-[11px] text-muted-foreground">
+            <span className="max-w-full truncate text-2xs text-muted-foreground">
               {focused ? focused.name : "已确认合计"}
             </span>
             <span className="num mt-0.5 text-base font-semibold text-foreground">
               {moneyCompact(focused ? focused.amountMinor : suite.totalConfirmedMinor)}
             </span>
-            <span className="num text-[11px] text-muted-foreground">
+            <span className="num text-2xs text-muted-foreground">
               {focused ? percent(focused.share, 1) : `${suite.activeCategoryCount} 类活跃`}
             </span>
           </div>

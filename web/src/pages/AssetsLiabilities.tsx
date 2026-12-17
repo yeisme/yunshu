@@ -131,7 +131,7 @@ function AssetRow({ a, selected = false, onOpen }: { a: AssetValuation; selected
                 </Badge>
               )}
               {isForeign && (
-                <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-mono text-[11px]">
+                <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-mono text-2xs">
                   {a.currency}
                 </Badge>
               )}
@@ -215,7 +215,7 @@ function LiabilityRow({ l, selected = false, onOpen }: { l: Liability; selected?
                 </Badge>
               )}
               {isForeign && (
-                <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-mono text-[11px]">
+                <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-mono text-2xs">
                   {l.currency}
                 </Badge>
               )}
@@ -1009,7 +1009,7 @@ export default function AssetsLiabilitiesPage() {
                                 </Badge>
                               )}
                               {isForeign && (
-                                <Badge variant="outline" className="h-4 px-1 font-mono text-[11px] font-normal">
+                                <Badge variant="outline" className="h-4 px-1 font-mono text-2xs font-normal">
                                   {a.currency}
                                 </Badge>
                               )}
@@ -1043,7 +1043,7 @@ export default function AssetsLiabilitiesPage() {
                             <MoneyCell minor={a.market_value_minor} whole />
                           )}
                           {isForeign && a.original_value_minor != null && (
-                            <span className="num text-[11px] text-muted-foreground">
+                            <span className="num text-2xs text-muted-foreground">
                               {money(a.original_value_minor, a.currency)}
                             </span>
                           )}
@@ -1147,7 +1147,7 @@ export default function AssetsLiabilitiesPage() {
                                 </Badge>
                               )}
                               {isForeign && (
-                                <Badge variant="outline" className="h-4 px-1 font-mono text-[11px] font-normal">
+                                <Badge variant="outline" className="h-4 px-1 font-mono text-2xs font-normal">
                                   {l.currency}
                                 </Badge>
                               )}
@@ -1177,7 +1177,7 @@ export default function AssetsLiabilitiesPage() {
                               <MoneyCell minor={l.balance_minor} />
                             )}
                             {isForeign && l.original_balance_minor != null && (
-                              <span className="num text-[11px] text-muted-foreground">
+                              <span className="num text-2xs text-muted-foreground">
                                 {money(l.original_balance_minor, l.currency)}
                               </span>
                             )}

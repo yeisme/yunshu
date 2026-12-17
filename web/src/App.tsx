@@ -86,7 +86,6 @@ import {
 import { useWorkspace } from "@/lib/go";
 import { isNativeMyGo } from "@/lib/go-rpc";
 import { cn } from "@/lib/utils";
-import { HandDrawnInkFilter } from "@/components/yunshu/icons/HandDrawnInkFilter";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
 import { MobileInstallPromptCard } from "@/components/yunshu/mobile/InstallGuideSheet";
 import { MobilePullToRefresh } from "@/components/yunshu/mobile/MobilePullToRefresh";
@@ -352,7 +351,7 @@ function AppearanceMenu({
             </div>
             <kbd
               aria-hidden="true"
-              className="num rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground"
+              className="num rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs leading-none text-muted-foreground"
             >
               {themeShortcutLabel}
             </kbd>
@@ -446,7 +445,7 @@ function AppearanceMenu({
                 className="mt-1 flex flex-col gap-1.5 rounded-lg border border-border/80 bg-muted/30 p-2"
                 data-testid="appearance-custom-accent-row"
               >
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <div className="flex items-center justify-between text-2xs text-muted-foreground">
                   <label htmlFor="appearance-custom-hex" className="font-medium text-foreground">
                     自定义颜色
                   </label>
@@ -556,7 +555,7 @@ function AppearanceMenu({
                       )}
                     >
                       <span className="text-xs font-medium text-foreground">{opt.label}</span>
-                      <span className="num text-[11px] text-muted-foreground">{opt.hint}</span>
+                      <span className="num text-2xs text-muted-foreground">{opt.hint}</span>
                     </button>
                   );
                 })}
@@ -601,14 +600,14 @@ function AppearanceMenu({
             </div>
           </div>
 
-          <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2.5 text-[11px] text-muted-foreground">
+          <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2.5 text-2xs text-muted-foreground">
             <span>{themeShortcutLabel} 切换浅 / 深 / 系统</span>
             {isCustomized && (
               <button
                 type="button"
                 onClick={resetAppearance}
                 data-testid="appearance-reset"
-                className="inline-flex min-h-7 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="inline-flex min-h-7 items-center gap-1 rounded px-1.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden="true" />
                 恢复默认
@@ -646,7 +645,7 @@ function ThemeStatusLive({ themeShortcutLabel = "⌘⇧L" }: { themeShortcutLabe
             <span>{toast.message}</span>
             <kbd
               aria-hidden="true"
-              className="num rounded border border-border/80 bg-muted px-1 py-0.5 font-mono text-[11px] leading-none text-muted-foreground"
+              className="num rounded border border-border/80 bg-muted px-1 py-0.5 font-mono text-2xs leading-none text-muted-foreground"
             >
               {themeShortcutLabel}
             </kbd>
@@ -706,7 +705,7 @@ function MobilePrivacyDrawerButton() {
         )}
         <span>隐私遮罩</span>
       </span>
-      <span className="text-[11px] text-muted-foreground">{masked ? "已开启" : "已关闭"}</span>
+      <span className="text-2xs text-muted-foreground">{masked ? "已开启" : "已关闭"}</span>
     </button>
   );
 }
@@ -1242,7 +1241,6 @@ export default function App() {
 
   return (
     <PrivacyProvider>
-    <HandDrawnInkFilter />
     <PageAnchorProvider>
     <TopbarSubnavProvider>
     <div className="yunshu-shell flex min-h-svh bg-background" data-platform={devicePlatform} data-runtime={runtimeKind}>
@@ -1294,7 +1292,7 @@ export default function App() {
               {!sidebarCollapsed && (
                 <span
                   data-testid="sidebar-version-badge"
-                  className="num rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground"
+                  className="num rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-2xs font-medium text-muted-foreground"
                 >
                   1.0.0
                 </span>
@@ -1475,7 +1473,7 @@ export default function App() {
               {dockedReservePx <= 0 && (
                 <kbd
                   data-testid="topbar-search-kbd"
-                  className="ys-kbd hidden shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] lg:inline-flex"
+                  className="ys-kbd hidden shrink-0 rounded px-1.5 py-0.5 font-mono text-2xs lg:inline-flex"
                 >
                   {searchShortcutLabel}
                 </kbd>
@@ -1645,7 +1643,7 @@ export default function App() {
           data-testid="chord-indicator"
           className="pointer-events-none fixed right-4 bottom-4 z-50 inline-flex items-center gap-1.5 rounded-lg border border-border bg-popover px-3 py-1.5 text-xs font-medium text-popover-foreground shadow-md max-md:bottom-[calc(var(--mobile-tabbar-h)+0.75rem)]"
         >
-          <kbd className="ys-kbd num inline-flex h-5 min-w-5 items-center justify-center rounded px-1 font-mono text-[11px]">
+          <kbd className="ys-kbd num inline-flex h-5 min-w-5 items-center justify-center rounded px-1 font-mono text-2xs">
             {pendingChord}
           </kbd>
           <span className="text-muted-foreground">→ 等待目标键 (o/l/a/i/s/p/k/,)</span>

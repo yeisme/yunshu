@@ -410,13 +410,13 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
                     <span className="num min-w-0 truncate font-mono text-xs font-medium text-foreground" title={b.path}>
                       {b.file}
                     </span>
-                    <span className="inline-flex h-5 items-center rounded-md border border-border px-1.5 text-[11px] text-muted-foreground">
+                    <span className="inline-flex h-5 items-center rounded-md border border-border px-1.5 text-2xs text-muted-foreground">
                       {backupKindLabel(b.kind)}
                     </span>
                     {result && (
                       <span
                         className={cn(
-                          "inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium",
+                          "inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-2xs font-medium",
                           result.ok ? "bg-positive-bg text-positive" : "bg-negative-bg text-negative",
                         )}
                       >
@@ -681,7 +681,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
               <span aria-hidden="true">·</span>
               <span className="font-mono">Archive SHA-256 {shortSha256(archiveExported.archive_sha256)}</span>
             </p>
-            <p className="num font-mono text-[11px] break-all text-muted-foreground">
+            <p className="num font-mono text-2xs break-all text-muted-foreground">
               {archiveExported.archive_path}
             </p>
             <RowCountChips summary={summarizeRowCounts(archiveExported.row_counts)} />
@@ -862,14 +862,14 @@ function RowCountChips({ summary }: { summary: RowCountSummary }) {
       {summary.chips.map((chip) => (
         <li
           key={chip.key}
-          className="num inline-flex h-5 items-center gap-1 rounded-md bg-muted/60 px-1.5 text-[11px] text-muted-foreground"
+          className="num inline-flex h-5 items-center gap-1 rounded-md bg-muted/60 px-1.5 text-2xs text-muted-foreground"
         >
           {chip.label}
           <span className="font-medium text-foreground">{chip.countText}</span>
         </li>
       ))}
       {summary.otherTableCount > 0 && (
-        <li className="num px-0.5 text-[11px] text-muted-foreground">+{summary.otherTableCount} 张表</li>
+        <li className="num px-0.5 text-2xs text-muted-foreground">+{summary.otherTableCount} 张表</li>
       )}
     </ul>
   );

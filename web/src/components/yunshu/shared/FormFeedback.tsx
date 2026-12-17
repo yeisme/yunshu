@@ -88,7 +88,7 @@ export function EditDiffPreview({
     >
       <div className="mb-2 flex items-center justify-between text-xs">
         <span className="font-medium text-foreground">修改前后对比</span>
-        <span className="num text-[11px] text-muted-foreground">
+        <span className="num text-2xs text-muted-foreground">
           {diffs.length > 0 ? `共 ${diffs.length} 项变更` : "暂无变更"}
         </span>
       </div>

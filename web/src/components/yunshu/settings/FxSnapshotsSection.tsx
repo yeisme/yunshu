@@ -257,7 +257,7 @@ export function FxSnapshotsSection({ asOf, onAnnounce }: FxSnapshotsSectionProps
                 默认预设固定汇率
               </h3>
               {defaultRates.length > 0 && (
-                <span className="num inline-flex items-center rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                <span className="num inline-flex items-center rounded-full border border-border bg-muted/50 px-2 py-0.5 text-2xs font-medium text-muted-foreground">
                   已启用 {enabledDefaultCount}/{defaultRates.length}
                 </span>
               )}
@@ -493,7 +493,7 @@ export function FxSnapshotsSection({ asOf, onAnnounce }: FxSnapshotsSectionProps
                       >
                         1 {rate.base_currency} = {decimalText} {rate.quote_currency}
                       </span>
-                      <span className="text-[11px] text-muted-foreground">
+                      <span className="text-2xs text-muted-foreground">
                         {rate.enabled ? "自动折算" : "已停用"}
                       </span>
                     </div>
@@ -641,7 +641,7 @@ export function FxSnapshotsSection({ asOf, onAnnounce }: FxSnapshotsSectionProps
                     </span>
                     <span
                       className={cn(
-                        "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                        "inline-flex items-center rounded-full border px-2 py-0.5 text-2xs font-medium",
                         stale
                           ? "border-warning/40 bg-warning-bg text-warning"
                           : "border-positive/35 bg-positive-bg text-positive",
@@ -657,7 +657,7 @@ export function FxSnapshotsSection({ asOf, onAnnounce }: FxSnapshotsSectionProps
                 </div>
                 <div className="num flex shrink-0 flex-col items-end gap-0.5 text-right text-xs text-muted-foreground">
                   <span>{s.snapshot_id}</span>
-                  {s.audit_id && <span className="text-[11px]">审计 {s.audit_id}</span>}
+                  {s.audit_id && <span className="text-2xs">审计 {s.audit_id}</span>}
                 </div>
               </li>
             );

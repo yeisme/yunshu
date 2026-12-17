@@ -526,7 +526,7 @@ function GoalVisionDialog({
                   <label htmlFor={mottoInputId} className="text-xs font-medium text-foreground">
                     愿景宣言（一句话）
                   </label>
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-2xs text-muted-foreground">
                     {mottoSavedHint ? "已保存" : `${Array.from(mottoDraft).length}/${GOAL_VISION_MOTTO_MAX}`}
                   </span>
                 </div>
@@ -691,7 +691,7 @@ function GoalVisionDialog({
                   <Bookmark className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                   精选场景画面
                 </h3>
-                <span className="text-[11px] text-muted-foreground">离线矢量 · 高清适配</span>
+                <span className="text-2xs text-muted-foreground">离线矢量 · 高清适配</span>
               </div>
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                 {GOAL_VISION_PRESETS.map((preset) => {
@@ -723,7 +723,7 @@ function GoalVisionDialog({
                       </div>
                       <div className="flex items-center justify-between gap-1 bg-card px-2.5 py-1.5">
                         <span className="truncate text-xs font-medium text-foreground">{preset.title}</span>
-                        <span className="shrink-0 text-[11px] text-muted-foreground">
+                        <span className="shrink-0 text-2xs text-muted-foreground">
                           {isRec ? `推荐 · ${preset.theme}` : preset.theme}
                         </span>
                       </div>
@@ -739,7 +739,7 @@ function GoalVisionDialog({
                 <h3 className="text-xs font-semibold text-foreground">
                   灵感图集（{gallery.length}/{GOAL_VISION_GALLERY_MAX}）
                 </h3>
-                <span className="text-[11px] text-muted-foreground">点击查看大图，可随时设为封面</span>
+                <span className="text-2xs text-muted-foreground">点击查看大图，可随时设为封面</span>
               </div>
               {gallery.length === 0 ? (
                 <p className="rounded-lg border border-border bg-muted/30 px-3 py-4 text-center text-xs text-muted-foreground">
@@ -766,7 +766,7 @@ function GoalVisionDialog({
                         />
                       </button>
                       <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-                        <span className="truncate text-[11px] text-muted-foreground">
+                        <span className="truncate text-2xs text-muted-foreground">
                           {photo.note || photo.addedAt.slice(0, 10)}
                         </span>
                         <div className="flex shrink-0 items-center gap-1">
@@ -774,7 +774,7 @@ function GoalVisionDialog({
                             type="button"
                             size="xs"
                             variant="ghost"
-                            className="h-6 px-1.5 text-[11px]"
+                            className="h-6 px-1.5 text-2xs"
                             onClick={() => handleUseGalleryAsCover(photo)}
                           >
                             设为封面
@@ -888,7 +888,7 @@ export function GoalVisionFormField({
               size="xs"
               variant="ghost"
               disabled={disabled || busy}
-              className="h-6 px-2 text-[11px]"
+              className="h-6 px-2 text-2xs"
               onClick={() => onChange({ ...value, customCoverDataUrl: undefined })}
             >
               还原预设
@@ -899,7 +899,7 @@ export function GoalVisionFormField({
             size="xs"
             variant="outline"
             disabled={disabled || busy}
-            className="h-7 gap-1 px-2 text-[11px]"
+            className="h-7 gap-1 px-2 text-2xs"
             onClick={() => fileRef.current?.click()}
           >
             <ImagePlus className="size-3" aria-hidden="true" />
@@ -940,7 +940,7 @@ export function GoalVisionFormField({
               <div className="aspect-[16/10] w-full overflow-hidden bg-muted">
                 <img src={preset.dataUrl} alt="" className="size-full object-cover" />
               </div>
-              <span className="truncate bg-card px-1 py-0.5 text-[11px] text-foreground">{preset.title}</span>
+              <span className="truncate bg-card px-1 py-0.5 text-2xs text-foreground">{preset.title}</span>
             </button>
           );
         })}
