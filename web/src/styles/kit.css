@@ -1,0 +1,255 @@
+/* ============================================================================================
+ * UI-SYSTEM-V3 台面组件（kit）：SubNav 分段控件、Notice 提示条
+ * 规范：spec/UI-SYSTEM-V3.md §2.2。字号只用 12 / 14，圆角 10，阴影用 token。
+ * ========================================================================================== */
+
+/* —— SubNav：全站唯一的分段控件（顶栏插槽 sm / 页内 md），选中胶囊弹簧滑动 —— */
+.ys-subnav {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: color-mix(in oklab, var(--muted) 80%, transparent);
+  scrollbar-width: none;
+}
+.ys-subnav::-webkit-scrollbar {
+  display: none;
+}
+.ys-subnav[data-stretch="true"] {
+  display: flex;
+  width: 100%;
+}
+.ys-subnav[data-stretch="true"] .ys-subnav-btn {
+  flex: 1 1 0;
+  justify-content: center;
+}
+.ys-subnav-pill {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: 7px;
+  background-color: var(--card);
+  box-shadow:
+    0 1px 2px color-mix(in oklab, var(--foreground) 10%, transparent),
+    inset 0 0 0 1px color-mix(in oklab, var(--foreground) 6%, transparent);
+  pointer-events: none;
+  transition:
+    translate var(--dur-panel) var(--ease-spring-glide),
+    width var(--dur-panel) var(--ease-spring-glide);
+}
+.dark .ys-subnav-pill {
+  background-color: color-mix(in oklab, var(--card) 70%, var(--foreground) 12%);
+}
+.ys-subnav-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.375rem;
+  height: 2rem;
+  padding: 0 0.75rem;
+  border-radius: 7px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: color var(--dur-micro) var(--ease-standard);
+}
+.ys-subnav[data-size="sm"] .ys-subnav-btn {
+  height: 1.75rem;
+  padding: 0 0.625rem;
+  font-size: 0.75rem;
+}
+@media (max-width: 640px) {
+  .ys-subnav-btn {
+    padding: 0 0.5rem;
+    font-size: 0.75rem;
+  }
+}
+.ys-subnav-btn[data-active="true"],
+.ys-subnav-btn:hover:not(:disabled) {
+  color: var(--foreground);
+}
+.ys-subnav-btn:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.ys-subnav-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.ys-subnav-badge {
+  border-radius: 9999px;
+  padding: 0.125rem 0.375rem;
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  line-height: 1;
+  color: var(--muted-foreground);
+  background-color: color-mix(in oklab, var(--foreground) 7%, transparent);
+}
+.ys-subnav-btn[data-active="true"] .ys-subnav-badge {
+  color: var(--primary);
+  background-color: color-mix(in oklab, var(--primary) 12%, transparent);
+}
+html[data-motion="reduced"] .ys-subnav-pill {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ys-subnav-pill {
+    transition: none;
+  }
+}
+
+/* —— Notice：一行结论 + ≤3 个要点 chip + 可展开详情（反文字墙） —— */
+.ys-notice {
+  --notice-ink: var(--state-info-text);
+  --notice-bg: var(--state-info-bg);
+  border: 1px solid color-mix(in oklab, var(--notice-ink) 24%, transparent);
+  border-radius: var(--radius-lg);
+  background-color: var(--notice-bg);
+  color: var(--foreground);
+}
+.ys-notice[data-tone="warning"] {
+  --notice-ink: var(--state-warning);
+  --notice-bg: var(--state-warning-bg);
+}
+.ys-notice[data-tone="negative"] {
+  --notice-ink: var(--state-negative);
+  --notice-bg: var(--state-danger-bg);
+}
+.ys-notice[data-tone="positive"] {
+  --notice-ink: var(--state-positive);
+  --notice-bg: var(--state-success-bg);
+}
+.ys-notice[data-tone="neutral"] {
+  --notice-ink: var(--muted-foreground);
+  --notice-bg: color-mix(in oklab, var(--muted) 55%, transparent);
+}
+.ys-notice-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.625rem 0.75rem;
+}
+.ys-notice-icon {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 9999px;
+  color: var(--notice-ink);
+  background-color: color-mix(in oklab, var(--notice-ink) 12%, transparent);
+}
+.ys-notice-main {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.625rem;
+  padding-top: 0.125rem;
+}
+.ys-notice-title {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.ys-notice-points {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.ys-notice-chip {
+  display: inline-flex;
+  max-width: 16rem;
+  align-items: center;
+  gap: 0.25rem;
+  overflow: hidden;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid color-mix(in oklab, var(--notice-ink) 22%, transparent);
+  border-radius: 9999px;
+  background-color: color-mix(in oklab, var(--card) 72%, transparent);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--foreground);
+}
+.ys-notice-chip-more {
+  font-weight: 600;
+  color: var(--notice-ink);
+  cursor: pointer;
+}
+.ys-notice-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.375rem;
+}
+.ys-notice-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  min-height: 1.75rem;
+  padding: 0 0.375rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--notice-ink);
+  cursor: pointer;
+}
+.ys-notice-toggle:hover {
+  background-color: color-mix(in oklab, var(--notice-ink) 10%, transparent);
+}
+.ys-notice-toggle svg {
+  transition: rotate var(--dur-micro) var(--ease-standard);
+}
+.ys-notice-toggle[aria-expanded="true"] svg {
+  rotate: 180deg;
+}
+.ys-notice-detail {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--dur-panel) var(--ease-emphasized);
+}
+.ys-notice-detail[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+.ys-notice-detail-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+.ys-notice-detail[data-open="true"] .ys-notice-detail-inner {
+  padding: 0 0.75rem 0.75rem 2.875rem;
+}
+@media (max-width: 640px) {
+  .ys-notice-row {
+    flex-wrap: wrap;
+  }
+  .ys-notice-actions {
+    margin-left: 2.125rem;
+  }
+  .ys-notice-detail[data-open="true"] .ys-notice-detail-inner {
+    padding-left: 0.75rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ys-notice-detail,
+  .ys-notice-toggle svg {
+    transition: none;
+  }
+}

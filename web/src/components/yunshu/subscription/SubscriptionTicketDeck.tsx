@@ -1,26 +1,15 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from "react";
-import { ChevronLeft, ChevronRight, OctagonAlert } from "lucide-react";
+import { useMemo, type CSSProperties } from "react";
+import { OctagonAlert } from "lucide-react";
 import { AnimatedAmount } from "@/components/yunshu/motion";
 import { resolveBrandCardRecipe, type BrandCardRecipe } from "@/lib/brand-cards";
 import type { DeckTicket } from "@/lib/derive/subscription-deck";
 import { currencyExponent, formatCurrencyAmount } from "@/lib/fx";
 import { money } from "@/lib/format";
-import {
-  FAN_STAGE_DESKTOP,
-  FAN_STAGE_MOBILE,
-  FAN_STAGE_WIDE,
-  computeFanScale,
-  computeMobileStageGeometry,
-  fanStageCssTransform3D,
-  fanStagePose3D,
-  mobileCarouselCssTransform3D,
-  mobileCarouselPose3D,
-} from "@/lib/motion/physics";
-import { useMotionMode } from "@/lib/motion/use-motion";
+import { ObjectDeck } from "@/components/yunshu/objects/ObjectDeck";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { cn } from "@/lib/utils";
 import { billingPeriodLabel } from "./subscription-service";
-import { clamp, dateLabel, useScrubGesture, type ScrubChannel, type ScrubFrame } from "./scrub-channel";
+import { dateLabel, type ScrubChannel } from "./scrub-channel";
 
 export type DeckTicketFace = DeckTicket & { previous_amount_minor?: number | null };
 
@@ -208,7 +197,7 @@ export function SubscriptionTicketFace({
       style={surfaceStyle}
     >
       <MonochromeGlyph recipe={recipe} kind="watermark" />
-      {center && <span className="ys-ticket-specular" aria-hidden="true" />}
+      {center && <span className="ys-ticket-specular" aria-hidden="true" data-deck-center-only="" />}
       <span
         data-field="cadence"
         data-testid={!isFullscreen && center && cadenceText ? "subs-ticket-cadence-pill" : undefined}
@@ -472,6 +461,7 @@ export interface TicketControlProps {
   onCommit: (index: number) => void;
 }
 
+/** 订阅票根卡组：器物引擎 ObjectDeck 的「票根」皮肤（UI-SYSTEM-V3 §1.1）。 */
 export function SubscriptionTicketDeck({
   tickets,
   selected,
@@ -479,19 +469,7 @@ export function SubscriptionTicketDeck({
   onCommit,
   onOpen,
 }: TicketControlProps & { onOpen: (id: string) => void }) {
-  const stage = useRef<HTMLDivElement>(null);
-  const fan = useRef<HTMLDivElement>(null);
-  const step = useRef(86);
-  const focusAfter = useRef(false);
-  const prevSelectedRef = useRef(selected);
-  const switchDir: "next" | "prev" | null =
-    selected > prevSelectedRef.current ? "next" : selected < prevSelectedRef.current ? "prev" : null;
-  useEffect(() => {
-    prevSelectedRef.current = selected;
-  }, [selected]);
   const { masked } = usePrivacy();
-  const mode = useMotionMode();
-  const gesture = useScrubGesture(channel, "index", selected, onCommit, () => step.current);
   const sameDayMeta = useMemo(() => {
     const byDate = new Map<string, DeckTicket[]>();
     for (const t of tickets) {
@@ -507,226 +485,47 @@ export function SubscriptionTicketDeck({
     }
     return meta;
   }, [tickets]);
-  const start = Math.max(0, selected - 3);
-  const mounted = tickets.slice(start, selected + 4);
-
-  useLayoutEffect(() => {
-    const el = stage.current!;
-    const root = fan.current!;
-    const originals = new Map(
-      Array.from(root.children, (node) => [Number((node as HTMLElement).dataset.index), node as HTMLElement]),
-    );
-    const previews = new Map<number, HTMLElement>();
-    let geometry = FAN_STAGE_MOBILE;
-    let mobileStage = false;
-
-    function paint({ index, settled }: ScrubFrame) {
-      const reach = mobileStage ? (settled ? 2 : 2.4) : settled ? 3 : 3.4;
-      for (const [i, node] of previews)
-        if (Math.abs(i - index) > reach || (settled && originals.has(i))) {
-          node.remove();
-          previews.delete(i);
-        }
-      for (const [i, node] of originals) node.hidden = Math.abs(i - index) > reach;
-      for (
-        let i = Math.max(0, Math.ceil(index - reach));
-        i <= Math.min(tickets.length - 1, Math.floor(index + reach));
-        i++
-      ) {
-        let node = originals.get(i) ?? previews.get(i);
-        if (!node) {
-          const face = root.querySelector(".ys-ticket");
-          if (!face) continue;
-          node = document.createElement("div");
-          node.className = "ys-deck-card ys-ticket-card ys-ticket-shadow pointer-events-none";
-          node.setAttribute("aria-hidden", "true");
-          const clone = face.cloneNode(true) as HTMLElement;
-          clone.querySelector(".ys-ticket-specular")?.remove();
-          clone.classList.remove("ys-ticket-pass-center", "motion-safe:hover:-translate-y-1");
-          node.appendChild(clone);
-          const ticket = tickets[i]!;
-          paintPreview(node, ticket, masked, sameDayMeta.get(ticket.key) ?? { index: 1, total: 1 });
-          root.appendChild(node);
-          previews.set(i, node);
-        }
-        const offset = i - index;
-        const pose = mobileStage ? mobileCarouselPose3D(offset, geometry) : fanStagePose3D(offset, geometry);
-        node.style.transform = mobileStage
-          ? mobileCarouselCssTransform3D(offset, geometry)
-          : fanStageCssTransform3D(offset, geometry);
-        node.style.opacity = String(pose.opacity);
-        node.style.zIndex = String(pose.z);
-        node.style.filter = pose.blurPx > 0 ? `blur(${pose.blurPx}px)` : "";
-        node.style.setProperty("--drag-offset", clamp(offset, -1.2, 1.2).toFixed(3));
-        node.dataset.offset = String(Math.round(offset));
-        node.dataset.side = offset < -0.25 ? "left" : offset > 0.25 ? "right" : "center";
-        node.dataset.peek = Math.abs(offset) >= 0.5 && Math.abs(offset) <= (mobileStage ? 1.6 : 2.6) ? "true" : "false";
-      }
-    }
-
-    function measure(width: number) {
-      mobileStage = width > 0 && width < 480;
-      if (mobileStage) {
-        const preset = computeMobileStageGeometry(width);
-        geometry = mode === "expressive" ? preset : { ...preset, rotStep: 2 };
-        step.current = Math.max(120, preset.cardW * 0.62);
-        el.dataset.mobileStage = "true";
-        el.style.setProperty("--fan-scale", "1");
-        el.style.setProperty("--card-w", preset.cardW + "px");
-        el.style.setProperty("--card-h", preset.cardH + "px");
-        el.style.setProperty("--deck-h", Math.ceil(preset.cardH + 34) + "px");
-      } else {
-        const preset = width >= 640 ? FAN_STAGE_WIDE : FAN_STAGE_DESKTOP;
-        geometry = mode === "expressive" ? preset : { ...preset, rotStep: 4.5 };
-        const scale = computeFanScale(width, preset, 12);
-        step.current = Math.max(84, preset.cardW * scale * 0.52);
-        delete el.dataset.mobileStage;
-        el.style.setProperty("--fan-scale", String(scale));
-        el.style.setProperty("--card-w", preset.cardW + "px");
-        el.style.setProperty("--card-h", preset.cardH + "px");
-        el.style.setProperty("--deck-h", Math.ceil((preset.cardH + 46) * scale + 20) + "px");
-      }
-      paint(channel.get());
-    }
-
-    measure(el.getBoundingClientRect().width);
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) measure(entry.contentRect.width);
-    });
-    observer.observe(el);
-    const unsubscribe = channel.subscribe(paint);
-    if (focusAfter.current) {
-      root.querySelector("button")?.focus({ preventScroll: true });
-      focusAfter.current = false;
-    }
-    return () => {
-      unsubscribe();
-      observer.disconnect();
-      for (const node of previews.values()) node.remove();
-    };
-  }, [tickets, selected, channel, mode, masked, sameDayMeta]);
-
-  function keyDown(e: KeyboardEvent) {
-    const current = channel.target();
-    const index = { ArrowLeft: current - 1, ArrowRight: current + 1, Home: 0, End: tickets.length - 1 }[e.key];
-    if (index == null) return;
-    e.preventDefault();
-    const target = clamp(index, 0, tickets.length - 1);
-    focusAfter.current = target !== selected;
-    channel.animateTo(target, { onComplete: onCommit });
-  }
+  const metaOf = (t: DeckTicketFace) => sameDayMeta.get(t.key) ?? { index: 1, total: 1 };
 
   return (
-    <div
-      ref={stage}
-      className="ys-deck ys-ticket-stage touch-pan-y overflow-clip [&_[data-alert]]:bg-negative-bg [&_[data-alert]]:text-negative"
-      data-testid="subs-ticket-deck"
-      data-mobile-scroll="subs-ticket-deck"
-      {...gesture.events}
-    >
-      <div ref={fan} className="ys-deck-fan">
-        {mounted.map((t, j) => {
-          const i = start + j,
-            f = i - selected,
-            center = f === 0;
-          const pose = fanStagePose3D(f, FAN_STAGE_DESKTOP);
-          const brandTheme = resolveBrandCardRecipe(t.merchant_name).theme;
-          const props = {
-            className: cn(
-              "ys-deck-card ys-ticket-card ys-ticket-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
-              center && "ys-ticket-card-center",
-              center && switchDir === "next" && "ys-deck-arrive-next",
-              center && switchDir === "prev" && "ys-deck-arrive-prev",
-            ),
-            "data-offset": f,
-            "data-index": i,
-            "data-side": f < 0 ? "left" : f > 0 ? "right" : "center",
-            "data-peek": Math.abs(f) >= 1 && Math.abs(f) <= 2 ? "true" : "false",
-            "data-switch-dir": center && switchDir ? switchDir : undefined,
-            style: {
-              transform: fanStageCssTransform3D(f, FAN_STAGE_DESKTOP),
-              opacity: pose.opacity,
-              zIndex: pose.z,
-              filter: pose.blurPx > 0 ? `blur(${pose.blurPx}px)` : undefined,
-              "--card-hue": brandTheme.brandHue,
-              "--ticket-brand-color": brandTheme.surfaceColor,
-              "--drag-offset": clamp(f, -1.2, 1.2).toFixed(3),
-            } as CSSProperties,
-          };
-          const meta = sameDayMeta.get(t.key) ?? { index: 1, total: 1 };
-          const face = (
-            <SubscriptionTicketFace
-              ticket={t}
-              center={center}
-              masked={masked}
-              sameDayIndex={meta.index}
-              sameDayTotal={meta.total}
-            />
-          );
-          return center ? (
-            <button
-              key={`center-${t.key}`}
-              type="button"
-              {...props}
-              data-testid="subs-ticket-center"
-              onKeyDown={keyDown}
-              aria-label={"打开 " + t.merchant_name + " 详情，" + dateLabel(t.date) + "，" + ticketAmount(t, masked)}
-              onClick={(e) => {
-                if (e.detail === 0 || !gesture.suppressClick.current) onOpen(t.subscription_id);
-              }}
-            >
-              {face}
-            </button>
-          ) : (
-            <div
-              key={t.key}
-              {...props}
-              aria-hidden="true"
-              onClick={() => {
-                if (!gesture.suppressClick.current) channel.animateTo(i, { onComplete: onCommit });
-              }}
-            >
-              {face}
-            </div>
-          );
-        })}
-      </div>
-      {tickets.length > 1 && (
-        <>
-          <button
-            type="button"
-            data-testid="subs-deck-prev"
-            disabled={selected <= 0}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              const target = clamp(channel.target() - 1, 0, tickets.length - 1);
-              if (target !== channel.target() || selected > 0) channel.animateTo(target, { onComplete: onCommit });
-            }}
-            aria-label="上一张订阅卡"
-            className="ys-deck-nav-btn left-2 max-sm:hidden sm:left-3"
-          >
-            <ChevronLeft className="size-4" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            data-testid="subs-deck-next"
-            disabled={selected >= tickets.length - 1}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              const target = clamp(channel.target() + 1, 0, tickets.length - 1);
-              if (target !== channel.target() || selected < tickets.length - 1) {
-                channel.animateTo(target, { onComplete: onCommit });
-              }
-            }}
-            aria-label="下一张订阅卡"
-            className="ys-deck-nav-btn right-2 max-sm:hidden sm:right-3"
-          >
-            <ChevronRight className="size-4" aria-hidden="true" />
-          </button>
-        </>
-      )}
-    </div>
+    <ObjectDeck
+      items={tickets}
+      getKey={(t) => t.key}
+      selected={selected}
+      channel={channel}
+      onCommit={onCommit}
+      shape="portrait"
+      className="ys-ticket-stage [&_[data-alert]]:bg-negative-bg [&_[data-alert]]:text-negative"
+      cardClassName="ys-ticket-card ys-ticket-shadow"
+      centerCardClassName="ys-ticket-card-center"
+      cardStyle={(t) => {
+        const theme = resolveBrandCardRecipe(t.merchant_name).theme;
+        return { "--card-hue": theme.brandHue, "--ticket-brand-color": theme.surfaceColor } as CSSProperties;
+      }}
+      renderFace={(t, { center }) => {
+        const meta = metaOf(t);
+        return (
+          <SubscriptionTicketFace
+            ticket={t}
+            center={center}
+            masked={masked}
+            sameDayIndex={meta.index}
+            sameDayTotal={meta.total}
+          />
+        );
+      }}
+      paintPreview={(node, t) => {
+        node
+          .querySelector('[data-slot="brand-ticket-face"]')
+          ?.classList.remove("ys-ticket-pass-center", "motion-safe:hover:-translate-y-1");
+        paintPreview(node, t, masked, metaOf(t));
+      }}
+      previewKey={masked ? "masked" : "plain"}
+      centerLabel={(t) => "打开 " + t.merchant_name + " 详情，" + dateLabel(t.date) + "，" + ticketAmount(t, masked)}
+      onOpen={(t) => onOpen(t.subscription_id)}
+      testIds={{ deck: "subs-ticket-deck", center: "subs-ticket-center", prev: "subs-deck-prev", next: "subs-deck-next" }}
+      navLabels={{ prev: "上一张订阅卡", next: "下一张订阅卡" }}
+      mobileScrollId="subs-ticket-deck"
+    />
   );
 }

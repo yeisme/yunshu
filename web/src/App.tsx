@@ -713,7 +713,6 @@ function MobilePrivacyDrawerButton() {
 export default function App() {
   const [route, go] = useRoute();
   const sidebarIndicator = useRef<HTMLSpanElement>(null);
-  const previousRoute = useRef(route);
 
   const { info, scopeKey } = useWorkspace();
   const { syncStatus, hostStatus, openConflictsCount, syncing, triggerPushPull } = useSyncOverview();
@@ -762,18 +761,6 @@ export default function App() {
     observer.observe(nav);
     return () => observer.disconnect();
   }, [route, sidebarCollapsed]);
-
-  useEffect(() => {
-    if (previousRoute.current === route) return;
-    previousRoute.current = route;
-    const main = document.getElementById("main");
-    if (!main?.animate || readMotionMode() === "reduced") return;
-    const animation = main.animate(
-      [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
-      { duration: 180, easing: getComputedStyle(main).getPropertyValue("--ease-out-quart").trim() },
-    );
-    return () => animation.cancel();
-  }, [route]);
 
   useEffect(() => {
     document.documentElement.dataset.platform = devicePlatform;

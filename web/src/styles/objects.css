@@ -1,0 +1,342 @@
+/* ============================================================================================
+ * UI-SYSTEM-V3 器物层（objects）：材质、卡组画幅、空闲微动、幽灵器物、翻面
+ * 规范：spec/UI-SYSTEM-V3.md §1–§2。只新增 ys-obj-* / ys-ghost-* / ys-flip-* / ys-deck-sheen* 类，
+ * 以及 .ys-deck[data-shape] / [data-idle] 选择器，不改写既有票根样式。
+ * 所有动效只动 transform / translate / rotate / opacity（纯合成层），并受动效档位约束。
+ * ========================================================================================== */
+
+/* —— 材质 —— */
+.ys-obj-surface {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--radius-2xl);
+}
+.ys-mat-paper {
+  background-color: var(--paper);
+  color: var(--paper-ink);
+  border: 1px solid var(--paper-edge);
+  box-shadow: var(--shadow-object);
+}
+/* 纸纹：外观「纸感」开关关掉时（html[data-paper="off"]）不画 */
+.ys-mat-paper::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: var(--grain-url);
+  opacity: var(--grain-opacity);
+}
+html[data-paper="off"] .ys-mat-paper::after {
+  display: none;
+}
+.ys-mat-enamel {
+  --enamel-l: 0.43;
+  background-color: oklch(var(--enamel-l) 0.11 var(--obj-hue, 258));
+  color: var(--enamel-ink);
+  border: 1px solid var(--enamel-rim);
+  box-shadow: var(--shadow-object);
+}
+.dark .ys-mat-enamel {
+  --enamel-l: 0.36;
+}
+.ys-mat-enamel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(160deg, oklch(1 0 0 / var(--sheen-alpha)) 0%, transparent 44%);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ys-mat-enamel::before {
+    display: none;
+  }
+}
+.ys-mat-porcelain {
+  background-color: var(--porcelain);
+  border: 1px solid var(--porcelain-rim);
+  box-shadow: 0 1px 0 var(--porcelain-drop);
+}
+.ys-obj-ghost {
+  background-color: color-mix(in oklab, var(--paper) 72%, transparent);
+  border: 1.5px dashed color-mix(in oklab, var(--foreground) 20%, transparent);
+  box-shadow: none;
+}
+
+/* —— 卡组画幅：横幅卡（卡包、钥匙卡、还款券、预算信封）旋转圆心更低，扇面更平 —— */
+.ys-deck[data-shape="landscape"] .ys-deck-card {
+  transform-origin: 50% 150%;
+}
+.ys-deck[data-shape="landscape"] .ys-deck-fan {
+  top: 1.25rem;
+}
+
+/* —— 主卡空闲光泽：只在主卡内部扫过（外层裁切，内层带位移），不越出卡面 —— */
+.ys-deck-sheen {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  border-radius: var(--obj-radius, var(--ticket-radius, 14px));
+  pointer-events: none;
+}
+.ys-deck-sheen-band {
+  position: absolute;
+  top: -10%;
+  bottom: -10%;
+  left: 0;
+  width: 45%;
+  opacity: 0;
+  transform: translate3d(-120%, 0, 0);
+  background: linear-gradient(105deg, transparent 0%, oklch(1 0 0 / 0.2) 50%, transparent 100%);
+}
+.dark .ys-deck-sheen-band {
+  background: linear-gradient(105deg, transparent 0%, oklch(1 0 0 / 0.09) 50%, transparent 100%);
+}
+
+/* —— 空闲微动（用户选择：克制的空闲微动）——
+ * data-idle 由 useIdleMotion 写入：存在即挂动画但暂停；="on" 时才运行。
+ * 每屏只有主角器物（卡组中心卡 / 幽灵卡组中心卡 / [data-idle-target]）会动。 */
+@keyframes ys-obj-idle-float {
+  0%,
+  100% {
+    translate: 0 0;
+    rotate: 0deg;
+  }
+  50% {
+    translate: 0 -3px;
+    rotate: 0.6deg;
+  }
+}
+@keyframes ys-obj-idle-sheen {
+  0%,
+  80% {
+    opacity: 0;
+    transform: translate3d(-120%, 0, 0);
+  }
+  83% {
+    opacity: 1;
+  }
+  97% {
+    opacity: 1;
+    transform: translate3d(330%, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(330%, 0, 0);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle] .ys-deck-card[data-offset="0"],
+  html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle] [data-idle-target] {
+    animation: ys-obj-idle-float var(--dur-idle) ease-in-out infinite;
+    animation-play-state: paused;
+  }
+  html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle] .ys-deck-card[data-offset="0"] .ys-deck-sheen-band,
+  html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle] [data-idle-target] .ys-deck-sheen-band {
+    animation: ys-obj-idle-sheen 9s var(--ease-standard) infinite;
+    animation-play-state: paused;
+  }
+  html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle="on"] .ys-deck-card[data-offset="0"],
+  html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle="on"] [data-idle-target],
+  html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle="on"] .ys-deck-card[data-offset="0"] .ys-deck-sheen-band,
+  html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle="on"] [data-idle-target] .ys-deck-sheen-band {
+    animation-play-state: running;
+  }
+}
+
+/* —— 幽灵器物（空态）：与真实卡组同形的三张虚线纸卡，首次出现时从叠放发牌展开 —— */
+.ys-ghost-deck {
+  --ghost-w: 168px;
+  --ghost-h: 222px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  padding: 1.25rem 1rem 1.5rem;
+  text-align: center;
+}
+.ys-ghost-deck[data-shape="landscape"] {
+  --ghost-w: 236px;
+  --ghost-h: 150px;
+}
+.ys-ghost-deck[data-size="compact"] {
+  gap: 0.75rem;
+  padding: 0.75rem 0.75rem 1rem;
+  --ghost-w: 132px;
+  --ghost-h: 174px;
+}
+.ys-ghost-deck[data-size="compact"][data-shape="landscape"] {
+  --ghost-w: 196px;
+  --ghost-h: 124px;
+}
+.ys-ghost-fan {
+  position: relative;
+  width: var(--ghost-w);
+  height: calc(var(--ghost-h) + 1.25rem);
+  perspective: 1200px;
+}
+.ys-ghost-card {
+  position: absolute;
+  top: 0.5rem;
+  left: 0;
+  width: var(--ghost-w);
+  height: var(--ghost-h);
+  border-radius: var(--radius-2xl);
+  background-color: color-mix(in oklab, var(--paper) 72%, transparent);
+  border: 1.5px dashed color-mix(in oklab, var(--foreground) 20%, transparent);
+  box-shadow: none;
+  transform-origin: 50% 135%;
+  transform: translateX(calc(var(--ghost-f) * 36%)) rotate(calc(var(--ghost-f) * 7deg))
+    scale(calc(1 - var(--ghost-f) * var(--ghost-f) * 0.06));
+  animation: ys-ghost-deal 560ms var(--ease-spring-glide) both;
+  animation-delay: calc((var(--ghost-f) + 1) * 70ms);
+}
+.ys-ghost-card[data-offset="-1"],
+.ys-ghost-card[data-offset="1"] {
+  opacity: 0.72;
+}
+.ys-ghost-card[data-offset="0"] {
+  background-color: color-mix(in oklab, var(--paper) 88%, transparent);
+  border-color: color-mix(in oklab, var(--foreground) 26%, transparent);
+}
+@keyframes ys-ghost-deal {
+  from {
+    opacity: 0;
+    transform: translateX(0) rotate(0deg) scale(0.94);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]):not([data-motion="subtle"]) .ys-ghost-deck[data-idle] .ys-ghost-card[data-offset="0"] {
+    animation:
+      ys-ghost-deal 560ms var(--ease-spring-glide) 140ms both,
+      ys-obj-idle-float var(--dur-idle) ease-in-out 900ms infinite;
+    animation-play-state: running, paused;
+  }
+  html:not([data-motion="reduced"]):not([data-motion="subtle"]) .ys-ghost-deck[data-idle="on"] .ys-ghost-card[data-offset="0"] {
+    animation-play-state: running, running;
+  }
+}
+.ys-ghost-face {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.625rem;
+  padding: 1rem;
+}
+.ys-ghost-emblem {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 9999px;
+  background-color: color-mix(in oklab, var(--primary) 12%, var(--card));
+  color: var(--primary);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 22%, transparent);
+}
+.ys-ghost-label {
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--paper-ink-muted);
+}
+.ys-ghost-lines {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  width: 100%;
+}
+.ys-ghost-lines > span {
+  display: block;
+  height: 0.375rem;
+  border-radius: 9999px;
+  background-color: color-mix(in oklab, var(--foreground) 8%, transparent);
+}
+.ys-ghost-lines > span:nth-child(1) {
+  width: 62%;
+}
+.ys-ghost-lines > span:nth-child(2) {
+  width: 44%;
+}
+.ys-ghost-lines > span:nth-child(3) {
+  width: 30%;
+}
+.ys-ghost-lines-side {
+  position: absolute;
+  right: 16%;
+  bottom: 16%;
+  left: 16%;
+  z-index: 1;
+}
+.ys-ghost-deck[data-shape="landscape"] .ys-ghost-face {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 0.75rem;
+  padding: 1rem 1.125rem;
+}
+.ys-ghost-deck[data-shape="landscape"] .ys-ghost-face .ys-ghost-lines {
+  align-items: flex-start;
+}
+.ys-ghost-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+/* —— 翻面：正面器物 / 背面来源与口径 —— */
+.ys-flip {
+  perspective: 1100px;
+}
+.ys-flip-rotor {
+  display: grid;
+  transform-style: preserve-3d;
+  transition: transform 520ms var(--ease-emphasized);
+}
+.ys-flip[data-flipped="true"] .ys-flip-rotor {
+  transform: rotateY(180deg);
+}
+.ys-flip-face {
+  grid-area: 1 / 1;
+  min-width: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.ys-flip-back {
+  transform: rotateY(180deg);
+}
+html[data-motion="reduced"] .ys-flip-rotor {
+  transform: none !important;
+  transition: none;
+}
+html[data-motion="reduced"] .ys-flip-face {
+  transform: none;
+  backface-visibility: visible;
+  transition: opacity 100ms linear;
+}
+html[data-motion="reduced"] .ys-flip[data-flipped="true"] .ys-flip-front,
+html[data-motion="reduced"] .ys-flip[data-flipped="false"] .ys-flip-back {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ys-flip-rotor {
+    transform: none !important;
+    transition: none;
+  }
+  .ys-flip-face {
+    transform: none;
+    backface-visibility: visible;
+    transition: opacity 100ms linear;
+  }
+  .ys-flip[data-flipped="true"] .ys-flip-front,
+  .ys-flip[data-flipped="false"] .ys-flip-back {
+    opacity: 0;
+  }
+}

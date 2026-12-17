@@ -47,3 +47,6 @@ server/yunshu-hub-data/
 
 # Runtime backup test artifact inspected by backup-plaintext-check.sh
 internal/backup/testdata/
+
+# Claude Code 本地会话与子代理 worktree（不入库）
+.claude/worktrees/

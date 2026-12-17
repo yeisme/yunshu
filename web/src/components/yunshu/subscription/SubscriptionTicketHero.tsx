@@ -1,6 +1,7 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Maximize2 } from "lucide-react";
 import { AnimatedAmount } from "@/components/yunshu/motion";
+import { AmbientGlow, type AmbientGlowHandle } from "@/components/yunshu/objects/AmbientGlow";
 import { resolveBrandCardTheme, type BrandCardTheme } from "@/lib/brand-cards";
 import type { CoverageResult, DeckTicket, MonthSplit } from "@/lib/derive/subscription-deck";
 import type { Subscription } from "@/lib/derive/subscriptions";
@@ -203,10 +204,8 @@ export function SubscriptionTicketHero({
   onEdit?: (id: string) => void;
   onPause?: (id: string) => void;
 }) {
-  const glowStopRef = useRef<SVGStopElement>(null);
-  const glowMidStopRef = useRef<SVGStopElement>(null);
+  const glowRef = useRef<AmbientGlowHandle>(null);
   const fullscreenTriggerRef = useRef<HTMLButtonElement>(null);
-  const glowId = useId();
   const [key, setKey] = useState<string | null>(null);
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const selected = Math.max(
@@ -236,13 +235,10 @@ export function SubscriptionTicketHero({
 
   useLayoutEffect(() => {
     const unsubscribe = channel.subscribe(({ index }) => {
-      if (!themes.length || !glowStopRef.current) return;
+      if (!themes.length) return;
       const pos = clamp(Math.round(index), 0, themes.length - 1);
       const t = themes[pos];
-      if (t) {
-        glowStopRef.current.setAttribute("stop-color", t.surfaceColor);
-        glowMidStopRef.current?.setAttribute("stop-color", t.surfaceColor);
-      }
+      if (t) glowRef.current?.setColor(t.surfaceColor);
     });
     if (channel.get().settled) {
       channel.index(selected, true);
@@ -265,32 +261,7 @@ export function SubscriptionTicketHero({
       data-testid="subs-ticket-hero"
     >
       {/* 克制柔光径向环境晕：让高饱和品牌色卡成为视觉主角，取代厚重深蓝纯色幕布 */}
-      <svg
-        aria-hidden="true"
-        data-testid="subs-ambient-glow"
-        viewBox="0 0 800 480"
-        preserveAspectRatio="none"
-        className="pointer-events-none absolute inset-0 -z-10 size-full"
-      >
-        <defs>
-          <radialGradient id={glowId} cx="50%" cy="36%" r="58%">
-            <stop
-              ref={glowStopRef}
-              offset="0%"
-              stopColor={activeTheme?.surfaceColor ?? "var(--primary)"}
-              stopOpacity={0.14}
-            />
-            <stop
-              ref={glowMidStopRef}
-              offset="52%"
-              stopColor={activeTheme?.surfaceColor ?? "var(--primary)"}
-              stopOpacity={0.04}
-            />
-            <stop offset="100%" stopColor="var(--card)" stopOpacity={0} />
-          </radialGradient>
-        </defs>
-        <rect x={0} y={0} width={800} height={480} fill={`url(#${glowId})`} />
-      </svg>
+      <AmbientGlow ref={glowRef} color={activeTheme?.surfaceColor} testId="subs-ambient-glow" />
 
       <h2 className="sr-only">订阅票根 · 未来 30 天预计扣费</h2>
       {ticket ? (

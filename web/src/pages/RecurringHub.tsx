@@ -553,7 +553,7 @@ export default function RecurringHubPage() {
       )}
 
       <Suspense fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
-        <div key={tab} className="ys-recurring-stage-enter">
+        <div key={tab}>
           {tab === "subs" && <SubsPage />}
           {tab === "loans" && <LoanAmortizationPanel />}
           {tab === "goals" && <GoalsPage />}

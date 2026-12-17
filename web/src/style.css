@@ -1,6 +1,9 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "./styles/objects.css";
+@import "./styles/kit.css";
+@import "./styles/motion.css";
 
 @keyframes ys-refresh-rotate {
   from { transform: rotate(0deg); }
@@ -2485,9 +2488,7 @@ input[type="number"] {
 .ys-spatial-hero {
   position: relative;
   background-color: var(--card);
-  background-image:
-    radial-gradient(120% 90% at 0% 0%, color-mix(in oklab, var(--primary) 7%, transparent), transparent 62%),
-    var(--surface-sheen);
+  background-image: var(--surface-sheen);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-card);
 }

@@ -10,7 +10,7 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { cn } from "@/lib/utils";
+import { SubNav } from "@/components/yunshu/kit/SubNav";
 
 /**
  * macOS 56px 顶栏单行内联二级导航插槽（v2.2）：
@@ -131,60 +131,28 @@ export function useTopbarSubnav(
   }, [setState]);
 }
 
-/** 渲染在 56px 顶栏内部的单行分段导航胶囊；无注册项时返回 null。 */
+/** 渲染在 56px 顶栏内部的单行分段导航（UI-SYSTEM-V3 SubNav sm 档）；无注册项时返回 null。 */
 export function TopbarSubnavSlot({ className }: { className?: string }) {
   const state = useContext(TopbarSubnavStateContext);
 
   if (!state || state.items.length === 0) return null;
 
   return (
-    <div
-      role="tablist"
-      aria-label={state.ariaLabel}
-      data-testid="topbar-subnav-slot"
-      className={cn(
-        "ys-spatial-segment inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-[10px] border border-border bg-muted/75 p-0.5",
-        className,
-      )}
-    >
-      {state.items.map((item) => {
-        const active = item.id === state.activeId;
-        const Icon = item.icon;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            disabled={item.disabled}
-            data-testid={item.testId ?? `topbar-subnav-${item.id}`}
-            onClick={() => {
-              if (!item.disabled && item.id !== state.activeId) {
-                state.onChange(item.id);
-              }
-            }}
-            className={cn(
-              "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45",
-              active
-                ? "bg-card text-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {Icon ? <Icon className="size-3.5 shrink-0" aria-hidden /> : null}
-            <span>{item.label}</span>
-            {item.badge != null && item.badge !== "" ? (
-              <span
-                className={cn(
-                  "num rounded-full px-1.5 py-0.5 text-2xs leading-none font-medium",
-                  active ? "bg-primary/12 text-primary" : "bg-muted text-muted-foreground",
-                )}
-              >
-                {item.badge}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
-    </div>
+    <SubNav
+      size="sm"
+      ariaLabel={state.ariaLabel}
+      testId="topbar-subnav-slot"
+      className={className}
+      value={state.activeId}
+      onChange={(id) => state.onChange(id)}
+      options={state.items.map((item) => ({
+        value: item.id,
+        label: item.label,
+        icon: item.icon,
+        badge: item.badge,
+        disabled: item.disabled,
+        testId: item.testId ?? `topbar-subnav-${item.id}`,
+      }))}
+    />
   );
 }

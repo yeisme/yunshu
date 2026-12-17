@@ -1,9 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PieChart, ShieldCheck, Tags } from "lucide-react";
 import { Cashflow } from "@/mygo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SpatialSegmentedControl } from "@/components/yunshu/spatial";
 import { CashflowCenterCard } from "@/components/yunshu/budget/CashflowCenterCard";
+import { useEnterOnChange } from "@/components/yunshu/kit/useEnterOnChange";
 import { useCategories } from "@/lib/categories";
 import { useGo, useWorkspace } from "@/lib/go";
 import { useTopbarSubnav, type TopbarSubnavItem } from "@/lib/topbar-slot";
@@ -50,6 +51,8 @@ export default function PlanningHubPage() {
   const { info, version } = useWorkspace();
   const { categories } = useCategories(info?.dataset);
   const [tab, setTab] = useState<PlanningTab>(parsePlanningTabFromHash);
+  const tabStage = useRef<HTMLDivElement>(null);
+  useEnterOnChange(tabStage, tab);
   const isDesktopLg = useIsDesktopLg();
   const [topbarSlotMounted, setTopbarSlotMounted] = useState(false);
 
@@ -153,6 +156,7 @@ export default function PlanningHubPage() {
         <CashflowCenterCard data={cashflow.data} categoryLabels={categoryLabels} />
       )}
 
+      <div ref={tabStage} className="min-w-0">
       <Suspense fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
         <CategoriesPage
           controlledTab={categoriesTab}
@@ -160,6 +164,7 @@ export default function PlanningHubPage() {
           embeddedInHub
         />
       </Suspense>
+      </div>
     </div>
   );
 }
