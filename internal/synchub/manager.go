@@ -82,6 +82,12 @@ func NewManager(cfg HostConfig, clock func() time.Time, opts ...ManagerOption) (
 	}
 	m.store = st
 
+	if m.handlerOpts.UpdateProxy == nil && strings.TrimSpace(cfg.DataDir) != "" {
+		m.handlerOpts.UpdateProxy = NewUpdateProxy(UpdateProxyConfig{
+			CacheDir: filepath.Join(cfg.DataDir, "update-cache"),
+			Clock:    clock,
+		})
+	}
 	h, err := NewHandler(st, m.broker, clock, m.handlerOpts)
 	if err != nil {
 		_ = st.Close()

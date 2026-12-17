@@ -224,6 +224,18 @@ export interface AllocationBucket {
   ratio: number;
 }
 
+/** AndroidDownloadResult returns the verified local APK path and native PackageInstaller handoff status. */
+export interface AndroidDownloadResult {
+  version: string;
+  apk_path: string;
+  sha256: string;
+  cert_sha256?: string;
+  size_bytes: number;
+  launched: boolean;
+  needs_permission: boolean;
+  message?: string;
+}
+
 export interface AppEntryRow {
   entry_id: string;
   business_date: string;
@@ -3486,12 +3498,96 @@ export interface UpdateAgentPolicyRequest {
   kill_switch: boolean;
 }
 
+/** UpdateAvailableAndroid describes an available signed Android APK update. */
+export interface UpdateAvailableAndroid {
+  version: string;
+  version_code: number;
+  notes?: string;
+  published_at?: string;
+  size_bytes: number;
+  cert_sha256?: string;
+}
+
+/** UpdateAvailableEngine describes an available native engine / shell upgrade (full or bsdiff delta). */
+export interface UpdateAvailableEngine {
+  version: string;
+  notes?: string;
+  published_at?: string;
+  mandatory: boolean;
+  reason?: string;
+}
+
+/** UpdateAvailableWeb describes an available signed Web UI OTA bundle. */
+export interface UpdateAvailableWeb {
+  version: string;
+  min_engine_version: string;
+  notes?: string;
+  published_at?: string;
+  size_bytes: number;
+  compatible: boolean;
+  decision_kind: string;
+  decision_reason: string;
+}
+
+/** UpdateCheckResult returns the updated status snapshot after an explicit or background check. */
+export interface UpdateCheckResult {
+  status: UpdateStatusSnapshot;
+  has_update: boolean;
+  summary: string;
+  checked_at: string;
+  error_message?: string;
+}
+
+/** UpdateInstallResult reports pre-update backup and installation outcome. */
+export interface UpdateInstallResult {
+  backup_path?: string;
+  target_version: string;
+  relaunching: boolean;
+  status_message: string;
+}
+
+/** UpdatePrefsRequest updates user update preferences. */
+export interface UpdatePrefsRequest {
+  channel: string;
+  auto_apply_web: boolean;
+  mirror_url: string;
+}
+
 export interface UpdateProxySettingsRequest {
   enabled: boolean;
   active_profile_id: string;
   bypass_private_lan: boolean;
   bypass_hosts: string[];
   proxy_for_lan_hub: boolean;
+}
+
+/** UpdateStatusSnapshot summarizes the complete dual-track update state for Settings -> UpdateCenterCard. */
+export interface UpdateStatusSnapshot {
+  engine_version: string;
+  web_version: string;
+  built_in_web_version: string;
+  rpc_contract_hash: string;
+  build_commit: string;
+  build_date?: string;
+  platform: string;
+  channel: string;
+  auto_apply_web: boolean;
+  mirror_url?: string;
+  hub_proxy_active: boolean;
+  active_source: string;
+  updater_enabled: boolean;
+  web_ota_enabled: boolean;
+  web_ota_active: boolean;
+  web_ota_trial: boolean;
+  active_bundle_id?: string;
+  quarantined_count: number;
+  last_checked_at?: string;
+  last_check_error?: string;
+  checking: boolean;
+  installing: boolean;
+  available_engine?: UpdateAvailableEngine;
+  available_web?: UpdateAvailableWeb;
+  available_android?: UpdateAvailableAndroid;
 }
 
 export interface ValuationCheckinRequest {
@@ -4245,4 +4341,36 @@ export const Store = {
    * foreign_key_check, audit hash chain, and every attachment entry's SHA-256.
    */
   verifyArchiveBundle: bind<[string], StoreArchiveVerifyResult>("Store.VerifyArchiveBundle", (archivePath: string) => [archivePath]),
+} as const;
+
+/**
+ * UpdatesService exposes dual-track dynamic updates (Native Engine Delta + Web UI OTA + Android APK)
+ * to the desktop/mobile frontend via `mygo.BindAs("Updates", ...)`.
+ */
+export const Updates = {
+  /** AckWebBoot is invoked by the React App on mount to confirm the active Web UI booted cleanly. */
+  ackWebBoot: bind<[string], UpdateStatusSnapshot>("Updates.AckWebBoot", (bundleID: string) => [bundleID]),
+  /**
+   * ApplyWebUpdate downloads, verifies, and hot-swaps the pending compatible Web UI OTA bundle,
+   * activating the 10-second boot health watchdog before reloading the WebView.
+   */
+  applyWebUpdate: bind<[], UpdateStatusSnapshot>("Updates.ApplyWebUpdate", () => []),
+  /** Check checks both Track A (Native Engine via mygo.Updater / Android APK) and Track B (Web UI OTA). */
+  check: bind<[], UpdateCheckResult>("Updates.Check", () => []),
+  /**
+   * DownloadAndroidAPK downloads and Ed25519+SHA-256 verifies the pending Android APK into local cache
+   * so the Android native shell can launch PackageInstaller via FileProvider.
+   */
+  downloadAndroidAPK: bind<[], AndroidDownloadResult>("Updates.DownloadAndroidAPK", () => []),
+  /**
+   * InstallEngineUpdate executes a mandatory SQLite VACUUM INTO backup snapshot first,
+   * then downloads & verifies the signed native binary/delta update via mygo.Updater and relaunches.
+   */
+  installEngineUpdate: bind<[], UpdateInstallResult>("Updates.InstallEngineUpdate", () => []),
+  /** RollbackWeb clears any OTA frontend overlay and relaunches into the built-in embedded UI. */
+  rollbackWeb: bind<[], UpdateStatusSnapshot>("Updates.RollbackWeb", () => []),
+  /** SetPreferences persists channel (stable/beta), auto-apply-web, and optional mirror URL. */
+  setPreferences: bind<[UpdatePrefsRequest], UpdateStatusSnapshot>("Updates.SetPreferences", (req: UpdatePrefsRequest) => [req]),
+  /** Status returns the current dual-track update status, active versions, and pending updates. */
+  status: bind<[], UpdateStatusSnapshot>("Updates.Status", () => []),
 } as const;

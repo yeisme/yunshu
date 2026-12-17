@@ -169,14 +169,34 @@ main() {
   fi
 
   log "Step 3/3: Building MyGo Android package (platform=android, format=${ARTIFACT_TYPE})..."
+  local app_ver contract_hash commit_sha build_date updater_ldflags
+  app_ver="$(node -e 'const s=require("fs").readFileSync(process.argv[1],"utf8"); console.log((s.match(/\bversion:\s*"([^"]+)"/)||[])[1]||"1.0.0")' "${WEB_DIR}/mygo.config.ts")"
+  contract_hash="$(node "${ROOT_DIR}/tools/update/contract-hash.mjs")"
+  commit_sha="$(git -C "${ROOT_DIR}" rev-parse --short HEAD 2>/dev/null || echo dev)"
+  build_date="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+  updater_ldflags="-X yunshu/internal/updater.EngineVersion=${app_ver} -X yunshu/internal/updater.BuiltInWebVersion=${app_ver} -X yunshu/internal/updater.RPCContractHash=${contract_hash} -X yunshu/internal/updater.BuildCommit=${commit_sha} -X yunshu/internal/updater.BuildDate=${build_date}"
+
   local mygo_args=(build -platform android)
   if [[ "${ARTIFACT_TYPE}" == "aab" ]]; then
     mygo_args+=(-aab)
   fi
   if [[ "${DRY_RUN}" -eq 0 ]]; then
-    (cd "${WEB_DIR}" && mygo "${mygo_args[@]}")
+    (cd "${WEB_DIR}" && MYGO_LDFLAGS="${MYGO_LDFLAGS:+${MYGO_LDFLAGS} }${updater_ldflags}" mygo "${mygo_args[@]}")
+    if [[ "${ARTIFACT_TYPE}" == "apk" && -n "${MYGO_UPDATER_PRIVATE_KEY:-}" ]]; then
+      local built_apk
+      built_apk="$(find "${WEB_DIR}/build" -maxdepth 3 -name '*.apk' | head -n 1 || true)"
+      if [[ -n "${built_apk}" ]]; then
+        node "${ROOT_DIR}/tools/update/sign-manifest.mjs" \
+          --mode android \
+          --apk "${built_apk}" \
+          --out "${OUT_DIR}/update-android.json" \
+          --version "${app_ver}" \
+          --cert-sha256 "${ANDROID_SIGNING_CERT_SHA256:-}"
+        log "Signed Android update manifest -> ${OUT_DIR}/update-android.json"
+      fi
+    fi
   else
-    log "(dry-run) (cd ${WEB_DIR} && mygo ${mygo_args[*]})"
+    log "(dry-run) (cd ${WEB_DIR} && MYGO_LDFLAGS=\"${updater_ldflags}\" mygo ${mygo_args[*]})"
   fi
 
   log "Android build & Glance widget overlay staging complete -> ${OUT_DIR}"

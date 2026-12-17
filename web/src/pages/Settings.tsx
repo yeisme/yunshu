@@ -19,6 +19,7 @@ import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { BackupSection } from "@/components/yunshu/settings/BackupSection";
 import { AboutLicenseCard } from "@/components/yunshu/settings/AboutLicenseCard";
+import { UpdateCenterCard } from "@/components/yunshu/settings/UpdateCenterCard";
 import { DiagnosticsSection } from "@/components/yunshu/settings/DiagnosticsSection";
 import { ExportSection } from "@/components/yunshu/settings/ExportSection";
 import { FontSettingsCard } from "@/components/yunshu/settings/FontSettingsCard";
@@ -53,7 +54,7 @@ const SETTINGS_CATEGORIES: readonly SettingsCategorySpec[] = [
   { id: "sync", testIdSuffix: "sync", label: "多端同步", hint: "连接同步服务、开启电脑宿主机与管理手机桌面组件", icon: Smartphone, squircleClass: "bg-primary/14 text-primary" },
   { id: "keymap", testIdSuffix: "keymap", label: "布局与快捷键", hint: "宽屏工作区、检视器停靠与自定义快捷键", icon: Keyboard, squircleClass: "bg-[color-mix(in_oklab,var(--chart-2)_14%,transparent)] text-[var(--chart-2)]" },
   { id: "accounts", testIdSuffix: "accounts", label: "账户与汇率", hint: "资金账户、汇率快照与账单数据源健康度", icon: Wallet, squircleClass: "bg-positive/14 text-positive" },
-  { id: "data", testIdSuffix: "data", label: "数据与备份", hint: "SQLite 快照备份与账本导出", icon: Archive, squircleClass: "bg-warning-bg text-warning" },
+  { id: "data", testIdSuffix: "data", label: "数据与更新", hint: "SQLite 快照备份、账本导出与应用更新", icon: Archive, squircleClass: "bg-warning-bg text-warning" },
   { id: "advanced", testIdSuffix: "advanced", label: "规则与口径", hint: "归类规则、核算口径六条、确认历史与诊断", icon: SlidersHorizontal, squircleClass: "bg-muted text-foreground" },
 ];
 
@@ -130,6 +131,7 @@ function resolveInitialSettingsCategory(): SettingsCategory {
   const qIdx = window.location.hash.indexOf("?");
   if (qIdx >= 0) {
     const section = new URLSearchParams(window.location.hash.slice(qIdx + 1)).get("section");
+    if (section === "updates") return "data";
     if (
       section === "profiles" ||
       section === "sync" ||
@@ -145,7 +147,7 @@ function resolveInitialSettingsCategory(): SettingsCategory {
     const target = sessionStorage.getItem("yunshu.settingsScrollTarget");
     if (target === "profiles" || target === "settings-panel-profiles") return "profiles";
     if (target === "sync" || target === "settings-panel-sync") return "sync";
-    if (target === "settings-backup" || target === "settings-export") return "data";
+    if (target === "settings-backup" || target === "settings-export" || target === "settings-updates") return "data";
     if (target === "settings-sources" || target === "settings-accounts" || target === "accounts") return "accounts";
     if (target === "settings-rules" || target === "settings-diagnostics-anchor" || target === "settings-policy-anchor") {
       return "advanced";
@@ -713,6 +715,7 @@ function SettingsContent({
                   )}
                 </div>
               </SpatialCard>
+              <UpdateCenterCard />
               <AboutLicenseCard />
             </div>
           )}

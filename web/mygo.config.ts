@@ -21,6 +21,12 @@ export default defineConfig({
   resourcesExclude: ["icon-dev.png", "icons"],
   urlSchemes: ["yunshu"],
   license: "MIT",
+  updates: {
+    publicKey: "5gsY+GDAJ++/gzfmWryHOpLNU3ZO3cVSw9r7Qan9wmg=",
+    github: "yeisme/yunshu",
+    deltas: 3,
+    changelog: "../CHANGELOG.md",
+  },
   linux: {
     formats: ["deb", "rpm", "pkgbuild"],
     comment: "Personal ledger, subscriptions and budgets stored locally in SQLite",

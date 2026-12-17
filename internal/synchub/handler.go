@@ -41,6 +41,7 @@ type HandlerOptions struct {
 	RequirePairApproval     bool
 	PairApprovalTTL         time.Duration
 	OnShortcutsQuickCapture ShortcutsQuickCaptureFunc
+	UpdateProxy             *UpdateProxy
 }
 
 // PairingApprovalController manages optional 6-digit LAN pairing approval codes.
@@ -224,6 +225,7 @@ type Handler struct {
 	keepAliveInterval       time.Duration
 	certFP                  string
 	onShortcutsQuickCapture ShortcutsQuickCaptureFunc
+	updateProxy             *UpdateProxy
 }
 
 // NewHandler constructs an HTTP Handler backed by store and broker.
@@ -254,6 +256,7 @@ func NewHandler(store *HubStore, broker *EventBroker, clock func() time.Time, op
 		keepAliveInterval:       keepAlive,
 		certFP:                  opts.CertFP,
 		onShortcutsQuickCapture: opts.OnShortcutsQuickCapture,
+		updateProxy:             opts.UpdateProxy,
 	}, nil
 }
 
@@ -270,6 +273,23 @@ func (h *Handler) SetCertFingerprint(fp string) {
 // SetShortcutsQuickCapture sets or replaces the quick-capture handler hook.
 func (h *Handler) SetShortcutsQuickCapture(fn ShortcutsQuickCaptureFunc) {
 	h.onShortcutsQuickCapture = fn
+}
+
+// SetUpdateProxy attaches or replaces the authenticated update cache proxy handler.
+func (h *Handler) SetUpdateProxy(proxy *UpdateProxy) {
+	h.updateProxy = proxy
+}
+
+func (h *Handler) handleUpdatesProxy(w http.ResponseWriter, r *http.Request) {
+	if h.updateProxy == nil {
+		WriteError(w, http.StatusNotFound, CodeNotFound, "update proxy is disabled on this hub")
+		return
+	}
+	if _, err := h.AuthenticateRequest(r); err != nil {
+		WriteError(w, http.StatusUnauthorized, CodeAuthInvalid, "paired device authentication required")
+		return
+	}
+	h.updateProxy.ServeHTTP(w, r)
 }
 
 // AuthenticateRequest verifies Bearer token OR HttpOnly yunshu_session cookie (+ X-Yunshu-CSRF: 1 on mutations).
@@ -315,6 +335,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleBlob(w, r)
 		return
 	}
+	if strings.HasPrefix(path, "/v1/updates/") {
+		if strings.Contains(r.URL.EscapedPath(), "..") || strings.Contains(r.RequestURI, "..") {
+			WriteError(w, http.StatusBadRequest, CodeInvalidArgument, "invalid update path")
+			return
+		}
+		h.handleUpdatesProxy(w, r)
+		return
+	}
 
 	// Wrap non-SSE JSON endpoints with gzip compression when accepted.
 	rw, finish := maybeGzipWriter(w, r)
@@ -356,6 +384,9 @@ func (h *Handler) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	caps := []string{"sync.v2", "blobs.v1", "sse.v1"}
 	if h.onShortcutsQuickCapture != nil {
 		caps = append(caps, "shortcuts.v1")
+	}
+	if h.updateProxy != nil {
+		caps = append(caps, "updates.v1")
 	}
 	meta, err := h.store.GetMeta(r.Context())
 	if errors.Is(err, ErrVaultNotInit) {

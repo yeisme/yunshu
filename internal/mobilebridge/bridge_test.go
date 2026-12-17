@@ -134,7 +134,21 @@ func TestMyGoPluginManifestValid(t *testing.T) {
 	if _, ok := manifest.Mobile.IOS.InfoPlist["NSCameraUsageDescription"]; !ok {
 		t.Fatalf("missing NSCameraUsageDescription in iOS infoPlist")
 	}
-	if len(manifest.Mobile.Android.Application) < 4 {
-		t.Fatalf("expected 3 widget receivers + 1 TileService in Android application manifest, got %d", len(manifest.Mobile.Android.Application))
+	if len(manifest.Mobile.Android.Application) < 5 {
+		t.Fatalf("expected FileProvider + 3 widget receivers + 1 TileService in Android application manifest, got %d", len(manifest.Mobile.Android.Application))
+	}
+	hasInstallPerm := false
+	for _, p := range manifest.Mobile.Android.Permissions {
+		if p == "REQUEST_INSTALL_PACKAGES" {
+			hasInstallPerm = true
+			break
+		}
+	}
+	if !hasInstallPerm {
+		t.Fatal("missing REQUEST_INSTALL_PACKAGES permission in mygo-plugin.json")
+	}
+	b := New(Options{})
+	if _, err := b.InstallAPK(context.Background(), InstallAPKRequest{APKPath: "/tmp/test.apk"}); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("expected ErrUnsupported on desktop InstallAPK, got %v", err)
 	}
 }

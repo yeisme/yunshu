@@ -83,6 +83,14 @@ import {
 } from "@/lib/keymap";
 import { useWorkspace } from "@/lib/go";
 import { isNativeMyGo } from "@/lib/go-rpc";
+import {
+  ackWebBootSafely,
+  EVENT_UPDATE_STATUS,
+  FALLBACK_BROWSER_UPDATE_STATUS,
+  hasActionableUpdate,
+} from "@/lib/updates";
+import { Updates, type UpdateStatusSnapshot } from "@/mygo";
+import { Notice } from "@/components/yunshu/kit";
 import { cn } from "@/lib/utils";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
 import { MobileInstallPromptCard } from "@/components/yunshu/mobile/InstallGuideSheet";
@@ -764,6 +772,38 @@ export default function App() {
   // 指光与按压涟漪（styles/shell.css）：整个应用只挂一次。
   useEffect(() => installDeskLight(), []);
 
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatusSnapshot>(FALLBACK_BROWSER_UPDATE_STATUS);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [pwaUpdateWorker, setPwaUpdateWorker] = useState<ServiceWorker | null>(null);
+
+  // Confirm clean frontend boot for Web UI OTA watchdog and subscribe to background update alerts.
+  useEffect(() => {
+    void ackWebBootSafely();
+    if (isNativeMyGo()) {
+      void Updates.status()
+        .then((snap) => setUpdateStatus(snap))
+        .catch(() => {});
+    }
+    const onUpdateStatus = (ev: Event) => {
+      const detail = (ev as CustomEvent<UpdateStatusSnapshot> | undefined)?.detail;
+      if (detail && typeof detail.engine_version === "string") {
+        setUpdateStatus(detail);
+        setUpdateBannerDismissed(false);
+      }
+    };
+    const onPwaUpdateReady = (ev: Event) => {
+      const worker = (ev as CustomEvent<{ worker?: ServiceWorker }> | undefined)?.detail?.worker ?? null;
+      setPwaUpdateWorker(worker);
+    };
+    window.addEventListener(EVENT_UPDATE_STATUS, onUpdateStatus);
+    window.addEventListener("yunshu:pwa-update-ready", onPwaUpdateReady);
+    return () => {
+      window.removeEventListener(EVENT_UPDATE_STATUS, onUpdateStatus);
+      window.removeEventListener("yunshu:pwa-update-ready", onPwaUpdateReady);
+    };
+  }, []);
+  const updateAvailable = hasActionableUpdate(updateStatus);
+
   useEffect(() => {
     document.documentElement.dataset.platform = devicePlatform;
     document.documentElement.dataset.runtime = runtimeKind;
@@ -945,7 +985,7 @@ export default function App() {
           ? sectionId
           : sectionId === "settings-accounts" || sectionId === "settings-sources"
             ? "accounts"
-            : sectionId === "settings-backup" || sectionId === "settings-export"
+            : sectionId === "settings-backup" || sectionId === "settings-export" || sectionId === "settings-updates"
               ? "data"
               : sectionId === "settings-panel-general"
                 ? "appearance"
@@ -1278,12 +1318,15 @@ export default function App() {
             </div>
             <div className="app-titlebar-no-drag flex items-center gap-1">
               {!sidebarCollapsed && (
-                <span
+                <button
+                  type="button"
                   data-testid="sidebar-version-badge"
-                  className="num rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-2xs font-medium text-muted-foreground"
+                  onClick={() => navigateSettingsSection("settings-updates")}
+                  title="查看版本与应用更新"
+                  className="num cursor-pointer rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-2xs font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.1] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
-                  1.0.0
-                </span>
+                  {updateStatus.engine_version || "1.0.0"}
+                </button>
               )}
               <button
                 type="button"
@@ -1383,6 +1426,16 @@ export default function App() {
                 aria-hidden="true"
               />
               {!sidebarCollapsed && <span className="truncate">设置</span>}
+              {updateAvailable && (
+                <span
+                  data-testid="settings-update-dot"
+                  aria-label="有可用更新"
+                  className={cn(
+                    "size-2 shrink-0 rounded-full bg-primary",
+                    sidebarCollapsed ? "absolute top-2 right-2" : "ml-auto",
+                  )}
+                />
+              )}
             </button>
             <WorkspaceAccountMenu
               collapsed={sidebarCollapsed}
@@ -1526,6 +1579,61 @@ export default function App() {
             layoutPrefs.wideCanvasMode === "full" ? "max-w-none" : "max-w-[1880px]",
           )}
         >
+          {pwaUpdateWorker && (
+            <div className="mb-4" data-testid="pwa-update-banner">
+              <Notice
+                tone="info"
+                title="发现新版网页界面，刷新后立即生效"
+                action={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      pwaUpdateWorker.postMessage({ type: "SKIP_WAITING" });
+                      window.location.reload();
+                    }}
+                  >
+                    刷新生效
+                  </Button>
+                }
+              />
+            </div>
+          )}
+          {updateAvailable && !updateBannerDismissed && route !== "settings" && (
+            <div className="mb-4" data-testid="app-update-banner">
+              <Notice
+                tone="info"
+                title={
+                  updateStatus.available_engine
+                    ? `云枢 v${updateStatus.available_engine.version} 已发布，升级前自动备份本地账本`
+                    : updateStatus.available_android
+                      ? `发现新版 Android 安装包 v${updateStatus.available_android.version}`
+                      : `发现兼容的界面热更新 ${updateStatus.available_web?.version ?? ""}，免重装即可生效`
+                }
+                action={
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => navigateSettingsSection("settings-updates")}
+                    >
+                      查看更新
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setUpdateBannerDismissed(true)}
+                    >
+                      稍后
+                    </Button>
+                  </div>
+                }
+              />
+            </div>
+          )}
           {/* 先确认数据集，切换后丢弃旧页面的结果、筛选和抽屉。设置页单独保留分区。 */}
           {!info && route !== "settings" && <PageSkeleton label="正在打开账本" />}
           {info && route !== "settings" && (

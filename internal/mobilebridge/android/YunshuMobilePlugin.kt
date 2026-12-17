@@ -43,6 +43,7 @@ class YunshuMobilePlugin : MyGoPlugin {
         when (method) {
             "scanQRCode" -> scanQRCode(reply)
             "writeWidgetSnapshot" -> writeWidgetSnapshot(args, reply)
+            "installApk" -> ApkUpdateInstaller.install(args, reply)
             else -> reply.failure(PluginFailure("NoMethod", "unsupported method: $method"))
         }
     }

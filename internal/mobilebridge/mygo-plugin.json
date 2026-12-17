@@ -15,7 +15,7 @@
     "android": {
       "sources": ["android/*.kt"],
       "class": "YunshuMobilePlugin",
-      "permissions": ["CAMERA"],
+      "permissions": ["CAMERA", "REQUEST_INSTALL_PACKAGES"],
       "dependencies": [
         "androidx.glance:glance-appwidget:1.1.1",
         "androidx.glance:glance-material3:1.1.1",
@@ -25,6 +25,7 @@
         "com.google.mlkit:barcode-scanning:17.3.0"
       ],
       "application": [
+        "<provider android:name=\"androidx.core.content.FileProvider\" android:authorities=\"${applicationId}.yunshu.fileprovider\" android:exported=\"false\" android:grantUriPermissions=\"true\"><meta-data android:name=\"android.support.FILE_PROVIDER_PATHS\" android:resource=\"@xml/yunshu_update_file_paths\" /></provider>",
         "<receiver android:name=\"app.yunshu.widgets.QuickSpendWidgetReceiver\" android:exported=\"true\" android:label=\"云枢 · 今日速记\"><intent-filter><action android:name=\"android.appwidget.action.APPWIDGET_UPDATE\" /></intent-filter><meta-data android:name=\"android.appwidget.provider\" android:resource=\"@xml/yunshu_widget_quick_spend\" /></receiver>",
         "<receiver android:name=\"app.yunshu.widgets.BudgetRunwayWidgetReceiver\" android:exported=\"true\" android:label=\"云枢 · 预算跑道\"><intent-filter><action android:name=\"android.appwidget.action.APPWIDGET_UPDATE\" /></intent-filter><meta-data android:name=\"android.appwidget.provider\" android:resource=\"@xml/yunshu_widget_budget\" /></receiver>",
         "<receiver android:name=\"app.yunshu.widgets.UpcomingBillsWidgetReceiver\" android:exported=\"true\" android:label=\"云枢 · 近期账单\"><intent-filter><action android:name=\"android.appwidget.action.APPWIDGET_UPDATE\" /></intent-filter><meta-data android:name=\"android.appwidget.provider\" android:resource=\"@xml/yunshu_widget_upcoming\" /></receiver>",

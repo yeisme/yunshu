@@ -34,6 +34,20 @@ type WriteWidgetSnapshotResult struct {
 	Mode            string `json:"mode"` // ios_app_group | android_files_dir | desktop_file | noop_desktop
 }
 
+// InstallAPKRequest describes a verified local APK ready for Android PackageInstaller handoff.
+type InstallAPKRequest struct {
+	APKPath            string `json:"apk_path"`
+	ExpectedSHA256     string `json:"expected_sha256,omitempty"`
+	ExpectedCertSHA256 string `json:"expected_cert_sha256,omitempty"`
+}
+
+// InstallAPKResult reports whether Android PackageInstaller was launched or requires unknown-sources permission.
+type InstallAPKResult struct {
+	Launched        bool   `json:"launched"`
+	NeedsPermission bool   `json:"needs_permission"`
+	Message         string `json:"message,omitempty"`
+}
+
 // BridgeCapabilities reports which mobile plugin features are active on the current runtime.
 type BridgeCapabilities struct {
 	Platform               string `json:"platform"`
@@ -91,6 +105,18 @@ func (b *Bridge) WriteWidgetSnapshot(ctx context.Context, rawJSON []byte) (Write
 		return WriteWidgetSnapshotResult{}, errors.New("mobilebridge: widget snapshot payload must be valid JSON")
 	}
 	return b.writeWidgetSnapshotPlatform(ctx, rawJSON)
+}
+
+// InstallAPK verifies and hands off a downloaded APK to Android PackageInstaller via FileProvider.
+// On non-Android hosts it returns ErrUnsupported.
+func (b *Bridge) InstallAPK(ctx context.Context, req InstallAPKRequest) (InstallAPKResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if strings.TrimSpace(req.APKPath) == "" {
+		return InstallAPKResult{}, errors.New("mobilebridge: apk_path is required")
+	}
+	return b.installAPKPlatform(ctx, req)
 }
 
 // NotifyHook returns a widgets.ManagerOptions.NotifyBridge callback bound to this Bridge.

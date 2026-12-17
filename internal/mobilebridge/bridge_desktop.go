@@ -36,3 +36,7 @@ func (b *Bridge) writeWidgetSnapshotPlatform(_ context.Context, rawJSON []byte) 
 		Mode:            "desktop_file",
 	}, nil
 }
+
+func (b *Bridge) installAPKPlatform(_ context.Context, _ InstallAPKRequest) (InstallAPKResult, error) {
+	return InstallAPKResult{}, ErrUnsupported
+}

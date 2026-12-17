@@ -81,6 +81,8 @@ func runWithConfig(ctx context.Context, args []string, cfg runConfig) int {
 		return cmdDevices(ctx, args[1:], cfg)
 	case "passwd":
 		return cmdPasswd(ctx, args[1:], cfg)
+	case "self-update":
+		return cmdSelfUpdate(ctx, args[1:], cfg)
 	case "version":
 		fmt.Fprintf(cfg.stdout, "yunshud %s\n", synchub.ServiceVersion)
 		return 0
@@ -103,6 +105,7 @@ Usage:
   yunshud qr      [--data-dir DIR] [--public-url URL] [--listen :8787]
   yunshud devices list|revoke [--data-dir DIR] [--json] [<device_id>]
   yunshud passwd  [--data-dir DIR] [--password-file FILE]
+  yunshud self-update [--check] [--channel stable|beta] [--yes] [--mirror URL] [--restart]
   yunshud version`)
 }
 
@@ -237,6 +240,7 @@ func cmdServe(ctx context.Context, args []string, cfg runConfig) int {
 	tlsKey := fs.String("tls-key", "", "TLS private key PEM file")
 	tlsSelfSigned := fs.Bool("tls-self-signed", envBool(cfg.getenv, "YUNSHU_TLS_SELF_SIGNED", false), "generate/use self-signed TLS certificate")
 	printQR := fs.Bool("print-qr", false, "print pairing URI and terminal QR on startup")
+	updateCacheMaxMB := fs.Int64("update-cache-max-mb", 512, "max disk LRU cache size (MiB) for /v1/updates/* proxy (0 disables)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -251,7 +255,20 @@ func cmdServe(ctx context.Context, args []string, cfg runConfig) int {
 		TLSCertPath:   *tlsCert,
 		TLSKeyPath:    *tlsKey,
 	}
-	mgr, err := synchub.NewManager(hostCfg, cfg.clock, synchub.WithManagerStoreOptions(cfg.storeOpts...))
+	mgrOpts := []synchub.ManagerOption{synchub.WithManagerStoreOptions(cfg.storeOpts...)}
+	if *updateCacheMaxMB > 0 {
+		mgrOpts = append(mgrOpts, synchub.WithManagerHandlerOptions(synchub.HandlerOptions{
+			UpdateProxy: synchub.NewUpdateProxy(synchub.UpdateProxyConfig{
+				CacheDir:      filepath.Join(*dataDir, "update-cache"),
+				MaxCacheBytes: (*updateCacheMaxMB) << 20,
+				Clock:         cfg.clock,
+			}),
+		}))
+	}
+	mgr, err := synchub.NewManager(hostCfg, cfg.clock, mgrOpts...)
+	if err == nil && *updateCacheMaxMB <= 0 {
+		mgr.HubHandler().SetUpdateProxy(nil)
+	}
 	if err != nil {
 		fmt.Fprintf(cfg.stderr, "error: %v\n", err)
 		return 1

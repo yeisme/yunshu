@@ -57,3 +57,23 @@ func (b *Bridge) writeWidgetSnapshotPlatform(ctx context.Context, rawJSON []byte
 	}
 	return out, nil
 }
+
+func (b *Bridge) installAPKPlatform(ctx context.Context, req InstallAPKRequest) (InstallAPKResult, error) {
+	if runtime.GOOS != "android" {
+		return InstallAPKResult{}, ErrUnsupported
+	}
+	plugin := mygo.Native(PluginID)
+	if !plugin.Available() {
+		return InstallAPKResult{}, ErrUnsupported
+	}
+	args := map[string]any{
+		"apk_path":             req.APKPath,
+		"expected_sha256":      req.ExpectedSHA256,
+		"expected_cert_sha256": req.ExpectedCertSHA256,
+	}
+	var out InstallAPKResult
+	if err := plugin.Call(ctx, "installApk", args, &out); err != nil {
+		return InstallAPKResult{}, fmt.Errorf("mobilebridge: installApk: %w", err)
+	}
+	return out, nil
+}

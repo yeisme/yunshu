@@ -88,6 +88,7 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   shock preview
   attachments list|add|inspect
   archive candidates|export|purge|restore
+  self-update [--check] [--channel stable|beta] [--yes] [--with-mcp] [--mirror URL]
   audit list|show|verify|diagnostics
   backup create|list|verify|restore
   backups list (alias) | verify (alias) | restore (alias)
@@ -135,6 +136,9 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 	group := remaining[0]
 	if group == "auth" {
 		return runAuthCommand(ctx, remaining[1:], out, errOut)
+	}
+	if group == "self-update" {
+		return runSelfUpdateCommand(ctx, remaining[1:], dbPath, jsonOut, out, errOut)
 	}
 	clock := opts.Clock
 	if clock == nil {
