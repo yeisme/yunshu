@@ -834,10 +834,10 @@ export function EntryDetailDrawer({
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-semibold text-foreground">
-                凭证截图与远程外链（{attachments.length}）
+                凭证与附件（{attachments.length}）
               </h3>
               <span className="text-2xs text-muted-foreground">
-                支持本地粘贴与外链落盘
+                支持粘贴图片或添加链接
               </span>
             </div>
             <EvidenceGallery

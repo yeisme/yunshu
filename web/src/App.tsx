@@ -447,7 +447,7 @@ function AppearanceMenu({
                   <label htmlFor="appearance-custom-hex" className="font-medium text-foreground">
                     自定义颜色
                   </label>
-                  <span>{accent === "custom" ? "已启用" : "OKLCH 自动校正对比度"}</span>
+                  <span>{accent === "custom" ? "已启用" : "自动适配深浅色"}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <label

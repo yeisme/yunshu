@@ -64,7 +64,7 @@ export function CashflowCenterCard({
         <div className="flex flex-col gap-1">
           <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <TrendingUp className="size-3.5 text-primary" aria-hidden="true" />
-            {data.month} 月度现金流瀑布
+            {data.month} 月度收支概览
           </span>
           <div className="flex flex-wrap items-baseline gap-3">
             <span className="num text-3xl leading-none font-semibold tracking-tight text-foreground">
@@ -110,13 +110,13 @@ export function CashflowCenterCard({
         </div>
       </div>
 
-      {/* 瀑布流横条 */}
-      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+      {/* 收支结构进度条（平铺无嵌套卡片） */}
+      <div className="grid gap-x-5 gap-y-3 border-t border-border-hairline pt-3 sm:grid-cols-2 lg:grid-cols-4">
         {bars.map((b) => {
           const pct =
             b.minor != null ? Math.min(100, Math.max(4, Math.round((b.minor / maxBar) * 100))) : 0;
           return (
-            <div key={b.label} className="ys-spatial-well flex flex-col gap-2 rounded-xl p-3">
+            <div key={b.label} className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="text-muted-foreground">{b.label}</span>
                 <span className="num font-semibold text-foreground">

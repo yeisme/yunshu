@@ -232,7 +232,7 @@ export function PwaAuthGate() {
             连接到云枢同步服务
           </DialogTitle>
           <DialogDescription className="text-xs">
-            输入电脑端或自托管服务的连接密码完成解锁，令牌仅驻留内存与 HttpOnly 安全会话。
+            输入电脑端或自托管服务的连接密码即可解锁账本。
           </DialogDescription>
         </DialogHeader>
 

@@ -370,8 +370,8 @@ export const PARTIAL_LAG_HTML_STYLE: CSSProperties = {
 };
 
 export const GAP_PATTERN = {
-  label: "缺口（来源未覆盖，不补 0）",
-  partialLabel: "部分来源滞后（非全缺口）",
+  label: "未覆盖",
+  partialLabel: "部分待同步",
   strokeDasharray: "3 2",
   htmlStyle: GAP_HTML_STYLE,
   partialHtmlStyle: PARTIAL_LAG_HTML_STYLE,

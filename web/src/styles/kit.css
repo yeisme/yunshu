@@ -111,27 +111,41 @@ html[data-motion="reduced"] .ys-subnav-pill {
 /* —— Notice：一行结论 + ≤3 个要点 chip + 可展开详情（反文字墙） —— */
 .ys-notice {
   --notice-ink: var(--state-info-text);
-  --notice-bg: var(--state-info-bg);
-  border: 1px solid color-mix(in oklab, var(--notice-ink) 24%, transparent);
+  --notice-bg: color-mix(in oklab, var(--state-info) 6%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--notice-ink) 20%, var(--border));
   border-radius: var(--radius-lg);
   background-color: var(--notice-bg);
+  background-image: var(--surface-sheen);
+  box-shadow: var(--shadow-panel);
   color: var(--foreground);
 }
 .ys-notice[data-tone="warning"] {
   --notice-ink: var(--state-warning);
-  --notice-bg: var(--state-warning-bg);
+  --notice-bg: color-mix(in oklab, var(--state-warning) 6.5%, var(--card));
 }
 .ys-notice[data-tone="negative"] {
   --notice-ink: var(--state-negative);
-  --notice-bg: var(--state-danger-bg);
+  --notice-bg: color-mix(in oklab, var(--state-negative) 6.5%, var(--card));
 }
 .ys-notice[data-tone="positive"] {
   --notice-ink: var(--state-positive);
-  --notice-bg: var(--state-success-bg);
+  --notice-bg: color-mix(in oklab, var(--state-positive) 6.5%, var(--card));
 }
 .ys-notice[data-tone="neutral"] {
   --notice-ink: var(--muted-foreground);
-  --notice-bg: color-mix(in oklab, var(--muted) 55%, transparent);
+  --notice-bg: color-mix(in oklab, var(--surface-elevated) 85%, var(--card));
+}
+.dark .ys-notice {
+  --notice-bg: color-mix(in oklab, var(--state-info) 11%, var(--card));
+}
+.dark .ys-notice[data-tone="warning"] {
+  --notice-bg: color-mix(in oklab, var(--state-warning) 11%, var(--card));
+}
+.dark .ys-notice[data-tone="negative"] {
+  --notice-bg: color-mix(in oklab, var(--state-negative) 12%, var(--card));
+}
+.dark .ys-notice[data-tone="positive"] {
+  --notice-bg: color-mix(in oklab, var(--state-positive) 11%, var(--card));
 }
 .ys-notice-row {
   display: flex;

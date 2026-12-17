@@ -195,7 +195,7 @@ export function ConflictReviewDrawer({
             <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-border-hairline bg-muted/25 px-4 py-8 text-center">
               <CheckCircle2 className="size-6 text-positive" aria-hidden="true" />
               <div className="text-sm font-medium text-foreground">当前没有待处理冲突</div>
-              <p className="text-xs text-muted-foreground">所有多端变更均已无冲突合并并写入本机 SQLite。</p>
+              <p className="text-xs text-muted-foreground">所有多端记录均已合并完成。</p>
             </div>
           ) : (
             <div className="flex flex-col gap-3.5">

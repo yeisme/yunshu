@@ -20,11 +20,10 @@ export interface InspectorCollectorCardProps {
 }
 
 /**
- * 右侧检视器顶部「抽卡式悬浮 3D 大图标典藏卡」：
- * - 展开或切换左侧选中项时播放 180° 抽卡翻牌入场动画（ys-collector-card-enter）
- * - 静止时轻柔悬浮摇曳，悬停随指针 3D 倾斜（--tilt-x / --tilt-y）并呈现纸面光泽
- * - 居中展示 88px 大图标舞台与背景暗纹呼应；静止时的轻浮动由 UI-SYSTEM-V3 空闲微动统一调度（不可见 / 交互中暂停）
- * - 点击或按 Enter/Space 触发 180° 3D 翻转查看背面手账核验印记
+ * 右侧检视器顶部 3D 翻面器物卡（UI-SYSTEM-V3 宣纸 / 瓷面材质）：
+ * - 切项时轻微落牌入场（ys-collector-card-enter），无 180° 闪黑
+ * - 悬停倾斜收敛在 ≤ 4°（V3 §3），正反面均自然迎向指针并伴随纸面柔光
+ * - 点击或按 Enter/Space 触发 180° 3D 翻面查看背面数据口径与来源信息
  */
 export function InspectorCollectorCard({
   cardKey,
@@ -41,7 +40,7 @@ export function InspectorCollectorCard({
     rx: 0,
     ry: 0,
     px: 50,
-    py: 26,
+    py: 24,
   });
   const cardRef = useRef<HTMLButtonElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -49,7 +48,7 @@ export function InspectorCollectorCard({
 
   useEffect(() => {
     setFlipped(false);
-    setTilt({ rx: 0, ry: 0, px: 50, py: 26 });
+    setTilt({ rx: 0, ry: 0, px: 50, py: 24 });
   }, [cardKey]);
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -61,15 +60,15 @@ export function InspectorCollectorCard({
     const nx = Math.max(-1, Math.min(1, ((event.clientX - rect.left) / rect.width) * 2 - 1));
     const ny = Math.max(-1, Math.min(1, ((event.clientY - rect.top) / rect.height) * 2 - 1));
     setTilt({
-      rx: Number((-ny * 10).toFixed(2)),
-      ry: Number((nx * 13).toFixed(2)),
+      rx: Number((-ny * 3.2).toFixed(2)),
+      ry: Number((nx * 4.0).toFixed(2)),
       px: Math.round(((nx + 1) / 2) * 100),
       py: Math.round(((ny + 1) / 2) * 100),
     });
   };
 
   const resetTilt = () => {
-    setTilt({ rx: 0, ry: 0, px: 50, py: 26 });
+    setTilt({ rx: 0, ry: 0, px: 50, py: 24 });
   };
 
   const stageStyle = {
@@ -82,7 +81,7 @@ export function InspectorCollectorCard({
 
   const fallbackEmblem = (
     <span className="ys-icon-plate grid size-20 place-items-center">
-      <Compass className="size-11" strokeWidth={1.75} aria-hidden="true" />
+      <Compass className="size-10" strokeWidth={1.75} aria-hidden="true" />
     </span>
   );
 
@@ -100,7 +99,7 @@ export function InspectorCollectorCard({
         data-testid="inspector-collector-card"
         data-flipped={flipped ? "true" : "false"}
         aria-pressed={flipped}
-        aria-label={`${title} 收藏检视卡，${flipped ? "当前为背面，点击翻回正面" : "点击 3D 翻转查看背面摘要"}`}
+        aria-label={`${title} 检视卡，${flipped ? "当前为背面，点击翻回正面" : "点击翻转查看数据口径"}`}
         onPointerMove={handlePointerMove}
         onPointerLeave={resetTilt}
         onBlur={resetTilt}
@@ -109,15 +108,18 @@ export function InspectorCollectorCard({
       >
         <span className="ys-collector-float block w-full">
           <span className="ys-collector-rotor block w-full">
-            {/* 卡面正面：抽卡典藏风格居中超大图标舞台 */}
-            <span className="ys-collector-face ys-collector-front flex min-h-[13.5rem] flex-col items-center justify-between gap-3 px-5 py-4 text-center">
+            {/* 正面：温润宣纸卡面 + 瓷质方圆徽章台 */}
+            <span
+              aria-hidden={flipped}
+              className="ys-collector-face ys-collector-front flex min-h-[12.75rem] flex-col items-center justify-between gap-3 px-5 py-4 text-center"
+            >
               <span className="ys-collector-sheen pointer-events-none" aria-hidden="true" />
               <span className="ys-collector-watermark pointer-events-none" aria-hidden="true">
                 {emblem ?? fallbackEmblem}
               </span>
 
               <span className="relative z-[1] flex w-full items-center justify-end gap-2">
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-hairline bg-card/85 px-2 py-0.5 text-2xs font-medium text-muted-foreground transition-colors group-hover/collector:border-primary/45 group-hover/collector:text-primary">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-hairline bg-card/85 px-2.5 py-0.5 text-2xs font-medium text-muted-foreground transition-colors group-hover/collector:border-primary/40 group-hover/collector:text-primary">
                   <RotateCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
                   翻面看口径
                 </span>
@@ -125,13 +127,13 @@ export function InspectorCollectorCard({
 
               <span
                 data-slot="collector-emblem"
-                className="ys-collector-emblem grid size-24 shrink-0 place-items-center"
+                className="ys-collector-emblem grid size-20 shrink-0 place-items-center"
                 aria-hidden="true"
               >
                 {emblem ?? fallbackEmblem}
               </span>
 
-              <span className="relative z-[1] flex w-full flex-col items-center gap-0.5">
+              <span className="relative z-[1] flex w-full flex-col items-center gap-0.5 pb-0.5">
                 <span className="max-w-full truncate text-base font-semibold tracking-tight text-foreground">
                   {title}
                 </span>
@@ -139,41 +141,36 @@ export function InspectorCollectorCard({
                   <span className="line-clamp-2 text-xs leading-5 text-muted-foreground">
                     {subtitle}
                   </span>
-                ) : (
-                  <span className="text-xs text-muted-foreground">
-                    悬停倾斜视角 · 点击翻转背面印记
-                  </span>
-                )}
+                ) : null}
               </span>
             </span>
 
-            {/* 卡面背面：口径核验与手账收藏印记 */}
-            <span className="ys-collector-face ys-collector-back flex min-h-[13.5rem] flex-col justify-between gap-3 p-5 text-left">
+            {/* 背面：瓷面数据口径与来源核验 */}
+            <span
+              aria-hidden={!flipped}
+              className="ys-collector-face ys-collector-back flex min-h-[12.75rem] flex-col justify-between gap-3 p-5 text-left"
+            >
               <span className="ys-collector-sheen pointer-events-none" aria-hidden="true" />
-              <span className="relative z-[1] flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
-                  <ShieldCheck className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  手账检视印记
+              <span className="relative z-[1] flex items-center justify-between gap-2 border-b border-border-hairline pb-2.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <ShieldCheck className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                  数据口径
                 </span>
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-hairline bg-card/85 px-2 py-0.5 text-2xs text-muted-foreground">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-hairline bg-card/90 px-2.5 py-0.5 text-2xs font-medium text-muted-foreground transition-colors group-hover/collector:border-primary/40 group-hover/collector:text-primary">
                   <RotateCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
                   翻回正面
                 </span>
               </span>
-              <span className="relative z-[1] flex flex-col gap-1.5">
-                <span className="truncate text-base font-semibold text-foreground">{title}</span>
+              <span className="relative z-[1] flex flex-1 flex-col justify-center gap-2 py-1">
+                <span className="truncate text-sm font-semibold text-foreground">{title}</span>
                 <span className="line-clamp-3 text-xs leading-5 text-muted-foreground">
-                  {backSummary || subtitle || "所有数据均来自本机 SQLite 真实账本，可随时对照左侧高亮条目直接点击切换。"}
+                  {backSummary || subtitle || "来自本机账本记录，点击左侧条目可随时切换。"}
                 </span>
                 {backMeta ? (
-                  <span className="truncate rounded-md border border-border-hairline bg-card/70 px-2 py-1 font-mono text-2xs text-muted-foreground">
+                  <span className="inline-flex w-fit max-w-full items-center truncate rounded-md border border-border-hairline bg-muted/55 px-2 py-0.5 font-mono text-2xs text-muted-foreground">
                     {backMeta}
                   </span>
                 ) : null}
-              </span>
-              <span className="relative z-[1] flex items-center justify-between text-2xs text-muted-foreground/80">
-                <span>左侧已高亮对照条目</span>
-                <span>云枢 · 实体账本</span>
               </span>
             </span>
           </span>

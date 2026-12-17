@@ -144,7 +144,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (typeof window === "undefined") return;
     const onOffline = () => {
       degradeToLocalReadOnly(
-        "检测到网络断开，云端同步已暂停并降级为本地只读；本机 SQLite 记账不受阻塞，恢复网络后请重新登录。",
+        "网络已断开，同步暂时暂停；恢复网络后重新连接即可。",
         false,
       );
     };

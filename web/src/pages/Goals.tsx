@@ -312,7 +312,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
       anchorId="goals-coordinate"
       title="多目标统筹"
       icon={Layers}
-      description="按优先级规划每月结余的去向；试着调整顺位、启停某项计划，或改变月结余，看看买房、买车与远行各自何时水到渠成。"
+      description="按优先级分配每月结余，调整顺序或金额即时测算达成时间。"
       action={
         <div className="flex items-center gap-2">
           {tier && (
@@ -1685,7 +1685,7 @@ export default function GoalsPage() {
                   <section id="goals-surplus" className="flex scroll-mt-28 flex-wrap items-end justify-between gap-4 border-b border-border pb-4 max-md:scroll-mt-24" data-testid="goals-surplus-strip">
                     <div className="flex flex-col gap-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm text-muted-foreground">每月可支配结余（用于奔赴各项生活目标）</span>
+                        <span className="text-sm text-muted-foreground">每月可分配结余</span>
                         {(
                           <span
                             data-testid="goals-baseline-source-pill"

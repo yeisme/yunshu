@@ -127,7 +127,7 @@ export function FontSettingsCard({
           <div className="min-w-0">
             <h3 className="text-sm font-semibold text-foreground">界面与账本字体</h3>
             <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-              全量离线内置 WOFF2 字体包，零外链 CDN，默认启用等宽数字（tabular-nums）对齐金额列
+              内置离线字体，金额数字默认等宽对齐
             </p>
           </div>
         </div>

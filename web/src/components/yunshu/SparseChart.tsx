@@ -393,7 +393,7 @@ export function SparseChart({
       cls: "border-2 border-dashed border-[var(--series-accent)] bg-[color-mix(in_oklab,var(--series-accent)_22%,transparent)]",
       text: "进行中",
     },
-    { state: "no_record", cls: "h-[3px] bg-muted-foreground/65", text: "无记录（有来源，没花钱）" },
+    { state: "no_record", cls: "h-[3px] bg-muted-foreground/65", text: "无消费" },
     { state: "future", cls: "border border-dashed border-muted-foreground/70", text: "未到" },
     { state: "gap", cls: "", isGap: true, text: GAP_PATTERN.label },
   ];
@@ -674,7 +674,7 @@ export function SparseChart({
               >
                 <span className="absolute inset-x-0 top-1 h-0.5 -rotate-6 bg-background" />
               </i>
-              单日峰值断口标注
+              峰值缩放
             </span>
           )}
           {legend && reference && reference.value > 0 && (
@@ -685,7 +685,7 @@ export function SparseChart({
           )}
           {analysis.gapRanges.length > 0 && (
             <span className="num ml-auto text-warning">
-              缺口锚点：{analysis.gapRanges.map((r) => (r.from === r.to ? r.from : `${r.from}–${r.to}`)).join("、")}
+              未覆盖：{analysis.gapRanges.map((r) => (r.from === r.to ? r.from : `${r.from}–${r.to}`)).join("、")}
             </span>
           )}
         </figcaption>

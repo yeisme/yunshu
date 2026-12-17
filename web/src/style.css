@@ -97,20 +97,20 @@
 
 :root {
     color-scheme: light;
-    /* 浅色画布：Copilot × Apple 温润宣纸空间 */
-    --background: #f6f5f1;
+    /* 浅色画布：温润矿石台面 × 宣纸白卡片（拉出自然纸面层次，告别生硬纯白平涂） */
+    --background: #f2f1ec;
     --foreground: #141519;
-    --card: #ffffff;
+    --card: #fcfcfa;
     --card-foreground: #141519;
-    --popover: #ffffff;
+    --popover: #fdfdfb;
     --popover-foreground: #141519;
-    --surface-elevated: #faf9f6;
-    --surface-glass: color-mix(in oklab, #f6f5f1 84%, transparent);
-    --surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0) 56%);
+    --surface-elevated: #f5f4ef;
+    --surface-glass: color-mix(in oklab, #f2f1ec 84%, transparent);
+    --surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0) 52%);
     /* UI-SYSTEM-V3 阴影只有 4 个：面板 / 抬升 / 器物 / 浮层；旧名保留为别名，P5 收口时删除 */
-    --shadow-panel: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 22px -12px rgba(15, 23, 42, 0.08);
-    --shadow-raised: 0 2px 6px rgba(15, 23, 42, 0.06), 0 16px 32px -14px rgba(15, 23, 42, 0.14);
-    --shadow-object: 0 1px 1px rgba(15, 23, 42, 0.05), 0 12px 24px -12px rgba(15, 23, 42, 0.2), 0 32px 56px -30px rgba(15, 23, 42, 0.28);
+    --shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 1px 2px rgba(20, 21, 25, 0.045), 0 10px 24px -14px rgba(20, 21, 25, 0.09);
+    --shadow-raised: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 3px 8px -2px rgba(20, 21, 25, 0.06), 0 18px 34px -16px rgba(20, 21, 25, 0.14);
+    --shadow-object: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 2px 4px rgba(20, 21, 25, 0.05), 0 14px 28px -12px rgba(20, 21, 25, 0.16), 0 30px 56px -28px rgba(20, 21, 25, 0.22);
     --shadow-overlay: 0 24px 64px -16px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.06);
     --shadow-card: var(--shadow-panel);
     --shadow-card-hover: var(--shadow-raised);
@@ -179,7 +179,7 @@
     --cat-8: #6d28d9;
     --cat-8-bg: #f5f3ff;
     --radius: 0.625rem;
-    --sidebar: #f0efea;
+    --sidebar: #ebeae4;
     --sidebar-foreground: #141519;
     --sidebar-primary: var(--accent-user, #0066e6);
     --sidebar-primary-foreground: var(--accent-user-fg, #ffffff);
@@ -231,7 +231,7 @@
     --state-neutral: #52525b;
     --state-success-bg: #f0fdf4;
     --state-danger-bg: #fef2f2;
-    --state-warning-bg: #fffbeb;
+    --state-warning-bg: #fbf6ec;
     --state-info-bg: #eff6ff;
     --state-neutral-bg: #f4f4f5;
     /* design/tokens-v18.md 图表序列 1..5 与强调色联动 */
@@ -265,19 +265,19 @@
 
 .dark {
     color-scheme: dark;
-    /* 深色画布：Copilot × Apple 深邃石墨炭黑空间 */
-    --background: #0b0d11;
+    /* 深色画布：深邃石墨炭黑台面 × 浮起暗瓷卡片 */
+    --background: #0a0c10;
     --foreground: #f4f5f7;
-    --card: #151922;
+    --card: #141821;
     --card-foreground: #f4f5f7;
-    --popover: #1b202b;
+    --popover: #1a1f2b;
     --popover-foreground: #f4f5f7;
-    --surface-elevated: #1c212d;
-    --surface-glass: color-mix(in oklab, #0b0d11 82%, transparent);
-    --surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0) 48%);
-    --shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 24px -12px rgba(0, 0, 0, 0.58);
-    --shadow-raised: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 16px 34px -14px rgba(0, 0, 0, 0.72);
-    --shadow-object: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 28px -12px rgba(0, 0, 0, 0.62), 0 36px 64px -30px rgba(0, 0, 0, 0.75);
+    --surface-elevated: #191e2a;
+    --surface-glass: color-mix(in oklab, #0a0c10 82%, transparent);
+    --surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 46%);
+    --shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.32), 0 10px 26px -14px rgba(0, 0, 0, 0.62);
+    --shadow-raised: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 4px 10px rgba(0, 0, 0, 0.36), 0 18px 36px -14px rgba(0, 0, 0, 0.74);
+    --shadow-object: inset 0 1px 0 rgba(255, 255, 255, 0.095), 0 14px 28px -12px rgba(0, 0, 0, 0.62), 0 36px 64px -30px rgba(0, 0, 0, 0.78);
     --shadow-overlay: inset 0 1px 0 rgba(255, 255, 255, 0.095), 0 30px 72px -16px rgba(0, 0, 0, 0.85);
     /* 强调色预设（深色态：全部满足高可读 WCAG AA） */
     --accent-preset-blue: #4da3ff;
@@ -762,18 +762,18 @@ html[data-density="compact"] [data-testid="settings-page"] .py-4 {
   padding-bottom: 0.75rem;
 }
 
-/* Today · 统一手绘 3D 账本双栏纸板工作台：落于蓝图底纹之上，内部沿用发丝线节奏。 */
+/* Today · UI-SYSTEM-V3 双栏账本台面：主区宣纸白、右栏温润微沉副台面，发丝线清晰分界 */
 .today-page {
-  /* 与全站 1px 发丝线同一权重（深色下原为 14%，与 KPI/列表分隔的 8%~10% 三档并存） */
   --today-line: var(--border);
 }
 .today-split {
   display: grid;
   gap: 0;
-  align-items: start;
-  padding: var(--density-pad);
+  align-items: stretch;
+  overflow: hidden;
   border-radius: var(--radius-lg);
   background-color: var(--card);
+  background-image: var(--surface-sheen);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-panel);
 }
@@ -782,7 +782,7 @@ html[data-density="compact"] [data-testid="settings-page"] .py-4 {
   min-width: 0;
   flex-direction: column;
   gap: var(--density-gap);
-  padding-right: var(--density-pad);
+  padding: var(--density-pad);
 }
 .today-side {
   display: flex;
@@ -790,7 +790,8 @@ html[data-density="compact"] [data-testid="settings-page"] .py-4 {
   flex-direction: column;
   gap: var(--density-gap);
   border-left: 1px solid var(--today-line);
-  padding-left: var(--density-pad);
+  padding: var(--density-pad);
+  background-color: color-mix(in oklab, var(--surface-elevated) 78%, var(--card));
 }
 .today-block {
   min-width: 0;
@@ -826,17 +827,21 @@ html[data-density="compact"] [data-testid="settings-page"] .py-4 {
 @media (max-width: 899px) {
   .today-split {
     display: block;
-    padding: 0.875rem;
+    overflow: visible;
+    border-radius: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
   }
   .today-main {
-    padding-right: 0;
+    padding: 0;
   }
   .today-side {
     margin-top: 1rem;
     border-left: 0;
     border-top: 1px solid var(--today-line);
-    padding-top: 1rem;
-    padding-left: 0;
+    padding: 1rem 0 0;
+    background-color: transparent;
   }
 }
 
@@ -853,14 +858,12 @@ html[data-density="compact"] [data-testid="settings-page"] .py-4 {
     display: block;
   }
   .ys-main-dock-aware[data-inspector-docked="true"] .today-main {
-    padding-right: 0;
+    padding: var(--density-pad);
   }
   .ys-main-dock-aware[data-inspector-docked="true"] .today-side {
-    margin-top: 1rem;
     border-left: 0;
     border-top: 1px solid var(--today-line);
-    padding-top: 1rem;
-    padding-left: 0;
+    padding: var(--density-pad);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2480,13 +2483,15 @@ input[type="number"] {
   }
 }
 
-/* Hero 焦点大卡：轻微径向柔光烘托超大数字主角 */
+/* Hero 焦点大卡：克制径向纸面微暖光烘托数字主角 */
 .ys-spatial-hero {
   position: relative;
   background-color: var(--card);
-  background-image: var(--surface-sheen);
+  background-image:
+    radial-gradient(110% 80% at 0% 0%, color-mix(in oklab, var(--primary) 5.5%, transparent), transparent 62%),
+    var(--surface-sheen);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-panel);
 }
 
 /* 次级柔和内凹槽（指标小格、折叠块、空态预设底） */
@@ -3066,30 +3071,26 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
 }
 
 /* ============================================================================
- * 右侧检视器「抽卡悬浮 3D 大图标卡」+ 左侧对照高亮 + 周期与目标 3D 切卡动效
+ * 右侧检视器 3D 翻面器物卡（UI-SYSTEM-V3 宣纸 / 瓷面体系）+ 左侧对照高亮 + 周期切卡
  * ========================================================================== */
 
 @keyframes ys-gacha-card-draw {
   0% {
-    opacity: 0.15;
-    transform: perspective(1100px) translateY(18px) rotateY(-176deg) rotateX(10deg) scale(0.84);
-  }
-  58% {
-    opacity: 1;
-    transform: perspective(1100px) translateY(-4px) rotateY(10deg) rotateX(-2.5deg) scale(1.025);
+    opacity: 0;
+    transform: perspective(1200px) translateY(10px) rotateY(-14deg) rotateX(3deg) scale(0.96);
   }
   100% {
     opacity: 1;
-    transform: perspective(1100px) translateY(0) rotateY(0deg) rotateX(0deg) scale(1);
+    transform: perspective(1200px) translateY(0) rotateY(0deg) rotateX(0deg) scale(1);
   }
 }
 
 @keyframes ys-collector-float {
   0%, 100% {
-    transform: translateY(0px) rotateY(-0.4deg) rotateX(0.3deg);
+    transform: translateY(0px) rotateY(-0.35deg) rotateX(0.25deg);
   }
   50% {
-    transform: translateY(-3px) rotateY(0.6deg) rotateX(-0.3deg);
+    transform: translateY(-2.5px) rotateY(0.45deg) rotateX(-0.25deg);
   }
 }
 
@@ -3116,8 +3117,8 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
 }
 
 .ys-collector-card {
-  perspective: 1100px;
-  border-radius: 18px;
+  perspective: 1200px;
+  border-radius: var(--radius-2xl);
   background: transparent;
   border: 0;
   padding: 0;
@@ -3132,65 +3133,89 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
   position: relative;
   display: grid;
   transform-style: preserve-3d;
-  transition:
-    transform 520ms cubic-bezier(0.22, 1, 0.36, 1),
-    filter 220ms ease;
+  transition: transform 520ms var(--ease-emphasized);
   transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
 }
 
 .ys-collector-card:hover .ys-collector-rotor {
-  transform: translateY(-3px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  transform: translateY(-2px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
 }
 
 .ys-collector-card[data-flipped="true"] .ys-collector-rotor {
-  transform: rotateY(180deg) rotateX(var(--tilt-x, 0deg));
+  transform: rotateY(calc(180deg - var(--tilt-y, 0deg))) rotateX(var(--tilt-x, 0deg));
 }
 
 .ys-collector-card[data-flipped="true"]:hover .ys-collector-rotor {
-  transform: translateY(-2px) rotateY(180deg) rotateX(var(--tilt-x, 0deg));
+  transform: translateY(-2px) rotateY(calc(180deg - var(--tilt-y, 0deg))) rotateX(var(--tilt-x, 0deg));
 }
 
 .ys-collector-face {
   grid-area: 1 / 1;
   position: relative;
   overflow: hidden;
-  border-radius: 18px;
+  border-radius: var(--radius-2xl);
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  background-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 10%, var(--card));
+  background-color: var(--paper);
+  color: var(--paper-ink);
   background-image:
-    radial-gradient(circle at var(--sheen-x, 22%) var(--sheen-y, 18%), color-mix(in oklab, var(--card) 72%, transparent) 0%, transparent 56%),
-    repeating-linear-gradient(135deg, transparent 0 11px, color-mix(in oklab, var(--collector-accent, var(--foreground)) 4.5%, transparent) 11px 12px);
-  border: 1.5px solid color-mix(in oklab, var(--collector-accent, var(--primary)) 34%, var(--border));
-  box-shadow:
-    inset 0 1px 0 color-mix(in oklab, var(--card) 85%, transparent),
-    0 4px 0 color-mix(in oklab, var(--collector-accent, var(--foreground)) 22%, var(--border)),
-    0 14px 28px -14px color-mix(in oklab, var(--foreground) 26%, transparent);
+    radial-gradient(120% 72% at 50% -10%, color-mix(in oklab, var(--collector-accent, var(--primary)) 10%, transparent) 0%, transparent 66%),
+    linear-gradient(180deg, var(--paper-highlight) 0%, transparent 40%);
+  border: 1px solid color-mix(in oklab, var(--collector-accent, var(--primary)) 18%, var(--paper-edge));
+  box-shadow: var(--shadow-object);
+}
+
+.ys-collector-face::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: var(--grain-url);
+  opacity: var(--grain-opacity);
+}
+html[data-paper="off"] .ys-collector-face::after {
+  display: none;
 }
 
 .dark .ys-collector-face {
-  background-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 16%, var(--card));
-  border-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 42%, var(--border));
-  box-shadow:
-    inset 0 1px 0 oklch(1 0 0 / 12%),
-    0 4px 0 color-mix(in oklab, var(--collector-accent, var(--primary)) 24%, oklch(0 0 0 / 55%)),
-    0 16px 32px -14px oklch(0 0 0 / 72%);
+  background-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 6%, var(--card));
+  background-image:
+    radial-gradient(120% 76% at 50% -12%, color-mix(in oklab, var(--collector-accent, var(--primary)) 15%, transparent) 0%, transparent 68%),
+    linear-gradient(180deg, oklch(1 0 0 / 6.5%) 0%, transparent 42%);
+  border-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 26%, var(--border));
+  box-shadow: var(--shadow-object);
 }
 
 .ys-collector-back {
   transform: rotateY(180deg);
-  background-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 14%, var(--surface-elevated, var(--card)));
+  background-color: var(--porcelain);
+  background-image: linear-gradient(180deg, var(--paper-highlight) 0%, transparent 36%);
+  border-color: var(--porcelain-rim);
+}
+.dark .ys-collector-back {
+  background-color: var(--surface-elevated);
+  background-image: linear-gradient(180deg, oklch(1 0 0 / 5.5%) 0%, transparent 38%);
+  border-color: var(--border);
 }
 
 .ys-collector-sheen {
   position: absolute;
   inset: 0;
+  z-index: 2;
   opacity: 0;
-  transition: opacity 220ms ease;
+  transition: opacity var(--dur-panel) var(--ease-standard);
   background-image: radial-gradient(
-    circle at var(--sheen-x, 50%) var(--sheen-y, 50%),
-    color-mix(in oklab, var(--card) 52%, transparent) 0%,
-    transparent 52%
+    circle at var(--sheen-x, 50%) var(--sheen-y, 24%),
+    color-mix(in oklab, var(--card) 42%, transparent) 0%,
+    transparent 56%
+  );
+}
+.dark .ys-collector-sheen {
+  background-image: radial-gradient(
+    circle at var(--sheen-x, 50%) var(--sheen-y, 24%),
+    oklch(1 0 0 / 9%) 0%,
+    transparent 56%
   );
 }
 
@@ -3200,78 +3225,84 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
 
 .ys-collector-watermark {
   position: absolute;
-  right: 0.35rem;
-  bottom: 0.35rem;
-  width: 5rem;
-  height: 5rem;
+  right: 0.5rem;
+  bottom: 0.25rem;
+  width: 4.5rem;
+  height: 4.5rem;
   display: grid;
   place-items: center;
   overflow: hidden;
-  opacity: 0.1;
-  transform: rotate(-12deg);
+  opacity: 0.06;
+  transform: rotate(-10deg);
   pointer-events: none;
 }
 
 .ys-collector-watermark > .ys-icon-plate,
 .ys-collector-watermark > [data-ys-icon="true"],
 .ys-collector-watermark > span {
-  width: 4.5rem !important;
-  height: 4.5rem !important;
+  width: 4.25rem !important;
+  height: 4.25rem !important;
   background: transparent !important;
   border: 0 !important;
   box-shadow: none !important;
 }
 
 .ys-collector-watermark svg {
-  width: 4rem !important;
-  height: 4rem !important;
+  width: 3.75rem !important;
+  height: 3.75rem !important;
 }
 
 .ys-collector-emblem {
   position: relative;
   z-index: 1;
-  border-radius: 22px 16px 24px 18px / 18px 24px 16px 22px;
-  background-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 16%, var(--card));
-  border: 2px solid color-mix(in oklab, var(--collector-accent, var(--primary)) 44%, var(--border));
+  border-radius: var(--radius-2xl);
+  background-color: var(--porcelain);
+  border: 1px solid color-mix(in oklab, var(--collector-accent, var(--primary)) 22%, var(--porcelain-rim));
   box-shadow:
-    inset 0 1px 0 color-mix(in oklab, var(--card) 85%, transparent),
-    0 4px 0 color-mix(in oklab, var(--collector-accent, var(--foreground)) 28%, transparent),
-    0 12px 24px -10px color-mix(in oklab, var(--collector-accent, var(--primary)) 40%, transparent);
-  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    inset 0 1px 0 var(--paper-highlight),
+    0 2px 4px color-mix(in oklab, var(--foreground) 6%, transparent),
+    0 10px 20px -10px color-mix(in oklab, var(--collector-accent, var(--primary)) 28%, transparent);
+  transition: transform var(--dur-panel) var(--ease-emphasized);
+}
+.dark .ys-collector-emblem {
+  background-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 12%, var(--surface-elevated));
+  border-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 32%, var(--border));
+  box-shadow:
+    inset 0 1px 0 oklch(1 0 0 / 10%),
+    0 10px 22px -10px oklch(0 0 0 / 55%);
 }
 
 .ys-collector-card:hover .ys-collector-emblem {
-  transform: translateZ(26px) rotate(-5deg) scale(1.08);
+  transform: translateZ(16px) scale(1.03);
 }
 
-/* 将传入的任意尺寸徽章/图标统一放大为 80px 收藏大图标舞台（SVG 50px） */
+/* 瓷质方圆徽章台：统一 68px 图标舞台（SVG 40px），摒弃歪扭手绘圆角 */
 .ys-collector-emblem > .ys-icon-plate,
 .ys-collector-emblem > [data-ys-icon="true"],
 .ys-collector-emblem > span {
-  width: 5rem !important;
-  height: 5rem !important;
-  border-radius: 18px 13px 20px 15px / 15px 20px 13px 18px !important;
+  width: 4.25rem !important;
+  height: 4.25rem !important;
+  border-radius: var(--radius-lg) !important;
 }
 
 .ys-collector-emblem svg {
-  width: 3.15rem !important;
-  height: 3.15rem !important;
+  width: 2.5rem !important;
+  height: 2.5rem !important;
 }
 
 /* 左侧对照选中高亮（展开右侧边栏后清晰标识当前选中条目） */
 .ys-selected-row {
   position: relative;
-  background-color: color-mix(in oklab, var(--primary) 11%, var(--card)) !important;
-  border: 1.5px solid color-mix(in oklab, var(--primary) 55%, var(--border)) !important;
+  background-color: color-mix(in oklab, var(--primary) 9%, var(--card)) !important;
+  border: 1px solid color-mix(in oklab, var(--primary) 42%, var(--border)) !important;
   box-shadow:
-    inset 3.5px 0 0 var(--primary),
-    0 2px 0 color-mix(in oklab, var(--primary) 24%, transparent),
-    0 8px 18px -10px color-mix(in oklab, var(--primary) 35%, transparent) !important;
+    inset 3px 0 0 var(--primary),
+    0 6px 16px -10px color-mix(in oklab, var(--primary) 28%, transparent) !important;
 }
 
 .dark .ys-selected-row {
-  background-color: color-mix(in oklab, var(--primary) 18%, var(--card)) !important;
-  border-color: color-mix(in oklab, var(--primary) 62%, var(--border)) !important;
+  background-color: color-mix(in oklab, var(--primary) 15%, var(--card)) !important;
+  border-color: color-mix(in oklab, var(--primary) 50%, var(--border)) !important;
 }
 
 .ys-selected-table-row {
@@ -3385,7 +3416,18 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
 
 :root[data-motion="reduced"] .ys-collector-rotor,
 :root[data-motion="reduced"] .ys-collector-emblem {
+  transform: none !important;
   transition: none !important;
+}
+:root[data-motion="reduced"] .ys-collector-face {
+  transform: none !important;
+  backface-visibility: visible;
+  transition: opacity 100ms linear;
+}
+:root[data-motion="reduced"] .ys-collector-card[data-flipped="true"] .ys-collector-front,
+:root[data-motion="reduced"] .ys-collector-card[data-flipped="false"] .ys-collector-back {
+  opacity: 0;
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3400,7 +3442,18 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
   }
   .ys-collector-rotor,
   .ys-collector-emblem {
+    transform: none !important;
     transition: none !important;
+  }
+  .ys-collector-face {
+    transform: none !important;
+    backface-visibility: visible;
+    transition: opacity 100ms linear;
+  }
+  .ys-collector-card[data-flipped="true"] .ys-collector-front,
+  .ys-collector-card[data-flipped="false"] .ys-collector-back {
+    opacity: 0;
+    pointer-events: none;
   }
   .ys-collector-card:hover .ys-collector-rotor,
   .ys-collector-card:hover .ys-collector-emblem {

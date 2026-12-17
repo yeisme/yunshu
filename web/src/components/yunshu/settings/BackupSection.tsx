@@ -285,7 +285,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
     <Section
       title="备份与恢复"
       icon={Archive}
-      description="VACUUM INTO 一致性快照 + manifest 校验；保留最近 10 份，恢复前自动留存 .pre-restore"
+      description="自动保留最近 10 份本地备份，恢复前会先保存当前数据"
       action={
         <div className="flex flex-wrap items-center gap-2">
           <Button

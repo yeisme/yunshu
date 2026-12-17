@@ -322,7 +322,7 @@ html[data-paper="off"] .ys-mat-paper::after {
 
 /* —— 翻面：正面器物 / 背面来源与口径 —— */
 .ys-flip {
-  perspective: 1100px;
+  perspective: 1200px;
 }
 .ys-flip-rotor {
   display: grid;
@@ -332,14 +332,111 @@ html[data-paper="off"] .ys-mat-paper::after {
 .ys-flip[data-flipped="true"] .ys-flip-rotor {
   transform: rotateY(180deg);
 }
-.ys-flip-face {
+.ys-flip .ys-flip-face {
+  position: relative;
+  inset: auto;
   grid-area: 1 / 1;
   min-width: 0;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
-.ys-flip-back {
+.ys-flip .ys-flip-front {
+  transform: rotateY(0deg);
+}
+.ys-flip .ys-flip-back {
   transform: rotateY(180deg);
+}
+
+/* —— 总览右栏 · 瓷质日格（UI-SYSTEM-V3 §2：实心色阶 = 金额、/ = 缺口、\ = 未来、今日朱砂下划线） —— */
+.ys-day-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+.ys-day-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1 / 1;
+  min-height: 26px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--porcelain-rim);
+  background-color: var(--porcelain);
+  color: var(--paper-ink-muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  transition:
+    transform var(--dur-micro) var(--ease-standard),
+    border-color var(--dur-micro) var(--ease-standard),
+    background-color var(--dur-micro) var(--ease-standard);
+}
+button.ys-day-cell {
+  cursor: pointer;
+}
+button.ys-day-cell:hover {
+  border-color: color-mix(in oklab, var(--primary) 45%, var(--porcelain-rim));
+  transform: translateY(-1px);
+}
+button.ys-day-cell:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.ys-day-cell[data-level="1"] {
+  background-color: color-mix(in oklab, var(--primary) 12%, var(--porcelain));
+  border-color: color-mix(in oklab, var(--primary) 22%, var(--porcelain-rim));
+  color: var(--foreground);
+}
+.ys-day-cell[data-level="2"] {
+  background-color: color-mix(in oklab, var(--primary) 24%, var(--porcelain));
+  border-color: color-mix(in oklab, var(--primary) 36%, var(--porcelain-rim));
+  color: var(--foreground);
+  font-weight: 500;
+}
+.ys-day-cell[data-level="3"] {
+  background-color: color-mix(in oklab, var(--primary) 42%, var(--porcelain));
+  border-color: color-mix(in oklab, var(--primary) 54%, var(--porcelain-rim));
+  color: var(--foreground);
+  font-weight: 600;
+}
+.ys-day-cell[data-level="4"] {
+  background-color: color-mix(in oklab, var(--primary) 78%, var(--porcelain));
+  border-color: color-mix(in oklab, var(--primary) 88%, var(--porcelain-rim));
+  color: var(--primary-foreground);
+  font-weight: 600;
+}
+/* 缺口日：/ 方向斜纹（未知 ≠ 0） */
+.ys-day-cell[data-kind="gap"] {
+  background-color: color-mix(in oklab, var(--state-warning) 6%, var(--porcelain));
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 3px,
+    color-mix(in oklab, var(--state-warning) 26%, transparent) 3px 4px
+  );
+  border-color: color-mix(in oklab, var(--state-warning) 30%, var(--porcelain-rim));
+  color: var(--state-warning);
+}
+/* 未来日：\ 方向细斜纹 */
+.ys-day-cell[data-kind="future"] {
+  background-color: transparent;
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0 4px,
+    color-mix(in oklab, var(--foreground) 6%, transparent) 4px 5px
+  );
+  border-color: color-mix(in oklab, var(--border) 70%, transparent);
+  color: color-mix(in oklab, var(--muted-foreground) 60%, transparent);
+}
+/* 今日：朱砂下划线印记 */
+.ys-day-cell[data-today="true"]::after {
+  content: "";
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  bottom: 3px;
+  height: 2px;
+  border-radius: 9999px;
+  background-color: var(--seal-ink, var(--state-negative));
 }
 html[data-motion="reduced"] .ys-flip-rotor {
   transform: none !important;
