@@ -13,6 +13,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,14 +34,18 @@ type ShortcutsQuickCaptureFunc func(ctx context.Context, text, idempotencyKey st
 
 // HandlerOptions configures Handler behavior.
 type HandlerOptions struct {
-	MaxAuthFailures         int
-	LockoutBase             time.Duration
-	LockoutMax              time.Duration
-	KeepAliveInterval       time.Duration
-	CertFP                  string
-	RequirePairApproval     bool
-	PairApprovalTTL         time.Duration
-	OnShortcutsQuickCapture ShortcutsQuickCaptureFunc
+	MaxAuthFailures           int
+	LockoutBase               time.Duration
+	LockoutMax                time.Duration
+	KeepAliveInterval         time.Duration
+	CertFP                    string
+	RequirePairApproval       bool
+	PairApprovalTTL           time.Duration
+	OnShortcutsQuickCapture   ShortcutsQuickCaptureFunc
+	AllowLegacyPlaintextLogin bool
+	AllowedOrigins            []string
+	WebAuthnRPID              string
+	WebAuthnOrigins           []string
 }
 
 // PairingApprovalController manages optional 6-digit LAN pairing approval codes.
@@ -216,16 +221,42 @@ func (l *authRateLimiter) recordSuccess(ip string) {
 
 // Handler implements all HTTP endpoints for the zero-registration sync hub.
 type Handler struct {
-	store                   *HubStore
-	broker                  *EventBroker
-	clock                   func() time.Time
-	limiter                 *authRateLimiter
-	approval                *PairingApprovalController
-	keepAliveInterval       time.Duration
-	certFP                  string
-	onShortcutsQuickCapture ShortcutsQuickCaptureFunc
-	quickCaptureStructured  QuickCaptureStructuredFunc
-	requestLimiter          *RequestRateLimiter
+	store                     *HubStore
+	broker                    *EventBroker
+	clock                     func() time.Time
+	limiter                   *authRateLimiter
+	approval                  *PairingApprovalController
+	keepAliveInterval         time.Duration
+	certFP                    string
+	onShortcutsQuickCapture   ShortcutsQuickCaptureFunc
+	quickCaptureStructured    QuickCaptureStructuredFunc
+	requestLimiter            *RequestRateLimiter
+	allowLegacyPlaintextLogin bool
+	allowedOrigins            []string
+	webAuthnRPID              string
+	webAuthnOrigins           []string
+	deviceLoginMu             sync.Mutex
+	deviceLoginWaiters        map[string]map[chan struct{}]struct{}
+}
+
+func normalizeOriginList(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		norm, ok := normalizeOriginString(entry)
+		if !ok {
+			continue
+		}
+		if _, dup := seen[norm]; dup {
+			continue
+		}
+		seen[norm] = struct{}{}
+		out = append(out, norm)
+	}
+	return out
 }
 
 // NewHandler constructs an HTTP Handler backed by store and broker.
@@ -247,16 +278,22 @@ func NewHandler(store *HubStore, broker *EventBroker, clock func() time.Time, op
 	if keepAlive <= 0 {
 		keepAlive = 25 * time.Second
 	}
+	allowLegacy := opts.AllowLegacyPlaintextLogin || strings.EqualFold(strings.TrimSpace(os.Getenv("YUNSHU_ALLOW_LEGACY_PLAINTEXT_LOGIN")), "true")
 	return &Handler{
-		store:                   store,
-		broker:                  broker,
-		clock:                   clock,
-		limiter:                 newAuthRateLimiter(clock, opts.MaxAuthFailures, opts.LockoutBase, opts.LockoutMax),
-		approval:                approval,
-		keepAliveInterval:       keepAlive,
-		certFP:                  opts.CertFP,
-		onShortcutsQuickCapture: opts.OnShortcutsQuickCapture,
-		requestLimiter:          newRequestRateLimiter(clock),
+		store:                     store,
+		broker:                    broker,
+		clock:                     clock,
+		limiter:                   newAuthRateLimiter(clock, opts.MaxAuthFailures, opts.LockoutBase, opts.LockoutMax),
+		approval:                  approval,
+		keepAliveInterval:         keepAlive,
+		certFP:                    opts.CertFP,
+		onShortcutsQuickCapture:   opts.OnShortcutsQuickCapture,
+		requestLimiter:            newRequestRateLimiter(clock),
+		allowLegacyPlaintextLogin: allowLegacy,
+		allowedOrigins:            normalizeOriginList(opts.AllowedOrigins),
+		webAuthnRPID:              strings.ToLower(strings.TrimSpace(opts.WebAuthnRPID)),
+		webAuthnOrigins:           normalizeOriginList(opts.WebAuthnOrigins),
+		deviceLoginWaiters:        make(map[string]map[chan struct{}]struct{}),
 	}, nil
 }
 
@@ -328,8 +365,49 @@ func (h *Handler) AuthenticateRequest(r *http.Request) (*Principal, error) {
 	return p, nil
 }
 
+func (h *Handler) applyCORS(w http.ResponseWriter, r *http.Request) bool {
+	if len(h.allowedOrigins) == 0 {
+		return false
+	}
+	rawOrigin := strings.TrimSpace(r.Header.Get("Origin"))
+	if rawOrigin == "" {
+		return false
+	}
+	normOrigin, ok := normalizeOriginString(rawOrigin)
+	matched := false
+	if ok {
+		for _, allowed := range h.allowedOrigins {
+			if normOrigin == allowed {
+				matched = true
+				break
+			}
+		}
+	}
+	w.Header().Add("Vary", "Origin")
+	if !matched {
+		if r.Method == http.MethodOptions {
+			WriteError(w, http.StatusForbidden, CodeAuthInvalid, "origin not allowed")
+			return true
+		}
+		return false
+	}
+	w.Header().Set("Access-Control-Allow-Origin", normOrigin)
+	w.Header().Set("Access-Control-Allow-Credentials", "true")
+	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Yunshu-CSRF, X-Yunshu-Poll-Secret")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS")
+	w.Header().Set("Access-Control-Max-Age", "600")
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return true
+	}
+	return false
+}
+
 // ServeHTTP dispatches /v1/* endpoints directly without path cleaning redirects.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.applyCORS(w, r) {
+		return
+	}
 	path := r.URL.Path
 	if path == "/v1/sync/events" {
 		h.handleSyncEvents(w, r)
@@ -352,6 +430,38 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/v1/healthz":
 		h.handleHealthz(rw, r)
+	case path == "/v1/auth/challenge":
+		h.handleAuthChallenge(rw, r)
+	case path == "/v1/auth/device-login/start":
+		h.handleDeviceLoginStart(rw, r)
+	case path == "/v1/auth/device-login/pending":
+		h.handleDeviceLoginPending(rw, r)
+	case strings.HasPrefix(path, "/v1/auth/device-login/") && strings.HasSuffix(path, "/poll"):
+		h.handleDeviceLoginPoll(rw, r)
+	case strings.HasPrefix(path, "/v1/auth/device-login/") && strings.HasSuffix(path, "/decide"):
+		h.handleDeviceLoginDecide(rw, r)
+	case path == "/v1/auth/passkey/register/begin":
+		h.handlePasskeyRegisterBegin(rw, r)
+	case path == "/v1/auth/passkey/register/finish":
+		h.handlePasskeyRegisterFinish(rw, r)
+	case path == "/v1/auth/passkey/login/begin":
+		h.handlePasskeyLoginBegin(rw, r)
+	case path == "/v1/auth/passkey/login/finish":
+		h.handlePasskeyLoginFinish(rw, r)
+	case path == "/v1/auth/passkey/step-up/begin":
+		h.handlePasskeyStepUpBegin(rw, r)
+	case path == "/v1/auth/passkey/step-up/finish":
+		h.handlePasskeyStepUpFinish(rw, r)
+	case path == "/v1/auth/passkeys":
+		h.handleListPasskeys(rw, r)
+	case strings.HasPrefix(path, "/v1/auth/passkeys/"):
+		h.handleDeletePasskey(rw, r)
+	case path == "/v1/sessions":
+		h.handleListSessions(rw, r)
+	case path == "/v1/sessions/revoke-others":
+		h.handleRevokeOtherSessions(rw, r)
+	case strings.HasPrefix(path, "/v1/sessions/") && strings.HasSuffix(path, "/revoke"):
+		h.handleRevokeSession(rw, r)
 	case path == "/v1/vault/pair":
 		h.handlePair(rw, r)
 	case path == "/v1/vault/refresh":
@@ -393,7 +503,7 @@ func (h *Handler) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	if h.quickCaptureStructured != nil {
 		caps = append(caps, "shortcuts.v2")
 	}
-	caps = append(caps, "automation_tokens.v1")
+	caps = append(caps, "automation_tokens.v1", "auth.v3", "device_login.v3", "passkey.v2")
 	meta, err := h.store.GetMeta(r.Context())
 	if errors.Is(err, ErrVaultNotInit) {
 		WriteJSON(w, http.StatusOK, HealthResponse{
@@ -444,7 +554,7 @@ func (h *Handler) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req PairRequest
+	var req PairRequestV3
 	if !decodeStrictJSON(w, r, &req, MaxJSONBodyBytes) {
 		return
 	}
@@ -465,16 +575,15 @@ func (h *Handler) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var authKey []byte
+	authMethod := "proof"
+	hasChallengeFields := strings.TrimSpace(req.ChallengeID) != "" || strings.TrimSpace(req.Nonce) != "" || strings.TrimSpace(req.AuthProofHMAC) != ""
+
 	switch {
-	case strings.TrimSpace(req.AuthProof) != "":
-		rawProof, decErr := base64.RawURLEncoding.DecodeString(strings.TrimSpace(req.AuthProof))
-		if decErr != nil || len(rawProof) != 32 {
-			h.limiter.recordFailure(ip)
-			WriteError(w, http.StatusUnauthorized, CodeAuthInvalid, "invalid auth_proof")
+	case req.Password != "":
+		if !h.allowLegacyPlaintextLogin {
+			WriteError(w, http.StatusForbidden, CodeWebDisabled, "plaintext password login is disabled; use zero-plaintext challenge-response, trusted device approval, or passkey")
 			return
 		}
-		authKey = rawProof
-	case req.Password != "":
 		if !meta.WebEnabled {
 			WriteError(w, http.StatusForbidden, CodeWebDisabled, "plaintext password login is disabled when web_enabled=false")
 			return
@@ -487,9 +596,51 @@ func (h *Handler) handlePair(w http.ResponseWriter, r *http.Request) {
 		}
 		kdf.ZeroBytes(derivedKEK)
 		authKey = derivedAuth
+		authMethod = "legacy"
+
+	case strings.TrimSpace(req.AuthProof) != "":
+		rawProof, decErr := base64.RawURLEncoding.DecodeString(strings.TrimSpace(req.AuthProof))
+		if decErr != nil || len(rawProof) != 32 {
+			h.limiter.recordFailure(ip)
+			WriteError(w, http.StatusUnauthorized, CodeAuthInvalid, "invalid auth_proof")
+			return
+		}
+		if hasChallengeFields {
+			if strings.TrimSpace(req.Nonce) == "" {
+				kdf.ZeroBytes(rawProof)
+				h.limiter.recordFailure(ip)
+				WriteError(w, http.StatusUnauthorized, CodeAuthInvalid, "nonce is required for challenge-response pairing")
+				return
+			}
+			chRec, cerr := h.store.ConsumeLoginChallenge(r.Context(), req.ChallengeID, req.Nonce)
+			if cerr != nil {
+				kdf.ZeroBytes(rawProof)
+				h.limiter.recordFailure(ip)
+				WriteError(w, http.StatusUnauthorized, CodeAuthInvalid, "invalid, expired, or replayed login challenge")
+				return
+			}
+			if strings.TrimSpace(req.AuthProofHMAC) != "" && !VerifyPairV3HMAC(rawProof, meta.HubID, chRec.Nonce, req.AuthProofHMAC) {
+				kdf.ZeroBytes(rawProof)
+				h.limiter.recordFailure(ip)
+				WriteError(w, http.StatusUnauthorized, CodeAuthInvalid, "invalid auth_proof_hmac")
+				return
+			}
+		}
+		authKey = rawProof
+
+	case hasChallengeFields:
+		// Server stores only Argon2id(authKey, server_auth_salt), never raw authKey,
+		// so auth_proof is required alongside auth_proof_hmac + challenge nonce.
+		if strings.TrimSpace(req.Nonce) != "" {
+			_, _ = h.store.ConsumeLoginChallenge(r.Context(), req.ChallengeID, req.Nonce)
+		}
+		h.limiter.recordFailure(ip)
+		WriteError(w, http.StatusUnauthorized, CodeAuthInvalid, "auth_proof is required alongside challenge-response proof")
+		return
+
 	default:
 		h.limiter.recordFailure(ip)
-		WriteError(w, http.StatusUnauthorized, CodeAuthInvalid, "auth_proof or password is required")
+		WriteError(w, http.StatusUnauthorized, CodeAuthInvalid, "auth_proof is required")
 		return
 	}
 	defer kdf.ZeroBytes(authKey)
@@ -508,18 +659,30 @@ func (h *Handler) handlePair(w http.ResponseWriter, r *http.Request) {
 
 	h.limiter.recordSuccess(ip)
 
-	resp, err := h.store.RegisterDeviceAndSession(
+	resp, isNewDevice, err := h.store.RegisterDeviceAndSessionWithMeta(
 		r.Context(),
-		req.DeviceName,
-		req.Platform,
-		req.ClientDeviceID,
-		ip,
-		req.WrappedDataKey,
-		req.WrappedKeyNonce,
+		RegisterSessionOptions{
+			DeviceName:      req.DeviceName,
+			Platform:        req.Platform,
+			ClientDeviceID:  req.ClientDeviceID,
+			ClientIP:        ip,
+			UserAgent:       r.UserAgent(),
+			AuthMethod:      authMethod,
+			WrappedDataKey:  req.WrappedDataKey,
+			WrappedKeyNonce: req.WrappedKeyNonce,
+		},
 	)
 	if err != nil {
 		writeMappedError(w, err)
 		return
+	}
+
+	if isNewDevice {
+		h.recordAndEmitSecurityEvent(r.Context(), "device_paired", "info", PrincipalDeviceSession, resp.DeviceID, req.DeviceName, ip, map[string]any{
+			"auth_method": authMethod,
+			"platform":    req.Platform,
+			"session_id":  resp.SessionID,
+		})
 	}
 
 	if req.SetCookie && meta.WebEnabled {
@@ -831,9 +994,17 @@ func (h *Handler) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
 			default:
 				continue
 			}
-			// Only deliver device_revoked to the revoked device; other devices remain connected.
-			if ev.Type == EventDeviceRevoked && (p == nil || ev.DeviceID != p.DeviceID) {
-				continue
+			// Only deliver device_revoked to the revoked device (and specific session when targeted);
+			// other devices and sibling sessions remain connected.
+			if ev.Type == EventDeviceRevoked {
+				if p == nil || ev.DeviceID != p.DeviceID {
+					continue
+				}
+				if payloadMap, ok := ev.Payload.(map[string]any); ok {
+					if targetSID, _ := payloadMap["session_id"].(string); targetSID != "" && targetSID != p.SessionID {
+						continue
+					}
+				}
 			}
 			data, merr := json.Marshal(ev.Payload)
 			if merr != nil {
@@ -1150,7 +1321,7 @@ func setSessionCookies(w http.ResponseWriter, r *http.Request, accessToken, refr
 		MaxAge:   int(accessTTL.Seconds()),
 		HttpOnly: true,
 		Secure:   secure,
-		SameSite: http.SameSiteStrictMode,
+		SameSite: http.SameSiteLaxMode,
 	})
 	http.SetCookie(w, &http.Cookie{
 		Name:     RefreshCookieName,
@@ -1159,7 +1330,7 @@ func setSessionCookies(w http.ResponseWriter, r *http.Request, accessToken, refr
 		MaxAge:   int(refreshTTL.Seconds()),
 		HttpOnly: true,
 		Secure:   secure,
-		SameSite: http.SameSiteStrictMode,
+		SameSite: http.SameSiteLaxMode,
 	})
 }
 
@@ -1172,7 +1343,7 @@ func clearSessionCookies(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   secure,
-		SameSite: http.SameSiteStrictMode,
+		SameSite: http.SameSiteLaxMode,
 	})
 	http.SetCookie(w, &http.Cookie{
 		Name:     RefreshCookieName,
@@ -1181,7 +1352,7 @@ func clearSessionCookies(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   secure,
-		SameSite: http.SameSiteStrictMode,
+		SameSite: http.SameSiteLaxMode,
 	})
 }
 

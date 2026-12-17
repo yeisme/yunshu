@@ -503,9 +503,16 @@ func TestDeviceRevokedSSEOnlyTargetsRevokedDevice(t *testing.T) {
 		t.Fatalf("OpenHubStore: %v", err)
 	}
 	defer st.Close()
-	if _, err := st.InitVault(context.Background(), "TestHub", "pass-sse-isolate-2026!", false, true, false); err != nil {
+	meta, err := st.InitVault(context.Background(), "TestHub", "pass-sse-isolate-2026!", false, true, false)
+	if err != nil {
 		t.Fatal(err)
 	}
+	authKey, _, err := DeriveFromPassword("pass-sse-isolate-2026!", meta.KDFSalt, meta.KDFParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authProof := base64.RawURLEncoding.EncodeToString(authKey)
+
 	broker := NewEventBroker()
 	defer broker.Close()
 	h, err := NewHandler(st, broker, clk.Now, HandlerOptions{})
@@ -516,7 +523,7 @@ func TestDeviceRevokedSSEOnlyTargetsRevokedDevice(t *testing.T) {
 	defer srv.Close()
 
 	pair := func(name string) PairResponse {
-		b, _ := json.Marshal(PairRequest{Password: "pass-sse-isolate-2026!", DeviceName: name, Platform: "web"})
+		b, _ := json.Marshal(PairRequest{AuthProof: authProof, DeviceName: name, Platform: "web"})
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/vault/pair", bytes.NewReader(b))
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := http.DefaultClient.Do(req)
