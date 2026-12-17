@@ -92,6 +92,10 @@ html[data-paper="off"] .ys-mat-paper::after {
   transform: translate3d(-120%, 0, 0);
   background: linear-gradient(105deg, transparent 0%, oklch(1 0 0 / 0.2) 50%, transparent 100%);
 }
+/* 材质卡面（ObjectSurface，20px 圆角）上的光泽跟随卡面圆角 */
+.ys-deck-card > .ys-obj-surface ~ .ys-deck-sheen {
+  border-radius: var(--radius-2xl);
+}
 .dark .ys-deck-sheen-band {
   background: linear-gradient(105deg, transparent 0%, oklch(1 0 0 / 0.09) 50%, transparent 100%);
 }
@@ -199,7 +203,8 @@ html[data-paper="off"] .ys-mat-paper::after {
   opacity: 0.72;
 }
 .ys-ghost-card[data-offset="0"] {
-  background-color: color-mix(in oklab, var(--paper) 88%, transparent);
+  /* 中心卡不透明，侧卡的线条不会透出来 */
+  background-color: var(--paper);
   border-color: color-mix(in oklab, var(--foreground) 26%, transparent);
 }
 @keyframes ys-ghost-deal {
@@ -275,14 +280,29 @@ html[data-paper="off"] .ys-mat-paper::after {
   left: 16%;
   z-index: 1;
 }
+/* 横幅幽灵卡：图标在左跨两行，右侧上为名称、下为占位线 */
 .ys-ghost-deck[data-shape="landscape"] .ys-ghost-face {
-  flex-direction: row;
-  justify-content: flex-start;
-  gap: 0.75rem;
-  padding: 1rem 1.125rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: center;
+  align-items: center;
+  column-gap: 0.875rem;
+  row-gap: 0.5rem;
+  padding: 1rem 1.25rem;
+}
+.ys-ghost-deck[data-shape="landscape"] .ys-ghost-emblem {
+  grid-row: 1 / span 2;
+}
+.ys-ghost-deck[data-shape="landscape"] .ys-ghost-label {
+  white-space: nowrap;
 }
 .ys-ghost-deck[data-shape="landscape"] .ys-ghost-face .ys-ghost-lines {
   align-items: flex-start;
+}
+.ys-ghost-emblem,
+.ys-ghost-label {
+  flex-shrink: 0;
 }
 .ys-ghost-copy {
   display: flex;

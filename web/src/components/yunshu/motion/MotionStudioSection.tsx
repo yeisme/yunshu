@@ -26,10 +26,12 @@ import {
   SwipeToActionRow,
 } from "./ListMotion";
 import { PageTransitionStage, ScrollEdgeFade, TooltipSpring } from "./NavigationMotion";
+import { ObjectsShowcase } from "@/components/yunshu/objects/ObjectsShowcase";
 
-type StudioCategory = "physics" | "surface" | "feedback" | "text" | "list" | "nav";
+type StudioCategory = "objects" | "physics" | "surface" | "feedback" | "text" | "list" | "nav";
 
 const STUDIO_TABS = [
+  { value: "objects", label: "器物与台面" },
   { value: "surface", label: "空间卡片" },
   { value: "feedback", label: "反馈与 SVG" },
   { value: "physics", label: "物理引擎" },
@@ -61,7 +63,7 @@ export function MotionStudioSection({
 }: MotionStudioSectionProps) {
   const mode = useMotionMode();
   const [expanded, setExpanded] = useState(false);
-  const [tab, setTab] = useState<StudioCategory>("surface");
+  const [tab, setTab] = useState<StudioCategory>("objects");
 
   // Surface demos
   const [flipped, setFlipped] = useState(false);
@@ -114,6 +116,8 @@ export function MotionStudioSection({
             options={STUDIO_TABS}
             data-testid="motion-studio-tabs"
           />
+
+          {tab === "objects" && <ObjectsShowcase />}
 
           {tab === "surface" && (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

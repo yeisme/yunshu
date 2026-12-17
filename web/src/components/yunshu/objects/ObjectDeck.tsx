@@ -63,6 +63,7 @@ export interface ObjectDeckProps<T> {
  * - 拖动、滚轮、方向键、日期标尺都通过同一条 scrub channel 驱动连续位置，引擎直接写 DOM，不触发 React 渲染；
  *   只有落位（settle）时通过 onCommit 提交选中项。
  * - 只有主卡是按钮；侧卡点按会动画切换到该卡。
+ * - 舞台只在水平方向裁切（侧卡露边），垂直方向不裁，卡片阴影自然落下，不会在舞台底边切出硬边灰带。
  */
 export function ObjectDeck<T>({
   items,
@@ -202,7 +203,7 @@ export function ObjectDeck<T>({
   return (
     <div
       ref={stage}
-      className={cn("ys-deck touch-pan-y overflow-clip", className)}
+      className={cn("ys-deck touch-pan-y overflow-x-clip overflow-y-visible", className)}
       data-shape={shape}
       data-artifact="deck"
       data-testid={testIds?.deck}
