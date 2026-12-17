@@ -155,6 +155,8 @@ html[data-paper="off"] .ys-mat-paper::after {
 .ys-ghost-deck {
   --ghost-w: 168px;
   --ghost-h: 222px;
+  /* 侧卡扇出不得撑出容器（移动端零横向溢出） */
+  overflow-x: clip;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -175,6 +177,12 @@ html[data-paper="off"] .ys-mat-paper::after {
 .ys-ghost-deck[data-size="compact"][data-shape="landscape"] {
   --ghost-w: 196px;
   --ghost-h: 124px;
+}
+@media (max-width: 420px) {
+  .ys-ghost-deck[data-shape="landscape"] {
+    --ghost-w: 204px;
+    --ghost-h: 130px;
+  }
 }
 .ys-ghost-fan {
   position: relative;
@@ -295,6 +303,7 @@ html[data-paper="off"] .ys-mat-paper::after {
   grid-row: 1 / span 2;
 }
 .ys-ghost-deck[data-shape="landscape"] .ys-ghost-label {
+  justify-self: start;
   white-space: nowrap;
 }
 .ys-ghost-deck[data-shape="landscape"] .ys-ghost-face .ys-ghost-lines {
