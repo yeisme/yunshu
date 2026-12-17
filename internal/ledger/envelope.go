@@ -195,7 +195,7 @@ func (d *Dataset) coverageBetween(from, to time.Time) model.Coverage {
 		return coverage
 	}
 	for _, s := range d.sources {
-		coverage.Sources = append(coverage.Sources, model.CoverageSource{SourceID: s.SourceID, Name: s.Name,
+		coverage.Sources = append(coverage.Sources, model.CoverageSource{SourceID: s.SourceID, Name: s.Name, SourceType: s.SourceType,
 			Status: s.Status, CoverageStart: s.CoverageStart, CoverageEnd: s.CoverageEnd, LastSuccessAt: s.LastSuccessAt})
 	}
 	inGap := false

@@ -1038,6 +1038,7 @@ export interface Coverage {
 export interface CoverageSource {
   source_id: string;
   name: string;
+  source_type?: string;
   status: string;
   coverage_start: string | null;
   coverage_end: string | null;
