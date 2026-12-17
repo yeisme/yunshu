@@ -5,7 +5,7 @@ import { PrivacyProvider } from "@/lib/privacy";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AgentView, auditHash } from "../AgentView";
 import { ChartsView } from "../ChartsView";
-import { DownloadView, preferredDownload } from "../DownloadView";
+import { DownloadView, copyCommandText, preferredDownload } from "../DownloadView";
 import { HomeView } from "../HomeView";
 import { PlanningView } from "../PlanningView";
 import { planningDays } from "../fixtures/planning";
@@ -133,4 +133,59 @@ test("download chooses a compatible desktop and lets mobile visitors choose", ()
   expect(preferredDownload("Windows NT; Win64; x64").url).toEndWith(".exe");
   expect(preferredDownload("Macintosh; Intel Mac OS X").url).toEndWith(".dmg");
   expect(preferredDownload("Linux; Android Mobile").url).toBe("#/download");
+});
+
+test("copyCommandText uses clipboard when available", async () => {
+  const writes: string[] = [];
+  const result = await copyCommandText("echo yunshu", null, {
+    clipboard: { writeText: async (text) => writes.push(text) },
+    execCommand: () => {
+      throw new Error("fallback should not run");
+    },
+  });
+  expect(result).toBe("copied");
+  expect(writes).toEqual(["echo yunshu"]);
+});
+
+test("copyCommandText selects text and uses execCommand after clipboard failure", async () => {
+  let selected = false;
+  let copied = false;
+  const codeEl = {} as HTMLElement;
+  const selection = {
+    removeAllRanges: () => undefined,
+    addRange: () => {
+      selected = true;
+    },
+  } as unknown as Selection;
+  const range = { selectNodeContents: (node: Node) => expect(node).toBe(codeEl) } as unknown as Range;
+  const result = await copyCommandText("echo yunshu", codeEl, {
+    clipboard: { writeText: async () => { throw new Error("denied"); } },
+    getSelection: () => selection,
+    createRange: () => range,
+    execCommand: () => {
+      copied = true;
+      return true;
+    },
+  });
+  expect(result).toBe("copied");
+  expect(selected).toBe(true);
+  expect(copied).toBe(true);
+});
+
+test("copyCommandText keeps the selection when both copy paths fail", async () => {
+  let selected = false;
+  const selection = {
+    removeAllRanges: () => undefined,
+    addRange: () => {
+      selected = true;
+    },
+  } as unknown as Selection;
+  const result = await copyCommandText("echo yunshu", {} as HTMLElement, {
+    clipboard: { writeText: async () => { throw new Error("denied"); } },
+    getSelection: () => selection,
+    createRange: () => ({ selectNodeContents: () => undefined }) as unknown as Range,
+    execCommand: () => false,
+  });
+  expect(result).toBe("selected");
+  expect(selected).toBe(true);
 });

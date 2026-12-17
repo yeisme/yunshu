@@ -48,9 +48,9 @@ export function Section({
       className={cn("gap-4", resolvedId && "scroll-mt-28 max-md:scroll-mt-24", className)}
       id={resolvedId}
     >
-      {/* 窄屏（< md）允许换行：标题至少保留 11rem，操作放不下就整组换到标题下方，不再把标题挤成一字一行 */}
-      <CardHeader className="flex flex-row flex-nowrap items-start justify-between gap-3 max-md:flex-wrap max-md:gap-y-2">
-        <div className="flex min-w-0 flex-1 flex-col gap-1 max-md:min-w-[min(100%,11rem)]">
+      {/* 卡片窄态（窄屏或右侧检视器并排停靠时）自动换行：标题至少保留 12rem，操作放不下就整组换到标题下方，永不挤成一字一行 */}
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-x-3 gap-y-2">
+        <div className="flex min-w-[min(100%,12rem)] flex-1 flex-col gap-1">
           <CardTitle>
             <Heading className="flex items-center gap-2 text-base font-semibold">
               <YunshuIcon icon={Icon} size="sm" plate="tinted" tone="neutral" decorative />
@@ -59,7 +59,7 @@ export function Section({
           </CardTitle>
           {description && <CardDescription className="text-xs leading-5">{description}</CardDescription>}
         </div>
-        {action && <div className="flex shrink-0 items-center gap-2 max-md:max-w-full max-md:flex-wrap">{action}</div>}
+        {action && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{action}</div>}
       </CardHeader>
       <CardContent className={contentClassName}>{children}</CardContent>
     </Card>

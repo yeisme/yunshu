@@ -263,7 +263,7 @@ export function TicketSplitBar({ doneMinor, restMinor, currency, labels, tone = 
       aria-valuenow={role === "progressbar" ? progress?.now : undefined}
       aria-valuetext={role === "progressbar" ? progress?.text : undefined}>
       <div className="ys-split-wrap">
-        <div className="ys-split" style={{ "--split-at": pct + "%" } as CSSProperties} data-size={size} data-tone={tone}
+        <div className="ys-split ys-progress-track" style={{ "--split-at": pct + "%" } as CSSProperties} data-size={size} data-tone={tone}
           data-over={over || undefined} data-empty={done === 0 ? "done" : rest === 0 ? "rest" : undefined}>
           <div className={cn("ys-split-done", !inside && "px-0!")}>{inside && caption(labels.done, doneMinor)}</div>
           <div className={cn("ys-split-rest", rest === null ? "hatch absolute! inset-y-0 right-0 w-3.5" : "ys-hatch-future", !inside && "px-0!")}>

@@ -127,15 +127,29 @@ export function CashflowRunwayStrip({ envelope, horizonDays, onChangeHorizon }: 
           </svg>
         </div>
       ) : (
-        <div className="mt-3 flex items-center gap-2 border-t border-border/70 pt-2.5 text-xs text-muted-foreground">
-          <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
-          <span>{stateLabel}</span>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-xs text-muted-foreground">
+          <span className="flex items-center gap-2">
+            <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>{stateLabel}</span>
+          </span>
+          {(safe?.unavailable_cause === "missing_anchor" ||
+            safe?.unavailable_cause === "missing_balance_anchor" ||
+            safe?.unavailable_cause === "no_balance_anchor") && (
+            <a
+              href="#/accounts"
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground transition-colors hover:border-primary/45 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              前往账户录入余额
+            </a>
+          )}
         </div>
       )}
 
-      <p className="mt-2 text-xs text-muted-foreground" title={`计算口径：${envelope?.formula ?? "cashflow-forecast-v1"}`}>
-        {stateLabel}
-      </p>
+      {geometry.points.length > 1 && (
+        <p className="mt-2 text-xs text-muted-foreground" title={`计算口径：${envelope?.formula ?? "cashflow-forecast-v1"}`}>
+          {stateLabel}
+        </p>
+      )}
 
       {upcoming.length > 0 && (
         <div className="mt-2.5 divide-y divide-border/70 border-t border-border/70 pt-1">

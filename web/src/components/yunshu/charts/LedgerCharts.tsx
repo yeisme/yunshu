@@ -386,7 +386,7 @@ export function LedgerDailyChart({
       {...drill.containerProps}
       data-chart-interactive="true"
       className={cn(
-        "flex flex-col gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        "ys-chart-sketch-frame flex flex-col gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         fill && "flex-1",
       )}
     >
@@ -877,7 +877,7 @@ export function MerchantCompareBars({
   const compact = width > 0 && width < 400;
 
   return (
-    <div ref={wrapRef} className="flex flex-col gap-2.5">
+    <div ref={wrapRef} className="ys-chart-sketch-frame flex flex-col gap-2.5">
       <ChartUnitBar unit={unit} right={<span>粗条 本期 · 细条 前 30 天</span>} />
       <ul className="flex flex-col gap-2">
         {rows.map((r, idx) => {

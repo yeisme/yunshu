@@ -578,7 +578,14 @@ export default function SubsPage() {
   const [sortBy, setSortBy] = useState<SubSortBy>("next_renewal");
   const [viewMode, setViewMode] = useState<"gantt" | "calendar">("gantt");
   const [selected, setSelected] = useState<string | null>(null);
-  const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
+  const [drill, setDrill] = useState<{
+    subId?: string;
+    title: string;
+    subtitle: string;
+    headerLeading?: ReactNode;
+    body: ReactNode;
+    evidence?: ReactNode;
+  } | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
   const [formMode, setFormMode] = useState<"create" | "edit">("create");
@@ -894,10 +901,21 @@ export default function SubsPage() {
 
   // select=false：窄屏清单点行只开抽屉。选中会把行内 SubDetail 插到清单上方，iOS Safari 没有滚动锚定，整页会被顶下去。
   const openSubDrill = (sub: Subscription, { select = true }: { select?: boolean } = {}) => {
-    if (select) setSelected((cur) => (cur === sub.subscription_id ? null : sub.subscription_id));
+    if (select) setSelected(sub.subscription_id);
     setDrill({
+      subId: sub.subscription_id,
       title: sub.merchant_name,
       subtitle: `${cadenceText(sub)} · ${sub.charges.length} 笔扣费`,
+      headerLeading: (
+        <EntityAvatar
+          entityType="subscription"
+          entityId={sub.subscription_id}
+          fallbackQuery={sub.merchant_name}
+          categoryId={sub.category_id}
+          size="lg"
+          decorative
+        />
+      ),
       body: (
         <div key={sub.subscription_id} className="grid min-w-0 gap-4">
           <SubFacts s={sub} />
@@ -1185,13 +1203,19 @@ export default function SubsPage() {
                         ? "bg-[var(--state-warning-bg)] text-warning"
                         : "bg-muted text-muted-foreground";
 
+                  const isDecisionSelected = selected === s.subscription_id || drill?.subId === s.subscription_id;
                   return (
                     <li key={`${s.subscription_id}-${f.date}`} className="first:pt-0 last:pb-0">
                       <button
                         type="button"
                         data-testid={`subs-decision-row-${s.subscription_id}-${f.date}`}
+                        data-selected={isDecisionSelected ? "true" : undefined}
+                        aria-current={isDecisionSelected ? "true" : undefined}
                         onClick={() => openSubDrill(s)}
-                        className="today-entry-row group flex min-h-14 w-full cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                        className={cn(
+                          "today-entry-row group flex min-h-14 w-full cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2.5 text-left transition-all hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                          isDecisionSelected && "ys-selected-row",
+                        )}
                       >
                         <span className="mt-0.5 shrink-0">
                           <EntityAvatar
@@ -1702,9 +1726,13 @@ export default function SubsPage() {
                           openSubDrill(s);
                         }
                       }}
-                      data-state={selected === s.subscription_id ? "selected" : undefined}
+                      data-state={selected === s.subscription_id || drill?.subId === s.subscription_id ? "selected" : undefined}
+                      data-selected={selected === s.subscription_id || drill?.subId === s.subscription_id ? "true" : undefined}
                       data-testid={`sub-row-${s.subscription_id}`}
-                      className="group h-12 cursor-pointer transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+                      className={cn(
+                        "group h-12 cursor-pointer transition-all hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+                        (selected === s.subscription_id || drill?.subId === s.subscription_id) && "ys-selected-table-row",
+                      )}
                     >
                       <TableCell>
                         <span className="flex min-w-0 items-center gap-2.5">
@@ -1808,7 +1836,14 @@ export default function SubsPage() {
         </section>
       </div>
 
-      <ChartDetailSheet open={drill != null} onClose={() => setDrill(null)} title={drill?.title ?? ""} subtitle={drill?.subtitle} evidence={drill?.evidence}>
+      <ChartDetailSheet
+        open={drill != null}
+        onClose={() => setDrill(null)}
+        headerLeading={drill?.headerLeading}
+        title={drill?.title ?? ""}
+        subtitle={drill?.subtitle}
+        evidence={drill?.evidence}
+      >
         {drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}
       </ChartDetailSheet>
 

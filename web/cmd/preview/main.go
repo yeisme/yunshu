@@ -320,7 +320,14 @@ func (s *previewServer) Workspace() (desktop.WorkspaceStatus, error) {
 }
 
 func (s *previewServer) Handler() http.Handler {
-	return s.gateway
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if p == "/" || p == "/index.html" || p == "/sw.js" {
+			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+			w.Header().Set("Pragma", "no-cache")
+		}
+		s.gateway.ServeHTTP(w, r)
+	})
 }
 
 func resolveStaticDir(staticFlag, distFlag string) string {

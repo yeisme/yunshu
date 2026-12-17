@@ -10,9 +10,11 @@ import { CategoryFloatingTooltip, DELTA_FILL, DELTA_TEXT_CLASS } from "./primiti
 /** 模式 D：同期增减归因（居中零轴发散条形图） */
 export function StructureDeltaView({
   suite,
+  selectedCategoryId,
   onSelectCategory,
 }: {
   suite: CategoryAnalyticsSuite;
+  selectedCategoryId?: string | null;
   onSelectCategory: (categoryId: string) => void;
 }) {
   const { comparable, netDeltaMinor, totalIncreaseMinor, totalDecreaseMinor, items } = suite.deltaBreakdown;
@@ -110,22 +112,28 @@ export function StructureDeltaView({
           const tone = deltaTone(item.deltaMinor, suite.direction);
           const fillToken = DELTA_FILL[tone];
           const barStyle = { width: `${pct}%`, backgroundColor: fillToken };
+          const isSelected = selectedCategoryId != null && selectedCategoryId === item.categoryId;
 
           return (
             <li key={item.categoryId}>
               <button
                 type="button"
+                data-selected={isSelected ? "true" : undefined}
+                aria-current={isSelected ? "true" : undefined}
                 onMouseEnter={(e) => activateDeltaTooltip(e.currentTarget, item, e.clientX)}
                 onMouseLeave={() => setHovered((cur) => (cur?.item.categoryId === item.categoryId ? null : cur))}
                 onFocus={(e) => activateDeltaTooltip(e.currentTarget, item)}
                 onBlur={() => setHovered((cur) => (cur?.item.categoryId === item.categoryId ? null : cur))}
                 onClick={() => onSelectCategory(item.categoryId)}
-                className="grid min-h-11 w-full grid-cols-[minmax(0,6.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5"
+                className={cn(
+                  "grid min-h-11 w-full grid-cols-[minmax(0,6.5rem)_1fr_auto] items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-all hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5",
+                  isSelected && "ys-selected-row",
+                )}
                 aria-label={`${item.name}，较上期${isUp ? "增加" : "减少"} ${money(Math.abs(item.deltaMinor), suite.currency)}，点击查看分类分析`}
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="sm" />
-                  <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
+                  <span className={cn("truncate text-sm font-medium", isSelected ? "text-primary font-semibold" : "text-foreground")}>{item.name}</span>
                 </span>
 
                 {/* 居中零轴左右发散条（窄屏：order-3 + 跨两列 = 第二行整宽，上期/本期标签不再被挤成两行） */}

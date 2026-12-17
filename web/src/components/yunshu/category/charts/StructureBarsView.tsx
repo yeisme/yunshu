@@ -23,6 +23,7 @@ export function StructureBarsView({
   items,
   sort,
   onSortChange,
+  selectedCategoryId,
   onSelectCategory,
 }: {
   suite: CategoryAnalyticsSuite;
@@ -30,6 +31,7 @@ export function StructureBarsView({
   items: CategoryBreakdownItem[];
   sort: BarSortKey;
   onSortChange: (next: BarSortKey) => void;
+  selectedCategoryId?: string | null;
   onSelectCategory: (categoryId: string) => void;
 }) {
   // 未归类置顶提醒，其余按金额 / 增量 / 笔数 / 均价排序
@@ -180,32 +182,42 @@ export function StructureBarsView({
                 : `${item.deltaMinor > 0 ? "+" : "−"}${money(Math.abs(item.deltaMinor), suite.currency)}`;
           const budgetOver = item.budgetUsageRatio != null && item.budgetUsageRatio > 1;
           const budgetNear = item.budgetUsageRatio != null && item.budgetUsageRatio >= 0.85 && item.budgetUsageRatio <= 1;
+          const isSelected = selectedCategoryId != null && selectedCategoryId === item.categoryId;
 
           return (
             <li key={item.categoryId}>
               <button
                 type="button"
                 data-testid={`category-bar-row-${item.categoryId}`}
+                data-selected={isSelected ? "true" : undefined}
+                aria-current={isSelected ? "true" : undefined}
                 onMouseEnter={(e) => activateRowTooltip(e.currentTarget, item, isAccent, deltaText, e.clientX)}
                 onMouseLeave={() => setHovered((cur) => (cur?.item.categoryId === item.categoryId ? null : cur))}
                 onFocus={(e) => activateRowTooltip(e.currentTarget, item, isAccent, deltaText)}
                 onBlur={() => setHovered((cur) => (cur?.item.categoryId === item.categoryId ? null : cur))}
                 onClick={() => onSelectCategory(item.categoryId)}
                 aria-label={`${item.name}，${money(item.amountMinor, suite.currency)}，占比 ${percent(item.share, 1)}，${item.entryCount} 笔，点击查看明细`}
-                className="grid min-h-11 w-full grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5"
+                className={cn(
+                  "grid min-h-11 w-full grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-all hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5",
+                  isSelected && "ys-selected-row",
+                )}
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="sm" />
                   <span className="flex min-w-0 flex-col">
                     <span className="flex items-center gap-1.5">
-                      <span className={cn("truncate text-sm font-medium", isUncat ? "text-warning" : "text-foreground")}>
+                      <span className={cn("truncate text-sm font-medium", isUncat ? "text-warning" : isSelected ? "text-primary font-semibold" : "text-foreground")}>
                         {item.name}
                       </span>
-                      {isAccent && (
+                      {isSelected ? (
+                        <span className="shrink-0 rounded-full border border-primary/40 bg-primary/12 px-1.5 py-0 text-[10px] leading-4 font-semibold text-primary">
+                          检视中
+                        </span>
+                      ) : isAccent ? (
                         <span className="hidden shrink-0 rounded border border-border bg-muted/60 px-1 py-0 text-[11px] leading-4 text-muted-foreground sm:inline">
                           主项
                         </span>
-                      )}
+                      ) : null}
                     </span>
                     <span className="num text-[11px] text-muted-foreground">
                       {item.entryCount} 笔

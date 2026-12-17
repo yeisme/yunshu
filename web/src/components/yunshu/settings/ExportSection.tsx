@@ -9,6 +9,8 @@ import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Section } from "@/components/yunshu/Section";
 import { cn } from "@/lib/utils";
+import { buildCsv, formatShanghaiISO, mdCell, triggerTextDownload } from "@/lib/ledger-export";
+export { csvEscape, mdCell, formatShanghaiISO } from "@/lib/ledger-export";
 
 type ExportFormat = "csv" | "json" | "markdown";
 type RangePreset = "this_month" | "last_month" | "last_3m" | "custom";
@@ -34,89 +36,10 @@ const FORMAT_META: Record<ExportFormat, { label: string; short: string; ext: str
   },
 };
 
-const DIRECTION_LABEL: Record<string, string> = {
-  expense: "支出",
-  income: "收入",
-  refund: "退款",
-  transfer: "转账",
-};
-
-const STATUS_LABEL: Record<string, string> = {
-  confirmed: "已确认",
-  pending: "待确认",
-  excluded: "不计入",
-};
-
-const PENDING_LABEL: Record<string, string> = {
-  missing_evidence: "缺凭据",
-  amount_inferred: "金额推断",
-  source_conflict: "来源不一致",
-  duplicate_candidate: "疑似重复",
-  invalid_mapping: "归类冲突",
-};
-
-export function csvEscape(raw: string): string {
-  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
-  if (/[",\r\n]/.test(safe)) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
-}
-
-export function mdCell(raw: string): string {
-  return raw
-    .replace(/\r?\n/g, " ")
-    .replace(/\|/g, "\\|");
-}
-
-export function formatShanghaiISO(date = new Date()): string {
-  const shanghaiMs = date.getTime() + 8 * 3600_000;
-  return `${new Date(shanghaiMs).toISOString().slice(0, 19)}+08:00`;
-}
-
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function buildCsv(rows: EntryRow[]): { content: string; lineCount: number } {
-  const header = [
-    "业务日期",
-    "发生时间",
-    "商户",
-    "分类",
-    "账户",
-    "方向",
-    "状态",
-    "待确认原因",
-    "金额(元)",
-    "币种",
-    "账目ID",
-    "版本号",
-  ].join(",");
-  const body = rows.map((r) => {
-    const amountYuan = (r.amount_minor / 100).toFixed(2);
-    const reason = r.pending_reason ? (PENDING_LABEL[r.pending_reason] ?? r.pending_reason) : "";
-    return [
-      r.business_date,
-      r.occurred_at,
-      csvEscape(r.merchant_name ?? "未知商户"),
-      csvEscape(r.category_name),
-      csvEscape(r.account_name || ""),
-      DIRECTION_LABEL[r.direction] ?? r.direction,
-      STATUS_LABEL[r.status] ?? r.status,
-      csvEscape(reason),
-      amountYuan,
-      r.currency,
-      r.entry_id,
-      String(r.revision),
-    ].join(",");
-  });
-  return {
-    content: `\uFEFF${[header, ...body].join("\n")}\n`,
-    lineCount: 1 + body.length,
-  };
 }
 
 export function buildMarkdownReport({
@@ -331,17 +254,18 @@ export function ExportSection({
 
   const handleDownload = () => {
     if (!canExport) return;
-    const blob = new Blob([built.content], { type: meta.mime });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = fileName;
-    link.style.display = "none";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setStatusMessage(`已导出 ${fileName}（${filtered.length} 笔 · 约 ${built.lineCount} 行 · ${formatBytes(blob.size)}）`);
+    let size = new Blob([built.content], { type: meta.mime }).size;
+    if (format === "csv") triggerTextDownload(fileName, built.content, meta.mime);
+    else {
+      const blob = new Blob([built.content], { type: meta.mime });
+      size = blob.size;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url; link.download = fileName; link.style.display = "none";
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    setStatusMessage(`已导出 ${fileName}（${filtered.length} 笔 · 约 ${built.lineCount} 行 · ${formatBytes(size)}）`);
   };
 
   return (

@@ -11,6 +11,7 @@ import { ChartFloatingTooltip, ChartTooltipCard } from "./shared";
 import { Sparkline } from "./Sparkline";
 import {
   NativeAreaLineChart,
+  IsometricBar3D,
   NativeBarChart,
   NativeCalendarHeatmap,
   NativeDonutChart,
@@ -30,6 +31,16 @@ function assertSafeSvgMarkup(html: string) {
 }
 
 describe("Zero-Dependency Native SVG Chart Primitives", () => {
+  test("IsometricBar3D adds bevel faces for normal bars and safely falls back when tiny", () => {
+    const normal = renderToStaticMarkup(<svg><IsometricBar3D x={4} y={8} width={20} height={40} fill="var(--chart-1)" /></svg>);
+    expect(normal.includes("color-mix(in oklab, var(--chart-1) 78%, var(--card))")).toBe(true);
+    expect(normal.includes("color-mix(in oklab, var(--chart-1) 68%, var(--foreground))")).toBe(true);
+    expect(normal.includes('filter="url(#ys-handdrawn-ink)"')).toBe(true);
+    expect(/#[\da-f]{3,8}\b/i.test(normal)).toBe(false);
+    const tiny = renderToStaticMarkup(<svg><IsometricBar3D x={4} y={8} width={4} height={3} fill="var(--chart-1)" /></svg>);
+    expect(tiny.includes("<rect")).toBe(true);
+    expect(tiny.includes("color-mix")).toBe(false);
+  });
   test("source has zero legacy chart library imports, zero hardcoded hex colors, and zero bare outline suppression", () => {
     const src = readFileSync(
       fileURLToPath(new URL("./NativeSvgCharts.tsx", import.meta.url)),

@@ -1,5 +1,5 @@
 // 云枢 PWA 静态应用壳 Service Worker（仅缓存前端静态资源，绝不缓存敏感财务 API 明文响应）
-const CACHE_NAME = "yunshu-shell-v1";
+const CACHE_NAME = "yunshu-shell-v2";
 const SHELL_ASSETS = ["/", "/index.html", "/favicon.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {

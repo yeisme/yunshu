@@ -482,7 +482,7 @@ export function AgentsOverviewPanel({
         <SpatialCard padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-keys">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-muted-foreground">活跃连接密钥</span>
-            <span className="flex size-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <span className="ys-icon-plate flex size-7 items-center justify-center bg-primary/10 text-primary">
               <KeyRound className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             </span>
           </div>
@@ -500,7 +500,7 @@ export function AgentsOverviewPanel({
         <SpatialCard padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-writes">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-muted-foreground">近 7 日 Agent 写入</span>
-            <span className="flex size-7 items-center justify-center rounded-lg bg-muted text-foreground">
+            <span className="ys-icon-plate flex size-7 items-center justify-center bg-muted text-foreground">
               <Activity className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             </span>
           </div>
@@ -520,7 +520,7 @@ export function AgentsOverviewPanel({
             <span className="text-xs font-medium text-muted-foreground">待人类审阅队列</span>
             <span
               className={cn(
-                "flex size-7 items-center justify-center rounded-lg",
+                "ys-icon-plate flex size-7 items-center justify-center",
                 stats.pending_review_count > 0
                   ? "bg-warning-bg text-warning"
                   : "bg-muted text-muted-foreground",
@@ -561,7 +561,7 @@ export function AgentsOverviewPanel({
             <span className="text-xs font-medium text-muted-foreground">全局安全熔断状态</span>
             <span
               className={cn(
-                "flex size-7 items-center justify-center rounded-lg",
+                "ys-icon-plate flex size-7 items-center justify-center",
                 stats.kill_switch
                   ? "bg-negative-bg text-negative"
                   : "bg-positive/10 text-positive",

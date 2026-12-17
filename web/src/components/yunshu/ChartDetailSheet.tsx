@@ -38,6 +38,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
+import { InspectorCollectorCard } from "@/components/yunshu/InspectorCollectorCard";
 import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { resolveCategoryTokens } from "@/lib/category-palette";
 import { useIsMobile } from "@/lib/use-mobile";
@@ -833,10 +834,23 @@ export function ChartDetailSheet({
           </div>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto">
+          {open && (headerLeading || resolvedTitle) && (
+            <div className="px-5 pt-4 pb-1 max-md:px-4 max-md:pt-3.5">
+              <InspectorCollectorCard
+                cardKey={`${resolvedTitle}::${resolvedSubtitle ?? ""}`}
+                emblem={headerLeading}
+                title={resolvedTitle}
+                subtitle={resolvedSubtitle}
+                accentColor={heroWashColor}
+                backSummary={resolvedEvidenceSummary}
+                backMeta={payload?.formula ?? payload?.source}
+              />
+            </div>
+          )}
           {hero && (
             <div
               data-slot="inspector-hero"
-              className="px-5 pt-4 pb-1.5 max-md:px-4 max-md:pt-3.5"
+              className="px-5 pt-3 pb-1.5 max-md:px-4 max-md:pt-3"
             >
               {hero}
             </div>

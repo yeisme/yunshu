@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 import { AccountsSection } from "@/components/yunshu/account";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { BackupSection } from "@/components/yunshu/settings/BackupSection";
 import { AboutLicenseCard } from "@/components/yunshu/settings/AboutLicenseCard";
@@ -504,14 +505,14 @@ function SettingsContent({
                   onClick={() => switchCategory(cat.id)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
                   className={cn(
-                    "group flex min-h-10 shrink-0 cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] whitespace-nowrap transition-colors lg:w-full",
+                    "group flex min-h-10 shrink-0 cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] whitespace-nowrap transition-all lg:w-full",
                     FOCUS_RING,
                     active
-                      ? "bg-primary/12 font-semibold text-foreground ring-1 ring-primary/25"
+                      ? "ys-selected-row font-semibold text-foreground"
                       : "border border-border-hairline bg-card font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground lg:border-transparent lg:bg-transparent",
                   )}
                 >
-                  <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg", cat.squircleClass)} aria-hidden="true">
+                  <span className={cn("ys-icon-plate flex size-7 shrink-0 items-center justify-center", cat.squircleClass)} aria-hidden="true">
                     <Icon className="size-3.5" strokeWidth={1.85} />
                   </span>
                   <span className="min-w-0 flex-1 truncate">{cat.label}</span>
@@ -807,6 +808,7 @@ function SettingsContent({
       <ChartDetailSheet
         open={drill != null}
         onClose={() => setDrill(null)}
+        headerLeading={<YunshuIcon icon={Database} tone="info" size="lg" decorative />}
         title={drill?.title ?? ""}
         subtitle={drill?.subtitle}
         evidence={drill?.evidence}

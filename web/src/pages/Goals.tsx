@@ -73,6 +73,7 @@ import { RequiredVsPace, DeadlineTimeline } from "@/components/yunshu/charts/Goa
 import { SvgPaceCurve } from "@/components/yunshu/charts/InteractiveSvgPrimitives";
 import { PlanningTimelineView } from "@/components/yunshu/timeline";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import {
   GoalArchiveDialog,
   GoalFormDialog,
@@ -585,6 +586,7 @@ function GoalCard({
   achievedAt,
   dataset,
   highlighted = false,
+  onSelect,
   onEdit,
   onArchive,
 }: {
@@ -593,6 +595,7 @@ function GoalCard({
   achievedAt?: string;
   dataset?: string;
   highlighted?: boolean;
+  onSelect?: () => void;
   onEdit: () => void;
   onArchive: () => void;
 }) {
@@ -634,9 +637,12 @@ function GoalCard({
 
   return (
     <article
+      onClick={() => onSelect?.()}
+      data-selected={highlighted ? "true" : undefined}
       className={cn(
-        "ys-goal-stage-card flex flex-col gap-4 p-6 max-md:p-4",
-        highlighted && "ring-2 ring-primary/45",
+        "ys-goal-stage-card flex flex-col gap-4 p-6 transition-all max-md:p-4",
+        onSelect && "cursor-pointer",
+        highlighted && "ys-selected-row ring-2 ring-primary/50",
       )}
       data-testid={`goal-card-${g.goal_id}`}
     >
@@ -965,12 +971,14 @@ export function GoalFloatingStage({
   goals,
   asOf,
   dataset,
+  focusedGoalId,
   onFocusGoal,
   onEditGoal,
 }: {
   goals: readonly Goal[];
   asOf: string;
   dataset?: string;
+  focusedGoalId?: string | null;
   onFocusGoal: (goalId: string) => void;
   onEditGoal: (goal: Goal) => void;
 }) {
@@ -978,6 +986,8 @@ export function GoalFloatingStage({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageWidth, setStageWidth] = useState(360);
   const [activeIdx, setActiveIdx] = useState(0);
+  const [switchDir, setSwitchDir] = useState<"next" | "prev" | null>(null);
+  const [switchSeq, setSwitchSeq] = useState(0);
   const [dragOffsetIdx, setDragOffsetIdx] = useState(0);
   const [dragging, setDragging] = useState(false);
   const dragRef = useRef<{
@@ -1012,11 +1022,26 @@ export function GoalFloatingStage({
     return () => ro.disconnect();
   }, []);
 
+  useEffect(() => {
+    if (!focusedGoalId) return;
+    const found = goals.findIndex((g) => g.goal_id === focusedGoalId);
+    if (found >= 0 && found !== activeIdx) {
+      setSwitchDir(found > activeIdx ? "next" : "prev");
+      setSwitchSeq((s) => s + 1);
+      setActiveIdx(found);
+      setDragOffsetIdx(0);
+    }
+  }, [focusedGoalId, goals, activeIdx]);
+
   const activeGoal = goals[safeIdx];
   if (!activeGoal || goals.length < 2) return null;
 
   const goTo = (next: number) => {
     const clamped = Math.max(0, Math.min(goals.length - 1, next));
+    if (clamped !== safeIdx) {
+      setSwitchDir(clamped > safeIdx ? "next" : "prev");
+      setSwitchSeq((s) => s + 1);
+    }
     setActiveIdx(clamped);
     setDragOffsetIdx(0);
     const target = goals[clamped];
@@ -1182,7 +1207,12 @@ export function GoalFloatingStage({
                 zIndex: pose.zIndex,
                 filter: pose.blurPx > 0 ? `blur(${pose.blurPx}px)` : undefined,
               }}
-              className="ys-goal-deck-card overflow-hidden p-6 max-md:p-4"
+              className={cn(
+                "ys-goal-deck-card overflow-hidden p-6 max-md:p-4",
+                isActive && switchDir === "next" && "ys-goal-arrive-next",
+                isActive && switchDir === "prev" && "ys-goal-arrive-prev",
+              )}
+              data-switch-seq={isActive ? switchSeq : undefined}
             >
               {isActive && <span key={`gloss-${g.goal_id}`} className="ys-ticket-specular" aria-hidden="true" />}
               <div className="relative z-[1] flex h-full flex-col justify-between gap-4">
@@ -1357,7 +1387,13 @@ export default function GoalsPage() {
 
   const goals = useGo(() => Planner.goals(), [version], { cacheKey: "planner.goals" });
   const persisted = useGoalSnapshots(info?.dataset, version);
-  const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
+  const [drill, setDrill] = useState<{
+    title: string;
+    subtitle: string;
+    headerLeading?: ReactNode;
+    body: ReactNode;
+    evidence?: ReactNode;
+  } | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
   const [formMode, setFormMode] = useState<"create" | "edit">("create");
@@ -1800,6 +1836,7 @@ export default function GoalsPage() {
                                 setDrill({
                                   title: "每月需存 vs 现在速度",
                                   subtitle: "收入、支出与月供构成",
+                                  headerLeading: <YunshuIcon icon={Coins} tone="accent" size="lg" decorative />,
                                   body: (
                                     <div className="grid gap-2 text-sm">
                                       {activePlannerGoals.map((g) => (
@@ -1845,6 +1882,7 @@ export default function GoalsPage() {
                                 setDrill({
                                   title: "到位日 vs 预计达成",
                                   subtitle: "目标资金到位计划与里程碑",
+                                  headerLeading: <YunshuIcon icon={CalendarRange} tone="info" size="lg" decorative />,
                                   body: (
                                     <div className="divide-y">
                                       {activePlannerGoals.map((g) => (
@@ -1886,6 +1924,7 @@ export default function GoalsPage() {
                         goals={activePlannerGoals}
                         asOf={asOf}
                         dataset={info?.dataset}
+                        focusedGoalId={highlightedGoalId}
                         onFocusGoal={setHighlightedGoalId}
                         onEditGoal={(g) => openEditSnapshot(plannerGoalToSnapshot(g, persistedById.get(g.goal_id)))}
                       />
@@ -1902,6 +1941,7 @@ export default function GoalsPage() {
                                 achievedAt={s.achieved.find((a) => a.goal_id === g.goal_id)?.achieved_at}
                                 dataset={info?.dataset}
                                 highlighted={highlightedGoalId === g.goal_id}
+                                onSelect={() => setHighlightedGoalId(g.goal_id)}
                                 onEdit={() => openEditSnapshot(snap)}
                                 onArchive={() => setArchivingGoal(snap)}
                               />
@@ -1968,6 +2008,7 @@ export default function GoalsPage() {
       <ChartDetailSheet
         open={drill != null}
         onClose={() => setDrill(null)}
+        headerLeading={drill?.headerLeading}
         title={drill?.title ?? ""}
         subtitle={drill?.subtitle}
         evidence={drill?.evidence}

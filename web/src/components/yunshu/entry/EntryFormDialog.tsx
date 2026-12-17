@@ -9,6 +9,7 @@ import {
   type FXDateRateResult, type ReceiptOCRResult, type WriteRequest, type WriteResult,
 } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
+import { isPreview } from "@/lib/go-rpc";
 import {
   computeEffectiveRateLabel, convertMinorBigInt, currencyExponent, currencySymbol,
   ENTRY_CURRENCY_OPTIONS, formatCurrencyAmount, formatCurrencyTyping, formatRate,
@@ -354,7 +355,13 @@ export function EntryFormDialog({
   const quickMerchants = useMemo(() => topMerchants.slice(0, 5), [topMerchants]);
   const merchantCategoryMap = useMemo(() => buildMerchantCategoryMap(existingRows, validCategoryIds), [existingRows, validCategoryIds]);
 
-  const todayYmd = todayInShanghai();
+  const preview = isPreview();
+  const clockYmd = todayInShanghai();
+  const infoAsOfYmd = info?.as_of && isValidYmd(info.as_of.slice(0, 10)) ? info.as_of.slice(0, 10) : "";
+  const effectiveTodayYmd = infoAsOfYmd && (preview || infoAsOfYmd < clockYmd)
+    ? infoAsOfYmd
+    : clockYmd;
+  const todayYmd = effectiveTodayYmd;
   const yesterdayYmd = offsetYmd(todayYmd, -1);
 
   const [form, setForm] = useState<FormState>(() => makeFormState({ businessDate: todayYmd }));
@@ -565,7 +572,7 @@ export function EntryFormDialog({
           amountInput: formatMinorForInput(entry.amount_minor, entryCur),
           currency: entryCur,
           direction: DIRECTION_OPTIONS.some((d) => d.value === dir) ? dir : "expense",
-          businessDate: entry.business_date || todayInShanghai(),
+          businessDate: entry.business_date || effectiveTodayYmd,
           merchant: entry.merchant_name ?? "",
           categoryValue: entry.category_id ?? UNCATEGORIZED_VALUE,
           accountValue: matchedAcct?.account_id ?? resolveAccountIdFromName(entry.account_name),
@@ -577,7 +584,7 @@ export function EntryFormDialog({
         setFlags({ currencyOverride: true, dateEdited: true, catPicked: true, catSuggested: false, showSource: false, showEvidence: false, evidenceHighlight: false });
       } else {
         const hasInitialDate = Boolean(initialDate && isValidYmd(initialDate.trim()));
-        const prefillDate = hasInitialDate ? initialDate!.trim() : todayInShanghai();
+        const prefillDate = hasInitialDate ? initialDate!.trim() : effectiveTodayYmd;
         const prefillMerchant = initialMerchant?.trim() ?? "";
         let prefillCat = UNCATEGORIZED_VALUE;
         let catPicked = false;
@@ -622,7 +629,7 @@ export function EntryFormDialog({
       }
     }
     wasOpenRef.current = open;
-  }, [open, isEdit, entry, info?.dataset, initialMerchant, initialDate, initialCategoryId, initialPastedFile, autoFocusEvidence, merchantCategoryMap, validCategoryIds, allAccounts]);
+  }, [open, isEdit, entry, info?.dataset, info?.as_of, effectiveTodayYmd, initialMerchant, initialDate, initialCategoryId, initialPastedFile, autoFocusEvidence, merchantCategoryMap, validCategoryIds, allAccounts]);
 
   useEffect(() => {
     if (!open || isEdit) return;
@@ -900,7 +907,7 @@ export function EntryFormDialog({
         setFlags((f) => ({ ...f, dateEdited: false, evidenceHighlight: false, catPicked: false, catSuggested: false }));
 
         if (keepOpen) {
-          const kept = makeFormState({ currency: form.currency, direction: form.direction, businessDate: form.businessDate, accountValue: form.accountValue, settlementChoice: form.settlementChoice });
+          const kept = makeFormState({ currency: form.currency, direction: form.direction, businessDate: effectiveTodayYmd, accountValue: form.accountValue, settlementChoice: form.settlementChoice });
           setSavedState((s) => ({ banner: `已加入待确认：${formatted} · ${trimmedMerchant}`, count: s.count + 1 }));
           setForm(kept);
           setBaseline(kept);
@@ -1228,6 +1235,9 @@ export function EntryFormDialog({
                     patchForm({ businessDate: nextIso }, ["businessDate", "general"]);
                   }}
                 />
+                {!preview && form.businessDate.trim() > todayInShanghai() && (
+                  <p className="text-xs text-muted-foreground">业务日期晚于今天，保存后可在待确认队列查看</p>
+                )}
                 <FieldError id={id("date-err")} testId="entry-date-error" message={fieldErrors.businessDate} />
               </div>
             </div>

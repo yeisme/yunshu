@@ -86,6 +86,7 @@ import {
 import { useWorkspace } from "@/lib/go";
 import { isNativeMyGo } from "@/lib/go-rpc";
 import { cn } from "@/lib/utils";
+import { HandDrawnInkFilter } from "@/components/yunshu/icons/HandDrawnInkFilter";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
 import { MobileInstallPromptCard } from "@/components/yunshu/mobile/InstallGuideSheet";
 import { MobilePullToRefresh } from "@/components/yunshu/mobile/MobilePullToRefresh";
@@ -1241,6 +1242,7 @@ export default function App() {
 
   return (
     <PrivacyProvider>
+    <HandDrawnInkFilter />
     <PageAnchorProvider>
     <TopbarSubnavProvider>
     <div className="yunshu-shell flex min-h-svh bg-background" data-platform={devicePlatform} data-runtime={runtimeKind}>
@@ -1413,6 +1415,7 @@ export default function App() {
         </div>
       </aside>
       <div
+        data-inspector-docked={activeDockReserve > 0 ? "true" : undefined}
         className="ys-main-dock-aware flex min-w-0 flex-1 flex-col"
         style={activeDockReserve > 0 ? { paddingRight: `${activeDockReserve}px` } : undefined}
       >
@@ -1444,24 +1447,39 @@ export default function App() {
             </div>
           </div>
 
-          {/* 居中全局命令与搜索触发器 */}
-          <div className="app-titlebar-no-drag hidden min-w-0 flex-1 justify-center md:flex">
+          {/* 居中全局命令与搜索触发器（右侧并排检视打开时自动收窄为图标触发，防止挤压顶部二级页签） */}
+          <div
+            className={cn(
+              "app-titlebar-no-drag hidden min-w-0 justify-center md:flex",
+              dockedReservePx > 0 ? "shrink-0" : "flex-1",
+            )}
+          >
             <button
               type="button"
               data-testid="global-search-trigger"
+              aria-label="全局搜索"
               onClick={() => setSearchOpen(true)}
-              className="ys-spatial-command-pill flex h-9 w-full min-w-0 max-w-sm cursor-pointer items-center justify-between gap-2 rounded-full px-3.5 text-xs text-muted-foreground"
+              className={cn(
+                "ys-spatial-command-pill flex h-9 cursor-pointer items-center rounded-full text-xs text-muted-foreground",
+                dockedReservePx > 0
+                  ? "w-9 justify-center px-0"
+                  : "w-full min-w-0 max-w-sm justify-between gap-2 px-3.5",
+              )}
             >
               <span className="flex min-w-0 items-center gap-2 truncate">
                 <Search className="size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-                <span className="truncate">搜索账目、账户、Agent 或命令…</span>
+                {dockedReservePx <= 0 && (
+                  <span className="truncate">搜索账目、账户、Agent 或命令…</span>
+                )}
               </span>
-              <kbd
-                data-testid="topbar-search-kbd"
-                className="ys-kbd hidden shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] lg:inline-flex"
-              >
-                {searchShortcutLabel}
-              </kbd>
+              {dockedReservePx <= 0 && (
+                <kbd
+                  data-testid="topbar-search-kbd"
+                  className="ys-kbd hidden shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] lg:inline-flex"
+                >
+                  {searchShortcutLabel}
+                </kbd>
+              )}
             </button>
           </div>
 

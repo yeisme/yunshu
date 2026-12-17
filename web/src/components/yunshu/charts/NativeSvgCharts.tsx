@@ -293,6 +293,23 @@ function onActivateKey(e: KeyboardEvent, handler?: () => void) {
   }
 }
 
+export interface IsometricBar3DProps {
+  x: number; y: number; width: number; height: number; fill: string;
+  depth?: number; opacity?: number;
+}
+export function IsometricBar3D({ x, y, width, height, fill, depth = 5, opacity = 1 }: IsometricBar3DProps) {
+  const solid = width >= 6 && height >= 4;
+  const d = Math.min(depth, width / 3, height / 3);
+  if (!solid) return <rect x={safeCoord(x)} y={safeCoord(y)} width={safeCoord(width)} height={safeCoord(height)} fill={fill} opacity={opacity} rx={2} />;
+  return (
+    <g opacity={opacity} filter="url(#ys-handdrawn-ink)">
+      <rect x={safeCoord(x)} y={safeCoord(y + d)} width={safeCoord(width - d)} height={safeCoord(height - d)} fill={fill} />
+      <path d={`M ${safeCoord(x)} ${safeCoord(y + d)} L ${safeCoord(x + d)} ${safeCoord(y)} L ${safeCoord(x + width)} ${safeCoord(y)} L ${safeCoord(x + width - d)} ${safeCoord(y + d)} Z`} fill={`color-mix(in oklab, ${fill} 78%, var(--card))`} stroke="currentColor" strokeOpacity="0.28" />
+      <path d={`M ${safeCoord(x + width - d)} ${safeCoord(y + d)} L ${safeCoord(x + width)} ${safeCoord(y)} L ${safeCoord(x + width)} ${safeCoord(y + height - d)} L ${safeCoord(x + width - d)} ${safeCoord(y + height)} Z`} fill={`color-mix(in oklab, ${fill} 68%, var(--foreground))`} stroke="currentColor" strokeOpacity="0.28" />
+    </g>
+  );
+}
+
 // ============================================================================
 // 1. NativeAreaLineChart
 // ============================================================================
@@ -529,10 +546,9 @@ export function NativeAreaLineChart({
         onMouseLeave={() => setActiveIdx(null)}
       >
         <defs>
-          <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity={0.24} />
-            <stop offset="100%" stopColor={color} stopOpacity={0.02} />
-          </linearGradient>
+          <pattern id={`${areaGradId}-hatch`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(38)">
+            <path d="M0 0V6" stroke={color} strokeOpacity={0.18} strokeWidth="1" />
+          </pattern>
         </defs>
 
         {/* 水平网格与 Y 轴刻度 */}
@@ -578,7 +594,7 @@ export function NativeAreaLineChart({
         {showArea
           ? geometry.primaryPaths.map((seg, idx) =>
               seg.area ? (
-                <path key={`area-${idx}`} d={seg.area} fill={`url(#${areaGradId})`} />
+                <path key={`area-${idx}`} d={seg.area} fill={`url(#${areaGradId}-hatch)`} />
               ) : null,
             )
           : null}
@@ -595,6 +611,7 @@ export function NativeAreaLineChart({
               strokeDasharray="4 3"
               strokeLinecap="round"
               strokeLinejoin="round"
+              filter="url(#ys-handdrawn-ink)"
             />
           ) : null,
         )}
@@ -610,6 +627,7 @@ export function NativeAreaLineChart({
               strokeWidth={2.25}
               strokeLinecap="round"
               strokeLinejoin="round"
+              filter="url(#ys-handdrawn-ink)"
             />
           ) : null,
         )}
@@ -1043,14 +1061,16 @@ export function NativeBarChart({
                 fill={hoverIdx === idx ? "var(--muted)" : "transparent"}
                 fillOpacity={hoverIdx === idx ? 0.35 : 0}
               />
-              <rect
-                x={safeCoord(x)}
-                y={safeCoord(barY)}
-                width={safeCoord(barW)}
-                height={safeCoord(barH)}
-                rx={4}
-                fill={fill}
-              />
+              {barH > 0 ? (
+                <IsometricBar3D
+                  x={x}
+                  y={barY}
+                  width={barW}
+                  height={barH}
+                  fill={fill}
+                  depth={5}
+                />
+              ) : null}
               {isBroken ? (
                 <path
                   d={`M ${safeCoord(x - 1)} ${safeCoord(barY + 11)} l ${safeCoord(barW / 3)} -3 l ${safeCoord(barW / 3)} 5 l ${safeCoord(barW / 3 + 2)} -3`}

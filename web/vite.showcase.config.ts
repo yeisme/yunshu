@@ -56,7 +56,7 @@ export default defineConfig({
     tailwindcss(),
     showcaseEntry(),
   ],
-  resolve: { alias: { "@": path.resolve(web, "src") } },
+  resolve: { alias: [{ find: /^lucide-react$/, replacement: path.resolve(web, "src/components/yunshu/icons/index.ts") }, { find: "@", replacement: path.resolve(web, "src") }] },
   build: {
     outDir: "dist-pages",
     emptyOutDir: true,
@@ -70,6 +70,12 @@ export default defineConfig({
               name: "ui",
               test: /node_modules\/(@radix-ui|radix-ui|cmdk|lucide-react|simple-icons)\//,
               priority: 10,
+            },
+            {
+              // Shared by lazy routes without inflating the home entry chunk.
+              name: "showcase-fixtures",
+              test: /web[\\/]showcase[\\/]fixtures[\\/]/,
+              priority: 8,
             },
           ],
         },

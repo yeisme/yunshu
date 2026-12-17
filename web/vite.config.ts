@@ -28,7 +28,7 @@ const vendorChunks = [
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
-    alias: { "@": path.resolve(import.meta.dirname, "src") },
+    alias: [{ find: /^lucide-react$/, replacement: path.resolve(import.meta.dirname, "src/components/yunshu/icons/index.ts") }, { find: "@", replacement: path.resolve(import.meta.dirname, "src") }],
   },
   build: {
     rolldownOptions: {

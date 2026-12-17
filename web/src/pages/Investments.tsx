@@ -304,12 +304,12 @@ export default function InvestmentsPage() {
             </p>
           ) : (
             <div className="flex flex-col gap-3">
-              <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted">
+              <div className="ys-progress-track flex h-3 w-full overflow-hidden rounded-full bg-muted">
                 {summary.alloc.map((b) => (
                   <div
                     key={b.cls}
                     style={{ width: `${Math.max(4, Math.round(b.ratio * 100))}%` }}
-                    className={cn("h-full transition-all", ALLOC_BAR_COLORS[b.cls] ?? "bg-primary")}
+                    className={cn("ys-progress-fill h-full transition-all", ALLOC_BAR_COLORS[b.cls] ?? "bg-primary")}
                     title={`${b.label} ${percent(b.ratio, 1)}`}
                   />
                 ))}

@@ -19,6 +19,7 @@ import {
   CircleCheck,
   ClockAlert,
   Columns3,
+  Download,
   Ellipsis,
   Hash,
   Layers,
@@ -60,6 +61,7 @@ import {
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
+import { exportFilteredLedgerCsv } from "@/lib/ledger-export";
 
 const COLUMN_LABEL: Record<string, string> = {
   business_date: "日期",
@@ -278,6 +280,7 @@ export interface EntryLedgerTableProps {
   onVoid: (row: EntryRow) => void;
   onSplitTags?: (row: AppEntryRow) => void;
   onCreateClick?: () => void;
+  onExportFeedback?: (result: { ok: boolean; text: string; detail?: string }) => void;
 }
 
 /**
@@ -294,6 +297,7 @@ export function EntryLedgerTable({
   onVoid,
   onSplitTags,
   onCreateClick,
+  onExportFeedback,
 }: EntryLedgerTableProps) {
   const [sorting, setSorting] = useState<SortingState>([{ id: "business_date", desc: true }]);
   const [globalFilter, setGlobalFilter] = useState("");
@@ -305,6 +309,26 @@ export function EntryLedgerTable({
   const isMobile = useIsMobile();
   const query = ledgerTableQuery(scope, globalFilter, status, sorting[0]?.id, sorting[0]?.desc);
   const page = useLedgerPages(query, version, !grouped);
+  const [exporting, setExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState("");
+  const exportCsv = async () => {
+    if (exporting || page.loading || !page.data?.total) return;
+    setExporting(true);
+    try {
+      const result = await exportFilteredLedgerCsv(query, (request) => Ledger.queryEntriesPage(request));
+      const feedback = result.ok
+        ? { ok: true, text: `已导出 ${result.filename}`, detail: `共 ${result.count} 笔流水` }
+        : { ok: false, text: "当前筛选范围没有可导出的流水" };
+      setExportStatus(feedback.detail ? `${feedback.text}（${feedback.detail}）` : feedback.text);
+      onExportFeedback?.(feedback);
+    } catch (error) {
+      const feedback = { ok: false, text: "导出流水失败", detail: error instanceof Error ? error.message : "请稍后重试" };
+      setExportStatus(`${feedback.text}：${feedback.detail}`);
+      onExportFeedback?.(feedback);
+    } finally {
+      setExporting(false);
+    }
+  };
   const needGroups = grouped && Boolean(query.keyword || query.status);
   const groupSummary = useLedgerRead(needGroups ? JSON.stringify([version, query]) : null, () => Ledger.entriesSummary(query));
   const groupData = (needGroups ? groupSummary.data : summary)?.groups;
@@ -523,11 +547,13 @@ export function EntryLedgerTable({
     const open = () => onInspect(entry);
     const focused = focusedEntryId === entry.entry_id;
     const common = { tabIndex: focusId === entry.entry_id ? 0 : -1, onFocus: () => setActiveId(entry.entry_id), onKeyDown: (e: KeyboardEvent<HTMLElement>) => onRowKey(e, open) };
-    if (isMobile) return <PhoneEntryRow key={row.id} row={row} focused={focused} {...common} onOpen={open} />;
     const selected = selectedId === entry.entry_id;
+    if (isMobile) return <PhoneEntryRow key={row.id} row={row} focused={focused || selected} {...common} onOpen={open} />;
     return <TableRow key={row.id} data-row data-entry-id={entry.entry_id} data-vim-focused={focused || undefined}
+      data-selected={selected ? "true" : undefined}
       {...common} onClick={open} aria-selected={selected} data-state={selected ? "selected" : undefined}
-      className={cn("group h-11 cursor-pointer focus-visible:bg-muted/50 [&[data-state=selected]>td:first-child]:shadow-[inset_2px_0_0_var(--ring)]",
+      className={cn("group h-11 cursor-pointer focus-visible:bg-muted/50 [&[data-state=selected]>td:first-child]:shadow-[inset_3px_0_0_var(--primary)]",
+        selected && "ys-selected-table-row",
         focused && "bg-muted/65 outline-1 -outline-offset-1 outline-ring/70 [&>td:first-child]:shadow-[inset_2px_0_0_var(--ring)]")}>
       {row.getVisibleCells().map(cell => <TableCell key={cell.id} className={cn("py-1.5", (cell.column.columnDef.meta as { align?: string })?.align === "right" && "text-right")}>
         {flexRender(cell.column.columnDef.cell, cell.getContext())}
@@ -593,6 +619,12 @@ export function EntryLedgerTable({
       按分类分组
     </Button>
   );
+  const exportButton = (
+    <Button type="button" size={isMobile ? "lg" : "sm"} variant="outline" disabled={exporting || page.loading || !page.data?.total} onClick={() => void exportCsv()} data-testid="ledger-export-filtered-btn" className={isMobile ? "h-10 shrink-0" : undefined}>
+      <Download className="size-4" strokeWidth={1.75} aria-hidden="true" />
+      {exporting ? "导出中…" : "导出"}
+    </Button>
+  );
 
   const sortValue = sorting[0] ? `${sorting[0].id}:${sorting[0].desc ? "desc" : "asc"}` : "";
 
@@ -640,6 +672,7 @@ export function EntryLedgerTable({
               </SelectContent>
             </Select>
             {groupButton}
+            {exportButton}
           </div>
         </div>
       ) : (
@@ -660,6 +693,7 @@ export function EntryLedgerTable({
           </div>
           {statusToggle}
           {groupButton}
+          {exportButton}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button type="button" size="sm" variant="outline" aria-label="选择显示的列">
@@ -684,6 +718,7 @@ export function EntryLedgerTable({
           </DropdownMenu>
         </div>
       )}
+      <span className="sr-only" role="status" aria-live="polite">{exportStatus}</span>
 
       {error ? <LoadError error={error} onRetry={grouped ? groupSummary.reload : page.reload} /> :
         !content?.length && loading ? <p role="status" className="text-sm text-muted-foreground">正在读取流水…</p> : !content?.length ? (

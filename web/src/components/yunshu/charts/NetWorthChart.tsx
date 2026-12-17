@@ -1,10 +1,11 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { Camera, Layers, TrendingDown, TrendingUp } from "lucide-react";
+import { Camera, Landmark, Layers, TrendingDown, TrendingUp } from "lucide-react";
 import type { AttachmentItem, NetWorthPoint } from "@/mygo";
 import { money } from "@/lib/format";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { EvidenceGallery, listEntityEvidence } from "@/components/yunshu/evidence";
 import {
   applyNetWorthBasis,
@@ -272,6 +273,7 @@ export function NetWorthChart({
     <ChartDetailSheet
       open={checkinInspectPoint != null}
       onClose={() => setCheckinInspectPoint(null)}
+      headerLeading={<YunshuIcon icon={Landmark} tone="positive" size="lg" decorative />}
       title={`净值盘点快照 · ${checkinInspectPoint?.d ?? ""}`}
       subtitle="估值快照构成与关联盘点凭据"
       evidence={

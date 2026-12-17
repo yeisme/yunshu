@@ -51,7 +51,9 @@ import { AllocationCompare } from "@/components/yunshu/charts/BalanceCharts";
 import { NetWorthBridgeChart } from "@/components/yunshu/charts/NetWorthBridgeChart";
 import { Section } from "@/components/yunshu/Section";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { ValuationCheckinSheet } from "@/components/yunshu/ValuationCheckinSheet";
+import { cn } from "@/lib/utils";
 import {
   ASSET_CLASS_LABEL,
   AccountReconcileDialog,
@@ -98,14 +100,19 @@ const LIAB_ICON: Record<string, LucideIcon> = {
 const ROW_BTN =
   "flex min-h-14 w-full items-start gap-3 py-3 text-left transition-colors active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset";
 
-function AssetRow({ a, onOpen }: { a: AssetValuation; onOpen: () => void }) {
+function AssetRow({ a, selected = false, onOpen }: { a: AssetValuation; selected?: boolean; onOpen: () => void }) {
   const Icon = ASSET_ICON[a.asset_class] ?? ICONS.asset.cash;
   const isForeign = Boolean(a.currency && a.currency !== "CNY");
   const isFxUnavailable = isForeign && a.valuation_status === "unavailable";
 
   return (
     <li>
-      <button type="button" onClick={onOpen} className={ROW_BTN}>
+      <button
+        type="button"
+        onClick={onOpen}
+        data-selected={selected ? "true" : undefined}
+        className={cn(ROW_BTN, selected && "ys-selected-row rounded-lg px-2")}
+      >
         <EntityAvatar
           entityType="asset"
           entityId={a.asset_id}
@@ -118,6 +125,11 @@ function AssetRow({ a, onOpen }: { a: AssetValuation; onOpen: () => void }) {
           <span className="flex items-baseline justify-between gap-3">
             <span className="flex min-w-0 items-center gap-1.5">
               <span className="truncate text-sm font-medium">{a.name}</span>
+              {selected && (
+                <Badge variant="secondary" className="h-4 shrink-0 px-1.5 text-[10px] font-medium">
+                  检视中
+                </Badge>
+              )}
               {isForeign && (
                 <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-mono text-[11px]">
                   {a.currency}
@@ -170,7 +182,7 @@ function isLiabilityFxMissing(l: Liability): boolean {
   );
 }
 
-function LiabilityRow({ l, onOpen }: { l: Liability; onOpen: () => void }) {
+function LiabilityRow({ l, selected = false, onOpen }: { l: Liability; selected?: boolean; onOpen: () => void }) {
   const LiabilityIcon = LIAB_ICON[l.type] ?? ICONS.liability.other;
   const unlinked = l.link_status === "unlinked";
   const isForeign = Boolean(l.currency && l.currency !== "CNY");
@@ -179,7 +191,12 @@ function LiabilityRow({ l, onOpen }: { l: Liability; onOpen: () => void }) {
 
   return (
     <li>
-      <button type="button" onClick={onOpen} className={ROW_BTN}>
+      <button
+        type="button"
+        onClick={onOpen}
+        data-selected={selected ? "true" : undefined}
+        className={cn(ROW_BTN, selected && "ys-selected-row rounded-lg px-2")}
+      >
         <EntityAvatar
           entityType="liability"
           entityId={l.liability_id}
@@ -192,6 +209,11 @@ function LiabilityRow({ l, onOpen }: { l: Liability; onOpen: () => void }) {
           <span className="flex items-baseline justify-between gap-3">
             <span className="flex min-w-0 items-center gap-1.5">
               <span className="truncate text-sm font-medium">{l.name}</span>
+              {selected && (
+                <Badge variant="secondary" className="h-4 shrink-0 px-1.5 text-[10px] font-medium">
+                  检视中
+                </Badge>
+              )}
               {isForeign && (
                 <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-mono text-[11px]">
                   {l.currency}
@@ -264,6 +286,8 @@ export default function AssetsLiabilitiesPage() {
   const cardSize = isMobile ? "sm" : "default";
 
   const [drill, setDrill] = useState<{
+    selectedKey?: string;
+    headerLeading?: ReactNode;
     title: string;
     subtitle: string;
     body: ReactNode;
@@ -355,7 +379,10 @@ export default function AssetsLiabilitiesPage() {
 
   const openAssetDetail = (asset: AssetValuation) => {
     const isForeign = Boolean(asset.currency && asset.currency !== "CNY");
+    const AssetIcon = ASSET_ICON[asset.asset_class] ?? ICONS.asset.cash;
     setDrill({
+      selectedKey: `asset:${asset.asset_id}`,
+      headerLeading: <YunshuIcon icon={AssetIcon} tone="positive" size="lg" decorative />,
       title: `资产估值 · ${asset.name}`,
       subtitle: `${ASSET_CLASS_LABEL[asset.asset_class] ?? asset.asset_class} · ${asset.liquidity}`,
       body: (
@@ -449,7 +476,10 @@ export default function AssetsLiabilitiesPage() {
   const openLiabilityDetail = (liab: Liability) => {
     const isForeign = Boolean(liab.currency && liab.currency !== "CNY");
     const fxMissing = isLiabilityFxMissing(liab);
+    const LiabilityIcon = LIAB_ICON[liab.type] ?? ICONS.liability.other;
     setDrill({
+      selectedKey: `liability:${liab.liability_id}`,
+      headerLeading: <YunshuIcon icon={LiabilityIcon} tone="warning" size="lg" decorative />,
       title: `负债明细 · ${liab.name}`,
       subtitle: LIABILITY_TYPE_LABEL[liab.type] ?? liab.type,
       body: (
@@ -689,7 +719,7 @@ export default function AssetsLiabilitiesPage() {
             </div>
           )}
 
-          <div className="grid gap-4 xl:grid-cols-3">
+          <div className="ys-dock-stack-grid grid gap-4 xl:grid-cols-3">
             <Section
               anchorId="balance-trend"
               size={cardSize}
@@ -706,6 +736,8 @@ export default function AssetsLiabilitiesPage() {
                     const point = s.net_worth_series.at(-1);
                     const prev = s.net_worth_series.at(-2);
                     setDrill({
+                      selectedKey: "snapshot",
+                      headerLeading: <YunshuIcon icon={Landmark} tone="accent" size="lg" decorative />,
                       title: `净值快照 · ${point?.d ?? "未知月份"}`,
                       subtitle: "资产负债快照与环比归因",
                       body: point ? (
@@ -916,7 +948,12 @@ export default function AssetsLiabilitiesPage() {
           ) : isMobile ? (
             <ul role="list" aria-label="资产清单" data-testid="balance-assets-list" className="flex flex-col divide-y divide-border">
               {s.assets.map((a) => (
-                <AssetRow key={a.asset_id} a={a} onOpen={() => openAssetDetail(a)} />
+                <AssetRow
+                  key={a.asset_id}
+                  a={a}
+                  selected={drill?.selectedKey === `asset:${a.asset_id}`}
+                  onOpen={() => openAssetDetail(a)}
+                />
               ))}
             </ul>
           ) : (
@@ -934,10 +971,12 @@ export default function AssetsLiabilitiesPage() {
                   const Icon = ASSET_ICON[a.asset_class] ?? ICONS.asset.cash;
                   const isForeign = Boolean(a.currency && a.currency !== "CNY");
                   const isFxUnavailable = isForeign && a.valuation_status === "unavailable";
+                  const isSelected = drill?.selectedKey === `asset:${a.asset_id}`;
                   return (
                     <TableRow
                       key={a.asset_id}
                       tabIndex={0}
+                      data-selected={isSelected ? "true" : undefined}
                       onClick={() => openAssetDetail(a)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
@@ -945,7 +984,10 @@ export default function AssetsLiabilitiesPage() {
                           openAssetDetail(a);
                         }
                       }}
-                      className="h-11 cursor-pointer transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+                      className={cn(
+                        "h-11 cursor-pointer transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+                        isSelected && "ys-selected-table-row",
+                      )}
                     >
                       <TableCell className="max-w-48 font-medium whitespace-normal">
                         <div className="flex items-start gap-2">
@@ -961,6 +1003,11 @@ export default function AssetsLiabilitiesPage() {
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span>{a.name}</span>
+                              {isSelected && (
+                                <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-medium">
+                                  检视中
+                                </Badge>
+                              )}
                               {isForeign && (
                                 <Badge variant="outline" className="h-4 px-1 font-mono text-[11px] font-normal">
                                   {a.currency}
@@ -1040,7 +1087,12 @@ export default function AssetsLiabilitiesPage() {
           ) : isMobile ? (
             <ul role="list" aria-label="负债清单" data-testid="balance-liabilities-list" className="flex flex-col divide-y divide-border">
               {s.liabilities.map((l) => (
-                <LiabilityRow key={l.liability_id} l={l} onOpen={() => openLiabilityDetail(l)} />
+                <LiabilityRow
+                  key={l.liability_id}
+                  l={l}
+                  selected={drill?.selectedKey === `liability:${l.liability_id}`}
+                  onOpen={() => openLiabilityDetail(l)}
+                />
               ))}
             </ul>
           ) : (
@@ -1057,10 +1109,12 @@ export default function AssetsLiabilitiesPage() {
                 {s.liabilities.map((l) => {
                   const LiabilityIcon = LIAB_ICON[l.type] ?? ICONS.liability.other;
                   const isForeign = Boolean(l.currency && l.currency !== "CNY");
+                  const isSelected = drill?.selectedKey === `liability:${l.liability_id}`;
                   return (
                     <TableRow
                       key={l.liability_id}
                       tabIndex={0}
+                      data-selected={isSelected ? "true" : undefined}
                       onClick={() => openLiabilityDetail(l)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
@@ -1068,7 +1122,10 @@ export default function AssetsLiabilitiesPage() {
                           openLiabilityDetail(l);
                         }
                       }}
-                      className="h-11 cursor-pointer transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+                      className={cn(
+                        "h-11 cursor-pointer transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+                        isSelected && "ys-selected-table-row",
+                      )}
                     >
                       <TableCell className="max-w-48 font-medium whitespace-normal">
                         <div className="flex items-start gap-2">
@@ -1084,6 +1141,11 @@ export default function AssetsLiabilitiesPage() {
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span>{l.name}</span>
+                              {isSelected && (
+                                <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-medium">
+                                  检视中
+                                </Badge>
+                              )}
                               {isForeign && (
                                 <Badge variant="outline" className="h-4 px-1 font-mono text-[11px] font-normal">
                                   {l.currency}
@@ -1135,10 +1197,52 @@ export default function AssetsLiabilitiesPage() {
       <ChartDetailSheet
         open={drill != null}
         onClose={() => setDrill(null)}
+        headerLeading={drill?.headerLeading}
         title={drill?.title ?? ""}
         subtitle={drill?.subtitle}
         evidence={drill?.evidence}
         actions={drill?.actions}
+        navigation={(() => {
+          if (drill?.selectedKey?.startsWith("asset:") && s.assets.length > 1) {
+            const idx = s.assets.findIndex((a) => `asset:${a.asset_id}` === drill.selectedKey);
+            if (idx >= 0) {
+              return {
+                index: idx,
+                total: s.assets.length,
+                prevLabel: "上一项资产",
+                nextLabel: "下一项资产",
+                onPrev: () => {
+                  const prev = s.assets[idx - 1];
+                  if (prev) openAssetDetail(prev);
+                },
+                onNext: () => {
+                  const next = s.assets[idx + 1];
+                  if (next) openAssetDetail(next);
+                },
+              };
+            }
+          }
+          if (drill?.selectedKey?.startsWith("liability:") && s.liabilities.length > 1) {
+            const idx = s.liabilities.findIndex((l) => `liability:${l.liability_id}` === drill.selectedKey);
+            if (idx >= 0) {
+              return {
+                index: idx,
+                total: s.liabilities.length,
+                prevLabel: "上一项负债",
+                nextLabel: "下一项负债",
+                onPrev: () => {
+                  const prev = s.liabilities[idx - 1];
+                  if (prev) openLiabilityDetail(prev);
+                },
+                onNext: () => {
+                  const next = s.liabilities[idx + 1];
+                  if (next) openLiabilityDetail(next);
+                },
+              };
+            }
+          }
+          return undefined;
+        })()}
       >
         {drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}
       </ChartDetailSheet>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, ArrowRightLeft, Check, ChevronRight, Clock3, FileUp, ListChecks, Minus, Plus, RefreshCw, TrendingDown, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
+import { AlertCircle, ArrowRightLeft, CalendarDays, Check, ChevronRight, Clock3, FileUp, ListChecks, Minus, Plus, RefreshCw, TrendingDown, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
@@ -9,6 +9,7 @@ import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { AnimatedAmount, useExitGhosts } from "@/components/yunshu/motion";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { CashflowRunwayStrip } from "@/components/yunshu/CashflowRunwayStrip";
 import { BudgetProgressStrip, readBudgetStatus } from "@/components/yunshu/budget/BudgetProgressStrip";
 import { NativeAreaLineChart, type AreaLinePoint } from "@/components/yunshu/charts/NativeSvgCharts";
@@ -961,12 +962,14 @@ function PendingQueuePanel({
   statusFor,
   state,
   asOf,
+  selectedEntryId = null,
   onSelect,
 }: {
   pending: ReviewPayload | null;
   statusFor: (id: string) => string | undefined;
   state: TodayState;
   asOf?: string;
+  selectedEntryId?: string | null;
   onSelect: (row: EntryRow) => void;
 }) {
   const empty = pending == null || pending.cleared || pending.items.length === 0;
@@ -1018,18 +1021,25 @@ function PendingQueuePanel({
               </p>
             )}
           <div className="divide-y divide-border">
-          {pending.items.slice(0, 5).map((item) => (
+          {pending.items.slice(0, 5).map((item) => {
+            const isSelected = selectedEntryId === item.entry_id;
+            return (
             <button
               type="button"
               key={item.entry_id}
               data-testid="today-entry-row"
               data-ghost-key={item.entry_id}
+              data-selected={isSelected ? "true" : undefined}
+              aria-current={isSelected ? "true" : undefined}
               onClick={() => onSelect(item)}
-              className="today-entry-row ys-receipt flex min-h-11 w-full items-center gap-2.5 px-1.5 py-1.5 text-left"
+              className={cn(
+                "today-entry-row ys-receipt flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-all",
+                isSelected && "ys-selected-row",
+              )}
             >
               <BrandIcon merchant={item.merchant_name} categoryId={item.category_id} size="sm" />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm">{item.merchant_name ?? "未知商户"}</p>
+                <p className={cn("truncate text-sm", isSelected && "font-semibold text-primary")}>{item.merchant_name ?? "未知商户"}</p>
                 <p className="num text-xs text-muted-foreground">{railDate(item.business_date, asOfDate)}</p>
               </div>
               {/* 与「最近账目」同序：状态在前、金额贴右缘，两列金额共用一条右对齐线 */}
@@ -1042,7 +1052,8 @@ function PendingQueuePanel({
                 className="min-w-20 text-sm tabular-nums"
               />
             </button>
-          ))}
+          );
+          })}
           </div>
         </>
       )}
@@ -1054,10 +1065,12 @@ function PendingQueuePanel({
 function RecentEntries({
   rows,
   state,
+  selectedEntryId = null,
   onSelect,
 }: {
   rows: EntryRow[];
   state: TodayState;
+  selectedEntryId?: string | null;
   onSelect: (row: EntryRow) => void;
 }) {
   return (
@@ -1087,17 +1100,24 @@ function RecentEntries({
         />
       ) : (
         <div className="divide-y divide-border">
-          {rows.slice(0, 8).map((row) => (
+          {rows.slice(0, 8).map((row) => {
+            const isSelected = selectedEntryId === row.entry_id;
+            return (
             <button
               type="button"
               key={row.entry_id}
               data-testid="today-entry-row"
+              data-selected={isSelected ? "true" : undefined}
+              aria-current={isSelected ? "true" : undefined}
               onClick={() => onSelect(row)}
-              className="today-entry-row flex min-h-11 w-full items-center gap-2.5 px-1.5 py-2 text-left"
+              className={cn(
+                "today-entry-row flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-all",
+                isSelected && "ys-selected-row",
+              )}
             >
               <BrandIcon merchant={row.merchant_name} categoryId={row.category_id} size="sm" />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{row.merchant_name ?? "未知商户"}</p>
+                <p className={cn("truncate text-sm font-medium", isSelected && "text-primary font-semibold")}>{row.merchant_name ?? "未知商户"}</p>
                 <p className="num truncate text-xs text-muted-foreground">
                   {row.category_name} · {mmdd(row.business_date)} {timeHM(row.occurred_at)}
                 </p>
@@ -1116,7 +1136,8 @@ function RecentEntries({
                 className="min-w-20 text-sm font-medium tabular-nums"
               />
             </button>
-          ))}
+          );
+          })}
         </div>
       )}
     </section>
@@ -1497,13 +1518,13 @@ export default function TodayPage() {
             horizonDays={cashflowHorizon}
             onChangeHorizon={setCashflowHorizon}
           />
-          <RecentEntries rows={recentRows} state={state} onSelect={openEntryDetail} />
+          <RecentEntries rows={recentRows} state={state} selectedEntryId={inspectTarget?.entry_id ?? null} onSelect={openEntryDetail} />
         </div>
         {/* 分栏内边距与竖向发丝线由 .today-main / .today-side（style.css，非 layer）统一给出，此处不再叠同名工具类 */}
         <aside id="today-todo" className="today-side !gap-0 min-w-0 scroll-mt-28 divide-y divide-border max-md:scroll-mt-24">
           <RightRailSummary state={state} coverage={coverage} asOf={asOf} />
           <CoverageRing coverage={coverage} state={state} asOf={asOf} missingRanges={missingRanges} reducedMotion={reducedMotion} />
-          <PendingQueuePanel key={info?.dataset} pending={mergedData?.pending ?? null} statusFor={receiptStatus} state={state} asOf={asOf} onSelect={openEntryDetail} />
+          <PendingQueuePanel key={info?.dataset} pending={mergedData?.pending ?? null} statusFor={receiptStatus} state={state} asOf={asOf} selectedEntryId={inspectTarget?.entry_id ?? null} onSelect={openEntryDetail} />
         </aside>
       </div>
       {history.error && <Button variant="outline" onClick={history.reload}>读取账本失败 · 重试</Button>}
@@ -1555,6 +1576,7 @@ export default function TodayPage() {
       <ChartDetailSheet
         open={detail != null}
         onClose={() => setDetail(null)}
+        headerLeading={<YunshuIcon icon={CalendarDays} tone="accent" size="lg" decorative />}
         title={detail?.title ?? ""}
         subtitle={dayPage.data && detail ? (dayRows.length ? dayRows.length + " 笔记录 · " : "") + (detail.isGapDay ? "部分来源未覆盖" : "来源覆盖完整") : undefined}
         evidence={detail?.evidence}

@@ -709,6 +709,7 @@ export default function CategoriesPage({
               <CategoryStructureChart
                 suite={suite}
                 mode={structureMode}
+                selectedCategoryId={drillCategoryId}
                 onSelectCategory={(cid) => setDrillCategoryId(cid)}
               />
             </Section>

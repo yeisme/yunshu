@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from "react";
 import { ChevronLeft, ChevronRight, OctagonAlert } from "lucide-react";
 import { AnimatedAmount } from "@/components/yunshu/motion";
 import { resolveBrandCardRecipe, type BrandCardRecipe } from "@/lib/brand-cards";
@@ -483,6 +483,12 @@ export function SubscriptionTicketDeck({
   const fan = useRef<HTMLDivElement>(null);
   const step = useRef(86);
   const focusAfter = useRef(false);
+  const prevSelectedRef = useRef(selected);
+  const switchDir: "next" | "prev" | null =
+    selected > prevSelectedRef.current ? "next" : selected < prevSelectedRef.current ? "prev" : null;
+  useEffect(() => {
+    prevSelectedRef.current = selected;
+  }, [selected]);
   const { masked } = usePrivacy();
   const mode = useMotionMode();
   const gesture = useScrubGesture(channel, "index", selected, onCommit, () => step.current);
@@ -629,11 +635,14 @@ export function SubscriptionTicketDeck({
             className: cn(
               "ys-deck-card ys-ticket-card ys-ticket-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
               center && "ys-ticket-card-center",
+              center && switchDir === "next" && "ys-deck-arrive-next",
+              center && switchDir === "prev" && "ys-deck-arrive-prev",
             ),
             "data-offset": f,
             "data-index": i,
             "data-side": f < 0 ? "left" : f > 0 ? "right" : "center",
             "data-peek": Math.abs(f) >= 1 && Math.abs(f) <= 2 ? "true" : "false",
+            "data-switch-dir": center && switchDir ? switchDir : undefined,
             style: {
               transform: fanStageCssTransform3D(f, FAN_STAGE_DESKTOP),
               opacity: pose.opacity,

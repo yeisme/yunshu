@@ -132,8 +132,12 @@ export function classifySafeToSpendTone(safe: SafeToSpend | null | undefined, en
 
 const UNAVAILABLE_CAUSE_LABEL: Record<string, string> = {
   missing_anchor: "尚未录入账户余额",
+  missing_balance_anchor: "尚未录入账户余额",
+  no_balance_anchor: "尚未录入账户余额",
   stale_anchor: "账户余额已过期",
+  stale_balance_anchor: "账户余额已过期",
   mixed_currency: "包含多币种账户，暂不合并估算",
+  insufficient_history: "历史账目不足，暂不推演",
 };
 
 export function describeSafeToSpendState(safe: SafeToSpend | null | undefined): string {
