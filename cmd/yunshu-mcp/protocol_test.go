@@ -26,16 +26,16 @@ func TestNewServerNilClockDefaultsToShanghai(t *testing.T) {
 		t.Fatalf("NewServer with nil clock: %v", err)
 	}
 
-	got := srv.clock()
+	got := srv.Clock()()
 	if got.Location().String() != model.Shanghai.String() {
-		t.Fatalf("srv.clock() location = %q, want %q", got.Location().String(), model.Shanghai.String())
+		t.Fatalf("srv.Clock() location = %q, want %q", got.Location().String(), model.Shanghai.String())
 	}
 	_, offset := got.Zone()
 	if offset != 8*3600 {
-		t.Fatalf("srv.clock() zone offset = %d, want %d", offset, 8*3600)
+		t.Fatalf("srv.Clock() zone offset = %d, want %d", offset, 8*3600)
 	}
-	if srv.now().Location().String() != model.Shanghai.String() {
-		t.Fatalf("srv.now() location = %q, want %q", srv.now().Location().String(), model.Shanghai.String())
+	if srv.Now().Location().String() != model.Shanghai.String() {
+		t.Fatalf("srv.Now() location = %q, want %q", srv.Now().Location().String(), model.Shanghai.String())
 	}
 
 	// Verify an end-to-end tool call with nil clock emits Asia/Shanghai timestamps.

@@ -13,9 +13,15 @@ import (
 	"time"
 
 	"yunshu/internal/app"
+	"yunshu/internal/mcpserver"
+	"yunshu/internal/model"
 	"yunshu/internal/obs"
 	"yunshu/internal/store"
 )
+
+func defaultShanghaiClock() time.Time {
+	return time.Now().In(model.Shanghai)
+}
 
 func defaultDBPath() (string, error) {
 	if env := strings.TrimSpace(os.Getenv("YUNSHU_DB")); env != "" {
@@ -61,6 +67,17 @@ func parseCSVList(raw string) []string {
 	return out
 }
 
+func NewServer(a *app.App, policy mcpserver.Policy, clock func() time.Time) (*mcpserver.Server, error) {
+	return NewServerWithOptions(a, policy, clock, mcpserver.ServerOptions{})
+}
+
+func NewServerWithOptions(a *app.App, policy mcpserver.Policy, clock func() time.Time, opts mcpserver.ServerOptions) (*mcpserver.Server, error) {
+	if clock == nil {
+		clock = defaultShanghaiClock
+	}
+	return mcpserver.NewServerWithOptions(a, policy, clock, opts)
+}
+
 func main() {
 	var dbPath, role, scopes, actorID, transportMode, tokenEnv, logLevel, backupDir string
 	var allowedAccounts, allowedSubscriptions, allowedAnomalies string
@@ -75,7 +92,7 @@ func main() {
 	fs.StringVar(&scopes, "scopes", "R,D,C", "comma-separated permission levels (R,D,C)")
 	fs.StringVar(&actorID, "actor-id", "mcp-agent", "agent actor_id recorded in audit_events")
 	fs.StringVar(&tokenEnv, "token-env", "", "environment variable containing a Yunshu agent token")
-	fs.StringVar(&transportMode, "transport-mode", "local_stdio", "transport boundary: local_stdio|loopback|remote")
+	fs.StringVar(&transportMode, "transport-mode", mcpserver.TransportModeLocalStdio, "transport boundary: local_stdio|loopback|remote|remote_scoped")
 	fs.StringVar(&allowedAccounts, "allowed-accounts", "", "optional comma-separated account_ids")
 	fs.StringVar(&allowedSubscriptions, "allowed-subscriptions", "", "optional comma-separated subscription_ids")
 	fs.StringVar(&allowedAnomalies, "allowed-anomalies", "", "optional comma-separated anomaly case_ids")
@@ -118,10 +135,10 @@ func main() {
 		fmt.Fprintf(os.Stderr, "yunshu-mcp: %v\n", err)
 		os.Exit(2)
 	}
-	basePolicy := Policy{
+	basePolicy := mcpserver.Policy{
 		Role:          strings.ToLower(strings.TrimSpace(role)),
 		AllowedLevels: allowedLevels,
-		ResourceScope: ResourceScope{
+		ResourceScope: mcpserver.ResourceScope{
 			AccountIDs:      parseCSVList(allowedAccounts),
 			SubscriptionIDs: parseCSVList(allowedSubscriptions),
 			AnomalyIDs:      parseCSVList(allowedAnomalies),
@@ -130,7 +147,7 @@ func main() {
 		AllowSensitive: allowSensitive,
 		ActorID:        strings.TrimSpace(actorID),
 	}
-	policy, _, authErr := resolveMCPPolicy("", basePolicy, rawToken, requireAuth, time.Now().UTC())
+	policy, _, authErr := mcpserver.ResolveMCPPolicy("", basePolicy, rawToken, requireAuth, time.Now().UTC())
 	if authErr != nil {
 		fmt.Fprintf(os.Stderr, "yunshu-mcp: authentication failed: %v\n", authErr)
 		os.Exit(3)
@@ -165,7 +182,7 @@ func main() {
 	a := app.New(st, app.WithClock(time.Now), app.WithLogger(obs.Default().Logger("mcp")), app.WithConfig(app.Config{
 		DefaultCurrency: "CNY", DefaultEntrypoint: "mcp", DefaultActorType: "agent", DefaultActorID: policy.ActorID,
 	}))
-	srv, err := NewServerWithOptions(a, policy, nil, ServerOptions{Store: st, DBPath: dbPath, BackupDir: backupDir})
+	srv, err := NewServerWithOptions(a, policy, nil, mcpserver.ServerOptions{Store: st, DBPath: dbPath, BackupDir: backupDir})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "yunshu-mcp: init server: %v\n", err)
 		os.Exit(2)
@@ -188,9 +205,9 @@ func runIssueConfirmToken(dbPath, action, target string, expectedRev int, humanA
 	}))
 	var tok app.ConfirmationToken
 	var tokErr error
-	if financeTool(action) {
+	if mcpserver.FinanceTool(action) {
 		var request any
-		request, tokErr = financeRequest(action, json.RawMessage(target))
+		request, tokErr = mcpserver.FinanceRequest(action, json.RawMessage(target))
 		if tokErr == nil && expectedRev != 1 {
 			tokErr = app.NewError(app.CodeInvalidArgument, false, "新请求的 expected_revision 必须为 1")
 		}

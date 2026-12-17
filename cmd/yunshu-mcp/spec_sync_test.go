@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"yunshu/internal/mcpserver"
 )
 
 func specToolCatalog(t *testing.T) map[string]string {
@@ -45,8 +47,8 @@ func TestSpecToolCatalogMatchesCode(t *testing.T) {
 		want[name] = level
 	}
 	got := map[string]string{}
-	for _, tool := range allRegisteredTools() {
-		got[tool.def.Name] = tool.def.Annotations.PermissionLevel
+	for _, tool := range mcpserver.AllToolDefinitions() {
+		got[tool.Name] = tool.Annotations.PermissionLevel
 	}
 	if len(want) != len(got) {
 		t.Fatalf("spec/code tool count differs: spec=%d code=%d spec=%v code=%v", len(want), len(got), want, got)

@@ -1,4 +1,4 @@
-package main
+package mcpserver
 
 import (
 	"bytes"
@@ -16,7 +16,10 @@ import (
 	"yunshu/internal/model"
 )
 
-const jsonSchemaDraft202012 = "https://json-schema.org/draft/2020-12/schema"
+const (
+	JSONSchemaDraft202012 = "https://json-schema.org/draft/2020-12/schema"
+	jsonSchemaDraft202012 = JSONSchemaDraft202012
+)
 
 type ToolAnnotations struct {
 	Title             string `json:"title,omitempty"`
@@ -38,7 +41,7 @@ type ToolDefinition struct {
 type registeredTool struct {
 	def       ToolDefinition
 	ownerOnly bool
-	handler   func(ctx context.Context, s *Server, rawArgs json.RawMessage) callToolResult
+	handler   func(ctx context.Context, s *Server, rawArgs json.RawMessage) CallToolResult
 }
 
 type UntrustedText struct {
@@ -48,17 +51,21 @@ type UntrustedText struct {
 	Value     string `json:"value"`
 }
 
-func markUntrusted(source, value string) UntrustedText {
+func MarkUntrusted(source, value string) UntrustedText {
 	return UntrustedText{Kind: "untrusted_text", Untrusted: true, Source: source, Value: value}
 }
 
-func markUntrustedPtr(source string, p *string) *UntrustedText {
+func MarkUntrustedPtr(source string, p *string) *UntrustedText {
 	if p == nil {
 		return nil
 	}
-	u := markUntrusted(source, *p)
+	u := MarkUntrusted(source, *p)
 	return &u
 }
+
+func markUntrusted(source, value string) UntrustedText { return MarkUntrusted(source, value) }
+
+func markUntrustedPtr(source string, p *string) *UntrustedText { return MarkUntrustedPtr(source, p) }
 
 func parseStrictInt64Token(key string, raw json.RawMessage) (int64, error) {
 	tok := strings.TrimSpace(string(raw))
@@ -144,6 +151,7 @@ func sStr(desc ...string) M {
 	}
 	return m
 }
+
 func sStrLen(minL, maxL int, desc ...string) M {
 	m := sStr(desc...)
 	if minL > 0 {
@@ -154,11 +162,13 @@ func sStrLen(minL, maxL int, desc ...string) M {
 	}
 	return m
 }
+
 func sPat(pattern string, desc ...string) M {
 	m := sStr(desc...)
 	m["pattern"] = pattern
 	return m
 }
+
 func sEnum(vals ...string) M    { return M{"type": "string", "enum": vals} }
 func sInt(minV, maxV int) M     { return M{"type": "integer", "minimum": minV, "maximum": maxV} }
 func sIntMin(minV int) M        { return M{"type": "integer", "minimum": minV} }
@@ -175,12 +185,15 @@ func sArr(items M, minI ...int) M {
 func readAnnotations(title string) ToolAnnotations {
 	return ToolAnnotations{Title: title, ReadOnlyHint: true, IdempotentHint: true, PermissionLevel: "R"}
 }
+
 func writeDAnnotations(title string, openWorld bool) ToolAnnotations {
 	return ToolAnnotations{Title: title, OpenWorldHint: openWorld, PermissionLevel: "D", HumanConfirmation: true}
 }
+
 func writeDIdem(title string) ToolAnnotations {
 	return ToolAnnotations{Title: title, IdempotentHint: true, PermissionLevel: "D", HumanConfirmation: true}
 }
+
 func writeCAnnotations(title string, destructive bool) ToolAnnotations {
 	return ToolAnnotations{Title: title, DestructiveHint: destructive, PermissionLevel: "C", HumanConfirmation: true}
 }
@@ -208,7 +221,7 @@ func regTool[A any](spec toolSpec, fn func(context.Context, *Server, A, time.Tim
 	return registeredTool{
 		def:       ToolDefinition{Name: spec.name, Description: spec.desc, InputSchema: spec.schema, Annotations: spec.ann},
 		ownerOnly: spec.ownerOnly,
-		handler: func(ctx context.Context, s *Server, raw json.RawMessage) callToolResult {
+		handler: func(ctx context.Context, s *Server, raw json.RawMessage) CallToolResult {
 			now := s.now()
 			scope, formula := spec.scope, spec.formula
 			if spec.wholeLedger {
@@ -250,12 +263,13 @@ func regTool[A any](spec toolSpec, fn func(context.Context, *Server, A, time.Tim
 	}
 }
 
-type pagedList[T any] struct {
+type PagedList[T any] struct {
 	Items      []T     `json:"items"`
 	Total      int     `json:"total"`
 	NextCursor *string `json:"next_cursor"`
 }
-type plainList[T any] struct {
+
+type PlainList[T any] struct {
 	Items []T `json:"items"`
 	Total int `json:"total"`
 }
@@ -306,7 +320,7 @@ func resolveManualAccount(acctID, currency string) string {
 
 // --- Shared receipt, envelope, scope & idempotency helpers ---
 
-type confirmReceipt struct {
+type ConfirmReceipt struct {
 	AuditID       string `json:"audit_id"`
 	ChangeID      string `json:"change_id"`
 	ChangeSeq     int64  `json:"change_seq"`
@@ -319,7 +333,7 @@ type confirmReceipt struct {
 	OccurredAt    string `json:"occurred_at"`
 }
 
-type draftConfirmationRequirement struct {
+type DraftConfirmationRequirement struct {
 	Required         bool   `json:"required"`
 	PermissionLevel  string `json:"permission_level"`
 	ExpectedRevision int    `json:"expected_revision"`
@@ -328,7 +342,7 @@ type draftConfirmationRequirement struct {
 	Reason           string `json:"reason"`
 }
 
-type draftReceipt struct {
+type DraftReceipt struct {
 	AuditID          string `json:"audit_id"`
 	ChangeID         string `json:"change_id"`
 	ChangeSeq        int64  `json:"change_seq"`
@@ -339,8 +353,8 @@ type draftReceipt struct {
 	OccurredAt       string `json:"occurred_at"`
 }
 
-func makeConfirmReq(info app.ConfirmationEntryInfo, rev int) draftConfirmationRequirement {
-	return draftConfirmationRequirement{Required: true, PermissionLevel: "C", ExpectedRevision: rev, EntryPoint: info.UIURI, CLICommand: info.CLICommand, Reason: info.Instructions}
+func makeConfirmReq(info app.ConfirmationEntryInfo, rev int) DraftConfirmationRequirement {
+	return DraftConfirmationRequirement{Required: true, PermissionLevel: "C", ExpectedRevision: rev, EntryPoint: info.UIURI, CLICommand: info.CLICommand, Reason: info.Instructions}
 }
 
 func confirmationRequiredErr(info app.ConfirmationEntryInfo) *app.AppError {
@@ -349,14 +363,14 @@ func confirmationRequiredErr(info app.ConfirmationEntryInfo) *app.AppError {
 		WithDetail("confirm_ui_uri", info.UIURI).WithDetail("confirm_cli", info.CLICommand).WithDetail("instructions", info.Instructions)
 }
 
-type mcpError struct {
+type MCPError struct {
 	Code      string            `json:"code"`
 	Message   string            `json:"message"`
 	Retryable bool              `json:"retryable"`
 	Details   map[string]string `json:"details,omitempty"`
 }
 
-type mcpErrorEnvelope struct {
+type MCPErrorEnvelope struct {
 	RequestID string         `json:"request_id"`
 	State     string         `json:"state"`
 	Data      any            `json:"data"`
@@ -367,15 +381,15 @@ type mcpErrorEnvelope struct {
 	Formula   string         `json:"formula"`
 	Refs      []string       `json:"refs"`
 	Warnings  []string       `json:"warnings"`
-	Error     *mcpError      `json:"error"`
+	Error     *MCPError      `json:"error"`
 }
 
-func (s *Server) errorToolResult(asOf time.Time, scope, formula string, err error) callToolResult {
+func (s *Server) errorToolResult(asOf time.Time, scope, formula string, err error) CallToolResult {
 	ae := app.MapError(err)
-	return s.packEnvelopeResult(mcpErrorEnvelope{
+	return s.packEnvelopeResult(MCPErrorEnvelope{
 		RequestID: model.NewRequestID(), State: model.StateError, AsOf: asOf.In(model.Shanghai).Format(time.RFC3339Nano),
 		Timezone: model.Shanghai.String(), DataScope: scope, Coverage: model.EmptyCoverage(), Formula: formula,
-		Refs: []string{}, Warnings: []string{}, Error: &mcpError{Code: ae.Code, Message: ae.Message, Retryable: ae.Retryable, Details: ae.Details},
+		Refs: []string{}, Warnings: []string{}, Error: &MCPError{Code: ae.Code, Message: ae.Message, Retryable: ae.Retryable, Details: ae.Details},
 	}, true)
 }
 
@@ -523,11 +537,41 @@ func allRegisteredTools() []registeredTool {
 	return append(append(coreTools(), planningAndOpsTools()...), v20Tools()...)
 }
 
-func toolCatalogForPolicy(policy Policy) []ToolDefinition {
+// AllRegisteredToolNames returns the complete ordered slice of registered MCP tool names.
+func AllRegisteredToolNames() []string {
+	all := allRegisteredTools()
+	out := make([]string, 0, len(all))
+	for _, rt := range all {
+		out = append(out, rt.def.Name)
+	}
+	return out
+}
+
+// AllToolDefinitions returns metadata definitions for every registered MCP tool.
+func AllToolDefinitions() []ToolDefinition {
 	all := allRegisteredTools()
 	out := make([]ToolDefinition, 0, len(all))
 	for _, rt := range all {
-		if ok, _ := policy.AuthorizeTool(rt); ok {
+		out = append(out, rt.def)
+	}
+	return out
+}
+
+// LookupToolDefinition returns the registered ToolDefinition for name, if present.
+func LookupToolDefinition(name string) (ToolDefinition, bool) {
+	rt, ok := lookupTool(name)
+	if !ok {
+		return ToolDefinition{}, false
+	}
+	return rt.def, true
+}
+
+// ToolCatalogForPolicy returns the subset of tools authorized by policy.
+func ToolCatalogForPolicy(policy Policy) []ToolDefinition {
+	all := allRegisteredTools()
+	out := make([]ToolDefinition, 0, len(all))
+	for _, rt := range all {
+		if ok, _ := policy.authorizeTool(rt); ok {
 			out = append(out, rt.def)
 		}
 	}
@@ -543,7 +587,7 @@ func lookupTool(name string) (registeredTool, bool) {
 	return registeredTool{}, false
 }
 
-func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.RawMessage) callToolResult {
+func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.RawMessage) CallToolResult {
 	asOf := s.now()
 	rt, ok := lookupTool(name)
 	if !ok {
@@ -552,8 +596,13 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 		}
 		return s.errorToolResult(asOf, "mcp.dispatch; tool="+name, "mcp-v2", app.NewError(app.CodeNotFound, false, fmt.Sprintf("未知工具: %s", name)))
 	}
-	if allowed, reason := s.policy.AuthorizeTool(rt); !allowed {
+	if allowed, reason := s.policy.authorizeTool(rt); !allowed {
 		return s.errorToolResult(asOf, "mcp.authz; tool="+name, "mcp-v2", app.NewError(app.CodePermissionDenied, false, reason))
+	}
+	if rt.def.Annotations.PermissionLevel == "C" && s.policy.TransportMode == TransportModeRemoteScoped {
+		if intercepted, res := s.maybeHandleRemoteCLevelApproval(ctx, rt, rawArgs, asOf); intercepted {
+			return res
+		}
 	}
 	return rt.handler(ctx, s, rawArgs)
 }
