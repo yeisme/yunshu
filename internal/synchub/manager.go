@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -35,6 +34,15 @@ func WithManagerHandlerOptions(opts HandlerOptions) ManagerOption {
 	}
 }
 
+// WithManagerIfaceEnumerator injects the interface enumerator used for hub URL
+// candidate discovery. Tests use it to model Tailscale/LAN/virtual hosts;
+// production leaves it nil so DiscoverInterfaceAddrs is used.
+func WithManagerIfaceEnumerator(fn IfaceEnumerator) ManagerOption {
+	return func(m *Manager) {
+		m.ifaces = fn
+	}
+}
+
 // Manager owns the in-process lifecycle of the Sync Hub + optional RPC Gateway host.
 type Manager struct {
 	mu          sync.RWMutex
@@ -47,6 +55,7 @@ type Manager struct {
 	broker  *EventBroker
 	handler *Handler
 	gateway http.Handler
+	ifaces  IfaceEnumerator
 
 	server    *http.Server
 	listener  net.Listener
@@ -116,6 +125,11 @@ func (m *Manager) AttachGateway(gw http.Handler) {
 // AttachShortcutsQuickCapture attaches a quick-capture handler for POST /v1/shortcuts/quick-capture.
 func (m *Manager) AttachShortcutsQuickCapture(fn ShortcutsQuickCaptureFunc) {
 	m.handler.SetShortcutsQuickCapture(fn)
+}
+
+// AttachQuickCaptureStructured attaches the structured quick-capture v2 handler.
+func (m *Manager) AttachQuickCaptureStructured(fn QuickCaptureStructuredFunc) {
+	m.handler.SetQuickCaptureStructured(fn)
 }
 
 // Handler returns the unified root HTTP handler routing /v1/* to synchub and /* to rpcgateway when web_enabled=true.
@@ -306,12 +320,15 @@ func (m *Manager) BoundAddr() string {
 	return m.boundAddr
 }
 
-// URLs returns the ordered public/LAN connection URLs for the hub.
-func (m *Manager) URLs() []string {
+// URLCandidates returns every discovered hub connection URL with its
+// classification, rank, and pairing-URI eligibility, best first. Virtual
+// interface addresses stay visible with InPairingURI=false.
+func (m *Manager) URLCandidates() []HubURLCandidate {
 	m.mu.RLock()
 	cfg := m.cfg
 	bound := m.boundAddr
 	hasTLS := m.certFP != ""
+	ifaces := m.ifaces
 	m.mu.RUnlock()
 
 	scheme := "http"
@@ -332,38 +349,21 @@ func (m *Manager) URLs() []string {
 		}
 	}
 
-	seen := map[string]struct{}{}
-	var out []string
-	add := func(u string) {
-		u = strings.TrimRight(strings.TrimSpace(u), "/")
-		if u == "" {
-			return
-		}
-		if _, ok := seen[u]; ok {
-			return
-		}
-		seen[u] = struct{}{}
-		out = append(out, u)
-	}
+	return BuildHubURLCandidates(CandidateOptions{
+		Scheme:     scheme,
+		Port:       port,
+		PublicURL:  cfg.PublicURL,
+		BoundAddr:  bound,
+		ListenAddr: cfg.ListenAddr,
+		Ifaces:     ifaces,
+	})
+}
 
-	if cfg.PublicURL != "" {
-		add(cfg.PublicURL)
-	}
-	if bound != "" {
-		if host, _, err := net.SplitHostPort(bound); err == nil {
-			if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-				add(fmt.Sprintf("%s://%s", scheme, bound))
-				return out
-			}
-		}
-	}
-	for _, u := range DiscoverLANURLs(scheme, port) {
-		add(u)
-	}
-	if len(out) == 0 {
-		add(fmt.Sprintf("%s://127.0.0.1:%d", scheme, port))
-	}
-	return out
+// URLs returns the ordered public/LAN connection URLs for the hub. It mirrors
+// the `urls` array of the pairing payload: candidates with InPairingURI=true,
+// best rank first, capped at MaxPairingURLCandidates.
+func (m *Manager) URLs() []string {
+	return PairingURLs(m.URLCandidates())
 }
 
 // PairingInfo constructs public PairingPayload, yunshu-sync://v2 URI, SVG QR, and terminal ASCII QR.
@@ -386,11 +386,14 @@ func (m *Manager) PairingInfo(ctx context.Context) (PairingInfo, error) {
 		}
 	}
 
+	candidates := m.URLCandidates()
+	urls := PairingURLs(candidates)
+
 	payload := PairingPayload{
 		V:          2,
 		HubID:      meta.HubID,
 		HubName:    meta.HubName,
-		URLs:       m.URLs(),
+		URLs:       urls,
 		CertFP:     certFP,
 		WebEnabled: meta.WebEnabled,
 		IssuedAt:   m.clock().In(model.Shanghai).Format(time.RFC3339),
@@ -408,10 +411,11 @@ func (m *Manager) PairingInfo(ctx context.Context) (PairingInfo, error) {
 		return PairingInfo{}, err
 	}
 	info := PairingInfo{
-		Payload: payload,
-		URI:     uri,
-		QRSVG:   svg,
-		QRASCII: ascii,
+		Payload:       payload,
+		URI:           uri,
+		QRSVG:         svg,
+		QRASCII:       ascii,
+		URLCandidates: candidates,
 	}
 	if m.handler.Approval().Required() {
 		code, exp, cerr := m.handler.Approval().CurrentCode()
@@ -455,6 +459,13 @@ func (m *Manager) Status(ctx context.Context) (HostStatus, error) {
 	if m.handler.onShortcutsQuickCapture != nil {
 		caps = append(caps, "shortcuts.v1")
 	}
+	if m.handler.quickCaptureStructured != nil {
+		caps = append(caps, "shortcuts.v2")
+	}
+	caps = append(caps, "automation_tokens.v1")
+
+	candidates := m.URLCandidates()
+	urls := PairingURLs(candidates)
 
 	meta, err := m.store.GetMeta(ctx)
 	if errors.Is(err, ErrVaultNotInit) {
@@ -463,7 +474,8 @@ func (m *Manager) Status(ctx context.Context) (HostStatus, error) {
 			Initialized:     false,
 			ListenAddr:      listenAddr,
 			BoundAddr:       boundAddr,
-			URLs:            m.URLs(),
+			URLs:            urls,
+			URLCandidates:   candidates,
 			CertFP:          certFP,
 			Capabilities:    caps,
 			PairingRequired: m.handler.Approval().Required(),
@@ -489,7 +501,8 @@ func (m *Manager) Status(ctx context.Context) (HostStatus, error) {
 		SeparateE2EE:    meta.SeparateE2EE,
 		ListenAddr:      listenAddr,
 		BoundAddr:       boundAddr,
-		URLs:            m.URLs(),
+		URLs:            urls,
+		URLCandidates:   candidates,
 		CertFP:          certFP,
 		DeviceCount:     activeCount,
 		HeadSeq:         state.HeadSeq,

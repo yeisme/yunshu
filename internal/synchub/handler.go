@@ -214,7 +214,7 @@ func (l *authRateLimiter) recordSuccess(ip string) {
 	l.global = authBucket{}
 }
 
-// Handler implements all HTTP endpoints for the v2 zero-registration sync hub (§2.1–§2.4).
+// Handler implements all HTTP endpoints for the zero-registration sync hub.
 type Handler struct {
 	store                   *HubStore
 	broker                  *EventBroker
@@ -224,6 +224,8 @@ type Handler struct {
 	keepAliveInterval       time.Duration
 	certFP                  string
 	onShortcutsQuickCapture ShortcutsQuickCaptureFunc
+	quickCaptureStructured  QuickCaptureStructuredFunc
+	requestLimiter          *RequestRateLimiter
 }
 
 // NewHandler constructs an HTTP Handler backed by store and broker.
@@ -254,7 +256,18 @@ func NewHandler(store *HubStore, broker *EventBroker, clock func() time.Time, op
 		keepAliveInterval:       keepAlive,
 		certFP:                  opts.CertFP,
 		onShortcutsQuickCapture: opts.OnShortcutsQuickCapture,
+		requestLimiter:          newRequestRateLimiter(clock),
 	}, nil
+}
+
+// SetQuickCaptureStructured mounts (or clears) the structured quick-capture v2 hook.
+func (h *Handler) SetQuickCaptureStructured(fn QuickCaptureStructuredFunc) {
+	h.quickCaptureStructured = fn
+}
+
+// RequestLimiter returns the shared keyed token-bucket rate limiter.
+func (h *Handler) RequestLimiter() *RequestRateLimiter {
+	return h.requestLimiter
 }
 
 // Approval returns the optional LAN pairing approval controller.
@@ -272,7 +285,17 @@ func (h *Handler) SetShortcutsQuickCapture(fn ShortcutsQuickCaptureFunc) {
 	h.onShortcutsQuickCapture = fn
 }
 
+func isNonSessionCredentialPrefix(token string) bool {
+	return strings.HasPrefix(token, AutomationTokenPrefix) ||
+		strings.HasPrefix(token, AgentMCPKeyPrefix) ||
+		strings.HasPrefix(token, AgentCLIKeyPrefix) ||
+		strings.HasPrefix(token, AgentAnyKeyPrefix) ||
+		strings.HasPrefix(token, GuestPassPrefix)
+}
+
 // AuthenticateRequest verifies Bearer token OR HttpOnly yunshu_session cookie (+ X-Yunshu-CSRF: 1 on mutations).
+// Only device_session credentials are accepted here; ingress_token (yst_*),
+// agent_key (ys_mcp_*/ys_cli_*/ys_agt_*), and guest_pass (ysg_*) are strictly rejected.
 func (h *Handler) AuthenticateRequest(r *http.Request) (*Principal, error) {
 	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
 	if authHeader != "" {
@@ -280,10 +303,16 @@ func (h *Handler) AuthenticateRequest(r *http.Request) (*Principal, error) {
 			return nil, ErrAuthInvalid
 		}
 		token := strings.TrimSpace(authHeader[7:])
+		if isNonSessionCredentialPrefix(token) {
+			return nil, ErrAuthInvalid
+		}
 		return h.store.AuthenticateAccessToken(r.Context(), token, ClientIP(r))
 	}
 	cookie, err := r.Cookie(SessionCookieName)
 	if err != nil || strings.TrimSpace(cookie.Value) == "" {
+		return nil, ErrAuthInvalid
+	}
+	if isNonSessionCredentialPrefix(strings.TrimSpace(cookie.Value)) {
 		return nil, ErrAuthInvalid
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
@@ -343,6 +372,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleSyncPull(rw, r)
 	case path == "/v1/shortcuts/quick-capture":
 		h.handleShortcutsQuickCapture(rw, r)
+	case path == "/v1/automation/tokens":
+		h.handleAutomationTokens(rw, r)
+	case strings.HasPrefix(path, "/v1/automation/tokens/") && strings.HasSuffix(path, "/revoke"):
+		h.handleRevokeAutomationToken(rw, r)
 	default:
 		WriteError(rw, http.StatusNotFound, CodeNotFound, "unknown endpoint")
 	}
@@ -357,6 +390,10 @@ func (h *Handler) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	if h.onShortcutsQuickCapture != nil {
 		caps = append(caps, "shortcuts.v1")
 	}
+	if h.quickCaptureStructured != nil {
+		caps = append(caps, "shortcuts.v2")
+	}
+	caps = append(caps, "automation_tokens.v1")
 	meta, err := h.store.GetMeta(r.Context())
 	if errors.Is(err, ErrVaultNotInit) {
 		WriteJSON(w, http.StatusOK, HealthResponse{
@@ -755,6 +792,9 @@ func (h *Handler) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ch, unsub := h.broker.Subscribe(prof)
+	defer unsub()
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -762,9 +802,6 @@ func (h *Handler) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, ": connected\n\n")
 	flusher.Flush()
-
-	ch, unsub := h.broker.Subscribe(prof)
-	defer unsub()
 
 	ticker := time.NewTicker(h.keepAliveInterval)
 	defer ticker.Stop()
@@ -782,7 +819,20 @@ func (h *Handler) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
 			if !open {
 				return
 			}
-			if ev.Type != EventSyncHead && ev.Type != EventDeviceRevoked {
+			switch ev.Type {
+			case EventSyncHead,
+				EventDeviceRevoked,
+				EventDeviceLoginRequested,
+				EventApprovalRequested,
+				EventApprovalDecided,
+				EventAgentHeartbeat,
+				EventRoutineRunUpdated,
+				EventSecurityAlert:
+			default:
+				continue
+			}
+			// Only deliver device_revoked to the revoked device; other devices remain connected.
+			if ev.Type == EventDeviceRevoked && (p == nil || ev.DeviceID != p.DeviceID) {
 				continue
 			}
 			data, merr := json.Marshal(ev.Payload)
@@ -791,7 +841,7 @@ func (h *Handler) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
 			}
 			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, data)
 			flusher.Flush()
-			if ev.Type == EventDeviceRevoked && ev.DeviceID == p.DeviceID {
+			if ev.Type == EventDeviceRevoked {
 				return
 			}
 		}
@@ -861,19 +911,48 @@ func (h *Handler) handleShortcutsQuickCapture(w http.ResponseWriter, r *http.Req
 		WriteError(w, http.StatusMethodNotAllowed, CodeInvalidArgument, "method not allowed")
 		return
 	}
-	p, err := h.AuthenticateRequest(r)
+	caller, err := h.authenticateCaller(r, ScopeCapturePending)
 	if err != nil {
-		writeAuthError(w, err)
+		writeCallerError(w, err)
 		return
 	}
-	var req ShortcutsQuickCaptureRequest
-	if !decodeStrictJSON(w, r, &req, MaxJSONBodyBytes) {
+	var raw QuickCaptureV2Request
+	if !decodeStrictJSON(w, r, &raw, MaxJSONBodyBytes) {
 		return
 	}
-	if strings.TrimSpace(req.Text) == "" || strings.TrimSpace(req.IdempotencyKey) == "" {
-		WriteError(w, http.StatusBadRequest, CodeInvalidArgument, "text and idempotency_key are required")
+	if err := validateQuickCaptureV2(raw); err != nil {
+		WriteError(w, http.StatusBadRequest, CodeInvalidArgument, err.Error())
 		return
 	}
+	if raw.AmountMinor != nil {
+		if raw.Confirm && !ScopeSatisfied(caller.Scopes, ScopeCaptureConfirm) {
+			WriteError(w, http.StatusForbidden, CodeScopeDenied, "scope denied")
+			return
+		}
+		if h.quickCaptureStructured == nil {
+			WriteError(w, http.StatusNotFound, CodeNotFound, "host does not support structured capture")
+			return
+		}
+		resp, e := h.quickCaptureStructured(r.Context(), raw, caller)
+		if e != nil {
+			writeMappedError(w, e)
+			return
+		}
+		h.broker.Publish(Event{
+			Type:      EventWorkspaceChanged,
+			ProfileID: DefaultProfileID,
+			DeviceID:  caller.DeviceID,
+			Payload: map[string]any{
+				"source":    "shortcuts",
+				"entry_id":  resp.EntryID,
+				"confirmed": resp.Confirmed,
+				"device_id": caller.DeviceID,
+			},
+		})
+		WriteJSON(w, http.StatusOK, resp)
+		return
+	}
+	req := ShortcutsQuickCaptureRequest{Text: raw.Text, IdempotencyKey: raw.IdempotencyKey}
 	if h.onShortcutsQuickCapture == nil {
 		WriteError(w, http.StatusNotFound, CodeNotFound, "host ledger is not attached for quick capture")
 		return
@@ -886,13 +965,60 @@ func (h *Handler) handleShortcutsQuickCapture(w http.ResponseWriter, r *http.Req
 	h.broker.Publish(Event{
 		Type:      EventWorkspaceChanged,
 		ProfileID: DefaultProfileID,
-		DeviceID:  p.DeviceID,
+		DeviceID:  caller.DeviceID,
 		Payload: map[string]any{
 			"source":   "shortcuts",
 			"entry_id": resp.EntryID,
 		},
 	})
 	WriteJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) handleAutomationTokens(w http.ResponseWriter, r *http.Request) {
+	p, err := h.AuthenticateRequest(r)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		list, e := h.store.ListAutomationTokens(r.Context())
+		if e != nil {
+			writeMappedError(w, e)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"tokens": list})
+	case http.MethodPost:
+		var req CreateAutomationTokenRequest
+		if !decodeStrictJSON(w, r, &req, MaxJSONBodyBytes) {
+			return
+		}
+		out, e := h.store.CreateAutomationToken(r.Context(), req, p.DeviceID)
+		if e != nil {
+			writeMappedError(w, e)
+			return
+		}
+		WriteJSON(w, http.StatusCreated, out)
+	default:
+		WriteError(w, http.StatusMethodNotAllowed, CodeInvalidArgument, "method not allowed")
+	}
+}
+
+func (h *Handler) handleRevokeAutomationToken(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, CodeInvalidArgument, "method not allowed")
+		return
+	}
+	if _, e := h.AuthenticateRequest(r); e != nil {
+		writeAuthError(w, e)
+		return
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/automation/tokens/"), "/revoke")
+	if e := h.store.RevokeAutomationToken(r.Context(), id); e != nil {
+		writeMappedError(w, e)
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "token_id": id, "status": "revoked"})
 }
 
 // WriteJSON serializes payload as UTF-8 JSON with the given HTTP status.
@@ -927,10 +1053,26 @@ func writeMappedError(w http.ResponseWriter, err error) {
 		WriteError(w, http.StatusBadRequest, CodeInvalidArgument, err.Error())
 	case errors.Is(err, ErrDeviceRevoked):
 		WriteError(w, http.StatusUnauthorized, CodeDeviceRevoked, "device or session has been revoked")
+	case errors.Is(err, ErrGuestExpired):
+		WriteError(w, http.StatusUnauthorized, CodeGuestExpired, "guest pass is expired or exhausted")
 	case errors.Is(err, ErrAuthInvalid):
 		WriteError(w, http.StatusUnauthorized, CodeAuthInvalid, "authentication failed")
 	case errors.Is(err, ErrAuthLocked):
 		WriteError(w, http.StatusTooManyRequests, CodeAuthLocked, "too many authentication attempts")
+	case errors.Is(err, ErrRateLimited):
+		WriteError(w, http.StatusTooManyRequests, CodeRateLimited, "rate limit exceeded")
+	case errors.Is(err, ErrQuotaExceeded):
+		WriteError(w, http.StatusTooManyRequests, CodeQuotaExceeded, "quota exceeded")
+	case errors.Is(err, ErrApprovalPending):
+		WriteError(w, http.StatusAccepted, CodeApprovalPending, "approval pending owner confirmation")
+	case errors.Is(err, ErrApprovalRejected):
+		WriteError(w, http.StatusForbidden, CodeApprovalRejected, "approval request was rejected")
+	case errors.Is(err, ErrScopeDenied):
+		WriteError(w, http.StatusForbidden, CodeScopeDenied, "scope denied")
+	case errors.Is(err, ErrNetworkPolicyDenied):
+		WriteError(w, http.StatusForbidden, CodeNetworkPolicyDenied, "request denied by network zone policy")
+	case errors.Is(err, ErrPasskeyRequired):
+		WriteError(w, http.StatusForbidden, CodePasskeyRequired, "passkey verification is required for this operation")
 	case errors.Is(err, ErrWebDisabled):
 		WriteError(w, http.StatusForbidden, CodeWebDisabled, "web mode is disabled")
 	case errors.Is(err, ErrNotFound):
@@ -939,6 +1081,10 @@ func writeMappedError(w http.ResponseWriter, err error) {
 		WriteError(w, http.StatusConflict, CodeConflict, err.Error())
 	case errors.Is(err, ErrPayloadTooLarge):
 		WriteError(w, http.StatusRequestEntityTooLarge, CodePayloadTooLarge, err.Error())
+	case errors.Is(err, ErrHostLedgerRequired):
+		WriteError(w, http.StatusServiceUnavailable, CodeHostLedgerRequired, "host ledger DB is required for this endpoint")
+	case errors.Is(err, ErrStorageUnavailable):
+		WriteError(w, http.StatusServiceUnavailable, CodeStorageUnavailable, "storage is temporarily unavailable")
 	default:
 		WriteError(w, http.StatusInternalServerError, CodeInternal, err.Error())
 	}
