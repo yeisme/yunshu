@@ -4,6 +4,7 @@
 @import "./styles/objects.css";
 @import "./styles/kit.css";
 @import "./styles/motion.css";
+@import "./styles/shell.css";
 
 @keyframes ys-refresh-rotate {
   from { transform: rotate(0deg); }
@@ -800,14 +801,8 @@ html[data-density="compact"] [data-testid="settings-page"] .py-4 {
   border-bottom: 0;
 }
 /* 行在 divide-y 列表里：不圆角，分隔发丝线才能笔直到头；悬停是整行矩形（Linear 式） */
-.today-entry-row {
-  transition: background-color 120ms ease, opacity 120ms ease;
-}
-.today-entry-row:hover {
-  background: color-mix(in oklab, var(--muted) 65%, transparent);
-}
+/* 悬停「墨染」与按压加深见 styles/shell.css */
 .today-entry-row:focus-visible {
-  background: color-mix(in oklab, var(--muted) 65%, transparent);
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: -2px;
 }
@@ -2161,17 +2156,34 @@ html[data-motion="reduced"] .ys-ticket-watermark {
   transition: transform var(--m-press) var(--m-ease);
 }
 
-/* —— 桌面侧栏不透明滑块（Finder 式灰阶底 + 2px 强调色竖条） —— */
+/* —— 桌面侧栏「书签卡」：选中态就是这张卡，切换路由时用弹簧滑到新位置（条目本身保持透明） —— */
 .ys-nav-indicator {
   position: absolute;
   top: 0;
-  inset-inline: 0;
+  left: 0;
+  width: var(--nav-w, 100%);
   height: var(--nav-h, 2.25rem);
   border-radius: var(--radius-md);
-  background-color: color-mix(in oklab, var(--foreground) 7%, transparent);
-  transform: translate3d(0, var(--nav-y, 0px), 0);
-  transition: transform var(--m-glide) var(--ease-spring-glide), height var(--m-standard) var(--m-ease);
+  background-color: var(--card);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 1px 3px color-mix(in oklab, var(--foreground) 8%, transparent), inset 0 1px 0 color-mix(in oklab, var(--card) 90%, var(--foreground));
+  transform: translate3d(var(--nav-x, 0px), var(--nav-y, 0px), 0);
+  transition:
+    transform var(--m-glide) var(--ease-spring-glide),
+    width var(--dur-panel) var(--ease-standard),
+    height var(--dur-panel) var(--ease-standard);
   pointer-events: none;
+}
+.dark .ys-nav-indicator {
+  background-color: color-mix(in oklab, var(--card) 90%, var(--primary) 10%);
+  border-color: color-mix(in oklab, var(--foreground) 11%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 9%, transparent), 0 4px 12px -4px color-mix(in oklab, var(--background) 80%, transparent);
+}
+/* 有书签卡的主导航里，选中条目自身不再画底（否则会盖住滑动中的卡） */
+.ys-nav-indicator:not([hidden]) ~ .ys-nav-pill[aria-current="page"] {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
 }
 .ys-nav-indicator::before {
   content: "";
@@ -2453,17 +2465,18 @@ input[type="number"] {
   background-image: var(--surface-sheen);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-card);
-  transition: box-shadow var(--m-in) var(--m-ease), border-color var(--m-in) var(--m-ease), transform var(--m-in) var(--m-ease);
+  transition:
+    box-shadow var(--dur-panel) var(--ease-standard),
+    border-color var(--dur-panel) var(--ease-standard),
+    translate var(--dur-panel) var(--ease-emphasized),
+    scale var(--dur-panel) var(--ease-emphasized);
 }
 
-.ys-spatial-card-interactive:hover {
-  box-shadow: var(--shadow-card-hover);
-  border-color: color-mix(in oklab, var(--foreground) 15%, transparent);
-}
-
-@media (prefers-reduced-motion: no-preference) and (hover: hover) {
-  html:not([data-motion="reduced"]) .ys-spatial-card-interactive:hover {
-    transform: translateY(-1px);
+/* 可点卡片：抬升阴影 + 描边加深；浮起位移、按压与指光见 styles/shell.css */
+@media (hover: hover) {
+  .ys-spatial-card-interactive:hover {
+    box-shadow: var(--shadow-raised);
+    border-color: color-mix(in oklab, var(--foreground) 15%, transparent);
   }
 }
 
@@ -2502,7 +2515,11 @@ input[type="number"] {
   background-color: color-mix(in oklab, var(--card) 78%, var(--muted));
   border: 1px solid var(--border);
   box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 3%, transparent);
-  transition: background-color var(--m-in) var(--m-ease), border-color var(--m-in) var(--m-ease), box-shadow var(--m-in) var(--m-ease);
+  transition:
+    background-color var(--dur-micro) var(--ease-standard),
+    border-color var(--dur-micro) var(--ease-standard),
+    box-shadow var(--dur-micro) var(--ease-standard),
+    scale var(--dur-panel) var(--ease-emphasized);
 }
 .ys-spatial-command-pill:hover {
   background-color: var(--card);

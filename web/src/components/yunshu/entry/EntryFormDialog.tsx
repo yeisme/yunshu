@@ -1001,7 +1001,7 @@ export function EntryFormDialog({
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-4 max-md:overscroll-contain max-md:px-4">
             <div aria-live="polite" aria-atomic="true" className={savedState.banner ? undefined : "sr-only"}>
               {savedState.banner && (
-                <div role="status" data-testid="entry-continue-feedback" className="flex items-center justify-between gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive">
+                <div key={savedState.count} role="status" data-testid="entry-continue-feedback" className="ys-feedback-success flex items-center justify-between gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive">
                   <span className="flex min-w-0 items-center gap-2">
                     <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
                     <span className="truncate">{savedState.banner}</span>

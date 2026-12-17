@@ -97,7 +97,7 @@ export function EmptyState({ variant, title, description, actionLabel, onAction,
   }
   if (mode === "banner") {
     return (
-      <div className={cn("flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3", className)} role={liveRole} aria-live={liveMode} data-variant={variant} data-testid={testId}>
+      <div className={cn("ys-empty flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3", className)} role={liveRole} aria-live={liveMode} data-variant={variant} data-testid={testId}>
         <span className={cn("grid size-8 shrink-0 place-items-center rounded-full", TONE[s.tone])} aria-hidden="true">
           <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
         </span>
@@ -110,7 +110,7 @@ export function EmptyState({ variant, title, description, actionLabel, onAction,
     );
   }
   return (
-    <div className={cn("flex flex-col items-center justify-center gap-2 text-center", mode === "compact" ? "py-6" : "py-12", className)} role={liveRole} aria-live={liveMode} data-variant={variant} data-testid={testId}>
+    <div className={cn("ys-empty flex flex-col items-center justify-center gap-2 text-center", mode === "compact" ? "py-6" : "py-12", className)} role={liveRole} aria-live={liveMode} data-variant={variant} data-testid={testId}>
       <span className={cn("grid size-10 place-items-center rounded-full", TONE[s.tone])} aria-hidden="true">
         <Icon className="size-5" strokeWidth={1.75} aria-hidden="true" />
       </span>

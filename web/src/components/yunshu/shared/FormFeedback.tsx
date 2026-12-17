@@ -52,7 +52,7 @@ export function DomainApiErrorAlert({
     <div
       role="alert"
       data-testid={testId}
-      className="flex flex-col gap-2 rounded-lg border border-negative/40 bg-negative-bg p-3 text-xs text-negative"
+      className="ys-alert-in flex flex-col gap-2 rounded-lg border border-negative/40 bg-negative-bg p-3 text-xs text-negative"
     >
       <div className="flex items-start gap-2">
         <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />

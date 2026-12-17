@@ -132,6 +132,7 @@ export function WorkspaceAccountMenu({
   const preview = isPreview();
   const [managing, setManaging] = useState(false);
   const [profileBusy, setProfileBusy] = useState(false);
+  const [switchingId, setSwitchingId] = useState<string | null>(null);
   const [profileError, setProfileError] = useState("");
   const triggerRef = useRef<HTMLButtonElement>(null);
   const inspectingProfiles = open || managing;
@@ -168,14 +169,17 @@ export function WorkspaceAccountMenu({
       setProfileBusy(false);
     }
   };
-  const switchProfile = (id: string) =>
+  const switchProfile = (id: string) => {
+    if (preview || profileBusy || catalogue.loading) return;
+    setSwitchingId(id);
     void runProfileAction(async () => {
       try {
         await Profiles.switchProfile(id);
       } finally {
         await refresh();
       }
-    });
+    }).finally(() => setSwitchingId(null));
+  };
 
   const defaultAccount = defaultAccountId
     ? accounts.find((a) => a.account_id === defaultAccountId) ?? null
@@ -337,6 +341,7 @@ export function WorkspaceAccountMenu({
                         type="button"
                         disabled={preview || profileBusy || catalogue.loading || isCurrent}
                         aria-pressed={isCurrent}
+                        aria-busy={switchingId === p.profile_id || undefined}
                         onClick={() => switchProfile(p.profile_id)}
                         className={cn(
                           "flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 text-left text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default",

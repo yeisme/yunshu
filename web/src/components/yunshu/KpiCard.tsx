@@ -107,7 +107,7 @@ export function KpiStrip({
       aria-live={ariaLive}
       aria-atomic={ariaAtomic}
       className={cn(
-        "grid overflow-hidden rounded-xl border border-border bg-card",
+        "ys-kpi-strip grid overflow-hidden rounded-xl border border-border bg-card",
         colsCls,
         className,
       )}

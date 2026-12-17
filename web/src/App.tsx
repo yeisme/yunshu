@@ -24,7 +24,8 @@ import {
 } from "lucide-react";
 import { Popover } from "radix-ui";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { PageSkeleton } from "@/components/yunshu/kit/PageSkeleton";
+import { installDeskLight } from "@/lib/motion/desk-light";
 import { Switch } from "@/components/ui/switch";
 import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
 import { DesktopScrollTopButton } from "@/components/yunshu/DesktopScrollTopButton";
@@ -739,8 +740,7 @@ export default function App() {
     const active = nav.querySelector<HTMLElement>('[aria-current="page"]');
     if (!active) {
       indicator.hidden = true;
-      nav.style.removeProperty("--nav-y");
-      nav.style.removeProperty("--nav-h");
+      for (const prop of ["--nav-x", "--nav-y", "--nav-w", "--nav-h"]) nav.style.removeProperty(prop);
       return;
     }
     const measure = () => {
@@ -749,7 +749,9 @@ export default function App() {
         indicator.hidden = true;
         return;
       }
+      nav.style.setProperty("--nav-x", `${active.offsetLeft}px`);
       nav.style.setProperty("--nav-y", `${active.offsetTop}px`);
+      nav.style.setProperty("--nav-w", `${active.offsetWidth}px`);
       nav.style.setProperty("--nav-h", `${height}px`);
       indicator.hidden = false;
     };
@@ -758,6 +760,9 @@ export default function App() {
     observer.observe(nav);
     return () => observer.disconnect();
   }, [route, sidebarCollapsed]);
+
+  // 指光与按压涟漪（styles/shell.css）：整个应用只挂一次。
+  useEffect(() => installDeskLight(), []);
 
   useEffect(() => {
     document.documentElement.dataset.platform = devicePlatform;
@@ -1418,7 +1423,7 @@ export default function App() {
             }}
           />
           <div className="flex min-w-0 items-center gap-2.5">
-            <h1 className="truncate text-base leading-tight font-semibold tracking-tight md:text-xl">
+            <h1 key={route} className="ys-title-swap truncate text-base leading-tight font-semibold tracking-tight md:text-xl">
               {TITLE[route]}
             </h1>
             <span className="max-sm:hidden">
@@ -1522,10 +1527,10 @@ export default function App() {
           )}
         >
           {/* 先确认数据集，切换后丢弃旧页面的结果、筛选和抽屉。设置页单独保留分区。 */}
-          {!info && route !== "settings" && <Skeleton className="h-96 w-full rounded-2xl" />}
+          {!info && route !== "settings" && <PageSkeleton label="正在打开账本" />}
           {info && route !== "settings" && (
             <AppErrorBoundary key={`eb:${scopeKey}:${route}`} scope={TITLE[route]} onNavigateHome={() => go("overview")}>
-              <Suspense key={scopeKey} fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
+              <Suspense key={scopeKey} fallback={<PageSkeleton />}>
                 {route === "overview" && <TodayPage />}
                 {route === "ledger" && (
                   <LedgerPage
@@ -1543,7 +1548,7 @@ export default function App() {
           )}
           {route === "settings" && (
             <AppErrorBoundary key="eb:settings" scope="设置" onNavigateHome={() => go("overview")}>
-              <Suspense fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
+              <Suspense fallback={<PageSkeleton />}>
                 <SettingsPage onOpenLedgerForAccount={openLedgerForAccount} />
               </Suspense>
             </AppErrorBoundary>
