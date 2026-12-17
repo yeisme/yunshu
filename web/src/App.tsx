@@ -28,15 +28,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
 import { DesktopScrollTopButton } from "@/components/yunshu/DesktopScrollTopButton";
-import {
-  EVENT_OPEN_CREATE_ASSET,
-  EVENT_OPEN_CREATE_GOAL,
-  EVENT_OPEN_CREATE_SUB,
-} from "@/components/yunshu/FloatingQuickDock";
 import { GlobalDropImportOverlay } from "@/components/yunshu/GlobalDropImportOverlay";
 import { WorkspaceAccountMenu } from "@/components/yunshu/WorkspaceAccountMenu";
 import { YunshuMark } from "@/components/yunshu/YunshuMark";
-import { PageAnchorProvider } from "@/lib/page-anchors";
 import { TopbarSubnavProvider, TopbarSubnavSlot } from "@/lib/topbar-slot";
 import { readMotionMode } from "@/lib/motion/use-motion";
 import {
@@ -59,6 +53,9 @@ import {
   EVENT_KEYMAP_MODE_CHANGED,
   EVENT_OPEN_ACCOUNT_SWITCHER,
   EVENT_OPEN_APPEARANCE,
+  EVENT_OPEN_CREATE_ASSET,
+  EVENT_OPEN_CREATE_GOAL,
+  EVENT_OPEN_CREATE_SUB,
   EVENT_OPEN_IMPORT,
   EVENT_OPEN_QUICK_ENTRY,
   EVENT_OPEN_SHORTCUTS,
@@ -1241,7 +1238,6 @@ export default function App() {
 
   return (
     <PrivacyProvider>
-    <PageAnchorProvider>
     <TopbarSubnavProvider>
     <div className="yunshu-shell flex min-h-svh bg-background" data-platform={devicePlatform} data-runtime={runtimeKind}>
       <ThemeStatusLive themeShortcutLabel={themeShortcutLabel} />
@@ -1653,7 +1649,6 @@ export default function App() {
       <GlobalDropImportOverlay />
     </div>
     </TopbarSubnavProvider>
-    </PageAnchorProvider>
     </PrivacyProvider>
   );
 }

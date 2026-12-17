@@ -5,6 +5,9 @@ export const EVENT_OPEN_SHORTCUTS = "yunshu:open-shortcuts";
 export const EVENT_OPEN_ACCOUNT_SWITCHER = "yunshu:open-account-switcher";
 export const EVENT_OPEN_APPEARANCE = "yunshu:open-appearance";
 export const EVENT_KEYMAP_MODE_CHANGED = "yunshu:keymap-mode-changed";
+export const EVENT_OPEN_CREATE_GOAL = "yunshu:open-create-goal";
+export const EVENT_OPEN_CREATE_ASSET = "yunshu:open-create-asset";
+export const EVENT_OPEN_CREATE_SUB = "yunshu:open-create-sub";
 
 export const KEYMAP_MODE_STORAGE_KEY = "yunshu:keymap-mode";
 export type KeymapMode = "standard" | "vim";

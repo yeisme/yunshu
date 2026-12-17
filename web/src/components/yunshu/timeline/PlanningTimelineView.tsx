@@ -74,7 +74,6 @@ export interface PlanningTimelineViewProps {
   asOfYmd: string;
   dataset?: string;
   version?: number;
-  onVisibleBucketsChange?: (bucketIds: readonly TimelineBucketId[]) => void;
 }
 
 function readStoredLayout(): TimelineLayoutMode {
@@ -147,7 +146,6 @@ export function PlanningTimelineContent({
   asOfYmd,
   dataset = "real",
   version = 0,
-  onVisibleBucketsChange,
 }: PlanningTimelineViewProps & { tasksCtrl: ReturnType<typeof useTimelineTasks> }) {
   const safeAsOf = /^\d{4}-\d{2}-\d{2}$/.test(asOfYmd) ? asOfYmd : "2026-12-10";
   const activeMonth = safeAsOf.slice(0, 7);
@@ -237,17 +235,6 @@ export function PlanningTimelineContent({
     () => bucketTimelineNodes(filteredNodes, safeAsOf),
     [filteredNodes, safeAsOf],
   );
-
-  const lastBucketSigRef = useRef<string>("");
-  useEffect(() => {
-    if (!onVisibleBucketsChange) return;
-    const ids = buckets.map((b) => b.id);
-    const sig = ids.join(",");
-    if (sig !== lastBucketSigRef.current) {
-      lastBucketSigRef.current = sig;
-      onVisibleBucketsChange(ids);
-    }
-  }, [buckets, onVisibleBucketsChange]);
 
   // Bounded LIFO Undo Stack for task/subtask completions
   const [undoStack, setUndoStack] = useState<UndoCompletionItem[]>([]);

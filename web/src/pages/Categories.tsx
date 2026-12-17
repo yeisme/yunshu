@@ -35,7 +35,6 @@ import {
   type WeekdayHeatmapRow,
 } from "@/lib/derive/category-analytics";
 import { addMonths, money, percent, moneyCompact } from "@/lib/format";
-import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -85,7 +84,6 @@ export interface CategoriesPageProps {
 }
 
 const AUTO_ANALYTICS_ROW_LIMIT = 2000;
-const EMPTY_PAGE_ANCHORS: readonly PageAnchorItem[] = [];
 
 const TABS: readonly { id: CategoriesTab; label: string; hint: string }[] = [
   { id: "analytics", label: "图表分析", hint: "占比、帕累托、多月趋势、星期热力与频次象限" },
@@ -182,23 +180,6 @@ export default function CategoriesPage({
     evidence?: ReactNode;
   } | null>(null);
 
-  const pageAnchors = useMemo<readonly PageAnchorItem[]>(
-    () =>
-      activeTab === "analytics"
-        ? [
-            { id: "cat-overview", label: "总览", icon: Wallet },
-            { id: "cat-structure", label: "分类构成", icon: PieChart },
-            { id: "cat-trend", label: "近月变化", icon: BarChart3 },
-            { id: "cat-heatmap", label: "星期热力", icon: CalendarDays },
-            { id: "cat-flow", label: "资金流向", icon: Layers },
-          ]
-        : activeTab === "manage" ? [
-            { id: "cat-budgets", label: "月度预算", icon: Wallet },
-            { id: "cat-management", label: "分类管理", icon: Tags },
-          ] : [],
-    [activeTab],
-  );
-
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const tabRefs = useRef<Record<CategoriesTab, HTMLButtonElement | null>>({
@@ -252,7 +233,6 @@ export default function CategoriesPage({
   const allRows = useMergedEntryRows(rawRows ?? EMPTY_LEDGER_ROWS, info?.dataset);
   const categoryRows = useMemo(() => categoryDetail.data ? mergeLedgerRows(allRows, categoryDetail.data) : allRows, [allRows, categoryDetail.data]);
   const formRows = fullHistory ? (rowsRes.data ? allRows : undefined) : formHistory.data;
-  usePageAnchors(rowsRes.data ? pageAnchors : EMPTY_PAGE_ANCHORS, `categories-${activeTab}`);
 
   const sources = todayRes.data?.data.source_coverage.sources ?? [];
   const loadedFrom: string | null = null;

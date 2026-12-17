@@ -1,6 +1,5 @@
 import {
   Children,
-  cloneElement,
   isValidElement,
   useCallback,
   useLayoutEffect,
@@ -10,7 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { clamp01, computeStaggerDelay, projectRelease, rubberBand } from "@/lib/motion/physics";
+import { computeStaggerDelay, projectRelease, rubberBand } from "@/lib/motion/physics";
 import { readMotionMode, useChoreography, useMotionMode, usePointerVelocity } from "@/lib/motion/use-motion";
 import { cn } from "@/lib/utils";
 
@@ -19,7 +18,7 @@ import { cn } from "@/lib/utils";
  *
  * 契约：
  * - 首帧即终态可读：入场动画用 `backwards` 填充，但内容始终在 DOM 中、可被 SR 与搜索引擎读取。
- * - reduced：跳过位移与循环（Marquee 静止、Stagger 直接呈现），但折叠 / 滑动等「状态变化」仍然发生。
+ * - reduced：跳过位移与循环（Stagger 直接呈现），但折叠 / 滑动等「状态变化」仍然发生。
  * - 手势：Pointer Events（鼠标 / 触摸 / 触控笔统一），setPointerCapture，松手按速度投射，
  *   越界用 physics.rubberBand 阻尼，绝不改变点击目标尺寸。
  * - 样式随模块注入（React 19 <style href> 去重），只引用项目令牌。
@@ -66,15 +65,6 @@ const CSS = `
 .ys-lm-swipe[data-dragging="true"] .ys-lm-swipe-foreground { transition: none; }
 .ys-lm-swipe[data-motion="reduced"] .ys-lm-swipe-foreground { transition: transform var(--m-instant) linear; }
 
-/* 下拉刷新 */
-.ys-lm-pull { position: relative; overflow: hidden; touch-action: pan-y; }
-.ys-lm-pull-stage { transform: translate3d(0, var(--pull, 0px), 0); transition: transform var(--m-glide) var(--ease-spring-glide); }
-.ys-lm-pull[data-dragging="true"] .ys-lm-pull-stage { transition: none; }
-.ys-lm-pull-indicator { position: absolute; inset-inline: 0; top: 0; height: var(--hold, 56px); display: grid; place-items: center; pointer-events: none; }
-.ys-lm-pull-spinner { width: 24px; height: 24px; border-radius: 9999px; border: 2px solid var(--border); border-top-color: var(--primary); opacity: var(--pull-alpha, 0); transform: rotate(calc(var(--pull-alpha, 0) * 270deg)); transition: transform var(--m-glide) var(--m-ease); }
-.ys-lm-pull[data-refreshing="true"] .ys-lm-pull-spinner { animation: ys-lm-spin 800ms linear infinite; opacity: 1; }
-@keyframes ys-lm-spin { to { transform: rotate(360deg); } }
-
 /* 堆叠卡片 */
 .ys-lm-stack { position: relative; display: grid; place-items: center; perspective: 1200px; touch-action: pan-y; }
 .ys-lm-stack-card { grid-area: 1 / 1; transform: translate3d(var(--tx, 0px), var(--ty, 0px), var(--tz, 0px)) scale(var(--sc, 1)); transition: transform var(--m-glide) var(--ease-spring-glide), opacity var(--m-glide) var(--m-ease); cursor: grab; }
@@ -83,20 +73,9 @@ const CSS = `
 .ys-lm-stack-card:not([data-active="true"]) { pointer-events: none; }
 .ys-lm-stack[data-motion="reduced"] .ys-lm-stack-card { transition: none; cursor: default; }
 
-/* 跑马灯：两份内容首尾相接，translateX(-50%) 无缝循环。 */
-.ys-lm-marquee { display: flex; overflow: hidden; }
-.ys-lm-marquee-track { display: flex; flex: none; min-width: 100%; animation: ys-lm-marquee var(--duration, 24s) linear infinite; }
-.ys-lm-marquee-track > * { flex: none; }
-.ys-lm-marquee-clone { display: contents; }
-@keyframes ys-lm-marquee { to { transform: translate3d(-50%, 0, 0); } }
-.ys-lm-marquee[data-pause="true"] .ys-lm-marquee-track { animation-play-state: paused; }
-.ys-lm-marquee[data-static="true"] .ys-lm-marquee-track { animation: none; }
-
 @media (prefers-reduced-motion: reduce) {
   .ys-lm-stagger > .ys-lm-cell, .ys-lm-grid > .ys-lm-cell { animation: none !important; }
-  .ys-lm-collapse, .ys-lm-collapse-inner > *, .ys-lm-swipe-foreground, .ys-lm-pull-stage, .ys-lm-stack-card { transition: none !important; }
-  .ys-lm-pull[data-refreshing="true"] .ys-lm-pull-spinner { animation: none !important; }
-  .ys-lm-marquee-track { animation: none !important; }
+  .ys-lm-collapse, .ys-lm-collapse-inner > *, .ys-lm-swipe-foreground, .ys-lm-stack-card { transition: none !important; }
 }
 `;
 
@@ -437,60 +416,6 @@ export function SwipeToActionRow({
   );
 }
 
-/* ---------------- PullToRefreshStage ---------------- */
-
-export interface PullToRefreshStageProps {
-  /** 受控下拉距离（px），由外层滚动容器提供；≤0 表示未下拉 */
-  pullDistance: number;
-  refreshing: boolean;
-  threshold?: number;
-  children: ReactNode;
-  className?: string;
-}
-
-/** 下拉到该位移即视为越过阈值（指示器完全露出）。 */
-export const PULL_HOLD_PX = 56;
-
-/** 把原始下拉距离映射为张力位移：越拉越紧（阻尼增强）。纯函数。 */
-export function pullTension(raw: number, threshold: number): number {
-  const d = Math.max(0, Number.isFinite(raw) ? raw : 0);
-  const t = Math.max(1, threshold);
-  // 以 2×阈值 为满行程基准做橡皮筋归一化：到阈值时约露出 2/3，之后增量递减。
-  const full = rubberBand(t * 2, t * 2, 0.55);
-  return full <= 0 ? 0 : Math.min(PULL_HOLD_PX + 16, Math.round((rubberBand(d, t * 2, 0.55) / full) * PULL_HOLD_PX));
-}
-
-/** 下拉张力 + 刷新旋转反馈。内容整体下移，指示器在顶部随进度渐显并预旋转。 */
-export function PullToRefreshStage({ pullDistance, refreshing, threshold = 72, children, className }: PullToRefreshStageProps) {
-  const mode = useMotionMode();
-  const t = Math.max(16, Number.isFinite(threshold) ? threshold : 72);
-  const tension = refreshing ? PULL_HOLD_PX : pullTension(pullDistance, t);
-  const progress = refreshing ? 1 : clamp01(tension / PULL_HOLD_PX);
-  return (
-    <>
-      {useStyles()}
-      <div
-        className={cn("ys-lm-pull", className)}
-        data-motion={mode}
-        data-refreshing={refreshing ? "true" : undefined}
-        data-pull={Math.round(tension)}
-        data-past-threshold={refreshing || tension >= PULL_HOLD_PX ? "true" : undefined}
-        style={{ "--pull": `${tension}px`, "--pull-alpha": progress.toFixed(3), "--hold": `${PULL_HOLD_PX}px` } as CSSProperties}
-      >
-        <div className="ys-lm-pull-indicator" aria-hidden="true">
-          <span className="ys-lm-pull-spinner" data-state={refreshing ? "spinning" : "pulling"} />
-        </div>
-        <div className="ys-lm-pull-stage">
-          <span className="sr-only" role="status" aria-live="polite">
-            {refreshing ? "正在刷新" : ""}
-          </span>
-          {children}
-        </div>
-      </div>
-    </>
-  );
-}
-
 /* ---------------- CarouselStack ---------------- */
 
 export interface CarouselStackProps<T> {
@@ -651,72 +576,6 @@ export function CarouselStack<T>({ items, activeIndex, onSelect, renderItem, cla
             </div>
           );
         })}
-      </div>
-    </>
-  );
-}
-
-/* ---------------- MarqueeStrip ---------------- */
-
-export interface MarqueeStripProps {
-  children: ReactNode;
-  /** 滚动速度（px/秒）；默认 40 */
-  speedPxPerSec?: number;
-  pauseOnHover?: boolean;
-  className?: string;
-}
-
-/** 速度 → 周期：时长 = 轨道宽度 / 速度；宽度未知返回 0（交给 CSS 默认值）。 */
-export function marqueeDurationSec(trackWidthPx: number, speedPxPerSec: number): number {
-  const w = Math.max(0, Number.isFinite(trackWidthPx) ? trackWidthPx : 0);
-  const s = Math.max(1, Number.isFinite(speedPxPerSec) ? speedPxPerSec : 40);
-  return w <= 0 ? 0 : Math.max(4, Number((w / s).toFixed(3)));
-}
-
-/** 无缝水平滚动条：内容渲染两份首尾相接，hover / 键盘焦点在内暂停，reduced 静止只展示一份。 */
-export function MarqueeStrip({ children, speedPxPerSec = 40, pauseOnHover = true, className }: MarqueeStripProps) {
-  const mode = useMotionMode();
-  const trackRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const staticMode = mode === "reduced";
-  useLayoutEffect(() => {
-    const el = trackRef.current;
-    if (!el || staticMode) return;
-    const measure = () => setWidth(el.getBoundingClientRect().width);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [staticMode]);
-  const seconds = marqueeDurationSec(width, speedPxPerSec);
-  const canPause = pauseOnHover && !staticMode;
-  return (
-    <>
-      {useStyles()}
-      <div
-        className={cn("ys-lm-marquee", className)}
-        data-motion={mode}
-        data-static={staticMode ? "true" : undefined}
-        data-pause={canPause && paused ? "true" : undefined}
-        onMouseEnter={canPause ? () => setPaused(true) : undefined}
-        onMouseLeave={canPause ? () => setPaused(false) : undefined}
-        onFocusCapture={canPause ? () => setPaused(true) : undefined}
-        onBlurCapture={canPause ? () => setPaused(false) : undefined}
-      >
-        <div ref={trackRef} className="ys-lm-marquee-track" style={{ "--duration": seconds > 0 ? `${seconds}s` : undefined } as CSSProperties}>
-          {children}
-          {!staticMode && (
-            <>
-              {Children.map(children, (child, i) => (
-                <div className="ys-lm-marquee-clone" data-clone="true" aria-hidden="true" inert key={`clone-${i}`}>
-                  {isValidElement<{ tabIndex?: number }>(child) ? cloneElement(child, { tabIndex: -1 }) : child}
-                </div>
-              ))}
-            </>
-          )}
-        </div>
       </div>
     </>
   );

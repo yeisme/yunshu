@@ -6,7 +6,6 @@ import {
 import { BalanceSheet, Ledger, Store, type AssetValuation, type Source } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
 import { EMPTY_LEDGER_ROWS, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
-import { usePageAnchors } from "@/lib/page-anchors";
 import { useTheme, type FontFamilyChoice } from "@/lib/theme";
 import { deriveRules, ledgerFreshness, liabilityLinks, valuationFreshness, type FreshnessRow } from "@/lib/derive/settings";
 import { backupAgeLabel, formatBackupTime, newestBackup } from "@/lib/backup";
@@ -237,8 +236,6 @@ function SettingsContent({
   );
   const sheet = useGo(() => BalanceSheet.snapshot(), [version]);
   const backups = useGo(() => Store.listBackups(), [info?.dataset, version]);
-
-  usePageAnchors([], `settings-${activeCategory}`);
 
   const lastBackupText = useMemo(() => {
     if (backups.error) return "读取失败";

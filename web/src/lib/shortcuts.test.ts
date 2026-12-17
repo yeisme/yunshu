@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   EVENT_KEYMAP_MODE_CHANGED,
+  EVENT_OPEN_CREATE_ASSET,
+  EVENT_OPEN_CREATE_GOAL,
+  EVENT_OPEN_CREATE_SUB,
   EVENT_OPEN_QUICK_ENTRY,
   filterShortcutGroups,
   getShortcutGroups,
@@ -55,6 +58,16 @@ function withPatchedGlobals<T>(fn: () => T): T {
     throw err;
   }
 }
+
+describe("create-flow event names", () => {
+  test("the shell and pages share the three open-create events by their wire names", () => {
+    expect([EVENT_OPEN_CREATE_GOAL, EVENT_OPEN_CREATE_ASSET, EVENT_OPEN_CREATE_SUB]).toEqual([
+      "yunshu:open-create-goal",
+      "yunshu:open-create-asset",
+      "yunshu:open-create-sub",
+    ]);
+  });
+});
 
 describe("keymap mode persistence", () => {
   test("defaults to standard and ignores invalid persisted values", () => {

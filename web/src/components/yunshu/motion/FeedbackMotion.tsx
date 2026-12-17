@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, type CSSProperties, type ReactNode } from "react";
+import { useEffect, type CSSProperties, type ReactNode } from "react";
 import { clamp01, EXTENDED_SPRINGS } from "@/lib/motion/physics";
 import { useMotionMode, useSpringValue } from "@/lib/motion/use-motion";
 import { cn } from "@/lib/utils";
@@ -240,127 +240,7 @@ export function AnimatedProgressRing({
   );
 }
 
-/* ---------------- 5. LiquidProgressBar ---------------- */
-
-export interface LiquidProgressBarProps {
-  value: number; // 0..100
-  tone?: "primary" | "positive" | "warning" | "negative";
-  height?: number;
-  className?: string;
-  "aria-label"?: string;
-}
-
-/** 平滑渐进进度条（带前缘柔光，reduced 模式跳过流光）。 */
-export function LiquidProgressBar({
-  value,
-  tone = "primary",
-  height = 8,
-  className,
-  "aria-label": ariaLabel = "进度",
-}: LiquidProgressBarProps) {
-  const mode = useMotionMode();
-  const pct = Math.round(clamp01(value / 100) * 1000) / 10;
-
-  return (
-    <div
-      role="progressbar"
-      aria-label={ariaLabel}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(pct)}
-      className={cn("relative w-full overflow-hidden rounded-full bg-muted", className)}
-      style={{ height }}
-    >
-      <div
-        className={cn(
-          "relative h-full rounded-full",
-          mode !== "reduced" && "transition-[width] duration-500",
-        )}
-        style={{
-          width: `${pct}%`,
-          backgroundColor: RING_TONE[tone],
-          transitionTimingFunction: "var(--m-spring-glide, cubic-bezier(0.22, 1, 0.36, 1))",
-        }}
-      >
-        {mode === "expressive" && pct > 0 && pct < 100 && (
-          <span aria-hidden="true" className="ys-progress-glint absolute inset-y-0 right-0 w-8" />
-        )}
-      </div>
-    </div>
-  );
-}
-
-/* ---------------- 6. ConfettiBurst ---------------- */
-
-export interface ConfettiBurstProps {
-  active: boolean;
-  count?: number;
-  className?: string;
-}
-
-interface ParticleSpec {
-  id: number;
-  tx: number;
-  ty: number;
-  rot: number;
-  delay: number;
-  tone: string;
-}
-
-const PARTICLE_TONES = [
-  "var(--primary)",
-  "var(--state-positive)",
-  "var(--state-warning)",
-  "var(--state-info-text)",
-];
-
-/** 轻量确定性粒子庆祝动效（目标达成 / 债务清零触发，reduced 模式下静默跳过）。 */
-export function ConfettiBurst({ active, count = 18, className }: ConfettiBurstProps) {
-  const mode = useMotionMode();
-  const uid = useId();
-  const particles = useMemo<ParticleSpec[]>(() => {
-    return Array.from({ length: count }, (_, i) => {
-      const angle = ((i / count) * Math.PI * 2) + ((i % 3) * 0.18);
-      const dist = 36 + ((i * 19) % 44);
-      return {
-        id: i,
-        tx: Math.round(Math.cos(angle) * dist),
-        ty: Math.round(Math.sin(angle) * dist - 18),
-        rot: ((i * 67) % 360) - 180,
-        delay: (i % 4) * 28,
-        tone: PARTICLE_TONES[i % PARTICLE_TONES.length]!,
-      };
-    });
-  }, [count]);
-
-  if (!active || mode === "reduced") return null;
-
-  return (
-    <span
-      aria-hidden="true"
-      data-confetti-id={uid}
-      className={cn("pointer-events-none absolute inset-0 flex items-center justify-center overflow-visible", className)}
-    >
-      {particles.map((p) => (
-        <span
-          key={p.id}
-          className="ys-confetti-piece absolute h-1.5 w-1.5 rounded-[2px]"
-          style={
-            {
-              backgroundColor: p.tone,
-              "--tx": `${p.tx}px`,
-              "--ty": `${p.ty}px`,
-              "--rot": `${p.rot}deg`,
-              animationDelay: `${p.delay}ms`,
-            } as CSSProperties
-          }
-        />
-      ))}
-    </span>
-  );
-}
-
-/* ---------------- 7. PulseWaveBeacon ---------------- */
+/* ---------------- 5. PulseWaveBeacon ---------------- */
 
 export interface PulseWaveBeaconProps {
   active?: boolean;
@@ -399,7 +279,7 @@ export function PulseWaveBeacon({
   );
 }
 
-/* ---------------- 8. SkeletonWave ---------------- */
+/* ---------------- 6. SkeletonWave ---------------- */
 
 export interface SkeletonWaveProps {
   className?: string;
@@ -429,7 +309,7 @@ export function SkeletonWave({ className, rounded = "md" }: SkeletonWaveProps) {
   );
 }
 
-/* ---------------- 9. ShakeOnError ---------------- */
+/* ---------------- 7. ShakeOnError ---------------- */
 
 export interface ShakeOnErrorProps {
   trigger: number | boolean;
@@ -453,7 +333,7 @@ export function ShakeOnError({ trigger, children, className }: ShakeOnErrorProps
   );
 }
 
-/* ---------------- 10. SuccessFlashBorder ---------------- */
+/* ---------------- 8. SuccessFlashBorder ---------------- */
 
 export interface SuccessFlashBorderProps {
   active: boolean;

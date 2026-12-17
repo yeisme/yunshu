@@ -97,6 +97,11 @@ describe("applyAppearanceDom preset <-> custom inline CSS var lifecycle", () => 
     };
 
     try {
+      // shadcn 的 --accent 是中性悬停面（bg-accent + 不变的 --accent-foreground）：自定义强调色既不能改它，也不能在切回预设时清掉它。
+      const NEUTRAL_SURFACE = "sentinel-neutral-surface";
+      props.set("--accent", NEUTRAL_SURFACE);
+      expect((CUSTOM_ACCENT_CSS_VARS as readonly string[]).includes("--accent")).toBe(false);
+
       applyAppearanceDom("light", "custom", "comfortable", h("0F766E"));
       expect(dataset.accent).toBe("custom");
       expect(classes.has("dark")).toBe(false);
@@ -104,12 +109,14 @@ describe("applyAppearanceDom preset <-> custom inline CSS var lifecycle", () => 
         expect((props.get(cssVar) ?? "").startsWith("oklch(")).toBe(true);
       }
       expect((props.get("--accent-user") ?? "").startsWith("oklch(")).toBe(true);
+      expect(props.get("--accent")).toBe(NEUTRAL_SURFACE);
 
       applyAppearanceDom("dark", "custom", "compact", h("0F766E"));
       expect(classes.has("dark")).toBe(true);
       expect(dataset.density).toBe("compact");
       const darkPrimary = props.get("--primary") ?? "";
       expect(/^oklch\(0\.(6|7)/.test(darkPrimary)).toBe(true);
+      expect(props.get("--accent")).toBe(NEUTRAL_SURFACE);
 
       // Switch back to preset: every custom inline var must be cleaned up
       applyAppearanceDom("dark", "blue", "comfortable", h("0F766E"));
@@ -118,6 +125,7 @@ describe("applyAppearanceDom preset <-> custom inline CSS var lifecycle", () => 
         expect(props.has(cssVar)).toBe(false);
       }
       expect(props.get("--accent-user")).toBe("var(--accent-preset-blue)");
+      expect(props.get("--accent")).toBe(NEUTRAL_SURFACE);
     } finally {
       if (hadDocument) g.document = prevDocument;
       else delete g.document;

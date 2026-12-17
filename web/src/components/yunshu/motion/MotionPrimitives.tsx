@@ -38,14 +38,12 @@ function writeText(el: HTMLElement | null, text: string) {
   if (node?.nodeType === Node.TEXT_NODE) node.nodeValue = text;
 }
 
-const interpolate = (from: number, to: number, t: number) => from * (1 - t) + to * t;
-
 // React owns the accessible final value. Only the visual text nodes follow frames.
 function useNumberTween(
   value: number | null,
   mode: MotionChoice,
   write: (value: number) => void,
-  interpolateFrame: typeof interpolate,
+  interpolateFrame: (from: number, to: number, t: number) => number,
 ) {
   const displayed = useRef(value);
   const paint = useRef(write);
@@ -140,23 +138,6 @@ export function AnimatedAmount({ minor, currency = "CNY", whole, sign, split, cl
       <span className="sr-only">{finalText}</span>
     </span>
   );
-}
-
-export interface AnimatedNumberProps {
-  value: number | null;
-  format: (n: number) => string;
-  nullText: string;
-}
-
-export function AnimatedNumber({ value, format, nullText }: AnimatedNumberProps) {
-  const mode = useMotionMode();
-  const visual = useRef<HTMLSpanElement>(null);
-  const valid = value != null && Number.isFinite(value) ? value : null;
-  const text = valid == null ? nullText : format(valid);
-  useNumberTween(valid, mode, (n) => writeText(visual.current, format(n)), interpolate);
-  return <span className="num whitespace-nowrap">
-    <span aria-hidden="true" ref={visual}>{text}</span><span className="sr-only">{text}</span>
-  </span>;
 }
 
 /* ---------------- RubberStamp ---------------- */

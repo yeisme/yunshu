@@ -32,9 +32,8 @@ import { useAccounts } from "@/components/yunshu/account/account-service";
 import { ICONS } from "@/lib/icons";
 import { money, percent } from "@/lib/format";
 import { formatRate } from "@/lib/fx";
-import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { useIsMobile } from "@/lib/use-mobile";
-import { EVENT_OPEN_CREATE_ASSET } from "@/components/yunshu/FloatingQuickDock";
+import { EVENT_OPEN_CREATE_ASSET } from "@/lib/shortcuts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -321,22 +320,6 @@ export default function AssetsLiabilitiesPage() {
     window.addEventListener(EVENT_OPEN_CREATE_ASSET, onOpenCreate);
     return () => window.removeEventListener(EVENT_OPEN_CREATE_ASSET, onOpenCreate);
   }, []);
-
-  const hasBalanceContent = Boolean(
-    sheet.data && !(sheet.data.assets.length === 0 && sheet.data.liabilities.length === 0),
-  );
-  const balanceAnchors = useMemo<readonly PageAnchorItem[]>(() => {
-    if (!hasBalanceContent) return [];
-    const list: PageAnchorItem[] = [];
-    if (sheet.data?.health[0]?.metrics) {
-      list.push({ id: "balance-overview", label: "净值概览", icon: Landmark });
-    }
-    list.push({ id: "balance-trend", label: "净值走势", icon: ChartLine });
-    list.push({ id: "balance-attribution", label: "结构归因", icon: ArrowRightLeft });
-    list.push({ id: "balance-holdings", label: "资产与负债", icon: Wallet });
-    return list;
-  }, [hasBalanceContent, sheet.data?.health]);
-  usePageAnchors(balanceAnchors, "balance");
 
   if (sheet.loading && !sheet.data) {
     return (

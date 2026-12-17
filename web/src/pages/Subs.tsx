@@ -85,8 +85,7 @@ import {
 } from "@/components/yunshu/subscription";
 import { SubscriptionBookDialog } from "@/components/yunshu/subscription/SubscriptionBookDialog";
 import { extractDateOnly } from "@/components/yunshu/shared/form-utils";
-import { EVENT_OPEN_CREATE_SUB } from "@/components/yunshu/FloatingQuickDock";
-import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
+import { EVENT_OPEN_CREATE_SUB } from "@/lib/shortcuts";
 import { navigateToPlanningTimeline } from "@/lib/timeline-events";
 import { useIsMobile } from "@/lib/use-mobile";
 import { buildAccountCoverage, buildDeckTickets, buildMonthSplit, knownCycle, snapshotForecasts } from "@/lib/derive/subscription-deck";
@@ -730,22 +729,6 @@ export default function SubsPage() {
     today.reload();
     persisted.reload();
   };
-
-  const hasSubsContent = Boolean(
-    entries.data && derived && !(entries.data.length === 0 && mergedSubs.length === 0),
-  );
-  const subsAnchors = useMemo<readonly PageAnchorItem[]>(
-    () =>
-      hasSubsContent
-        ? [
-            { id: "subs-overview", label: "订阅概览", icon: CalendarClock },
-            { id: "subs-lifecycle", label: "周期日历", icon: ChartGantt },
-            { id: "subs-all", label: "全部订阅", icon: ListChecks },
-          ]
-        : [],
-    [hasSubsContent],
-  );
-  usePageAnchors(subsAnchors, "subs");
 
   if ((!cutoff && !today.error) || entries.loading) {
     return (
