@@ -144,7 +144,7 @@ describe("InstallmentVoucherBook tear-off voucher planning & rendering", () => {
     expect(emptyHtml.includes('data-testid="voucher-book-empty"')).toBe(true);
   });
 
-  test("upholds V4 static contracts (zero hex, zero gradient, zero emoji, zero bare outline-none)", () => {
+  test("upholds V4 static contracts (zero hex, zero gradient, zero emoji, and paired focus-visible rings)", () => {
     const src = readFileSync(
       fileURLToPath(new URL("./InstallmentVoucherBook.tsx", import.meta.url)),
       "utf8",
