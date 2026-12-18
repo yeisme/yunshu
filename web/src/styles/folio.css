@@ -3,8 +3,8 @@
  * 规范：spec/UI-SYSTEM-V4.md §3–§4
  * 覆盖：精装对开书 3D 脊折翻页（WebKit 零透穿加固）、朱砂丝带书签目录、底部页叠标尺、
  *       墨水屏电纸书与暖前光、长卷宣纸流、离屏测高沙箱、全屏书房精读台、Song Editorial 块级样式。
- * 约束：零裸 outline:none、360px/390px 零横向溢出、完整响应 data-paper="off" / data-motion="reduced" /
- *       prefers-reduced-motion / prefers-reduced-transparency。
+ * 约束：保留可见焦点环、360px/390px 零横向溢出、全部颜色走 style.css / oklch 令牌，
+ *       完整响应 data-paper="off" / data-motion="reduced" / prefers-reduced-motion / prefers-reduced-transparency。
  * ========================================================================================== */
 
 /* ==========================================================================
@@ -97,32 +97,32 @@
 .ys-folio-swatch[data-tone="xuan"],
 .ys-folio-swatch[data-swatch="xuan"],
 .ys-folio-swatch.is-xuan {
-  background-color: #f8f5ec;
+  background-color: var(--folio-swatch-xuan);
 }
 .ys-folio-swatch[data-tone="eink-cool"],
 .ys-folio-swatch[data-swatch="eink-cool"],
 .ys-folio-swatch.is-eink-cool {
-  background-color: #ecebe6;
+  background-color: var(--folio-swatch-eink-cool);
 }
 .ys-folio-swatch[data-tone="night-ink"],
 .ys-folio-swatch[data-swatch="night-ink"],
 .ys-folio-swatch.is-night-ink {
-  background-color: #1e1f1d;
+  background-color: var(--folio-swatch-night-ink);
 }
 .ys-folio-swatch[data-cover-pick="indigo"],
 .ys-folio-swatch[data-swatch="indigo"],
 .ys-folio-swatch.is-indigo {
-  background-color: #29363f;
+  background-color: var(--folio-swatch-indigo);
 }
 .ys-folio-swatch[data-cover-pick="pine"],
 .ys-folio-swatch[data-swatch="pine"],
 .ys-folio-swatch.is-pine {
-  background-color: #24352e;
+  background-color: var(--folio-swatch-pine);
 }
 .ys-folio-swatch[data-cover-pick="hemp"],
 .ys-folio-swatch[data-swatch="hemp"],
 .ys-folio-swatch.is-hemp {
-  background-color: #c6b9a2;
+  background-color: var(--folio-swatch-hemp);
 }
 
 /* ==========================================================================
@@ -159,25 +159,25 @@
   border-radius: 16px;
   background-color: var(--linen-bg);
   background-image:
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.028) 0 1px, transparent 1px 3px),
-    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.045) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(0deg, oklch(1 0 0 / 2.8%) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, oklch(0 0 0 / 4.5%) 0 1px, transparent 1px 3px),
     linear-gradient(
       90deg,
-      rgba(0, 0, 0, 0.16) 0%,
+      oklch(0 0 0 / 16%) 0%,
       transparent 4%,
       transparent 47.5%,
-      rgba(0, 0, 0, 0.38) 49.4%,
-      rgba(255, 255, 255, 0.12) 50%,
-      rgba(0, 0, 0, 0.34) 50.6%,
+      oklch(0 0 0 / 38%) 49.4%,
+      oklch(1 0 0 / 12%) 50%,
+      oklch(0 0 0 / 34%) 50.6%,
       transparent 52.5%,
       transparent 96%,
-      rgba(0, 0, 0, 0.18) 100%
+      oklch(0 0 0 / 18%) 100%
     );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    inset 0 -2px 0 rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 oklch(1 0 0 / 18%),
+    inset 0 -2px 0 oklch(0 0 0 / 28%),
     var(--shadow-book);
-  border: 1px solid rgba(0, 0, 0, 0.22);
+  border: 1px solid oklch(0 0 0 / 22%);
   display: flex;
   align-items: stretch;
   justify-content: center;
@@ -211,7 +211,7 @@
   background-image: repeating-linear-gradient(
     90deg,
     var(--folio-paper) 0 1px,
-    rgba(60, 48, 34, 0.14) 1px 2px
+    oklch(0.32 0.02 72 / 14%) 1px 2px
   );
   border-top: 1px solid var(--folio-rule);
   border-bottom: 1px solid var(--folio-rule);
@@ -221,13 +221,13 @@
 .ys-folio-stack-edge.is-left {
   border-left: 1px solid var(--folio-rule-strong);
   border-radius: 4px 0 0 4px;
-  box-shadow: inset -3px 0 6px rgba(34, 24, 14, 0.12);
+  box-shadow: inset -3px 0 6px oklch(0.2 0.02 70 / 12%);
 }
 
 .ys-folio-stack-edge.is-right {
   border-right: 1px solid var(--folio-rule-strong);
   border-radius: 0 4px 4px 0;
-  box-shadow: inset 3px 0 6px rgba(34, 24, 14, 0.12);
+  box-shadow: inset 3px 0 6px oklch(0.2 0.02 70 / 12%);
 }
 
 /* 对开双页舞台 */
@@ -282,7 +282,7 @@
   width: 40px;
   pointer-events: none;
   z-index: 3;
-  background: linear-gradient(90deg, transparent 0%, rgba(28, 20, 12, 0.03) 52%, var(--folio-spine-shadow) 100%);
+  background: linear-gradient(90deg, transparent 0%, oklch(0.18 0.018 70 / 3%) 52%, var(--folio-spine-shadow) 100%);
 }
 
 .ys-folio-page.is-right {
@@ -298,7 +298,7 @@
   width: 40px;
   pointer-events: none;
   z-index: 3;
-  background: linear-gradient(270deg, transparent 0%, rgba(28, 20, 12, 0.025) 54%, var(--folio-spine-shadow) 100%);
+  background: linear-gradient(270deg, transparent 0%, oklch(0.18 0.018 70 / 2.5%) 54%, var(--folio-spine-shadow) 100%);
 }
 
 /* 静态左右页底层露页暗影 */
@@ -307,7 +307,7 @@
   inset: 0;
   pointer-events: none;
   z-index: 6;
-  background-color: rgba(18, 13, 8, 0.24);
+  background-color: oklch(0.14 0.015 68 / 24%);
   opacity: 0;
 }
 
@@ -391,10 +391,10 @@
 .ys-folio-leaf-front .ys-folio-leaf-lighting {
   background: linear-gradient(
     90deg,
-    rgba(22, 16, 10, 0.24) 0%,
-    rgba(255, 255, 255, 0.22) 26%,
+    oklch(0.16 0.016 70 / 24%) 0%,
+    oklch(1 0 0 / 22%) 26%,
     transparent 58%,
-    rgba(22, 16, 10, 0.14) 100%
+    oklch(0.16 0.016 70 / 14%) 100%
   );
 }
 
@@ -402,30 +402,30 @@
 .ys-folio-leaf-back .ys-folio-leaf-lighting {
   background: linear-gradient(
     270deg,
-    rgba(22, 16, 10, 0.22) 0%,
-    rgba(255, 255, 255, 0.20) 28%,
+    oklch(0.16 0.016 70 / 22%) 0%,
+    oklch(1 0 0 / 20%) 28%,
     transparent 60%,
-    rgba(22, 16, 10, 0.14) 100%
+    oklch(0.16 0.016 70 / 14%) 100%
   );
 }
 
 .ys-folio-turning-leaf.dir-prev .ys-folio-leaf-front .ys-folio-leaf-lighting {
   background: linear-gradient(
     270deg,
-    rgba(22, 16, 10, 0.24) 0%,
-    rgba(255, 255, 255, 0.22) 26%,
+    oklch(0.16 0.016 70 / 24%) 0%,
+    oklch(1 0 0 / 22%) 26%,
     transparent 58%,
-    rgba(22, 16, 10, 0.14) 100%
+    oklch(0.16 0.016 70 / 14%) 100%
   );
 }
 
 .ys-folio-turning-leaf.dir-prev .ys-folio-leaf-back .ys-folio-leaf-lighting {
   background: linear-gradient(
     90deg,
-    rgba(22, 16, 10, 0.22) 0%,
-    rgba(255, 255, 255, 0.20) 28%,
+    oklch(0.16 0.016 70 / 22%) 0%,
+    oklch(1 0 0 / 20%) 28%,
     transparent 60%,
-    rgba(22, 16, 10, 0.14) 100%
+    oklch(0.16 0.016 70 / 14%) 100%
   );
 }
 
@@ -474,13 +474,13 @@
 }
 
 .ys-folio-edge-zone.is-right .ys-folio-corner-ear {
-  background: linear-gradient(315deg, var(--folio-paper-alt) 48%, rgba(60, 46, 32, 0.16) 50%, transparent 52%);
+  background: linear-gradient(315deg, var(--folio-paper-alt) 48%, oklch(0.32 0.02 72 / 16%) 50%, transparent 52%);
   border-radius: 3px 0 0 0;
   transform: translate(6px, 6px);
 }
 
 .ys-folio-edge-zone.is-left .ys-folio-corner-ear {
-  background: linear-gradient(45deg, var(--folio-paper-alt) 48%, rgba(60, 46, 32, 0.16) 50%, transparent 52%);
+  background: linear-gradient(45deg, var(--folio-paper-alt) 48%, oklch(0.32 0.02 72 / 16%) 50%, transparent 52%);
   border-radius: 0 3px 0 0;
   transform: translate(-6px, 6px);
 }
@@ -515,17 +515,17 @@
   cursor: pointer;
   background-color: var(--folio-seal);
   background-image:
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.08) 0 1px, transparent 1px 3px),
-    linear-gradient(90deg, #8e271c 0%, #bd3c2d 38%, #c94636 62%, #852218 100%);
+    repeating-linear-gradient(0deg, oklch(1 0 0 / 8%) 0 1px, transparent 1px 3px),
+    var(--folio-ribbon-grad);
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 82%, 0 100%);
-  filter: drop-shadow(0 5px 7px rgba(24, 12, 8, 0.32));
+  filter: drop-shadow(0 5px 7px oklch(0.14 0.025 40 / 32%));
   transition: height 180ms var(--ease-emphasized), filter 180ms var(--ease-standard);
 }
 
 .ys-folio-ribbon-btn:hover,
 .ys-folio-ribbon-btn[aria-expanded="true"] {
   height: 68px;
-  filter: drop-shadow(0 8px 10px rgba(24, 12, 8, 0.4));
+  filter: drop-shadow(0 8px 10px oklch(0.14 0.025 40 / 40%));
 }
 
 .ys-folio-ribbon-btn:focus-visible {
@@ -741,11 +741,11 @@ button.ys-folio-ribbon-item.is-current,
   padding: 18px 20px 20px;
   border-radius: var(--radius-2xl);
   background-color: var(--eink-chassis);
-  background-image: linear-gradient(165deg, rgba(255, 255, 255, 0.22) 0%, transparent 45%, rgba(0, 0, 0, 0.08) 100%);
+  background-image: linear-gradient(165deg, oklch(1 0 0 / 22%) 0%, transparent 45%, oklch(0 0 0 / 8%) 100%);
   border: 1px solid var(--eink-chassis-edge);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.42),
-    inset 0 -2px 3px rgba(0, 0, 0, 0.10),
+    inset 0 1px 0 oklch(1 0 0 / 42%),
+    inset 0 -2px 3px oklch(0 0 0 / 10%),
     var(--shadow-object);
   display: flex;
   flex-direction: column;
@@ -774,8 +774,8 @@ button.ys-folio-ribbon-item.is-current,
   color: var(--folio-ink);
   border: 1px solid color-mix(in oklab, var(--eink-ink) 24%, transparent);
   box-shadow:
-    inset 0 2px 6px rgba(16, 16, 14, 0.14),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.20);
+    inset 0 2px 6px oklch(0.14 0.004 90 / 14%),
+    inset 0 0 0 1px oklch(1 0 0 / 20%);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -807,7 +807,7 @@ button.ys-folio-ribbon-item.is-current,
   inset: 0;
   pointer-events: none;
   z-index: 4;
-  background-color: rgba(255, 194, 112, 0.24);
+  background-color: var(--folio-warmth-tint);
   opacity: var(--eink-warmth, 0);
   mix-blend-mode: multiply;
   transition: opacity 140ms var(--ease-standard);
@@ -1281,8 +1281,9 @@ button.ys-folio-ribbon-item.is-current,
 .ys-ed-kpi-val {
   font-family: var(--font-folio-num);
   font-variant-numeric: tabular-nums;
-  font-size: 15.5px;
+  font-size: clamp(12.5px, 1.3vw, 15px);
   font-weight: 600;
+  white-space: nowrap;
   color: var(--folio-ink);
   letter-spacing: -0.02em;
 }

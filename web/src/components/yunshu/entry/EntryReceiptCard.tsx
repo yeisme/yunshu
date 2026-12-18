@@ -167,7 +167,7 @@ export function EntryReceiptCard({
             <>
               <MoneyCell
                 className={cn(
-                  "text-3xl leading-none font-semibold tracking-tight text-foreground",
+                  "text-left text-3xl leading-none font-semibold tracking-tight text-foreground",
                   (row.status === "pending" || row.status === "voided") && "opacity-80",
                   (row.status === "excluded" || row.status === "voided") && "line-through opacity-75",
                 )}
@@ -186,7 +186,7 @@ export function EntryReceiptCard({
           ) : (
             <MoneyCell
               className={cn(
-                "text-3xl leading-none font-semibold tracking-tight text-foreground",
+                "text-left text-3xl leading-none font-semibold tracking-tight text-foreground",
                 (row.status === "pending" || row.status === "voided") && "opacity-80",
                 (row.status === "excluded" || row.status === "voided") && "line-through opacity-75",
               )}
