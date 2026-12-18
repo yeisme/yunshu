@@ -208,6 +208,16 @@ type Drag = {
   el: HTMLElement;
 };
 
+/**
+ * Guard against bubbling `lostpointercapture` from a child element when the
+ * deck container calls `setPointerCapture` on touch swipe.
+ */
+export function shouldCancelOnLostPointerCapture(
+  e: Pick<PointerEvent<HTMLElement>, "target" | "currentTarget">,
+): boolean {
+  return e.target === e.currentTarget;
+}
+
 /** The two surfaces share pointer ownership and the same continuous position. Only finish commits React selection. */
 export function useScrubGesture(
   channel: ScrubChannel,
@@ -319,7 +329,9 @@ export function useScrubGesture(
       onPointerMove: move,
       onPointerUp: up,
       onPointerCancel: cancel,
-      onLostPointerCapture: cancel,
+      onLostPointerCapture: (e: PointerEvent<HTMLElement>) => {
+        if (shouldCancelOnLostPointerCapture(e)) cancel(e);
+      },
       onPointerLeave: (e: PointerEvent<HTMLElement>) => {
         if (!drag.current?.captured) cancel(e);
       },
