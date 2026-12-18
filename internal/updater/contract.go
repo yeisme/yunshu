@@ -10,8 +10,8 @@ import (
 
 // Build-time metadata injected via -ldflags "-X yunshu/internal/updater.<Var>=<Val>".
 var (
-	EngineVersion     = "1.0.0"
-	BuiltInWebVersion = "1.0.0"
+	EngineVersion     = "1.1.0"
+	BuiltInWebVersion = "1.1.0"
 	RPCContractHash   = "dev"
 	BuildCommit       = "dev"
 	BuildDate         = ""

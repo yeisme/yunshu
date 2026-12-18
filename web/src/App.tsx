@@ -1449,7 +1449,7 @@ export default function App() {
                   title="查看版本与应用更新"
                   className="num cursor-pointer rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-2xs font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.1] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
-                  {updateStatus.engine_version || "1.0.0"}
+                  {updateStatus.engine_version || "1.1.0"}
                 </button>
               )}
               <button

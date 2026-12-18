@@ -1973,6 +1973,7 @@ export interface HostStatus {
   listen_addr: string;
   bound_addr?: string;
   urls: string[];
+  url_candidates: HubURLCandidate[];
   cert_fp?: string;
   device_count: number;
   head_seq: number;
@@ -1998,6 +1999,17 @@ export interface HubHealth {
   has_wrapped_data_key: boolean;
   cert_fp?: string;
   capabilities: string[];
+}
+
+export interface HubURLCandidate {
+  url: string;
+  kind: string;
+  interface: string;
+  rank: number;
+  in_pairing_uri: boolean;
+  recommended_for: string[];
+  secure_context: boolean;
+  note: string;
 }
 
 export interface ImportDraft {
@@ -2622,6 +2634,7 @@ export interface PairingInfo {
   uri: string;
   qr_svg: string;
   qr_ascii: string;
+  url_candidates: HubURLCandidate[];
   pair_code?: string;
   pair_code_expires_at?: string;
 }

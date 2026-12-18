@@ -79,11 +79,11 @@ describe("App shell platform chrome & v1.0.0 shortcut fidelity", () => {
     expect(formatSearchShortcutPill(getDefaultKeyBindings("linux")["open-search"], "linux")).toBe("Ctrl K");
   });
 
-  test("renders macOS frameless titlebar drag regions, ⌘K search pill, and 1.0.0 version badge", () => {
+  test("renders macOS frameless titlebar drag regions, ⌘K search pill, and 1.1.0 version badge", () => {
     const html = renderAppForPlatform("MacIntel", "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6)");
     expect(html.includes('data-platform="macos"')).toBe(true);
     expect(html.includes('data-testid="sidebar-version-badge"')).toBe(true);
-    expect(html.includes(">1.0.0<")).toBe(true);
+    expect(html.includes(">1.1.0<")).toBe(true);
     expect(html.includes('data-testid="topbar-search-kbd"')).toBe(true);
     expect(html.includes(">⌘K<")).toBe(true);
     expect(html.includes("app-titlebar-drag")).toBe(true);
@@ -95,7 +95,7 @@ describe("App shell platform chrome & v1.0.0 shortcut fidelity", () => {
   test("renders Windows native titlebar chrome with zero traffic-light waste, Ctrl K search pill, and zero Apple ⌘ symbols", () => {
     const html = renderAppForPlatform("Win32", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
     expect(html.includes('data-platform="windows"')).toBe(true);
-    expect(html.includes(">1.0.0<")).toBe(true);
+    expect(html.includes(">1.1.0<")).toBe(true);
     expect(html.includes(">Ctrl K<")).toBe(true);
     expect(html.includes("padding-top:max(1rem, env(safe-area-inset-top))")).toBe(true);
     expect(html.includes("app-titlebar-drag")).toBe(false);
@@ -114,7 +114,7 @@ describe("App shell platform chrome & v1.0.0 shortcut fidelity", () => {
 
   test("shows the release sidebar version and obeys strict static contracts", () => {
     const src = readFileSync(fileURLToPath(new URL("./App.tsx", import.meta.url)), "utf8");
-    expect(src.includes("1.0.0")).toBe(true);
+    expect(src.includes("1.1.0")).toBe(true);
     expect(/#[0-9a-f]{3,8}\b/i.test(src)).toBe(false);
     expect(/\brgba?\s*\(/i.test(src)).toBe(false);
     expect(src.includes("animate-" + "spin")).toBe(false);

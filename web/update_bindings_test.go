@@ -54,6 +54,7 @@ func TestUpdatesServiceEndToEndWebOTAHotSwapAndRollback(t *testing.T) {
 	archive := buildTestWebTarGz(t, "<!doctype html><html><body>OTA-v2</body></html>")
 	sum := sha256.Sum256(archive)
 
+	nextWebVer := updater.EngineVersion + "+web.2"
 	var srvURL string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -61,7 +62,7 @@ func TestUpdatesServiceEndToEndWebOTAHotSwapAndRollback(t *testing.T) {
 			m := updater.WebManifest{
 				Schema:                  1,
 				Channel:                 "stable",
-				WebVersion:              "1.0.0+web.2",
+				WebVersion:              nextWebVer,
 				EngineVersion:           updater.EngineVersion,
 				MinEngineVersion:        updater.EngineVersion,
 				SupportedContractHashes: []string{updater.RPCContractHash},
@@ -127,8 +128,8 @@ func TestUpdatesServiceEndToEndWebOTAHotSwapAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyWebUpdate: %v", err)
 	}
-	if !afterApply.WebOTATrial || afterApply.WebVersion != "1.0.0+web.2" {
-		t.Fatalf("expected trial 1.0.0+web.2, got %+v", afterApply)
+	if !afterApply.WebOTATrial || afterApply.WebVersion != nextWebVer {
+		t.Fatalf("expected trial %s, got %+v", nextWebVer, afterApply)
 	}
 	dir, _ := mountedDir.Load().(string)
 	rawHTML, err := os.ReadFile(filepath.Join(dir, "index.html"))
@@ -141,7 +142,7 @@ func TestUpdatesServiceEndToEndWebOTAHotSwapAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AckWebBoot: %v", err)
 	}
-	if !acked.WebOTAActive || acked.WebOTATrial || acked.WebVersion != "1.0.0+web.2" {
+	if !acked.WebOTAActive || acked.WebOTATrial || acked.WebVersion != nextWebVer {
 		t.Fatalf("expected active OTA after AckWebBoot, got %+v", acked)
 	}
 
