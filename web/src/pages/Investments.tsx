@@ -5,7 +5,6 @@ import {
   Coins,
   Landmark,
   PieChart,
-  Plus,
   RefreshCw,
   ShieldCheck,
   TrendingUp,
@@ -28,12 +27,15 @@ import { LoadError } from "@/components/yunshu/EmptyState";
 import { YunshuIcon, type YunshuIconTone } from "@/components/yunshu/YunshuIcon";
 import {
   SpatialCard,
-  SpatialEmptyState,
 } from "@/components/yunshu/spatial";
 import {
   ASSET_CLASS_LABEL,
   UnifiedAccountWizard,
 } from "@/components/yunshu/balance";
+import {
+  HoldingCertificateDeck,
+  buildHoldingCertificates,
+} from "@/components/yunshu/investment/HoldingCertificateDeck";
 import { InvestmentTradeDialog } from "@/components/yunshu/investment/InvestmentTradeDialog";
 import { InstrumentCreateDialog } from "@/components/yunshu/investment/InstrumentCreateDialog";
 import { ValuationCheckinSheet } from "@/components/yunshu/ValuationCheckinSheet";
@@ -133,6 +135,11 @@ export default function InvestmentsPage() {
     return holdings.filter((a) => a.asset_class === filterClass);
   }, [holdings, filterClass]);
 
+  const certificateItems = useMemo(
+    () => buildHoldingCertificates(holdings, portfolioView?.positions),
+    [holdings, portfolioView?.positions],
+  );
+
   const summary = useMemo(() => {
     let totalValue = 0;
     let totalCost = 0;
@@ -202,6 +209,15 @@ export default function InvestmentsPage() {
           </button>
         </div>
       )}
+
+      {/* V4 主角器物：竖幅债券式持仓凭证叠（有持仓展示按市值排序的凭证叠，空态展示竖幅幽灵凭证） */}
+      <HoldingCertificateDeck
+        items={certificateItems}
+        onCheckin={(asset) => setCheckinAsset(asset)}
+        onRecordTrade={(target) => setTradeTarget(target)}
+        onAddHolding={() => setWizardOpen(true)}
+        onCreateInstrument={() => setInstrumentDialogOpen(true)}
+      />
 
       {/* Hero 总持仓与盈亏驾驶舱 */}
       <div className="grid gap-4 lg:grid-cols-12" data-bento-grid="true">
@@ -332,20 +348,8 @@ export default function InvestmentsPage() {
         </SpatialCard>
       </div>
 
-      {/* 持仓列表或温润空态 */}
-      {holdings.length === 0 ? (
-        <SpatialEmptyState
-          icon={TrendingUp}
-          title="开始记录你的投资持仓"
-          description="支持 A 股、ETF、公募基金、美港股与固收理财，成本与未实现盈亏清晰可见，行情完全由你手动触发刷新。"
-          actions={
-            <Button type="button" onClick={() => setWizardOpen(true)}>
-              <Plus className="size-4" aria-hidden="true" />
-              添加第一项持仓
-            </Button>
-          }
-        />
-      ) : (
+      {/* 持仓明细（空态已由首屏竖幅幽灵凭证叠统一承接） */}
+      {holdings.length > 0 && (
         <SpatialCard variant="default" padding="default" className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">

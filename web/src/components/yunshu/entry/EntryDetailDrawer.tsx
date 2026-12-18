@@ -31,7 +31,7 @@ import type {
   WriteResult,
 } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
-import { resolveBrandCardTheme, resolveBrandSilhouette } from "@/lib/brand-cards";
+import { resolveBrandCardTheme } from "@/lib/brand-cards";
 import { recognizeBrand } from "@/lib/brands";
 import {
   categoryCompatibleWithDirection,
@@ -54,7 +54,6 @@ import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
-import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import {
   EntityMemoEditor,
   EvidenceGallery,
@@ -82,6 +81,7 @@ import {
   updateEntry,
 } from "./entry-service";
 import { EntrySettlementDialog } from "./EntrySettlementDialog";
+import { EntryReceiptCard } from "./EntryReceiptCard";
 
 export interface EntryDetailDrawerProps {
   row: EntryRow | null;
@@ -130,13 +130,6 @@ function statusExplanation(r: EntryRow): string {
   return "不计入 · 已排除出日常支出合计，仅保留记录";
 }
 
-function renderStatusBadge(row: EntryRow) {
-  if (row.status === "voided") {
-    return <StatusBadge status="excluded" label="已作废" />;
-  }
-  return <StatusBadge status={row.status as EntryStatus} reason={row.pending_reason} />;
-}
-
 /**
  * 统一账目右侧边栏（LAYOUT-SYSTEM-V1 `md` = 448px）：
  * - 顶部品牌图标 + 商户名 + 方向/日期副标题
@@ -163,6 +156,7 @@ export function EntryDetailDrawer({
   const { activeCategories } = useCategories(info?.dataset);
   const [inlineBusy, setInlineBusy] = useState<"confirm" | "category" | null>(null);
   const [inlineFeedback, setInlineFeedback] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  const [stampedEntryId, setStampedEntryId] = useState<string | null>(null);
   const [settlementDialogOpen, setSettlementDialogOpen] = useState(false);
   const [settlements, setSettlements] = useState<EntrySettlement[]>([]);
   const [settlementReloadTick, setSettlementReloadTick] = useState(0);
@@ -179,6 +173,7 @@ export function EntryDetailDrawer({
     setInlineFeedback(null);
     setInlineBusy(null);
     setSettlementDialogOpen(false);
+    setStampedEntryId(null);
   }, [liveRow?.entry_id]);
 
   const isForeignCurrency = Boolean(liveRow && (liveRow.currency || "CNY").toUpperCase() !== "CNY");
@@ -259,10 +254,6 @@ export function EntryDetailDrawer({
     () => (liveRow ? resolveBrandCardTheme(liveRow.merchant_name ?? "") : null),
     [liveRow],
   );
-  const brandSilhouette = useMemo(
-    () => (liveRow ? resolveBrandSilhouette(liveRow.merchant_name ?? "") : null),
-    [liveRow],
-  );
   const accountOptions = useMemo(() => deriveAccountOptions(allRows), [allRows]);
   const analytics = useMemo(
     () => (liveRow ? deriveEntryAnalytics(liveRow, allRows) : null),
@@ -299,6 +290,7 @@ export function EntryDetailDrawer({
       const first = results[0];
       const label = liveRow.merchant_name ?? "未知商户";
       const summary = `已确认「${label}」（${money(liveRow.amount_minor, liveRow.currency)}），现已计入本月支出`;
+      setStampedEntryId(liveRow.entry_id);
       setInlineFeedback({ tone: "success", text: summary });
       if (first) onMutated?.(first, summary);
     } catch (err) {
@@ -394,119 +386,18 @@ export function EntryDetailDrawer({
   const DirIcon = liveRow ? (DIRECTION_ICON[liveRow.direction] ?? ArrowUpRight) : ArrowUpRight;
   const CatIcon = getCategoryIcon(liveRow?.category_id);
 
-  const heroBanner =
-    liveRow && brandTheme ? (
-      <div
-        data-testid="entry-detail-brand-hero"
-        style={{
-          background: brandTheme.bgGradient,
-          color: brandTheme.inkColor,
-          borderColor: brandTheme.borderColor,
-          boxShadow: `inset 0 1px 0 ${brandTheme.borderColor}`,
-        }}
-        className="relative overflow-hidden rounded-2xl border p-5 shadow-xs"
-      >
-        {/* 角落品牌单色水印 */}
-        {brandSilhouette && (
-          <div
-            aria-hidden="true"
-            style={{ color: brandTheme.watermarkColor }}
-            className="pointer-events-none absolute -right-3 -bottom-4 opacity-90 select-none"
-          >
-            {brandSilhouette.kind === "path" && brandSilhouette.path ? (
-              <svg viewBox={brandSilhouette.viewBox} className="size-28 fill-current">
-                <path d={brandSilhouette.path} />
-              </svg>
-            ) : (
-              <span className="block text-3xl leading-none font-bold opacity-60">
-                {brandSilhouette.monogram}
-              </span>
-            )}
-          </div>
-        )}
-
-        <div className="relative z-10 flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span
-              style={{
-                backgroundColor: brandTheme.pillBg,
-                color: brandTheme.inkColor,
-                boxShadow: `inset 0 0 0 1px ${brandTheme.borderColor}`,
-              }}
-              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-2xs font-medium"
-            >
-              <DirIcon className="size-3 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-              <span>{directionLabel(liveRow.direction)}</span>
-              <span aria-hidden="true">·</span>
-              <span className="num">
-                {mmdd(liveRow.business_date)} {timeHM(liveRow.occurred_at)}
-              </span>
-            </span>
-
-            <div className="flex flex-wrap items-center justify-end gap-1.5">
-              {isForeignCurrency && settledCnyMinor == null && (
-                <span
-                  data-testid="drawer-unsettled-badge"
-                  className="rounded-md border border-warning/40 bg-warning-bg px-2 py-0.5 text-2xs font-medium text-warning"
-                >
-                  待结算
-                </span>
-              )}
-              {renderStatusBadge(liveRow)}
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <span
-              style={{ color: brandTheme.mutedInkColor }}
-              className="text-2xs font-medium tracking-wide"
-            >
-              {settledCnyMinor != null ? "人民币结算金额" : "入账金额"}
-            </span>
-            {settledCnyMinor != null ? (
-              <>
-                <MoneyCell
-                  className={cn(
-                    "text-3xl leading-none font-semibold tracking-tight text-current",
-                    (liveRow.status === "pending" || liveRow.status === "voided") && "opacity-80",
-                    (liveRow.status === "excluded" || liveRow.status === "voided") && "line-through opacity-75",
-                  )}
-                  minor={settledCnyMinor}
-                  currency="CNY"
-                  direction={liveRow.direction as "expense"}
-                />
-                <span
-                  style={{ color: brandTheme.mutedInkColor }}
-                  className="num font-mono text-xs"
-                  data-testid="drawer-original-amount-sub"
-                >
-                  原币 {formatCurrencyAmount(liveRow.amount_minor, liveRow.currency, { symbol: true })}
-                  {settledRateShort && settledRateShort !== "—" ? ` · @${settledRateShort}` : ""}
-                </span>
-              </>
-            ) : (
-              <MoneyCell
-                className={cn(
-                  "text-3xl leading-none font-semibold tracking-tight text-current",
-                  (liveRow.status === "pending" || liveRow.status === "voided") && "opacity-80",
-                  (liveRow.status === "excluded" || liveRow.status === "voided") && "line-through opacity-75",
-                )}
-                minor={liveRow.amount_minor}
-                currency={liveRow.currency}
-                direction={liveRow.direction as "expense"}
-              />
-            )}
-          </div>
-
-          <p
-            style={{ color: brandTheme.mutedInkColor }}
-            className="text-xs leading-5 max-md:text-balance"
-          >
-            {statusExplanation(liveRow)}
-          </p>
-        </div>
-      </div>
-    ) : undefined;
+  const heroBanner = liveRow ? (
+    <EntryReceiptCard
+      row={liveRow}
+      statusExplanation={statusExplanation(liveRow)}
+      settledCnyMinor={settledCnyMinor}
+      settledRateShort={settledRateShort}
+      isForeignCurrency={isForeignCurrency}
+      brandMatch={brandMatch}
+      justStamped={stampedEntryId === liveRow.entry_id}
+      testId="entry-detail-brand-hero"
+    />
+  ) : undefined;
 
   const footerActions = liveRow ? (
     <div className="flex w-full items-center justify-between gap-2" data-testid="entry-detail-actions">
