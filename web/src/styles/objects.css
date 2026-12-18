@@ -1,8 +1,7 @@
 /* ============================================================================================
- * UI-SYSTEM-V3 器物层（objects）：材质、卡组画幅、空闲微动、幽灵器物、翻面
- * 规范：spec/UI-SYSTEM-V3.md §1–§2。只新增 ys-obj-* / ys-ghost-* / ys-flip-* / ys-deck-sheen* 类，
- * 以及 .ys-deck[data-shape] / [data-idle] 选择器，不改写既有票根样式。
- * 所有动效只动 transform / translate / rotate / opacity（纯合成层），并受动效档位约束。
+ * UI-SYSTEM-V4 器物层（objects）：六材材质、跨波工艺、卡组画幅、空闲微动、幽灵器物、翻面
+ * 规范：spec/UI-SYSTEM-V4.md §2。保留既有票根样式，所有动效只动 transform / translate / rotate /
+ * opacity（纯合成层），并完整响应 data-paper="off"、data-motion="reduced"、减弱动态与减弱透明。
  * ========================================================================================== */
 
 /* —— 材质 —— */
@@ -93,6 +92,248 @@ html[data-paper="off"] .ys-mat-paper::after {
     0 1px 2px var(--porcelain-drop),
     0 10px 20px -12px var(--porcelain-drop);
 }
+
+/* —— UI-SYSTEM-V4 新增三材：麻布精装 Linen / 墨水屏 E-Ink / 拉丝黄铜 Brass —— */
+.ys-mat-linen {
+  background-color: var(--linen-bg);
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.05) 0 1px, transparent 1px 3px);
+  color: var(--linen-ink);
+  border: 1px solid color-mix(in oklab, var(--linen-deep) 78%, black);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.28),
+    0 1px 2px var(--paper-shadow-near),
+    0 12px 26px -10px var(--paper-shadow-far),
+    0 26px 50px -22px var(--paper-shadow-far);
+}
+.ys-mat-linen::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: calc(var(--radius-2xl) - 5px);
+  border: 1px solid var(--linen-deboss);
+}
+
+.ys-mat-eink {
+  background-color: var(--eink-screen);
+  color: var(--eink-ink);
+  border: 4px solid var(--eink-chassis);
+  box-shadow:
+    inset 0 1px 4px color-mix(in oklab, var(--eink-ink) 14%, transparent),
+    0 0 0 1px var(--eink-chassis-edge),
+    0 1px 2px var(--paper-shadow-near),
+    0 10px 22px -10px var(--paper-shadow-far);
+}
+.ys-mat-eink::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: var(--grain-url);
+  opacity: 0.085;
+}
+html[data-paper="off"] .ys-mat-eink::after {
+  display: none;
+}
+
+.ys-mat-brass {
+  background-color: var(--brass-base);
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.08) 0 1px, transparent 1px 2px),
+    linear-gradient(
+      135deg,
+      var(--brass-hi) 0%,
+      var(--brass-base) 56%,
+      color-mix(in oklab, var(--brass-base) 74%, var(--brass-low)) 100%
+    );
+  color: var(--brass-ink);
+  border: 1px solid var(--brass-rim);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 246, 220, 0.52),
+    inset 0 -1px 0 color-mix(in oklab, var(--brass-low) 58%, transparent),
+    0 1px 2px var(--paper-shadow-near),
+    0 10px 22px -12px var(--paper-shadow-far);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ys-mat-brass {
+    background-image: none;
+  }
+}
+
+/* —— UI-SYSTEM-V4 共享物理工艺工具类（跨 Wave 2–4 器物复用） —— */
+/* 1. 齿孔小票顶边（消费小票 / 授权凭证） */
+.ys-perforated-top {
+  position: relative;
+  background-image: radial-gradient(circle at 12px 0, var(--card) 4px, transparent 4.5px);
+  background-size: 24px 8px;
+  background-repeat: repeat-x;
+  background-position: top left;
+}
+.ys-perforated-top::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  left: 12px;
+  height: 0;
+  pointer-events: none;
+  border-top: 1px dashed var(--perf-ink);
+}
+
+/* 2. 宋版双线栏框（扉页 / 愿景卡 / 持仓凭证） */
+.ys-double-frame {
+  border: 1px solid var(--folio-rule-strong, var(--paper-edge));
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
+}
+.ys-double-frame-inner {
+  border: 0.5px solid var(--folio-rule, var(--paper-edge));
+  padding: 20px 18px 16px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 3. 黄铜绕线扣（预算信封与装订扣件） */
+.ys-brass-button {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background-color: var(--brass-base);
+  background-image: radial-gradient(circle at 35% 35%, var(--brass-hi) 0%, var(--brass-base) 58%, var(--brass-low) 100%);
+  border: 1px solid var(--brass-rim);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 246, 220, 0.55),
+    0 2px 5px color-mix(in oklab, var(--brass-ink) 35%, transparent);
+  transition: transform var(--dur-panel) var(--ease-emphasized);
+}
+[data-open="true"] .ys-brass-button,
+.ys-brass-button[data-open="true"] {
+  transform: rotate(90deg) scale(1.06);
+}
+
+/* 4. 预算信封口袋与抽拉内签 */
+.ys-envelope-pocket {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background-color: var(--envelope-kraft);
+  color: var(--envelope-ink);
+  border: 1px solid var(--envelope-edge);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--paper-highlight) 52%, transparent),
+    var(--shadow-object);
+}
+.ys-envelope-pocket::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: var(--grain-url);
+  opacity: var(--grain-opacity);
+}
+html[data-paper="off"] .ys-envelope-pocket::after {
+  display: none;
+}
+.ys-envelope-slip {
+  border-radius: var(--radius-md);
+  background-color: var(--paper);
+  color: var(--paper-ink);
+  border: 1px solid var(--paper-edge);
+  box-shadow: 0 4px 12px var(--paper-shadow-near);
+  transition: transform 320ms var(--ease-spring-glide);
+}
+[data-open="true"] .ys-envelope-slip,
+.ys-envelope-slip[data-open="true"] {
+  transform: translateY(-68px);
+}
+
+/* 5. 撕票式分期还款券存根 */
+.ys-voucher-stub {
+  border-radius: var(--radius-sm);
+  background-color: var(--paper);
+  color: var(--paper-ink);
+  border: 1px solid var(--paper-edge);
+  border-left: 2px dashed var(--perf-ink);
+  box-shadow: 0 3px 8px var(--paper-shadow-near);
+  transition:
+    transform 300ms var(--ease-emphasized),
+    opacity 240ms var(--ease-standard),
+    border-color 240ms var(--ease-standard);
+}
+.ys-voucher-stub.is-torn,
+.ys-voucher-stub[data-torn="true"] {
+  transform: translateY(24px) rotate(10deg);
+  opacity: 0.18;
+  border-color: color-mix(in oklab, var(--seal-ink) 45%, transparent);
+}
+
+/* 6. 线装左脊麻布装订边（总览本月账页 / 券簿） */
+.ys-linen-spine-edge {
+  border-left: 7px solid var(--linen-bg);
+  box-shadow: inset 2px 0 0 var(--linen-deboss);
+}
+
+/* 7. 麻布精装裱框（目标愿景卡 / 藏品画框） */
+.ys-vision-frame {
+  padding: 10px;
+  border-radius: var(--radius-lg);
+  background-color: var(--linen-bg);
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.05) 0 1px, transparent 1px 3px);
+  border: 1px solid color-mix(in oklab, var(--linen-deep) 78%, black);
+  box-shadow: var(--shadow-object);
+  transition: transform var(--dur-enter) var(--ease-emphasized);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ys-vision-frame:hover {
+    transform: rotate(-1deg) translateY(-3px);
+  }
+}
+
+html[data-motion="reduced"] .ys-brass-button,
+html[data-motion="reduced"] .ys-envelope-slip,
+html[data-motion="reduced"] .ys-voucher-stub,
+html[data-motion="reduced"] .ys-vision-frame {
+  transition: none;
+}
+html[data-motion="reduced"] .ys-voucher-stub.is-torn,
+html[data-motion="reduced"] .ys-voucher-stub[data-torn="true"] {
+  transform: none;
+}
+html[data-motion="reduced"] .ys-vision-frame:hover {
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ys-brass-button,
+  .ys-envelope-slip,
+  .ys-voucher-stub,
+  .ys-vision-frame {
+    transition: none;
+  }
+  .ys-voucher-stub.is-torn,
+  .ys-voucher-stub[data-torn="true"] {
+    transform: none;
+  }
+  .ys-vision-frame:hover {
+    transform: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ys-brass-button {
+    background-image: none;
+  }
+}
+
 .ys-obj-ghost {
   background-color: color-mix(in oklab, var(--paper) 72%, transparent);
   background-image: none;

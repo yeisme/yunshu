@@ -1,0 +1,1687 @@
+/* ============================================================================================
+ * UI-SYSTEM-V4 书册引擎与宋版出版物排版样式（folio.css）
+ * 规范：spec/UI-SYSTEM-V4.md §3–§4
+ * 覆盖：精装对开书 3D 脊折翻页（WebKit 零透穿加固）、朱砂丝带书签目录、底部页叠标尺、
+ *       墨水屏电纸书与暖前光、长卷宣纸流、离屏测高沙箱、全屏书房精读台、Song Editorial 块级样式。
+ * 约束：零裸 outline:none、360px/390px 零横向溢出、完整响应 data-paper="off" / data-motion="reduced" /
+ *       prefers-reduced-motion / prefers-reduced-transparency。
+ * ========================================================================================== */
+
+/* ==========================================================================
+ * 1. 书册根容器与安静工具带
+ * ========================================================================== */
+.ys-folio-root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: clip;
+  color: var(--folio-ink);
+  font-family: var(--font-sans);
+  box-sizing: border-box;
+}
+
+.ys-folio-root *,
+.ys-folio-root *::before,
+.ys-folio-root *::after {
+  box-sizing: border-box;
+}
+
+.ys-folio-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-lg);
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-panel);
+  color: var(--foreground);
+}
+
+/* 纸色 / 麻布封面圆点色板按钮 */
+.ys-folio-swatch {
+  position: relative;
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1.5px solid color-mix(in oklab, var(--foreground) 24%, transparent);
+  background-color: var(--folio-paper);
+  cursor: pointer;
+  transition: transform var(--dur-micro) var(--ease-standard), border-color var(--dur-micro) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ys-folio-swatch:hover {
+    transform: scale(1.1);
+  }
+}
+
+.ys-folio-swatch:active {
+  transform: scale(0.95);
+}
+
+.ys-folio-swatch:focus-visible {
+  outline: var(--focus-ring-width, 2px) solid var(--ring);
+  outline-offset: 3px;
+}
+
+.ys-folio-swatch[aria-pressed="true"]::after,
+.ys-folio-swatch.is-active::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  border: 1.5px solid var(--seal-ink);
+  pointer-events: none;
+}
+
+/* 纸色与封面色板值（全部在 CSS 中定义，TSX 零硬编码 hex） */
+.ys-folio-swatch[data-paper-tone] {
+  background-color: var(--folio-paper);
+}
+.ys-folio-swatch[data-cover] {
+  background-color: var(--linen-bg);
+}
+.ys-folio-swatch[data-tone="xuan"],
+.ys-folio-swatch[data-swatch="xuan"],
+.ys-folio-swatch.is-xuan {
+  background-color: #f8f5ec;
+}
+.ys-folio-swatch[data-tone="eink-cool"],
+.ys-folio-swatch[data-swatch="eink-cool"],
+.ys-folio-swatch.is-eink-cool {
+  background-color: #ecebe6;
+}
+.ys-folio-swatch[data-tone="night-ink"],
+.ys-folio-swatch[data-swatch="night-ink"],
+.ys-folio-swatch.is-night-ink {
+  background-color: #1e1f1d;
+}
+.ys-folio-swatch[data-cover-pick="indigo"],
+.ys-folio-swatch[data-swatch="indigo"],
+.ys-folio-swatch.is-indigo {
+  background-color: #29363f;
+}
+.ys-folio-swatch[data-cover-pick="pine"],
+.ys-folio-swatch[data-swatch="pine"],
+.ys-folio-swatch.is-pine {
+  background-color: #24352e;
+}
+.ys-folio-swatch[data-cover-pick="hemp"],
+.ys-folio-swatch[data-swatch="hemp"],
+.ys-folio-swatch.is-hemp {
+  background-color: #c6b9a2;
+}
+
+/* ==========================================================================
+ * 2. 精装对开书舞台（Book Spread Mode）
+ * ========================================================================== */
+.ys-folio-book-arena {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 6px 0 4px;
+}
+
+.ys-folio-stage-wrap {
+  position: relative;
+  width: min(1060px, 100%);
+  max-width: 100%;
+  perspective: 2000px;
+  perspective-origin: 50% 48%;
+  user-select: text;
+}
+
+/* 麻布精装外封（Linen Hardcover + 盲压内框 + 书脊折光） */
+.ys-folio-hardcover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1020 / 620;
+  min-height: 500px;
+  max-height: 620px;
+  padding: 14px 16px 16px;
+  border-radius: 16px;
+  background-color: var(--linen-bg);
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.028) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.045) 0 1px, transparent 1px 3px),
+    linear-gradient(
+      90deg,
+      rgba(0, 0, 0, 0.16) 0%,
+      transparent 4%,
+      transparent 47.5%,
+      rgba(0, 0, 0, 0.38) 49.4%,
+      rgba(255, 255, 255, 0.12) 50%,
+      rgba(0, 0, 0, 0.34) 50.6%,
+      transparent 52.5%,
+      transparent 96%,
+      rgba(0, 0, 0, 0.18) 100%
+    );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.28),
+    var(--shadow-book);
+  border: 1px solid rgba(0, 0, 0, 0.22);
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  transition: background-color 260ms var(--ease-standard);
+}
+
+.ys-folio-hardcover::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border-radius: 11px;
+  border: 1px solid var(--linen-deboss);
+  pointer-events: none;
+}
+
+/* 书芯（含左右动态纸叠厚度） */
+.ys-folio-block {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  border-radius: var(--radius-sm);
+}
+
+.ys-folio-stack-edge {
+  width: var(--stack-w, 8px);
+  flex-shrink: 0;
+  background-color: var(--folio-paper-alt);
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--folio-paper) 0 1px,
+    rgba(60, 48, 34, 0.14) 1px 2px
+  );
+  border-top: 1px solid var(--folio-rule);
+  border-bottom: 1px solid var(--folio-rule);
+  transition: width 260ms var(--ease-emphasized);
+}
+
+.ys-folio-stack-edge.is-left {
+  border-left: 1px solid var(--folio-rule-strong);
+  border-radius: 4px 0 0 4px;
+  box-shadow: inset -3px 0 6px rgba(34, 24, 14, 0.12);
+}
+
+.ys-folio-stack-edge.is-right {
+  border-right: 1px solid var(--folio-rule-strong);
+  border-radius: 0 4px 4px 0;
+  box-shadow: inset 3px 0 6px rgba(34, 24, 14, 0.12);
+}
+
+/* 对开双页舞台 */
+.ys-folio-spread {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+  background-color: var(--folio-paper);
+  border-top: 1px solid var(--folio-rule);
+  border-bottom: 1px solid var(--folio-rule);
+}
+
+/* 单页宣纸质感 */
+.ys-folio-page {
+  position: relative;
+  min-width: 0;
+  height: 100%;
+  background-color: var(--folio-paper);
+  color: var(--folio-ink);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 24px 32px 20px;
+}
+
+.ys-folio-page::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: var(--grain-url);
+  opacity: var(--folio-grain-op);
+}
+
+/* 书脊中缝立体阴影 */
+.ys-folio-page.is-left {
+  border-right: 1px solid color-mix(in oklab, var(--folio-ink) 8%, transparent);
+  padding-right: 36px;
+}
+
+.ys-folio-page.is-left::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 40px;
+  pointer-events: none;
+  z-index: 3;
+  background: linear-gradient(90deg, transparent 0%, rgba(28, 20, 12, 0.03) 52%, var(--folio-spine-shadow) 100%);
+}
+
+.ys-folio-page.is-right {
+  padding-left: 36px;
+}
+
+.ys-folio-page.is-right::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 40px;
+  pointer-events: none;
+  z-index: 3;
+  background: linear-gradient(270deg, transparent 0%, rgba(28, 20, 12, 0.025) 54%, var(--folio-spine-shadow) 100%);
+}
+
+/* 静态左右页底层露页暗影 */
+.ys-folio-under-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  background-color: rgba(18, 13, 8, 0.24);
+  opacity: 0;
+}
+
+/* ==========================================================================
+ * 3. 真跟手 3D 脊折翻页叶片（WKWebView / Safari / Chromium 零透穿加固）
+ * ========================================================================== */
+.ys-folio-turning-leaf {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+  z-index: 20;
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+  pointer-events: none;
+  display: none;
+  will-change: transform;
+}
+
+.ys-folio-turning-leaf.is-active {
+  display: block;
+}
+
+.ys-folio-turning-leaf.dir-next {
+  left: 50%;
+  transform-origin: 0% 50%;
+}
+
+.ys-folio-turning-leaf.dir-prev {
+  left: 0;
+  transform-origin: 100% 50%;
+}
+
+/* 叶片正反面不设 overflow:hidden，防止 WebKit 破坏 3D backface-visibility */
+.ys-folio-leaf-face {
+  position: absolute;
+  inset: 0;
+  transform-style: flat;
+  -webkit-transform-style: flat;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.ys-folio-leaf-face > .ys-folio-page {
+  width: 100%;
+  height: 100%;
+}
+
+.ys-folio-leaf-front {
+  transform: rotateY(0deg) translateZ(1px);
+}
+
+.ys-folio-leaf-back {
+  transform: rotateY(180deg) translateZ(1px);
+}
+
+/* 确定性 90° 中点裁切：杜绝 WebKit 镜像透穿 */
+.ys-folio-turning-leaf[data-half="first"] .ys-folio-leaf-front {
+  visibility: visible;
+}
+.ys-folio-turning-leaf[data-half="first"] .ys-folio-leaf-back {
+  visibility: hidden;
+}
+.ys-folio-turning-leaf[data-half="second"] .ys-folio-leaf-front {
+  visibility: hidden;
+}
+.ys-folio-turning-leaf[data-half="second"] .ys-folio-leaf-back {
+  visibility: visible;
+}
+
+/* 折页实时光影层（随 sin(π·p) 扫光 + 折痕影） */
+.ys-folio-leaf-lighting {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 8;
+  opacity: 0;
+}
+
+.ys-folio-turning-leaf.dir-next .ys-folio-leaf-front .ys-folio-leaf-lighting,
+.ys-folio-leaf-front .ys-folio-leaf-lighting {
+  background: linear-gradient(
+    90deg,
+    rgba(22, 16, 10, 0.24) 0%,
+    rgba(255, 255, 255, 0.22) 26%,
+    transparent 58%,
+    rgba(22, 16, 10, 0.14) 100%
+  );
+}
+
+.ys-folio-turning-leaf.dir-next .ys-folio-leaf-back .ys-folio-leaf-lighting,
+.ys-folio-leaf-back .ys-folio-leaf-lighting {
+  background: linear-gradient(
+    270deg,
+    rgba(22, 16, 10, 0.22) 0%,
+    rgba(255, 255, 255, 0.20) 28%,
+    transparent 60%,
+    rgba(22, 16, 10, 0.14) 100%
+  );
+}
+
+.ys-folio-turning-leaf.dir-prev .ys-folio-leaf-front .ys-folio-leaf-lighting {
+  background: linear-gradient(
+    270deg,
+    rgba(22, 16, 10, 0.24) 0%,
+    rgba(255, 255, 255, 0.22) 26%,
+    transparent 58%,
+    rgba(22, 16, 10, 0.14) 100%
+  );
+}
+
+.ys-folio-turning-leaf.dir-prev .ys-folio-leaf-back .ys-folio-leaf-lighting {
+  background: linear-gradient(
+    90deg,
+    rgba(22, 16, 10, 0.22) 0%,
+    rgba(255, 255, 255, 0.20) 28%,
+    transparent 60%,
+    rgba(22, 16, 10, 0.14) 100%
+  );
+}
+
+/* ==========================================================================
+ * 4. 外侧页缘拖拽热区与页角微掀预告（正文区 100% 原生可选复制）
+ * ========================================================================== */
+.ys-folio-edge-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 52px;
+  z-index: 30;
+  cursor: grab;
+  touch-action: none;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 14px;
+  background: transparent;
+  border: 0;
+}
+
+.ys-folio-edge-zone:active {
+  cursor: grabbing;
+}
+
+.ys-folio-edge-zone.is-left {
+  left: 0;
+}
+
+.ys-folio-edge-zone.is-right {
+  right: 0;
+}
+
+.ys-folio-edge-zone.is-disabled {
+  pointer-events: none;
+  opacity: 0;
+}
+
+.ys-folio-corner-ear {
+  width: 26px;
+  height: 26px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms var(--ease-standard), transform 200ms var(--ease-emphasized);
+}
+
+.ys-folio-edge-zone.is-right .ys-folio-corner-ear {
+  background: linear-gradient(315deg, var(--folio-paper-alt) 48%, rgba(60, 46, 32, 0.16) 50%, transparent 52%);
+  border-radius: 3px 0 0 0;
+  transform: translate(6px, 6px);
+}
+
+.ys-folio-edge-zone.is-left .ys-folio-corner-ear {
+  background: linear-gradient(45deg, var(--folio-paper-alt) 48%, rgba(60, 46, 32, 0.16) 50%, transparent 52%);
+  border-radius: 0 3px 0 0;
+  transform: translate(-6px, 6px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ys-folio-edge-zone:hover .ys-folio-corner-ear {
+    opacity: 0.92;
+    transform: translate(0, 0);
+  }
+}
+
+/* ==========================================================================
+ * 5. 朱砂罗缎丝带书签目录（Ribbon Bookmark TOC）
+ * ========================================================================== */
+.ys-folio-ribbon-anchor {
+  position: absolute;
+  top: -6px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.ys-folio-ribbon-btn {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  width: 24px;
+  height: 56px;
+  cursor: pointer;
+  background-color: var(--folio-seal);
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.08) 0 1px, transparent 1px 3px),
+    linear-gradient(90deg, #8e271c 0%, #bd3c2d 38%, #c94636 62%, #852218 100%);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 82%, 0 100%);
+  filter: drop-shadow(0 5px 7px rgba(24, 12, 8, 0.32));
+  transition: height 180ms var(--ease-emphasized), filter 180ms var(--ease-standard);
+}
+
+.ys-folio-ribbon-btn:hover,
+.ys-folio-ribbon-btn[aria-expanded="true"] {
+  height: 68px;
+  filter: drop-shadow(0 8px 10px rgba(24, 12, 8, 0.4));
+}
+
+.ys-folio-ribbon-btn:focus-visible {
+  outline: var(--focus-ring-width, 2px) solid var(--ring);
+  outline-offset: 3px;
+}
+
+.ys-folio-ribbon-toc {
+  position: absolute;
+  top: 74px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-6px);
+  width: min(272px, calc(100vw - 32px));
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 14px 14px 12px;
+  border-radius: var(--radius-lg);
+  background-color: var(--folio-paper);
+  color: var(--folio-ink);
+  border: 1px solid var(--folio-rule-strong);
+  box-shadow: var(--shadow-overlay);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 170ms var(--ease-standard), transform 170ms var(--ease-emphasized);
+  z-index: 60;
+}
+
+.ys-folio-ribbon-toc.is-open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
+}
+
+.ys-folio-ribbon-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--folio-rule);
+  font-family: var(--font-folio-editorial);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--folio-ink);
+}
+
+.ys-folio-ribbon-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+button.ys-folio-ribbon-item,
+.ys-folio-ribbon-item > button {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--folio-ink);
+  font-family: var(--font-folio-editorial);
+  font-size: 12.5px;
+  line-height: 1.4;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms var(--ease-standard), color 120ms var(--ease-standard);
+}
+
+button.ys-folio-ribbon-item:hover,
+.ys-folio-ribbon-item > button:hover {
+  background-color: var(--folio-quote-bg);
+}
+
+button.ys-folio-ribbon-item.is-current,
+.ys-folio-ribbon-item.is-current > button,
+.ys-folio-ribbon-item > button.is-current {
+  background-color: var(--folio-quote-bg);
+  color: var(--folio-seal);
+  font-weight: 600;
+}
+
+/* ==========================================================================
+ * 6. 底部页叠厚度标尺（Folio Edge Scrubber）
+ * ========================================================================== */
+.ys-folio-scrubber {
+  width: min(740px, 100%);
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px;
+  border-radius: var(--radius-lg);
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-panel);
+  color: var(--foreground);
+}
+
+.ys-folio-scrub-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.ys-folio-scrub-ticks {
+  width: 100%;
+  height: 12px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--input);
+  padding-bottom: 2px;
+}
+
+.ys-folio-scrub-tick {
+  width: 1.5px;
+  height: 5px;
+  background-color: var(--muted-foreground);
+  opacity: 0.45;
+  border-radius: 1px;
+  transition: height 160ms var(--ease-standard), background-color 160ms var(--ease-standard), opacity 160ms var(--ease-standard);
+}
+
+.ys-folio-scrub-tick.is-major {
+  height: 9px;
+  opacity: 0.72;
+}
+
+.ys-folio-scrub-tick.is-active {
+  height: 13px;
+  background-color: var(--seal-ink);
+  opacity: 1;
+}
+
+.ys-folio-scrub-needle {
+  position: absolute;
+  bottom: 5px;
+  left: 0%;
+  width: 12px;
+  height: 18px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  transition: left 240ms var(--ease-emphasized);
+}
+
+.ys-folio-scrub-needle::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+  width: 2px;
+  height: 18px;
+  background-color: var(--seal-ink);
+  border-radius: 1px;
+}
+
+.ys-folio-scrub-needle::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -2px;
+  transform: translateX(-50%);
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background-color: var(--seal-ink);
+}
+
+.ys-folio-scrub-meta {
+  font-family: var(--font-folio-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  min-width: 88px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+ * 7. 墨水屏电纸书模式（E-Ink Reader Mode）
+ * ========================================================================== */
+.ys-folio-eink-arena {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ys-folio-eink-device {
+  position: relative;
+  width: min(560px, 100%);
+  max-width: 100%;
+  min-width: 0;
+  padding: 18px 20px 20px;
+  border-radius: var(--radius-2xl);
+  background-color: var(--eink-chassis);
+  background-image: linear-gradient(165deg, rgba(255, 255, 255, 0.22) 0%, transparent 45%, rgba(0, 0, 0, 0.08) 100%);
+  border: 1px solid var(--eink-chassis-edge);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -2px 3px rgba(0, 0, 0, 0.10),
+    var(--shadow-object);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ys-folio-eink-bezel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-folio-num);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  color: var(--eink-muted);
+  padding: 0 4px;
+}
+
+.ys-folio-eink-screen {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  height: 560px;
+  border-radius: var(--radius-md);
+  background-color: var(--folio-paper);
+  color: var(--folio-ink);
+  border: 1px solid color-mix(in oklab, var(--eink-ink) 24%, transparent);
+  box-shadow:
+    inset 0 2px 6px rgba(16, 16, 14, 0.14),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.20);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 24px 16px;
+}
+
+.ys-folio-eink-screen::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background-image: var(--grain-url);
+  opacity: 0.085;
+}
+
+.ys-folio-eink-screen > .ys-folio-page {
+  padding: 0;
+  background: transparent;
+}
+
+.ys-folio-eink-screen > .ys-folio-page::before,
+.ys-folio-eink-screen > .ys-folio-page::after {
+  display: none;
+}
+
+.ys-folio-eink-warmth {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  background-color: rgba(255, 194, 112, 0.24);
+  opacity: var(--eink-warmth, 0);
+  mix-blend-mode: multiply;
+  transition: opacity 140ms var(--ease-standard);
+}
+
+@keyframes ys-folio-eink-flash {
+  0% {
+    filter: contrast(1.22) brightness(0.92);
+  }
+  50% {
+    filter: invert(0.07) contrast(1.08);
+  }
+  100% {
+    filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]):not([data-motion="subtle"]) .ys-folio-eink-screen.is-flashing {
+    animation: ys-folio-eink-flash 120ms steps(2, end);
+  }
+}
+
+.ys-folio-eink-tap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24%;
+  z-index: 10;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.ys-folio-eink-tap.is-left {
+  left: 0;
+}
+
+.ys-folio-eink-tap.is-right {
+  right: 0;
+}
+
+.ys-folio-eink-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 2px 4px 0;
+  color: var(--eink-ink);
+}
+
+.ys-folio-eink-warmth-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--eink-muted);
+}
+
+.ys-folio-eink-warmth-ctrl input[type="range"] {
+  width: 96px;
+  accent-color: var(--seal-ink);
+}
+
+/* ==========================================================================
+ * 8. 长卷滚动模式与离屏测高沙箱
+ * ========================================================================== */
+.ys-folio-scroll-sheet {
+  position: relative;
+  width: min(760px, 100%);
+  max-width: 100%;
+  min-width: 0;
+  margin: 0 auto;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--folio-rule);
+  background-color: var(--folio-paper);
+  color: var(--folio-ink);
+  box-shadow: var(--shadow-panel);
+  padding: 32px 38px;
+  overflow: hidden;
+  font-family: var(--font-folio-editorial);
+}
+
+.ys-folio-scroll-sheet::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: var(--grain-url);
+  opacity: var(--folio-grain-op);
+}
+
+.ys-folio-scroll-inner {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+
+/* 隐藏的真实离屏测高沙箱（挂在 .ys-folio-root 内以继承字体与纸色 token） */
+.ys-folio-measure-sandbox {
+  position: fixed;
+  top: -99999px;
+  left: 0;
+  z-index: -1;
+  visibility: hidden;
+  pointer-events: none;
+  font-family: var(--font-folio-editorial);
+  color: var(--folio-ink);
+}
+
+/* ==========================================================================
+ * 9. 全屏书房精读台（Fullscreen Study Overlay）
+ * ========================================================================== */
+.ys-folio-fullscreen-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background-color: color-mix(in oklab, var(--background) 84%, transparent);
+  backdrop-filter: blur(14px) saturate(1.25);
+  -webkit-backdrop-filter: blur(14px) saturate(1.25);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.ys-folio-fullscreen-stage {
+  position: relative;
+  width: min(1160px, 100%);
+  max-width: 100%;
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 20px 20px;
+  border-radius: var(--radius-2xl);
+  background-color: var(--background);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-overlay);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.ys-folio-fullscreen-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+ * 10. 书页眉脚与 Song Editorial 出版物正文排版
+ * ========================================================================== */
+.ys-folio-page-header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--folio-rule);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: var(--folio-ink-muted);
+  flex-shrink: 0;
+}
+
+.ys-folio-rh-chapter {
+  font-family: var(--font-folio-editorial);
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ys-folio-page-flow {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-folio-editorial);
+  color: var(--folio-ink);
+}
+
+.ys-folio-page-footer {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  margin-top: 10px;
+  border-top: 1px solid var(--folio-rule);
+  font-family: var(--font-folio-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--folio-ink-muted);
+  flex-shrink: 0;
+}
+
+/* —— 扉页（Title Page） —— */
+.ys-ed-title-page {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 8px 4px 4px;
+}
+
+.ys-ed-title-page > .ys-double-frame {
+  height: 100%;
+  flex: 1;
+}
+
+.ys-ed-title-page .ys-double-frame-inner {
+  padding: 22px 20px 16px;
+  height: 100%;
+}
+
+.ys-ed-issue-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-folio-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--folio-ink-muted);
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--folio-rule);
+}
+
+.ys-ed-seal-square {
+  display: inline-grid;
+  place-items: center;
+  padding: 3px 6px;
+  border: 1.5px solid var(--folio-seal);
+  color: var(--folio-seal);
+  font-family: var(--font-folio-serif);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  border-radius: 3px;
+  background-color: var(--folio-quote-bg);
+  transform: rotate(-1.5deg);
+  flex-shrink: 0;
+}
+
+.ys-ed-cover-title {
+  margin: 22px 0 10px;
+  font-family: var(--font-folio-editorial);
+  font-size: 25px;
+  line-height: 1.32;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--folio-ink);
+  overflow-wrap: anywhere;
+}
+
+.ys-ed-cover-summary {
+  margin: 0;
+  font-family: var(--font-folio-editorial);
+  font-size: 13.2px;
+  line-height: 1.78;
+  color: var(--folio-ink-muted);
+}
+
+.ys-ed-cover-meta {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--folio-rule);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--folio-ink-muted);
+}
+
+.ys-ed-ref-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ys-ed-ref-pill {
+  font-family: var(--font-folio-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--folio-rule);
+  background-color: var(--folio-paper-alt);
+  color: var(--folio-ink-muted);
+}
+
+/* —— 版权尾页（Colophon Page） —— */
+.ys-ed-colophon {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  padding: 24px 16px;
+  color: var(--folio-ink-muted);
+  font-family: var(--font-folio-editorial);
+}
+
+/* —— 书刊正文块级样式 —— */
+.ys-ed-block {
+  margin: 0 0 11px 0;
+  min-width: 0;
+}
+
+.ys-ed-block:last-child {
+  margin-bottom: 0;
+}
+
+.ys-ed-h2 {
+  font-family: var(--font-folio-editorial);
+  font-size: 17px;
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--folio-ink);
+  padding: 4px 0 6px;
+  margin-top: 4px;
+  border-bottom: 1.5px double var(--folio-rule-strong);
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.ys-ed-h2-num {
+  font-family: var(--font-folio-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--folio-seal);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  flex-shrink: 0;
+}
+
+.ys-ed-h3 {
+  font-family: var(--font-folio-editorial);
+  font-size: 14px;
+  line-height: 1.42;
+  font-weight: 600;
+  color: var(--folio-ink);
+  padding-top: 2px;
+}
+
+.ys-ed-h4 {
+  font-family: var(--font-folio-editorial);
+  font-size: 13px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--folio-ink-muted);
+  letter-spacing: 0.02em;
+}
+
+.ys-ed-p {
+  font-family: var(--font-folio-editorial);
+  font-size: 13.2px;
+  line-height: 1.82;
+  text-align: justify;
+  color: var(--folio-ink);
+  overflow-wrap: anywhere;
+}
+
+.ys-ed-p.is-dropcap::first-letter {
+  float: left;
+  font-family: var(--font-folio-serif);
+  font-size: 38px;
+  line-height: 0.92;
+  padding: 4px 8px 2px 0;
+  font-weight: 600;
+  color: var(--folio-seal);
+}
+
+.ys-ed-p strong {
+  font-weight: 600;
+  color: var(--folio-ink);
+}
+
+.ys-ed-inline-code,
+.ys-ed-p code,
+.ys-ed-list code {
+  font-family: var(--font-folio-num);
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background-color: var(--folio-code-bg);
+  color: var(--folio-ink);
+}
+
+.ys-ed-link {
+  color: var(--folio-seal);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in oklab, var(--folio-seal) 48%, transparent);
+  transition: text-decoration-color var(--dur-micro) var(--ease-standard);
+}
+
+.ys-ed-link:hover {
+  text-decoration-color: var(--folio-seal);
+}
+
+.ys-ed-hr {
+  border: 0;
+  border-top: 1px dashed var(--folio-rule-strong);
+  margin: 16px 0;
+}
+
+/* 三联 / 双联 KPI 锚点带 */
+.ys-ed-kpi-strip {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--folio-rule-strong);
+  border-bottom: 1px solid var(--folio-rule-strong);
+}
+
+.ys-ed-kpi-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 0 6px;
+  border-right: 1px solid var(--folio-rule);
+}
+
+.ys-ed-kpi-cell:last-child {
+  border-right: 0;
+}
+
+.ys-ed-kpi-label {
+  font-family: var(--font-sans);
+  font-size: 10px;
+  color: var(--folio-ink-muted);
+  letter-spacing: 0.04em;
+}
+
+.ys-ed-kpi-val {
+  font-family: var(--font-folio-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--folio-ink);
+  letter-spacing: -0.02em;
+}
+
+.ys-ed-kpi-delta {
+  font-family: var(--font-folio-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  color: var(--folio-ink-muted);
+}
+
+.ys-ed-kpi-delta.is-pos {
+  color: var(--folio-positive);
+}
+
+.ys-ed-kpi-delta.is-warn {
+  color: var(--folio-seal);
+}
+
+/* Booktabs 三线账册表与续表角标 */
+.ys-ed-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ys-ed-table-continued {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+  font-family: var(--font-folio-num);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--folio-seal);
+}
+
+.ys-ed-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.8px;
+  border-top: 1.5px solid var(--folio-rule-strong);
+  border-bottom: 1.5px solid var(--folio-rule-strong);
+}
+
+.ys-ed-table th {
+  text-align: left;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--folio-ink-muted);
+  padding: 6px;
+  border-bottom: 1px solid var(--folio-rule-strong);
+  letter-spacing: 0.03em;
+}
+
+.ys-ed-table td {
+  padding: 6px;
+  border-bottom: 0.5px solid var(--folio-rule);
+  color: var(--folio-ink);
+  vertical-align: top;
+}
+
+.ys-ed-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.ys-ed-table .col-num {
+  text-align: right;
+  font-family: var(--font-folio-num);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 跨栏大号宋体杂志引语 */
+.ys-ed-pullquote {
+  position: relative;
+  padding: 10px 14px;
+  border-top: 1px solid var(--folio-rule-strong);
+  border-bottom: 1px solid var(--folio-rule-strong);
+  background-color: var(--folio-quote-bg);
+  font-family: var(--font-folio-editorial);
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: var(--folio-ink);
+}
+
+.ys-ed-pullquote::before {
+  content: "“";
+  position: absolute;
+  top: 2px;
+  left: 6px;
+  font-family: var(--font-folio-serif);
+  font-size: 24px;
+  line-height: 1;
+  color: var(--folio-seal);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.ys-ed-pullquote p {
+  margin: 0;
+  padding-left: 14px;
+}
+
+/* 宣纸批注签 Callout */
+.ys-ed-callout {
+  padding: 9px 12px;
+  border-left: 2px solid var(--folio-seal);
+  background-color: var(--folio-quote-bg);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.ys-ed-callout-tag {
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--folio-seal);
+  margin-bottom: 3px;
+}
+
+.ys-ed-callout-body {
+  font-family: var(--font-folio-editorial);
+  font-size: 12px;
+  line-height: 1.68;
+  color: var(--folio-ink);
+}
+
+/* 标准引用块 Blockquote */
+.ys-ed-blockquote {
+  margin: 0;
+  padding: 6px 12px;
+  border-left: 2px solid var(--folio-rule-strong);
+  color: var(--folio-ink-muted);
+  font-family: var(--font-folio-editorial);
+  font-size: 12.2px;
+  line-height: 1.7;
+}
+
+/* 相纸插图画框 Figure */
+.ys-ed-figure {
+  margin: 0;
+  padding: 8px;
+  background-color: var(--folio-paper-alt);
+  border: 1px solid var(--folio-rule);
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 3px var(--folio-paper);
+}
+
+.ys-ed-figure-img {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+  border-radius: 2px;
+}
+
+.ys-ed-figcaption {
+  margin-top: 6px;
+  text-align: center;
+  font-family: var(--font-folio-editorial);
+  font-size: 10.5px;
+  color: var(--folio-ink-muted);
+  letter-spacing: 0.03em;
+}
+
+/* 列表与手账勾选格 */
+.ys-ed-list {
+  margin: 0;
+  padding-left: 18px;
+  font-family: var(--font-folio-editorial);
+  font-size: 12.8px;
+  line-height: 1.76;
+  color: var(--folio-ink);
+}
+
+ol.ys-ed-list {
+  list-style-type: decimal;
+}
+
+ul.ys-ed-list {
+  list-style-type: disc;
+}
+
+.ys-ed-list li {
+  margin-bottom: 4px;
+}
+
+.ys-ed-list li:last-child {
+  margin-bottom: 0;
+}
+
+.ys-ed-checklist {
+  list-style: none;
+  padding-left: 0;
+}
+
+.ys-ed-checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ys-ed-check-box {
+  width: 14px;
+  height: 14px;
+  margin-top: 4px;
+  flex-shrink: 0;
+  border: 1.2px solid var(--folio-rule-strong);
+  border-radius: 2px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--folio-seal);
+  background-color: var(--folio-paper);
+}
+
+.ys-ed-check-box.is-checked {
+  border-color: var(--folio-seal);
+  background-color: var(--folio-quote-bg);
+}
+
+/* 代码块 */
+.ys-ed-pre {
+  position: relative;
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--folio-rule);
+  background-color: var(--folio-code-bg);
+  font-family: var(--font-folio-num);
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-x: auto;
+  max-width: 100%;
+  color: var(--folio-ink);
+}
+
+.ys-ed-pre-lang {
+  display: block;
+  margin-bottom: 4px;
+  font-family: var(--font-folio-num);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--folio-ink-muted);
+}
+
+/* 核验鉴章条 */
+.ys-ed-stamp-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--folio-rule-strong);
+  border-radius: var(--radius-sm);
+  color: var(--folio-ink);
+}
+
+/* ==========================================================================
+ * 11. 响应式断点（360px / 390px 零横向溢出保障）
+ * ========================================================================== */
+@media (max-width: 900px) {
+  .ys-folio-hardcover {
+    aspect-ratio: auto;
+    min-height: 460px;
+    max-height: none;
+    padding: 10px;
+  }
+  .ys-folio-page {
+    padding: 18px 20px 16px;
+  }
+  .ys-folio-page.is-left {
+    padding-right: 22px;
+  }
+  .ys-folio-page.is-right {
+    padding-left: 22px;
+  }
+  .ys-folio-eink-device {
+    padding: 14px 14px 18px;
+  }
+  .ys-folio-eink-screen {
+    height: min(560px, 68dvh);
+    min-height: 420px;
+    padding: 18px 18px 14px;
+  }
+}
+
+@media (max-width: 640px) {
+  .ys-folio-toolbar {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .ys-folio-scroll-sheet {
+    padding: 20px 18px;
+  }
+  .ys-folio-scrubber {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .ys-folio-scrub-meta {
+    min-width: auto;
+  }
+  .ys-folio-fullscreen-backdrop {
+    padding: 8px;
+  }
+  .ys-folio-fullscreen-stage {
+    padding: 12px;
+    max-height: calc(100dvh - 16px);
+    border-radius: var(--radius-lg);
+  }
+}
+
+@media (max-width: 420px) {
+  .ys-folio-eink-device {
+    padding: 12px 10px 14px;
+    border-radius: var(--radius-lg);
+  }
+  .ys-folio-eink-screen {
+    padding: 14px 14px 12px;
+  }
+  .ys-ed-cover-title {
+    font-size: 20px;
+    margin: 14px 0 8px;
+  }
+  .ys-ed-kpi-strip {
+    grid-auto-flow: row;
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .ys-ed-kpi-cell {
+    padding: 0 0 6px;
+    border-right: 0;
+    border-bottom: 1px solid var(--folio-rule);
+  }
+  .ys-ed-kpi-cell:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  .ys-ed-stamp-bar {
+    flex-wrap: wrap;
+  }
+}
+
+/* ==========================================================================
+ * 12. 纸感开关、减弱动态与减弱透明降级
+ * ========================================================================== */
+html[data-paper="off"] .ys-folio-page::before,
+html[data-paper="off"] .ys-folio-eink-screen::before,
+html[data-paper="off"] .ys-folio-scroll-sheet::before {
+  display: none;
+}
+
+html[data-motion="reduced"] .ys-folio-hardcover,
+html[data-motion="reduced"] .ys-folio-stack-edge,
+html[data-motion="reduced"] .ys-folio-corner-ear,
+html[data-motion="reduced"] .ys-folio-ribbon-btn,
+html[data-motion="reduced"] .ys-folio-ribbon-toc,
+html[data-motion="reduced"] .ys-folio-scrub-tick,
+html[data-motion="reduced"] .ys-folio-scrub-needle,
+html[data-motion="reduced"] .ys-folio-swatch,
+html[data-motion="reduced"] .ys-folio-eink-warmth {
+  transition: none;
+}
+
+html[data-motion="reduced"] .ys-folio-turning-leaf {
+  will-change: auto;
+}
+
+html[data-motion="reduced"] .ys-folio-eink-screen.is-flashing {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ys-folio-hardcover,
+  .ys-folio-stack-edge,
+  .ys-folio-corner-ear,
+  .ys-folio-ribbon-btn,
+  .ys-folio-ribbon-toc,
+  .ys-folio-scrub-tick,
+  .ys-folio-scrub-needle,
+  .ys-folio-swatch,
+  .ys-folio-eink-warmth {
+    transition: none;
+  }
+  .ys-folio-turning-leaf {
+    will-change: auto;
+  }
+  .ys-folio-eink-screen.is-flashing {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .ys-folio-fullscreen-backdrop {
+    background-color: var(--background);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}

@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "./styles/objects.css";
+@import "./styles/folio.css";
 @import "./styles/kit.css";
 @import "./styles/motion.css";
 @import "./styles/shell.css";
@@ -1132,6 +1133,62 @@ html {
   --glass-drop: oklch(0.145 0 0 / 16%);
   --glass-thumb: oklch(0.145 0 0 / 7%);
   --glass-ink: color-mix(in oklab, var(--foreground) 72%, transparent);
+
+  /* —— UI-SYSTEM-V4 六材扩展与书刊出版物令牌（亮色基准，全量满足 WCAG AA >= 4.5:1） —— */
+  /* 麻布精装 Linen（默认青黛 indigo，支持 data-cover="indigo"|"pine"|"hemp" 切换；对比度 >= 8.0:1） */
+  --linen-bg: #29363f;
+  --linen-deep: #1d272e;
+  --linen-ink: #efe9dc;
+  --linen-deboss: rgba(232, 218, 190, 0.28);
+  --linen-stitch: rgba(239, 233, 220, 0.34);
+
+  /* 墨水屏 E-Ink（哑光机身 + 冷灰无眩光屏面；ink 14.3:1，muted 6.5:1） */
+  --eink-chassis: #e6e3db;
+  --eink-chassis-edge: rgba(34, 30, 24, 0.16);
+  --eink-screen: #ecebe5;
+  --eink-ink: #1a1a18;
+  --eink-muted: #52514c;
+  --eink-warmth: 0;
+
+  /* 拉丝黄铜 Brass（暖金拉丝高光 + 深棕墨字，全渐变区域对比度 >= 4.9:1） */
+  --brass-base: #b8965c;
+  --brass-hi: #e2cb9a;
+  --brass-low: #846535;
+  --brass-ink: #1f1507;
+  --brass-rim: rgba(110, 78, 30, 0.42);
+
+  /* 预算信封牛皮宣纸（亮色 10.1:1） */
+  --envelope-kraft: #dfd2bc;
+  --envelope-flap: #d4c4a9;
+  --envelope-ink: #2c2318;
+  --envelope-edge: rgba(90, 68, 42, 0.28);
+
+  /* 精装书封立体投影 */
+  --shadow-book:
+    0 4px 10px rgba(20, 16, 10, 0.14),
+    0 22px 44px -16px rgba(20, 16, 10, 0.28),
+    0 46px 84px -32px rgba(20, 16, 10, 0.34);
+
+  /* 书刊出版物离线字体栈（复用 web/src/styles/fonts.css 零 CDN 字体） */
+  --font-folio-serif: "Inter", "Yunshu Noto Serif SC", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --font-folio-kai: "Inter", "Yunshu WenKai", "LXGW WenKai", "霞鹜文楷", "Kaiti SC", "STKaiti", "Songti SC", serif;
+  --font-folio-num: "JetBrains Mono", "Inter", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-folio-editorial: var(--font-folio-serif);
+
+  /* 书册默认纸色（浅色态默认宣纸暖白 xuan） */
+  --folio-paper: #f8f5ec;
+  --folio-paper-alt: #f3efe4;
+  --folio-ink: #1e1b17;
+  --folio-ink-muted: #5e564b;
+  --folio-rule: rgba(54, 44, 30, 0.16);
+  --folio-rule-strong: rgba(54, 44, 30, 0.42);
+  --folio-quote-bg: rgba(181, 56, 42, 0.045);
+  --folio-code-bg: rgba(42, 36, 28, 0.055);
+  --folio-grain-op: 0.055;
+  --folio-spine-shadow: rgba(34, 24, 14, 0.16);
+  --folio-seal: #b5382a;
+  --folio-positive: #216143;
+  --folio-warning: #8f5714;
 }
 
 .dark {
@@ -1169,6 +1226,126 @@ html {
   --glass-shade: oklch(0 0 0 / 30%);
   --glass-drop: oklch(0 0 0 / 55%);
   --glass-thumb: oklch(1 0 0 / 9%);
+
+  /* —— UI-SYSTEM-V4 六材扩展与书刊出版物令牌（暗色校准） —— */
+  --linen-bg: #243039;
+  --linen-deep: #192229;
+  --linen-ink: #efe9dc;
+  --linen-deboss: rgba(232, 218, 190, 0.26);
+  --linen-stitch: rgba(239, 233, 220, 0.30);
+
+  --eink-chassis: #262623;
+  --eink-chassis-edge: rgba(255, 255, 255, 0.12);
+  --eink-screen: #212220;
+  --eink-ink: #e5e2d8;
+  --eink-muted: #a39f95;
+
+  --brass-base: #b08f57;
+  --brass-hi: #d8c08e;
+  --brass-low: #7d5f30;
+  --brass-ink: #1e1508;
+  --brass-rim: rgba(226, 203, 154, 0.34);
+
+  --envelope-kraft: #3a3228;
+  --envelope-flap: #312a21;
+  --envelope-ink: #ebe4d6;
+  --envelope-edge: rgba(232, 218, 190, 0.22);
+
+  --shadow-book:
+    0 6px 14px rgba(0, 0, 0, 0.55),
+    0 26px 52px -14px rgba(0, 0, 0, 0.75),
+    0 50px 96px -28px rgba(0, 0, 0, 0.85);
+
+  /* 书册默认纸色（暗色态默认夜间松烟墨 night-ink） */
+  --folio-paper: #1e1f1d;
+  --folio-paper-alt: #252623;
+  --folio-ink: #e4dfd4;
+  --folio-ink-muted: #a49e92;
+  --folio-rule: rgba(228, 223, 212, 0.14);
+  --folio-rule-strong: rgba(228, 223, 212, 0.34);
+  --folio-quote-bg: rgba(229, 114, 99, 0.085);
+  --folio-code-bg: rgba(255, 255, 255, 0.055);
+  --folio-grain-op: 0.045;
+  --folio-spine-shadow: rgba(0, 0, 0, 0.48);
+  --folio-seal: #e57263;
+  --folio-positive: #5ec293;
+  --folio-warning: #e5aa54;
+}
+
+/* —— UI-SYSTEM-V4 局部材质与书册预设（置于 .dark 之后，显式属性始终优先生效） —— */
+[data-cover="indigo"] {
+  --linen-bg: #29363f;
+  --linen-deep: #1d272e;
+  --linen-ink: #efe9dc;
+  --linen-deboss: rgba(232, 218, 190, 0.28);
+  --linen-stitch: rgba(239, 233, 220, 0.34);
+}
+[data-cover="pine"] {
+  --linen-bg: #24352e;
+  --linen-deep: #192620;
+  --linen-ink: #ede9de;
+  --linen-deboss: rgba(224, 218, 192, 0.28);
+  --linen-stitch: rgba(237, 233, 222, 0.34);
+}
+[data-cover="hemp"] {
+  --linen-bg: #c6b9a2;
+  --linen-deep: #afa189;
+  --linen-ink: #27211a;
+  --linen-deboss: rgba(48, 38, 26, 0.26);
+  --linen-stitch: rgba(48, 38, 26, 0.32);
+}
+
+[data-paper-tone="xuan"] {
+  --folio-paper: #f8f5ec;
+  --folio-paper-alt: #f3efe4;
+  --folio-ink: #1e1b17;
+  --folio-ink-muted: #5e564b;
+  --folio-rule: rgba(54, 44, 30, 0.16);
+  --folio-rule-strong: rgba(54, 44, 30, 0.42);
+  --folio-quote-bg: rgba(181, 56, 42, 0.045);
+  --folio-code-bg: rgba(42, 36, 28, 0.055);
+  --folio-grain-op: 0.055;
+  --folio-spine-shadow: rgba(34, 24, 14, 0.16);
+  --folio-seal: #b5382a;
+  --folio-positive: #216143;
+  --folio-warning: #8f5714;
+}
+[data-paper-tone="eink-cool"] {
+  --folio-paper: #ecebe6;
+  --folio-paper-alt: #e4e3dd;
+  --folio-ink: #171716;
+  --folio-ink-muted: #4e4e4a;
+  --folio-rule: rgba(24, 24, 22, 0.16);
+  --folio-rule-strong: rgba(24, 24, 22, 0.45);
+  --folio-quote-bg: rgba(24, 24, 22, 0.045);
+  --folio-code-bg: rgba(24, 24, 22, 0.06);
+  --folio-grain-op: 0.075;
+  --folio-spine-shadow: rgba(20, 20, 18, 0.14);
+  --folio-seal: #942e22;
+  --folio-positive: #1d583c;
+  --folio-warning: #804d10;
+}
+[data-paper-tone="night-ink"] {
+  --folio-paper: #1e1f1d;
+  --folio-paper-alt: #252623;
+  --folio-ink: #e4dfd4;
+  --folio-ink-muted: #a49e92;
+  --folio-rule: rgba(228, 223, 212, 0.14);
+  --folio-rule-strong: rgba(228, 223, 212, 0.34);
+  --folio-quote-bg: rgba(229, 114, 99, 0.085);
+  --folio-code-bg: rgba(255, 255, 255, 0.055);
+  --folio-grain-op: 0.045;
+  --folio-spine-shadow: rgba(0, 0, 0, 0.48);
+  --folio-seal: #e57263;
+  --folio-positive: #5ec293;
+  --folio-warning: #e5aa54;
+}
+
+[data-editorial-font="serif"] {
+  --font-folio-editorial: var(--font-folio-serif);
+}
+[data-editorial-font="kai"] {
+  --font-folio-editorial: var(--font-folio-kai);
 }
 
 /* 真弹簧（附录 B 实算，与 lib/motion/physics.ts 的 SPRINGS 同参） */

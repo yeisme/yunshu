@@ -1,7 +1,8 @@
 # 云枢 UI 系统规范 V3：「器物台」（UI-SYSTEM-V3）
 
 > 版本：V3.0 · 日期：2026-12-17 · 分支：`feat/ui-system-v3`
-> 地位：**全站唯一 UI 规范**。取代 `UI-BEAUTY-V1`（除 §C 状态契约、§G 去 AI 味文案规则仍有效）、`UI-TACTILE-V1`、`UI-SPATIAL-V2`、`LAYOUT-SYSTEM-V1`、`docs/v100-de-ai-craft-spec.md`。数据口径与屏幕契约仍以 `spec/aggregation.md`、`spec/ui-contract.md` 为准。
+> 演进说明：**已由 [UI-SYSTEM-V4.md](./UI-SYSTEM-V4.md)（「器物书斋 · Song Editorial Craft」，2026-12-18）正式演进并取代**。V4 完整保留本文确立的台面/器物/浮层三层纪律、动效词汇、光与节律、反文字墙与工程门禁，并将器物材质扩展为 6 材、新增 `FolioBook` 三介质书册引擎与全站九大模块器物大一统契约；本文保留作为 V3 历史基线存档。
+> 原地位：全站唯一 UI 规范（V3 期），取代 `UI-BEAUTY-V1`（除 §C 状态契约、§G 去 AI 味文案规则仍有效）、`UI-TACTILE-V1`、`UI-SPATIAL-V2`、`LAYOUT-SYSTEM-V1`、`docs/v100-de-ai-craft-spec.md`。数据口径与屏幕契约仍以 `spec/aggregation.md`、`spec/ui-contract.md` 为准。
 > 代码落点：`web/src/components/yunshu/kit/`（台面）、`web/src/components/yunshu/objects/`（器物）、`web/src/styles/{objects,kit,motion}.css`、`web/src/style.css` token。
 
 ---
