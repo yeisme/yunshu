@@ -3,6 +3,7 @@ import {
   Activity,
   Bot,
   Clock,
+  Cpu,
   Database,
   Inbox,
   KeyRound,
@@ -30,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NativeBarChart, type BarDatum } from "@/components/yunshu/charts/NativeSvgCharts";
 import { AgentInboxDrawer } from "@/components/yunshu/agent/AgentInboxDrawer";
+import { AgentWorkspacePanel } from "@/components/yunshu/agent/AgentWorkspacePanel";
 import {
   AgentWorkflowTemplatesCard,
   buildAgentWorkflowTemplates,
@@ -64,7 +66,7 @@ function useIsDesktopLg(): boolean {
   return isDesktop;
 }
 
-export type AgentsHubTab = "overview" | "keys" | "connect";
+export type AgentsHubTab = "workspace" | "overview" | "keys" | "connect";
 
 export const OPEN_CREATE_AGENT_KEY_EVENT = "yunshu:open-create-agent-key";
 
@@ -95,11 +97,13 @@ export interface FetchAgentUsageDeps {
 }
 
 function parseAgentsTabFromHash(): AgentsHubTab {
-  if (typeof window === "undefined") return "overview";
+  if (typeof window === "undefined") return "workspace";
   const hash = window.location.hash || "";
+  if (hash.includes("tab=overview")) return "overview";
   if (hash.includes("tab=keys")) return "keys";
   if (hash.includes("tab=connect")) return "connect";
-  return "overview";
+  if (hash.includes("tab=workspace")) return "workspace";
+  return "workspace";
 }
 
 function formatShanghaiYmd(date: Date): string {
@@ -989,7 +993,7 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
   const handleTabChange = useCallback((next: AgentsHubTab) => {
     setTab(next);
     if (typeof window !== "undefined") {
-      const desired = next === "overview" ? "#/agents" : `#/agents?tab=${next}`;
+      const desired = next === "workspace" ? "#/agents" : `#/agents?tab=${next}`;
       if (window.location.hash !== desired && window.location.hash.startsWith("#/agents")) {
         window.history.replaceState(null, "", desired);
       }
@@ -1002,6 +1006,12 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
 
   const subnavItems = useMemo<readonly TopbarSubnavItem[]>(
     () => [
+      {
+        id: "workspace",
+        label: "智能工作台",
+        icon: Cpu,
+        testId: "agents-tab-workspace",
+      },
       {
         id: "overview",
         label: "运行监控",
@@ -1101,7 +1111,7 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
   const showInlineSegment = !isDesktopLg || !topbarSlotMounted;
 
   return (
-    <div className="flex flex-col gap-4" data-testid="agents-hub-page">
+    <div className="flex flex-col gap-4 max-md:pb-16" data-testid="agents-hub-page">
       <div className="sr-only" role="status" aria-live="polite">
         {announcement}
       </div>
@@ -1121,6 +1131,7 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
             value={tab}
             onChange={handleTabChange}
             options={[
+              { value: "workspace", label: "智能工作台", icon: Cpu },
               { value: "overview", label: "运行监控", icon: Bot },
               { value: "keys", label: "密钥与权限", icon: KeyRound },
               { value: "connect", label: "快速接入", icon: Plug },
@@ -1144,6 +1155,14 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
             )}
           </Button>
         </div>
+      )}
+
+      {tab === "workspace" && (
+        <AgentWorkspacePanel
+          pendingCount={pendingBadgeCount}
+          onOpenInbox={openInbox}
+          onAnnounce={setAnnouncement}
+        />
       )}
 
       {tab === "overview" && (
@@ -1209,6 +1228,12 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
         error={pendingError}
         readOnly={usage?.readOnly}
         onRefresh={() => void loadPending()}
+        onApprove={async (tokenId, reason) => {
+          const receipt = await AgentAuth.approvePendingConfirmation(tokenId, reason);
+          setAnnouncement(`已批准并落印：${receipt.summary}`);
+          await Promise.all([loadPending(), loadOverview()]);
+          return receipt;
+        }}
         onReject={async (tokenId, reason) => {
           await AgentAuth.rejectPendingConfirmation(tokenId, reason);
           setAnnouncement("已驳回 Agent 待审请求并记录审计");

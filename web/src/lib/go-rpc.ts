@@ -307,6 +307,47 @@ export function subscribeWorkspaceEvents(
 }
 
 /**
+ * 订阅原生 Agent 实时流式事件（`/api/events` 中的 `agent_run_event`）。
+ * 在浏览器 / Preview / PWA 模式下提供低延迟推送，并与 `AgentRuntime.pollRunEvents` 互补。
+ */
+export function subscribeAgentRunEvents(
+  runId: string,
+  onEvent: (ev: { event_id: number; run_id: string; event_type: string; payload_json: string; created_at: string }) => void,
+  options: { baseUrl?: string } = {},
+): () => void {
+  if (typeof EventSource === "undefined" || isNativeMyGo()) return () => {};
+  const origin = options.baseUrl !== undefined ? normalizeBaseUrl(options.baseUrl) : rpcBaseUrlOverride;
+  let closed = false;
+  let es: EventSource | null = null;
+  try {
+    es = new EventSource(`${origin}/api/events`, { withCredentials: true });
+    es.addEventListener("agent_run_event", (raw) => {
+      if (closed) return;
+      try {
+        const parsed = JSON.parse((raw as MessageEvent).data) as {
+          event_id: number;
+          run_id: string;
+          event_type: string;
+          payload_json: string;
+          created_at: string;
+        };
+        if (parsed && (!runId || parsed.run_id === runId)) {
+          onEvent(parsed);
+        }
+      } catch {
+        // ignore malformed chunk
+      }
+    });
+  } catch {
+    // EventSource unavailable
+  }
+  return () => {
+    closed = true;
+    es?.close();
+  };
+}
+
+/**
  * Installs the browser HTTP RPC transport when not running inside a native MyGo desktop WebView.
  * Returns `true` when installed, or `false` when native `globalThis.mygo` was already present.
  */

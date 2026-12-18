@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"yunshu/internal/agentrt"
 	"yunshu/internal/app"
 	"yunshu/internal/desktop"
 	"yunshu/internal/importsvc"
@@ -91,6 +92,15 @@ func New(provider Provider, opts GatewayOptions) (*Gateway, error) {
 		"Store":             gatewayStore{g},
 		"AgentAuth":         gatewayAgentAuth{g},
 		"Attachments":       gatewayAttachments{g},
+	}
+	if opts.Events != nil && provider.Desktop() != nil {
+		provider.Desktop().SetAgentEventSink(func(ev agentrt.RunEvent) {
+			opts.Events.Publish(synchub.Event{
+				Type:      "agent_run_event",
+				ProfileID: synchub.DefaultProfileID,
+				Payload:   ev,
+			})
+		})
 	}
 	return g, nil
 }

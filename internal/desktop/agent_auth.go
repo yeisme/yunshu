@@ -138,6 +138,24 @@ func (s *Service) RejectPendingAgentConfirmation(tokenID, reason string) error {
 	return a.RejectPendingConfirmation(context.Background(), tokenID, reason)
 }
 
+// ApprovePendingAgentConfirmation executes a local owner's D→C approval for an inbox item.
+func (s *Service) ApprovePendingAgentConfirmation(tokenID, reason string) (app.ApproveConfirmationResult, error) {
+	a, err := s.WriteApp()
+	if err != nil {
+		return app.ApproveConfirmationResult{}, err
+	}
+	return a.ApprovePendingConfirmation(context.Background(), tokenID, reason)
+}
+
+// ApproveLedgerEntryDirect executes a local owner's D→C approval for a pending ledger entry.
+func (s *Service) ApproveLedgerEntryDirect(entryID, reason string) (app.ApproveConfirmationResult, error) {
+	a, err := s.WriteApp()
+	if err != nil {
+		return app.ApproveConfirmationResult{}, err
+	}
+	return a.ApproveLedgerEntryDirect(context.Background(), entryID, reason)
+}
+
 // AgentAuthStatus returns the safe read-only vault status and key metadata.
 func (s *Service) AgentAuthStatus() (agentauth.VaultStatus, error) {
 	dir, err := s.agentVaultDir()

@@ -89,6 +89,7 @@ func main() {
 	mygo.Bind(Attachments{})
 	mygo.Bind(Appearance{})
 	mygo.Bind(AgentAuth{})
+	mygo.Bind(AgentRuntime{})
 	mygo.Bind(Profiles{})
 	mygo.Bind(Budgets{})
 	mygo.Bind(Tasks{})

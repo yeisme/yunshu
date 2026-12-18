@@ -46,4 +46,19 @@ describe("agent pending confirmations", () => {
     expect(formatPendingExpiry("")).toBe("未设置到期时间");
     expect(formatPendingExpiry("invalid")).toBe("到期时间未知");
   });
+
+  test("renders approve button when onApprove handler is provided", () => {
+    const html = renderToStaticMarkup(
+      <AgentInboxList
+        items={[item]}
+        readOnly={false}
+        loading={false}
+        error={null}
+        onApprove={async () => undefined}
+        onReject={async () => undefined}
+      />,
+    );
+    expect(html.includes("批准并落印")).toBe(true);
+    expect(html.includes(`data-testid="agent-inbox-approve-${item.target_id}"`)).toBe(true);
+  });
 });

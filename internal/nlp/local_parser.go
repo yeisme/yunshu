@@ -33,6 +33,7 @@ type Result struct {
 }
 
 var tag = regexp.MustCompile(`#([\pL\pN_-]+)`)
+var companions = regexp.MustCompile(`(?:和|跟|与|同)\s*([0-9]+)\s*(?:个|位|名)?\s*(?:朋友|同事|同学|伙伴|家人|人)(?:一起)?(?:吃|喝)?`)
 var people = regexp.MustCompile(`(?i)(?:([0-9]+)\s*人\s*AA|AA\s*([0-9]+)\s*人|AA)`)
 var amount = regexp.MustCompile(`(?:\$|¥)?[0-9]+(?:\.[0-9]+)?(?:元|块[0-9]{0,2})?`)
 var phrases = strings.NewReplacer("大前天", " 大前天 ", "昨晚上", " 昨天 ", "昨晚", " 昨天 ", "昨日", " 昨天 ", "昨天", " 昨天 ", "今天", " 今天 ", "前天", " 前天 ", "和朋友吃", " ", "一起吃", " ", "发工资", " 工资 ", "收到工资", " 工资 ", "发奖金", " 奖金 ", "收入", " 收入 ", "退款", " 退款 ", "美元", " USD ", "港币", " HKD ", "人民币", " CNY ", "¥", " ")
@@ -96,8 +97,19 @@ func ParseLocal(text string, today time.Time, accounts, categories []Choice) *Re
 		r.TokensMatched = append(r.TokensMatched, account)
 	}
 	count := 0
+	companionCount := 0
+	if cm := companions.FindStringSubmatch(text); cm != nil {
+		if n, err := strconv.Atoi(cm[1]); err == nil && n >= 1 && n < 10000 {
+			companionCount = n + 1
+		}
+		text = strings.Replace(text, cm[0], " ", 1)
+		r.TokensMatched = append(r.TokensMatched, cm[0])
+	}
 	if m := people.FindStringSubmatch(text); m != nil {
 		count = 2
+		if companionCount >= 2 {
+			count = companionCount
+		}
 		if raw := m[1] + m[2]; raw != "" {
 			n, err := strconv.Atoi(raw)
 			if err != nil || n < 2 || n > 10000 {

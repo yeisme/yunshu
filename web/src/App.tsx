@@ -99,6 +99,7 @@ import type { MobileQuickEntryPrefill } from "@/components/yunshu/mobile/MobileQ
 import { SyncStatusPill, useSyncOverview } from "@/components/yunshu/sync/SyncStatusPill";
 
 const GlobalSearchPalette = lazy(() => import("@/components/yunshu/search/GlobalSearchPalette").then(m => ({ default: m.GlobalSearchPalette })));
+const AgentCopilotSheet = lazy(() => import("@/components/yunshu/agent/AgentCopilotSheet").then(m => ({ default: m.AgentCopilotSheet })));
 const ShortcutHelpDialog = lazy(() => import("@/components/yunshu/ShortcutHelpDialog").then(m => ({ default: m.ShortcutHelpDialog })));
 const MobileQuickEntrySheet = lazy(() => import("@/components/yunshu/mobile/MobileQuickEntrySheet").then(m => ({ default: m.MobileQuickEntrySheet })));
 const PwaAuthGate = lazy(() => import("@/components/yunshu/sync/PwaAuthGate").then(m => ({ default: m.PwaAuthGate })));
@@ -885,6 +886,7 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchMounted, setSearchMounted] = useState(false);
   if (searchOpen && !searchMounted) setSearchMounted(true);
+  const [copilotOpen, setCopilotOpen] = useState(false);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -1099,6 +1101,12 @@ export default function App() {
         e.preventDefault();
         clearChord();
         setSearchOpen((open) => !open);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        clearChord();
+        setCopilotOpen((open) => !open);
         return;
       }
       if (matchesKeyBinding(e, effectiveBindings["toggle-sidebar"], shellPlatform)) {
@@ -1523,6 +1531,20 @@ export default function App() {
           </div>
 
           <div className="app-titlebar-no-drag ml-auto flex shrink-0 items-center gap-1.5 md:ml-0 md:gap-2">
+            {route !== "agents" && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="topbar-copilot-trigger"
+                aria-label={isMac ? "打开智能副驾 (⌘J)" : "打开智能副驾 (Ctrl+J)"}
+                onClick={() => setCopilotOpen(true)}
+                className="hidden md:inline-flex"
+              >
+                <Bot className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                <span className="hidden lg:inline">智能副驾</span>
+              </Button>
+            )}
             {topbarCta ? (
               <Button
                 type="button"
@@ -1722,6 +1744,16 @@ export default function App() {
         {runtimeKind === "web" && <PwaAuthGate />}
         {searchMounted && scopeKey && <GlobalSearchPalette key={scopeKey} open={searchOpen}
           onOpenChange={setSearchOpen} onNavigate={path => { location.hash = path; }} />}
+        {copilotOpen && (
+          <AgentCopilotSheet
+            open={copilotOpen}
+            onOpenChange={setCopilotOpen}
+            route={route}
+            onNavigateAgents={() => {
+              location.hash = "/agents";
+            }}
+          />
+        )}
         {shortcutHelpOpen && <ShortcutHelpDialog open onOpenChange={setShortcutHelpOpen}
           currentRoute={route} pendingChord={pendingChord} />}
         {mobileQuickEntryOpen && (
