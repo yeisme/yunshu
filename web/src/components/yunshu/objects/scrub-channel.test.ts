@@ -63,10 +63,13 @@ function mountGesture(
   channel: ScrubChannel,
   selected: number,
   onCommit: (index: number) => void,
+  maxSwipeStep?: number,
 ) {
   let captured: ReturnType<typeof useScrubGesture> | null = null;
   function Probe() {
-    captured = useScrubGesture(channel, "index", selected, onCommit, () => 120);
+    captured = useScrubGesture(channel, "index", selected, onCommit, () => 120, {
+      maxSwipeStep,
+    });
     return null;
   }
   renderToStaticMarkup(createElement(Probe));
@@ -206,5 +209,66 @@ describe("scrub-channel lostpointercapture bubbling regression", () => {
     expect(channel.get().index).toBe(0);
     expect(channel.get().settled).toBe(true);
     expect(commits).toEqual([]);
+  });
+
+  test("maxSwipeStep=1 clamps fast touch flicks to +/-1 while default preserves multi-card flick", () => {
+    // 1. With maxSwipeStep=1: fast 215px/64ms flick advances strictly 0 -> 1 (never 0 -> 2)
+    const pagedChannel = createScrubChannel([0, 1, 2]);
+    const pagedCommits: number[] = [];
+    const pagedGesture = mountGesture(pagedChannel, 0, (idx) => pagedCommits.push(idx), 1);
+    const pagedDeck = makeMockDeckElement();
+
+    pagedGesture.events.onPointerDown(
+      makePointerEvent({ pointerId: 11, clientX: 300, clientY: 200, timeStamp: 1000, currentTarget: pagedDeck }),
+    );
+    pagedGesture.events.onPointerMove(
+      makePointerEvent({ pointerId: 11, clientX: 220, clientY: 201, timeStamp: 1020, currentTarget: pagedDeck }),
+    );
+    pagedGesture.events.onPointerMove(
+      makePointerEvent({ pointerId: 11, clientX: 85, clientY: 202, timeStamp: 1064, currentTarget: pagedDeck }),
+    );
+    pagedGesture.events.onPointerUp(
+      makePointerEvent({ pointerId: 11, clientX: 85, clientY: 202, timeStamp: 1064, currentTarget: pagedDeck }),
+    );
+    expect(pagedCommits).toEqual([1]);
+
+    // Reverse fast flick from index 2 with maxSwipeStep=1 steps strictly 2 -> 1
+    pagedChannel.index(2, true);
+    const revCommits: number[] = [];
+    const revGesture = mountGesture(pagedChannel, 2, (idx) => revCommits.push(idx), 1);
+    const revDeck = makeMockDeckElement();
+    revGesture.events.onPointerDown(
+      makePointerEvent({ pointerId: 12, clientX: 85, clientY: 200, timeStamp: 2000, currentTarget: revDeck }),
+    );
+    revGesture.events.onPointerMove(
+      makePointerEvent({ pointerId: 12, clientX: 190, clientY: 201, timeStamp: 2020, currentTarget: revDeck }),
+    );
+    revGesture.events.onPointerMove(
+      makePointerEvent({ pointerId: 12, clientX: 300, clientY: 202, timeStamp: 2064, currentTarget: revDeck }),
+    );
+    revGesture.events.onPointerUp(
+      makePointerEvent({ pointerId: 12, clientX: 300, clientY: 202, timeStamp: 2064, currentTarget: revDeck }),
+    );
+    expect(revCommits).toEqual([1]);
+
+    // 2. Without maxSwipeStep: same fast flick retains multi-card inertia jump (0 -> 2)
+    const freeChannel = createScrubChannel([0, 1, 2]);
+    const freeCommits: number[] = [];
+    const freeGesture = mountGesture(freeChannel, 0, (idx) => freeCommits.push(idx));
+    const freeDeck = makeMockDeckElement();
+
+    freeGesture.events.onPointerDown(
+      makePointerEvent({ pointerId: 13, clientX: 300, clientY: 200, timeStamp: 3000, currentTarget: freeDeck }),
+    );
+    freeGesture.events.onPointerMove(
+      makePointerEvent({ pointerId: 13, clientX: 220, clientY: 201, timeStamp: 3020, currentTarget: freeDeck }),
+    );
+    freeGesture.events.onPointerMove(
+      makePointerEvent({ pointerId: 13, clientX: 85, clientY: 202, timeStamp: 3064, currentTarget: freeDeck }),
+    );
+    freeGesture.events.onPointerUp(
+      makePointerEvent({ pointerId: 13, clientX: 85, clientY: 202, timeStamp: 3064, currentTarget: freeDeck }),
+    );
+    expect(freeCommits).toEqual([2]);
   });
 });

@@ -54,6 +54,8 @@ export interface ObjectDeckProps<T> {
   navLabels?: { prev: string; next: string };
   /** 移动端横向手势容器标记（mobile-audit 用） */
   mobileScrollId?: string;
+  /** 单次横滑最大跨卡数（如设 1 实现分页式单步翻卡，不设则保留多卡惯性甩动） */
+  maxSwipeStep?: number;
 }
 
 /**
@@ -85,6 +87,7 @@ export function ObjectDeck<T>({
   testIds,
   navLabels = { prev: "上一张", next: "下一张" },
   mobileScrollId,
+  maxSwipeStep,
 }: ObjectDeckProps<T>) {
   const stage = useRef<HTMLDivElement>(null);
   const fan = useRef<HTMLDivElement>(null);
@@ -97,7 +100,9 @@ export function ObjectDeck<T>({
     prevSelectedRef.current = selected;
   }, [selected]);
   const mode = useMotionMode();
-  const gesture = useScrubGesture(channel, "index", selected, onCommit, () => step.current);
+  const gesture = useScrubGesture(channel, "index", selected, onCommit, () => step.current, {
+    maxSwipeStep,
+  });
   useIdleMotion(stage, { enabled: idle && items.length > 0 });
   const painter = useRef(paintPreview);
   painter.current = paintPreview;
