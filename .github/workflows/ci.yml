@@ -162,6 +162,7 @@ jobs:
           ruby -ryaml -e 'ARGV.each { |file| YAML.parse_file(file) }' \
             .github/workflows/ci.yml \
             .github/workflows/package.yml \
+            .github/workflows/web-release.yml \
             .github/workflows/pages.yml \
             deploy/docker-compose.yml
       - name: Run contract checks
@@ -178,6 +179,9 @@ jobs:
       matrix:
         module: [internal, web, cmd/yunshu, cmd/yunshu-mcp, server]
     steps:
+      - name: Preserve LF line endings on Windows checkout
+        shell: pwsh
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
