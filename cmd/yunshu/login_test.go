@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -164,7 +165,7 @@ func TestLoginDeviceFlowApprovedAndContextPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat contexts.json: %v", err)
 	}
-	if fi.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("contexts.json mode = %o, want 0600", fi.Mode().Perm())
 	}
 	rawCtx, err := os.ReadFile(h.ctxFile)
