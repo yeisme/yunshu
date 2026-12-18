@@ -384,6 +384,7 @@ function GoalVisionDeckInner({
           channel={channel}
           onCommit={handleCommit}
           shape="portrait"
+          maxSwipeStep={1}
           centerLabel={(g) =>
             `${g.name}，优先级第 ${g.priority_rank}，已完成 ${Math.round(Math.max(0, g.progress.pct) * 100)}%，点按定位试算卡片`
           }
