@@ -148,7 +148,7 @@ describe("GoalVisionDeck V4 linen-framed portrait vision cards", () => {
     expect(html.includes("还没有设定人生目标")).toBe(true);
   });
 
-  test("upholds V4 static contracts (zero hex, zero gradient, zero emoji, zero bare outline-none)", () => {
+  test("upholds V4 static contracts (zero hex, zero gradient, zero emoji, and paired focus-visible rings)", () => {
     const src = readFileSync(
       fileURLToPath(new URL("./GoalVisionDeck.tsx", import.meta.url)),
       "utf8",
