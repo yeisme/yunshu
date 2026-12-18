@@ -75,6 +75,8 @@ import { parseDomainApiError } from "@/components/yunshu/shared/form-utils";
 import { AccountSelect, useAccounts } from "@/components/yunshu/account";
 import { resolveAccountIdFromName } from "@/components/yunshu/entry/entry-service";
 import { EntrySplitsTagsDrawer } from "@/components/yunshu/entry/EntrySplitsTagsDrawer";
+import { PendingReceiptDeck } from "@/components/yunshu/entry/EntryReceiptCard";
+import { GhostDeck } from "@/components/yunshu/objects";
 import {
   confirmEntries,
   deriveAccountOptions,
@@ -1044,13 +1046,25 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
             </Button>
           </div>
         </div>
-        <EmptyState
-          variant="no_data"
+        <GhostDeck
+          shape="portrait"
+          icon={ReceiptText}
+          objectLabel="消费小票"
           title="还没有账单 · 导入账单、接入 Agent 或手动记一笔"
           description="新记、导入或 Agent 推送的账目先进入待确认队列，人类复核确认后才会计入合计。"
-          onAction={() => setCreateOpen(true)}
-          actionLabel="记一笔"
-          actionIcon={Plus}
+          testId="ledger-empty-ghost-deck"
+          actions={
+            <>
+              <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
+                <Plus className="size-4" aria-hidden="true" />
+                记一笔
+              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => setImportOpen(true)}>
+                <FileUp className="size-4" aria-hidden="true" />
+                导入账单
+              </Button>
+            </>
+          }
         />
       </div>
       {dialogs}
@@ -1370,6 +1384,14 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
           onQuickExclude={(row) => scheduleDeferredTriage("exclude", row)}
           onCancelDeferred={deferredTriage ? cancelDeferredTriage : undefined}
         />
+        {visiblePending.length > 0 && (
+          <PendingReceiptDeck
+            rows={visiblePending}
+            onInspect={(row) => setInspectTarget(row)}
+            onQuickConfirm={(row) => scheduleDeferredTriage("confirm", row)}
+            onQuickExclude={(row) => scheduleDeferredTriage("exclude", row)}
+          />
+        )}
       </div>
 
       <div id="ledger-overview" className="scroll-mt-28 max-md:scroll-mt-24">

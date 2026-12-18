@@ -57,7 +57,6 @@ import {
   ASSET_CLASS_LABEL,
   AccountReconcileDialog,
   AssetFormDialog,
-  InteractiveCardWallet,
   WalletAmount,
   LIABILITY_TYPE_LABEL,
   LINK_STATUS_LABEL,
@@ -73,7 +72,7 @@ import {
   type TransferKind,
   type UnifiedAccountKind
 } from "@/components/yunshu/balance";
-import { SpatialEmptyState } from "@/components/yunshu/spatial";
+import { WalletCardDeck, buildWalletDeckItems } from "@/components/yunshu/balance/WalletCardDeck";
 
 const pick = (m: HealthMetrics, k: "debt_ratio" | "dti" | "emergency_months" | "liquidity_ratio"): Indicator => m[k];
 
@@ -279,6 +278,10 @@ export default function AssetsLiabilitiesPage() {
     ? FX.listSnapshots("", "CNY") : Promise.resolve([]), [exposures], { cacheKey: "balance.fx-snapshots" });
   const wallet = useMemo(() => deriveWallet(accounts.items, sheet.data?.assets ?? [], sheet.data?.liabilities ?? [],
     exposures, snapshots.data ?? []), [accounts.items, sheet.data, exposures, snapshots.data]);
+  const walletDeckItems = useMemo(
+    () => buildWalletDeckItems(wallet, liveAccountBalances),
+    [wallet, liveAccountBalances],
+  );
   useEntityAppearances("asset", version);
   useEntityAppearances("liability", version);
   const isMobile = useIsMobile();
@@ -551,29 +554,64 @@ export default function AssetsLiabilitiesPage() {
       </div>
 
       {isEmptyRealBook ? (
-        <SpatialEmptyState
-          icon={Landmark}
-          title="添加第一个账户"
-          description="选择账户类型，填入余额。之后的消费与转账会更新账户余额。"
+        <div
           data-testid="balance-empty-real-state"
-          presets={
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              {UNIFIED_STARTER_PRESETS.slice(0, 6).map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() =>
-                    setWizardState({ open: true, kind: preset.kind, presetId: preset.id })
-                  }
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-medium text-foreground shadow-xs transition-all hover:border-primary/40 hover:text-primary"
-                >
-                  <Plus className="size-3.5 text-primary" aria-hidden="true" />
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-          }
-          actions={
+          className="flex min-w-0 flex-col items-center gap-4 py-2"
+        >
+          <WalletCardDeck
+            items={walletDeckItems}
+            appearances={accountAppearances.byId}
+            onTransferFrom={(acct) =>
+              setTransferState({
+                open: true,
+                kind: "transfer",
+                fromAccountId: acct.account_id,
+              })
+            }
+            onRepayCard={(card) =>
+              setTransferState({
+                open: true,
+                kind: "credit_card_repayment",
+                toAccountId: card.account_id,
+                amountMinor:
+                  card.billed_minor ??
+                  (card.computed_balance_minor != null ? Math.abs(card.computed_balance_minor) : null),
+              })
+            }
+            onReconcile={(acct) => setReconcileTarget(acct)}
+            onViewAsset={openAssetDetail}
+            onAddAccount={() => setWizardState({ open: true, kind: "cash_account", presetId: null })}
+            emptyPresets={
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {UNIFIED_STARTER_PRESETS.slice(0, 6).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      setWizardState({ open: true, kind: preset.kind, presetId: preset.id })
+                    }
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-medium text-foreground shadow-xs transition-all hover:border-primary/40 hover:text-primary"
+                  >
+                    <Plus className="size-3.5 text-primary" aria-hidden="true" />
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            }
+            emptyActions={
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setWizardState({ open: true, kind: "cash_account", presetId: null })}
+                data-testid="balance-empty-create-asset-btn"
+                className="min-h-10"
+              >
+                <Plus className="size-4" aria-hidden="true" />
+                添加第一个账户 / 资产
+              </Button>
+            }
+          />
+          {walletDeckItems.length > 0 && (
             <Button
               type="button"
               size="sm"
@@ -584,10 +622,35 @@ export default function AssetsLiabilitiesPage() {
               <Plus className="size-4" aria-hidden="true" />
               添加第一个账户 / 资产
             </Button>
-          }
-        />
+          )}
+        </div>
       ) : (
         <>
+          <WalletCardDeck
+            items={walletDeckItems}
+            appearances={accountAppearances.byId}
+            onTransferFrom={(acct) =>
+              setTransferState({
+                open: true,
+                kind: "transfer",
+                fromAccountId: acct.account_id,
+              })
+            }
+            onRepayCard={(card) =>
+              setTransferState({
+                open: true,
+                kind: "credit_card_repayment",
+                toAccountId: card.account_id,
+                amountMinor:
+                  card.billed_minor ??
+                  (card.computed_balance_minor != null ? Math.abs(card.computed_balance_minor) : null),
+              })
+            }
+            onReconcile={(acct) => setReconcileTarget(acct)}
+            onViewAsset={openAssetDetail}
+            onAddAccount={() => setWizardState({ open: true, kind: "cash_account", presetId: null })}
+          />
+
           {now && (
             <div id="balance-overview" className="scroll-mt-28 max-md:scroll-mt-24">
             <KpiStrip columns={4} data-testid="balance-kpi-strip">
@@ -877,9 +940,6 @@ export default function AssetsLiabilitiesPage() {
                 onReconcile={(acct) => setReconcileTarget(acct)}
                 onAddAccount={() => setWizardState({ open: true, kind: "cash_account", presetId: null })}
               />
-              {false && (
-                <InteractiveCardWallet key={dataset} cards={wallet} appearances={accountAppearances.byId} onViewAsset={openAssetDetail} />
-              )}
             </>
           )}
       </section>
