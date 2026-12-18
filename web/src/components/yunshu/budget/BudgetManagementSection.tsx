@@ -11,8 +11,9 @@ import { useGo } from "@/lib/go";
 import { isPreview } from "@/lib/go-rpc";
 import { cn } from "@/lib/utils";
 import { Budgets, type BudgetItem, type BudgetProgress } from "@/mygo";
+import { BudgetEnvelopeDeck } from "./BudgetEnvelopeCard";
 import { BudgetFormDialog } from "./BudgetFormDialog";
-import { BudgetUsage, budgetPreviewRead, budgetStatusStyle, readBudgetStatus } from "./BudgetProgressStrip";
+import { budgetPreviewRead, readBudgetStatus } from "./BudgetProgressStrip";
 
 type BudgetFilter = "all" | "alert" | "disabled";
 
@@ -50,10 +51,11 @@ export function BudgetRolloverDetails({ item, progress }: {
   );
 }
 
-export function BudgetManagementSection({ month, categories }: {
+export function BudgetManagementSection({ month, categories, onSelectCategory }: {
   month: string;
   categories: ManagedCategory[];
   dataset?: string;
+  onSelectCategory?: (categoryId: string) => void;
 }) {
   const [editing, setEditing] = useState<BudgetItem | "new" | null>(() => sessionStorage.getItem("yunshu.openBudget") ? "new" : null);
   useEffect(() => { sessionStorage.removeItem("yunshu.openBudget"); }, []);
@@ -204,9 +206,16 @@ export function BudgetManagementSection({ month, categories }: {
       ? Math.min(100, Math.max(0, Math.round((report.days_elapsed / report.days_in_month) * 100)))
       : null;
 
+  const resolveBudgetName = (item: BudgetItem) => {
+    const row = progress.get(item.budget_id);
+    return item.scope === "overall"
+      ? "总预算"
+      : row?.category_name || categories.find((c) => c.category_id === item.category_id)?.name || item.category_id;
+  };
+
   return (
     <Section anchorId="cat-budgets" title="月度预算" icon={Wallet} size="sm"
-      description={month + " 支出进度 · 指定月份优先于每月通用设置"}
+      description={month + " 黄铜扣预算信封 · 指定月份优先于每月通用设置"}
       action={<div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" className="max-md:h-9" disabled={busy || budgets.loading || !budgets.data} onClick={() => openForm("new")}><Plus aria-hidden="true" />设置预算</Button>
         <Button size="sm" variant="outline" className="max-md:h-9" disabled={busy || budgets.loading || !budgets.data || !!readOnlyReason || !prevMonth} onClick={() => void copyFromPrev()}>复制上月预算</Button>
@@ -215,8 +224,24 @@ export function BudgetManagementSection({ month, categories }: {
         : budgets.error ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-negative">
           {formatUserError(budgets.error, "读取预算").title}<Button size="xs" variant="outline" className="max-md:min-h-9" onClick={budgets.reload}>重试</Button>
         </div>
-        : items.length === 0 ? <p className="text-sm text-muted-foreground">{readOnlyReason || "还没有设置预算"}</p>
-        : <div className="space-y-3">
+        : items.length === 0 ? (
+          <BudgetEnvelopeDeck
+            items={[]}
+            progressMap={progress}
+            resolveName={resolveBudgetName}
+            busy={busy}
+            readOnlyReason={readOnlyReason}
+            onEdit={(item) => openForm(item)}
+            onDisable={(item) => void disable(item)}
+            onInspectCategory={onSelectCategory}
+            onCreate={() => openForm("new")}
+            onCopyFromPrev={prevMonth ? () => void copyFromPrev() : undefined}
+            actionsDisabled={busy || budgets.loading || !budgets.data}
+            copyDisabled={busy || budgets.loading || !budgets.data || !!readOnlyReason || !prevMonth}
+            emptyTitle="还没有设置预算"
+          />
+        )
+        : <div className="space-y-4">
           {allocationSegments.length > 0 && (
             <div className="rounded-lg border border-border bg-muted/25 p-3">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -287,46 +312,20 @@ export function BudgetManagementSection({ month, categories }: {
               </Button>
             </div>
           ) : (
-            <ul className="divide-y divide-border">
-              {filteredItems.map((item) => {
-                const row = progress.get(item.budget_id);
-                const name = item.scope === "overall" ? "总预算" : row?.category_name || categories.find((c) => c.category_id === item.category_id)?.name || item.category_id;
-                const style = row ? budgetStatusStyle(row.status) : null;
-                const inactive = !item.enabled ? "已停用" : item.month === "default" ? "本月已单独设置" : "其他月份";
-                const highlighted = selectedBudgetId === item.budget_id;
-                return (
-                  <li
-                    key={item.budget_id}
-                    className={cn(
-                      "grid min-w-0 gap-2 py-3 first:pt-0 last:pb-0",
-                      highlighted && "rounded-md bg-muted/40 px-2",
-                    )}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex min-w-0 flex-wrap items-baseline gap-2">
-                        <span className="break-all text-sm font-medium">{name}</span>
-                        <span className="num text-xs text-muted-foreground">{item.month === "default" ? "每月通用" : item.month}</span>
-                        <span className={cn("rounded-full px-2 py-0.5 text-xs", style?.pill ?? "bg-muted text-muted-foreground")}>{style?.label ?? inactive}</span>
-                      </div>
-                      <div className="flex gap-1.5">
-                        <Button size="xs" variant="outline" className="max-md:min-h-9" disabled={busy} onClick={() => openForm(item)}>编辑</Button>
-                        {item.enabled && <Button size="xs" variant="ghost" className="max-md:min-h-9" disabled={busy || !!readOnlyReason} onClick={() => void disable(item)}>停用</Button>}
-                      </div>
-                    </div>
-                    <BudgetRolloverDetails item={item} progress={row} />
-                    {row ? (
-                      <BudgetUsage
-                        progress={row.carryover_minor > 0 ? { ...row, limit_minor: row.effective_limit_minor } : row}
-                        daysElapsed={report?.days_elapsed}
-                        daysInMonth={report?.days_in_month}
-                      />
-                    ) : (
-                      <p className="text-xs text-muted-foreground">限额 <MoneyCell minor={item.limit_minor} currency={item.currency} /></p>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+            <BudgetEnvelopeDeck
+              items={filteredItems}
+              progressMap={progress}
+              resolveName={resolveBudgetName}
+              daysElapsed={report?.days_elapsed}
+              daysInMonth={report?.days_in_month}
+              selectedBudgetId={selectedBudgetId}
+              busy={busy}
+              readOnlyReason={readOnlyReason}
+              onEdit={(item) => openForm(item)}
+              onDisable={(item) => void disable(item)}
+              onInspectCategory={onSelectCategory}
+              renderRollover={(item, row) => <BudgetRolloverDetails item={item} progress={row} />}
+            />
           )}
         </div>}
       {error && <p role="alert" className="mt-2 text-xs text-negative">{error}</p>}

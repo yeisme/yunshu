@@ -350,7 +350,7 @@ export default function CategoriesPage({
   const topCategory = suite.breakdown.find((b) => b.amountMinor > 0) ?? null;
 
   return (
-    <div className="flex flex-col gap-4" data-testid="categories-page">
+    <div className="flex min-w-0 flex-col gap-4" data-testid="categories-page">
       <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="categories-live-region">
         {liveAnnouncement}
       </div>
@@ -370,7 +370,7 @@ export default function CategoriesPage({
           role="tablist"
           aria-label="分类分区"
           data-testid="categories-tablist"
-          className="-mb-px flex items-center gap-1 max-md:mb-0 max-md:w-full max-md:border-b max-md:border-border"
+          className="-mb-px flex min-w-0 items-center gap-1 overflow-x-auto max-md:mb-0 max-md:w-full max-md:border-b max-md:border-border"
         >
           {TABS.map((tab, idx) => {
             const active = activeTab === tab.id;
@@ -524,14 +524,14 @@ export default function CategoriesPage({
       )}
 
       {/* 2. Tab 1：分类多维图表分析 */}
-      {needsOptIn ? <div role="tabpanel" id="categories-panel-analytics" aria-labelledby="categories-tab-analytics" data-testid="categories-panel-analytics" className="flex flex-wrap items-center gap-3 text-sm">
-        <span>
-          统计与对照区间共有 {activeCount} 笔已确认或待确认流水
+      {needsOptIn ? <div role="tabpanel" id="categories-panel-analytics" aria-labelledby="categories-tab-analytics" data-testid="categories-panel-analytics" className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm">
+        <span className="min-w-0 text-muted-foreground">
+          统计与对照区间共有 <span className="num font-medium text-foreground">{activeCount}</span> 笔已确认或待确认流水
           {fastMonthlySummary.data
             ? `（当月 SQL 快速聚合：${fastMonthlySummary.data.total_count} 笔 · 支出 ${money(fastMonthlySummary.data.total_expense_minor)} · ${fastMonthlySummary.data.items.length} 个分类）`
             : ""}
         </span>
-        <Button size="sm" variant="outline" onClick={() => setRequestedPeriod(periodKey)}>加载完整分类图表</Button>
+        <Button size="sm" variant="outline" className="max-md:h-9" onClick={() => setRequestedPeriod(periodKey)}>加载完整分类图表</Button>
       </div> : !rowsRes.data && <div aria-busy="true"><Skeleton className="h-28 w-full" /></div>}
       {activeTab === "analytics" && rowsRes.data && (
         <div
@@ -539,7 +539,7 @@ export default function CategoriesPage({
           id="categories-panel-analytics"
           aria-labelledby="categories-tab-analytics"
           data-testid="categories-panel-analytics"
-          className="flex flex-col gap-4"
+          className="flex min-w-0 flex-col gap-4"
         >
           {/* 顶部 4 格发丝线 KPI 条 */}
           <div id="cat-overview" className="scroll-mt-28 max-md:scroll-mt-24">
@@ -822,16 +822,24 @@ export default function CategoriesPage({
         </div>
       )}
 
-      {/* 3. Tab 2：分类管理 */}
+      {/* 3. Tab 2：分类管理（V4 器物主角：黄铜扣预算信封 + 安静台面分类目录） */}
       {activeTab === "manage" && rowsRes.data && (
         <div
           role="tabpanel"
           id="categories-panel-manage"
           aria-labelledby="categories-tab-manage"
           data-testid="categories-panel-manage"
-          className="grid min-w-0 gap-4"
+          className="grid min-w-0 gap-5"
         >
-          {info && <BudgetManagementSection key={version} month={asOf.slice(0, 7)} categories={categories} dataset={info.dataset} />}
+          {info && (
+            <BudgetManagementSection
+              key={version}
+              month={asOf.slice(0, 7)}
+              categories={categories}
+              dataset={info.dataset}
+              onSelectCategory={(cid) => setDrillCategoryId(cid)}
+            />
+          )}
           <div id="cat-management" className="min-w-0 scroll-mt-28 max-md:scroll-mt-24">
             <CategoryManagementPanel
               categories={categories}
@@ -863,6 +871,7 @@ export default function CategoriesPage({
           id="categories-panel-rules"
           aria-labelledby="categories-tab-rules"
           data-testid="categories-panel-rules"
+          className="min-w-0"
         >
           <CategoryRulesPanel
             suite={suite}
