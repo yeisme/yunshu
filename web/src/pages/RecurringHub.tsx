@@ -15,6 +15,7 @@ import {
   SpatialCard,
   SpatialSegmentedControl,
 } from "@/components/yunshu/spatial";
+import { InstallmentVoucherBook } from "@/components/yunshu/recurring/InstallmentVoucherBook";
 import { parseDisplayAmountToMinor } from "@/components/yunshu/balance/balance-service";
 import { useGo, useWorkspace } from "@/lib/go";
 import { useIsMobile } from "@/lib/use-mobile";
@@ -212,13 +213,41 @@ function LoanAmortizationPanel() {
     result && result.original_months > result.actual_months
       ? result.original_months - result.actual_months
       : 0;
+  const parsedPrincipalForUi = parseDisplayAmountToMinor(principalStr, "CNY");
+  const principalMinorForUi = parsedPrincipalForUi.ok ? (parsedPrincipalForUi.minor ?? 0) : 0;
   const parsedPrepayForUi = prepayStr.trim()
     ? parseDisplayAmountToMinor(prepayStr, "CNY")
     : { ok: true as const, minor: 0 };
-  const prepayActive = parsedPrepayForUi.ok && (parsedPrepayForUi.minor ?? 0) > 0;
+  const prepayMinorForUi = parsedPrepayForUi.ok ? Math.max(0, parsedPrepayForUi.minor ?? 0) : 0;
+  const prepayActive = prepayMinorForUi > 0;
+  const totalMonthsForUi = Math.max(1, Math.min(600, Math.round(Number(monthsStr) || 12)));
+  const prepayMonthForUi = Math.max(
+    1,
+    Math.min(totalMonthsForUi, Math.round(Number(prepayMonthStr) || 1)),
+  );
+  const selectedLiabilityName = useMemo(() => {
+    if (selectedLiabilityId === "custom") return undefined;
+    return loanLiabilities.find((l) => l.liability_id === selectedLiabilityId)?.name;
+  }, [selectedLiabilityId, loanLiabilities]);
 
   return (
     <div className="flex flex-col gap-5" data-testid="loan-amortization-panel">
+      <InstallmentVoucherBook
+        result={result}
+        loading={loading}
+        currency="CNY"
+        liabilityName={selectedLiabilityName}
+        method={method}
+        prepayActive={prepayActive}
+        prepayMode={prepayMode}
+        prepayMonth={prepayMonthForUi}
+        prepayMinor={prepayMinorForUi}
+        principalMinor={principalMinorForUi}
+        onQuickPrepay={(amountYuan, nextMode) => {
+          setPrepayMode(nextMode);
+          setPrepayStr(amountYuan);
+        }}
+      />
       <div className="grid min-w-0 gap-4 lg:grid-cols-12" data-bento-grid="true">
         <SpatialCard variant="default" padding="hero" className="flex min-w-0 flex-col gap-4 lg:col-span-5">
           <div className="flex min-w-0 items-center gap-2">

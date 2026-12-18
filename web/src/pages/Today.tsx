@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, ArrowRightLeft, CalendarDays, Check, ChevronRight, Clock3, FileUp, ListChecks, Minus, Plus, RefreshCw, RotateCw, ShieldCheck, TrendingDown, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
+import { AlertCircle, ArrowRightLeft, BookOpen, CalendarDays, Check, ChevronRight, Clock3, FileUp, ListChecks, Minus, Plus, RefreshCw, RotateCw, ShieldCheck, TrendingDown, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
@@ -9,6 +9,7 @@ import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { AnimatedAmount, useExitGhosts } from "@/components/yunshu/motion";
 import { Notice } from "@/components/yunshu/kit/Notice";
 import { FlipCard, ObjectSurface } from "@/components/yunshu/objects";
+import { TodayMonthlyFolioDialog, chineseMonthSeal } from "@/components/yunshu/today/TodayMonthlyFolioDialog";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
@@ -374,15 +375,22 @@ function TodayLedgerCalendarCard({
   summary,
   points,
   today,
+  mtdTotalMinor,
+  mtdCurrency = "CNY",
   onSelectDate,
+  onOpenFolio,
 }: {
   state: TodayState;
   summary: CoverageSummary;
   points: readonly DailyPoint[];
   today: string;
+  mtdTotalMinor?: number | null;
+  mtdCurrency?: string;
   onSelectDate: (date: string, point?: DailyPoint) => void;
+  onOpenFolio: () => void;
 }) {
   const [flipped, setFlipped] = useState(false);
+  const { masked } = usePrivacy();
 
   const monthPoints = useMemo(
     () =>
@@ -423,6 +431,14 @@ function TodayLedgerCalendarCard({
 
   const visibleGroups = summary.groups.slice(0, 4);
   const hiddenGroupCount = Math.max(0, summary.groups.length - visibleGroups.length);
+  const monthSeal = chineseMonthSeal(summary.asOfDate);
+  const readableAmount =
+    state !== "empty" && state !== "error" && mtdTotalMinor != null && Number.isSafeInteger(mtdTotalMinor);
+  const folioAmountText = !readableAmount
+    ? "—"
+    : masked
+      ? PRIVACY_MASK_TEXT
+      : money(mtdTotalMinor, mtdCurrency);
 
   return (
     <section
@@ -436,22 +452,44 @@ function TodayLedgerCalendarCard({
           flipped={flipped}
           testId="today-calendar-flip-card"
           front={
-            <ObjectSurface material="paper" className="flex h-full flex-col gap-3 p-4">
-              <div className="relative z-1 flex items-center justify-between gap-2">
+            <ObjectSurface material="paper" className="ys-linen-spine-edge flex h-full flex-col gap-3 p-4">
+              <div className="relative z-1 flex items-start justify-between gap-2 border-b-[3px] border-double border-[var(--folio-rule-strong)] pb-2.5">
                 <div className="flex min-w-0 items-center gap-2">
-                  <CalendarDays className="size-4 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
-                  <h2 className="truncate text-sm font-semibold text-foreground">{monthHeading}</h2>
                   <span
-                    className={cn(
-                      "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-2xs font-medium",
-                      statusChip.tone === "positive" && "bg-positive-bg text-positive",
-                      statusChip.tone === "warning" && "bg-warning-bg text-warning",
-                      statusChip.tone === "negative" && "bg-negative-bg text-negative",
-                      statusChip.tone === "neutral" && "bg-muted text-muted-foreground",
-                    )}
+                    className="ys-ed-seal-square"
+                    data-testid="today-month-seal"
+                    aria-hidden="true"
                   >
-                    {statusChip.label}
+                    {monthSeal}
                   </span>
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+                      <h2 className="truncate font-[family-name:var(--font-folio-serif)] text-sm font-semibold text-foreground">
+                        {monthHeading}
+                      </h2>
+                      <span
+                        className={cn(
+                          "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-2xs font-medium",
+                          statusChip.tone === "positive" && "bg-positive-bg text-positive",
+                          statusChip.tone === "warning" && "bg-warning-bg text-warning",
+                          statusChip.tone === "negative" && "bg-negative-bg text-negative",
+                          statusChip.tone === "neutral" && "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {statusChip.label}
+                      </span>
+                    </div>
+                    <div className="flex items-baseline gap-2">
+                      <span className="num text-base font-semibold tracking-tight text-foreground">
+                        {folioAmountText}
+                      </span>
+                      {summary.month.elapsed > 0 && (
+                        <span className="num text-2xs text-muted-foreground">
+                          {summary.month.covered}/{summary.month.elapsed} 日
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -511,20 +549,34 @@ function TodayLedgerCalendarCard({
                 </div>
               )}
 
-              <div className="relative z-1 flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-2.5 text-2xs text-muted-foreground">
-                <span className="num truncate">{summary.headline}</span>
-                <span className="flex shrink-0 items-center gap-2.5">
-                  <span className="inline-flex items-center gap-1">
-                    <i className="inline-block size-2 rounded-sm bg-primary/45" aria-hidden="true" />
-                    有消费
-                  </span>
-                  {summary.month.gaps > 0 && (
+              <div className="relative z-1 flex flex-col gap-2 border-t border-[var(--folio-rule)] pt-2.5 text-2xs text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="num truncate">{summary.headline}</span>
+                  <span className="flex shrink-0 items-center gap-2.5">
                     <span className="inline-flex items-center gap-1">
-                      <i className="hatch inline-block size-2 rounded-sm border border-warning/50" aria-hidden="true" />
-                      未覆盖
+                      <i className="inline-block size-2 rounded-sm bg-primary/45" aria-hidden="true" />
+                      有消费
                     </span>
-                  )}
-                </span>
+                    {summary.month.gaps > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        <i className="hatch inline-block size-2 rounded-sm border border-warning/50" aria-hidden="true" />
+                        未覆盖
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    data-testid="today-open-folio-btn"
+                    disabled={state === "error"}
+                    onClick={onOpenFolio}
+                    className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--folio-rule-strong)] bg-card/85 px-2.5 py-0.5 text-2xs font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <BookOpen className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    本月复盘成册
+                  </button>
+                </div>
               </div>
             </ObjectSurface>
           }
@@ -1188,6 +1240,7 @@ export default function TodayPage() {
     return balance.assets.filter(asset => asset.valuation_status === "stale").length;
   }, [version], { cacheKey: "today.stale-valuations" });
   const [createOpen, setCreateOpen] = useState(false);
+  const [folioOpen, setFolioOpen] = useState(false);
   const [fxDialogOpen, setFxDialogOpen] = useState(false);
   const [fxDialogPair, setFxDialogPair] = useState<{ base: string; quote: string }>({ base: "USD", quote: "CNY" });
   const [fxReloadTick, setFxReloadTick] = useState(0);
@@ -1567,7 +1620,10 @@ export default function TodayPage() {
             summary={coverageSummary}
             points={data?.daily ?? []}
             today={todayYmd}
+            mtdTotalMinor={mergedData?.mtd.total_minor ?? null}
+            mtdCurrency={mergedData?.mtd.currency ?? "CNY"}
             onSelectDate={openDayDetail}
+            onOpenFolio={() => setFolioOpen(true)}
           />
           <PendingQueuePanel key={info?.dataset} pending={mergedData?.pending ?? null} statusFor={receiptStatus} state={state} asOf={asOf} selectedEntryId={inspectTarget?.entry_id ?? null} onSelect={openEntryDetail} />
         </aside>
@@ -1670,6 +1726,16 @@ export default function TodayPage() {
           setCreateFeedback(summary);
           reloadLedger();
         }}
+      />
+      <TodayMonthlyFolioDialog
+        open={folioOpen}
+        onOpenChange={setFolioOpen}
+        state={state}
+        asOf={asOf}
+        data={mergedData}
+        coverageSummary={coverageSummary}
+        budget={budget.data ?? null}
+        staleValuationsCount={valuations.data ?? 0}
       />
     </div>
   );

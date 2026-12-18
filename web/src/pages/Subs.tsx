@@ -51,6 +51,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Section } from "@/components/yunshu/Section";
 import { Panel, formatList } from "@/components/yunshu/kit";
+import { GhostDeck, ObjectSurface } from "@/components/yunshu/objects";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import {
@@ -767,13 +768,22 @@ export default function SubsPage() {
   if (entries.data.length === 0 && mergedSubs.length === 0) {
     return (
       <div className="grid gap-4" data-testid="subs-page">
-        <EmptyState
-          variant="no_data"
-          title="还没有订阅 · 手工新建或导入账单自动识别"
-          description="连续两期扣费后会自动识别周期，也可以手动添加订阅。"
-          actionLabel="新建订阅"
-          onAction={() => openCreate()}
-        />
+        <Panel>
+          <GhostDeck
+            shape="portrait"
+            icon={Repeat}
+            objectLabel="订阅票根"
+            title="还没有订阅 · 手工新建或导入账单自动识别"
+            description="连续两期扣费后会自动识别周期，也可以手动添加订阅。"
+            testId="subs-ghost-empty"
+            actions={
+              <Button type="button" size="sm" onClick={() => openCreate()}>
+                <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                新建订阅
+              </Button>
+            }
+          />
+        </Panel>
         <SubscriptionFormDialog
           mode={formMode}
           open={formOpen}
@@ -1068,37 +1078,61 @@ export default function SubsPage() {
       </div>
 
       <div id="subs-overview" data-testid="subs-ticket-desk" className="grid scroll-mt-28 items-start gap-4 xl:grid-cols-[7fr_5fr] max-md:scroll-mt-24">
-        <SubscriptionTicketHero
-          asOf={asOf}
-          {...deck}
-          month={month}
-          coverage={coverage}
-          coverageStatus={
-            accounts.error || balance.error || (needsFx && fx.error)
-              ? "error"
-              : accounts.loading || balance.loading || persisted.loading || (needsFx && fx.loading)
-                ? "loading"
-                : "ready"
-          }
-          subscriptionsById={new Map(ofKind.map((s) => [s.subscription_id, s]))}
-          accountNames={accountNames}
-          onOpen={(id) => {
-            const sub = ofKind.find((s) => s.subscription_id === id);
-            if (sub) openSubDrill(sub, { select: false });
-          }}
-          onBook={(id) => {
-            const sub = ofKind.find((s) => s.subscription_id === id);
-            if (sub) setBookTarget(sub);
-          }}
-          onEdit={(id) => {
-            const sub = ofKind.find((s) => s.subscription_id === id);
-            if (sub) openEdit(sub);
-          }}
-          onPause={(id) => {
-            const sub = ofKind.find((s) => s.subscription_id === id);
-            if (sub) openAction(sub, "pause");
-          }}
-        />
+        <div className="flex min-w-0 flex-col gap-2">
+          <div
+            data-testid="subs-ticket-binder-bar"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--folio-rule)] pb-1.5"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <ObjectSurface
+                material="brass"
+                aria-hidden="true"
+                className="inline-flex h-5 shrink-0 items-center rounded-sm px-2 text-2xs font-semibold tracking-wider shadow-none"
+              >
+                票根
+              </ObjectSurface>
+              <span className="truncate font-[family-name:var(--font-folio-serif)] text-xs font-semibold text-foreground">
+                订阅票根簿
+              </span>
+            </div>
+            <span className="num text-2xs text-muted-foreground">
+              {deck.tickets.length > 0
+                ? `${deck.tickets.length} 张票根 · 30 天标尺联动`
+                : "暂无待续票根"}
+            </span>
+          </div>
+          <SubscriptionTicketHero
+            asOf={asOf}
+            {...deck}
+            month={month}
+            coverage={coverage}
+            coverageStatus={
+              accounts.error || balance.error || (needsFx && fx.error)
+                ? "error"
+                : accounts.loading || balance.loading || persisted.loading || (needsFx && fx.loading)
+                  ? "loading"
+                  : "ready"
+            }
+            subscriptionsById={new Map(ofKind.map((s) => [s.subscription_id, s]))}
+            accountNames={accountNames}
+            onOpen={(id) => {
+              const sub = ofKind.find((s) => s.subscription_id === id);
+              if (sub) openSubDrill(sub, { select: false });
+            }}
+            onBook={(id) => {
+              const sub = ofKind.find((s) => s.subscription_id === id);
+              if (sub) setBookTarget(sub);
+            }}
+            onEdit={(id) => {
+              const sub = ofKind.find((s) => s.subscription_id === id);
+              if (sub) openEdit(sub);
+            }}
+            onPause={(id) => {
+              const sub = ofKind.find((s) => s.subscription_id === id);
+              if (sub) openAction(sub, "pause");
+            }}
+          />
+        </div>
         <div data-testid="subs-top-hero" className="grid min-w-0 gap-4">
           <KpiStrip columns={2} data-testid="subs-kpi-grid">
             {compactKpis.map((k, idx) => {
