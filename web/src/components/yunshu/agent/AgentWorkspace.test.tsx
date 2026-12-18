@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { RunSnapshot } from "@/mygo";
 import { MarkdownBlock } from "./MarkdownBlock";
-import { AgentRunCard } from "./AgentRunCard";
+import { AgentRunCard, isSubstantiveAnswer } from "./AgentRunCard";
 
 describe("Native Agent Workspace UI", () => {
   test("MarkdownBlock renders headings, lists, tables, and code safely without raw HTML injection", () => {
@@ -119,5 +119,85 @@ describe("Native Agent Workspace UI", () => {
     expect(html.includes("¥68.00")).toBe(true);
     expect(html.includes('data-testid="agent-artifact-card-aga_1"')).toBe(true);
     expect(html.includes("11月财务体检报告")).toBe(true);
+    // Short single-line reply stays quiet and does not show the fullscreen folio button
+    expect(html.includes('data-testid="agent-run-folio-btn"')).toBe(false);
+  });
+
+  test("MarkdownBlock neutralizes unsafe javascript: links and renders editorial directives cleanly", () => {
+    const md = [
+      "## 核验要点",
+      "",
+      "请勿点击 [恶意链接](javascript:alert(1))，可查看 [安全文档](https://example.com/report)。",
+      "",
+      ":::kpi",
+      "已核支出 | ¥7,728.71 | −8.4% | pos",
+      ":::",
+      "",
+      ":::callout 口径说明",
+      "仅统计已确认流水。",
+      ":::",
+    ].join("\n");
+
+    const html = renderToStaticMarkup(<MarkdownBlock content={md} />);
+    expect(html.includes("javascript:")).toBe(false);
+    expect(html.includes('href="https://example.com/report"')).toBe(true);
+    expect(html.includes("ys-ed-kpi-strip")).toBe(true);
+    expect(html.includes("ys-ed-callout")).toBe(true);
+    expect(html.includes("is-dropcap")).toBe(false);
+  });
+
+  test("AgentRunCard exposes 展开成册 button only for substantive completed answers", () => {
+    expect(isSubstantiveAnswer("")).toBe(false);
+    expect(isSubstantiveAnswer("已完成记账。")).toBe(false);
+    expect(isSubstantiveAnswer("## 本月财务摘要\n\n支出受控。")).toBe(true);
+    expect(isSubstantiveAnswer("- 核对餐饮支出\n- 检查订阅续费")).toBe(true);
+    expect(isSubstantiveAnswer("| 分类 | 金额 |\n| --- | --- |\n| 餐饮 | ¥500 |")).toBe(true);
+    expect(isSubstantiveAnswer("云".repeat(260))).toBe(true);
+
+    const longRun: RunSnapshot = {
+      run_id: "agr_test_long",
+      session_id: "ags_test_1",
+      prompt: "生成本月消费结构深度复盘",
+      context: { route: "overview", month: "2026-12" },
+      provider: "deepseek",
+      model: "deepseek-chat",
+      status: "completed",
+      plan: [],
+      steps: [],
+      proposals: [],
+      artifacts: [],
+      final_answer: "## 本月核心结论\n\n- 居住支出保持稳定\n- 餐饮环比下降 14.2%",
+      tool_call_count: 1,
+      draft_count: 0,
+      artifact_count: 0,
+      prompt_tokens: 200,
+      completion_tokens: 180,
+      started_at: "2026-12-18T10:00:00+08:00",
+      finished_at: "2026-12-18T10:00:02+08:00",
+      updated_at: "2026-12-18T10:00:02+08:00",
+    };
+
+    const completedHtml = renderToStaticMarkup(
+      <AgentRunCard
+        run={longRun}
+        onCancel={() => undefined}
+        onRetry={() => undefined}
+        onOpenArtifact={() => undefined}
+        onProposalMutated={() => undefined}
+      />,
+    );
+    expect(completedHtml.includes('data-testid="agent-run-folio-btn"')).toBe(true);
+    expect(completedHtml.includes("展开成册")).toBe(true);
+
+    const runningHtml = renderToStaticMarkup(
+      <AgentRunCard
+        run={{ ...longRun, status: "running" }}
+        onCancel={() => undefined}
+        onRetry={() => undefined}
+        onOpenArtifact={() => undefined}
+        onProposalMutated={() => undefined}
+      />,
+    );
+    expect(runningHtml.includes('data-testid="agent-run-folio-btn"')).toBe(false);
   });
 });
