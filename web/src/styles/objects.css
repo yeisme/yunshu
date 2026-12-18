@@ -455,7 +455,8 @@ html[data-motion="reduced"] .ys-vision-frame:hover {
   --ghost-h: 124px;
 }
 @media (max-width: 420px) {
-  .ys-ghost-deck[data-shape="landscape"] {
+  .ys-ghost-deck[data-shape="landscape"],
+  .ys-ghost-deck[data-size="compact"][data-shape="landscape"] {
     --ghost-w: 164px;
     --ghost-h: 104px;
   }
