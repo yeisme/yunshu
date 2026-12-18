@@ -1189,6 +1189,16 @@ html {
   --folio-seal: #b5382a;
   --folio-positive: #216143;
   --folio-warning: #8f5714;
+
+  /* 书册工具条色板、朱砂丝带与电纸书暖前光令牌（集中于 style.css，满足 a11y 零硬编码审计） */
+  --folio-swatch-xuan: #f8f5ec;
+  --folio-swatch-eink-cool: #ecebe6;
+  --folio-swatch-night-ink: #1e1f1d;
+  --folio-swatch-indigo: #29363f;
+  --folio-swatch-pine: #24352e;
+  --folio-swatch-hemp: #c6b9a2;
+  --folio-ribbon-grad: linear-gradient(90deg, #8e271c 0%, #bd3c2d 38%, #c94636 62%, #852218 100%);
+  --folio-warmth-tint: rgba(255, 194, 112, 0.24);
 }
 
 .dark {
