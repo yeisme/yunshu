@@ -218,6 +218,11 @@ export function shouldCancelOnLostPointerCapture(
   return e.target === e.currentTarget;
 }
 
+export interface ScrubGestureOptions {
+  /** 单次横滑最大跨卡数（如设 1 实现分页式单步翻卡；未传则保留惯性多卡甩动） */
+  maxSwipeStep?: number;
+}
+
 /** The two surfaces share pointer ownership and the same continuous position. Only finish commits React selection. */
 export function useScrubGesture(
   channel: ScrubChannel,
@@ -225,6 +230,7 @@ export function useScrubGesture(
   selected: number,
   onCommit: (index: number) => void,
   gap: () => number,
+  opts?: ScrubGestureOptions,
 ) {
   const drag = useRef<Drag | null>(null);
   const suppressClick = useRef(false);
@@ -307,10 +313,16 @@ export function useScrubGesture(
     const projected = projectRelease(channel.get()[axis], velocity, ruler ? 0.16 : 0.18);
     if (ruler) return settle(channel.days.indexOf(nearestDetent(projected, channel.stops)), velocity, true);
     let target = Math.round(projected);
+    const origin = Math.round(d.start);
     if (Math.abs(dx) >= 42 || Math.abs(velocity) >= 0.9) {
       const direction = Math.sign(Math.abs(dx) >= 42 ? dx : velocity);
-      const next = Math.round(d.start) + direction;
+      const next = origin + direction;
       target = direction > 0 ? Math.max(next, target) : Math.min(next, target);
+    }
+    const stepLimit = opts?.maxSwipeStep;
+    if (stepLimit !== undefined && Number.isFinite(stepLimit) && stepLimit > 0) {
+      const maxStep = Math.floor(stepLimit);
+      target = clamp(target, origin - maxStep, origin + maxStep);
     }
     settle(clamp(target, 0, max), velocity);
   }
