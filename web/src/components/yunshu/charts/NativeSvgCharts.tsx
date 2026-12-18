@@ -245,12 +245,12 @@ function ChartTooltipBar({
         {value != null ? <span className="num shrink-0 font-semibold">{value}</span> : null}
       </div>
       {subtitle != null ? (
-        <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{subtitle}</div>
+        <div className="mt-0.5 truncate text-2xs text-muted-foreground">{subtitle}</div>
       ) : null}
       {rows && rows.length > 0 ? (
         <div className="mt-1 flex flex-col gap-0.5 border-t border-border/70 pt-1">
           {rows.map((row, idx) => (
-            <div key={`${row.label}-${idx}`} className="flex items-center justify-between gap-3 text-[11px] whitespace-nowrap">
+            <div key={`${row.label}-${idx}`} className="flex items-center justify-between gap-3 text-2xs whitespace-nowrap">
               <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
                 {row.color ? (
                   <span
@@ -291,6 +291,23 @@ function onActivateKey(e: KeyboardEvent, handler?: () => void) {
     e.preventDefault();
     handler();
   }
+}
+
+export interface IsometricBar3DProps {
+  x: number; y: number; width: number; height: number; fill: string;
+  depth?: number; opacity?: number;
+}
+export function IsometricBar3D({ x, y, width, height, fill, depth = 5, opacity = 1 }: IsometricBar3DProps) {
+  const solid = width >= 6 && height >= 4;
+  const d = Math.min(depth, width / 3, height / 3);
+  if (!solid) return <rect x={safeCoord(x)} y={safeCoord(y)} width={safeCoord(width)} height={safeCoord(height)} fill={fill} opacity={opacity} rx={2} />;
+  return (
+    <g opacity={opacity} filter="url(#ys-handdrawn-ink)">
+      <rect x={safeCoord(x)} y={safeCoord(y + d)} width={safeCoord(width - d)} height={safeCoord(height - d)} fill={fill} />
+      <path d={`M ${safeCoord(x)} ${safeCoord(y + d)} L ${safeCoord(x + d)} ${safeCoord(y)} L ${safeCoord(x + width)} ${safeCoord(y)} L ${safeCoord(x + width - d)} ${safeCoord(y + d)} Z`} fill={`color-mix(in oklab, ${fill} 78%, var(--card))`} stroke="currentColor" strokeOpacity="0.28" />
+      <path d={`M ${safeCoord(x + width - d)} ${safeCoord(y + d)} L ${safeCoord(x + width)} ${safeCoord(y)} L ${safeCoord(x + width)} ${safeCoord(y + height - d)} L ${safeCoord(x + width - d)} ${safeCoord(y + height)} Z`} fill={`color-mix(in oklab, ${fill} 68%, var(--foreground))`} stroke="currentColor" strokeOpacity="0.28" />
+    </g>
+  );
 }
 
 // ============================================================================
@@ -529,10 +546,9 @@ export function NativeAreaLineChart({
         onMouseLeave={() => setActiveIdx(null)}
       >
         <defs>
-          <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity={0.24} />
-            <stop offset="100%" stopColor={color} stopOpacity={0.02} />
-          </linearGradient>
+          <pattern id={`${areaGradId}-hatch`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(38)">
+            <path d="M0 0V6" stroke={color} strokeOpacity={0.18} strokeWidth="1" />
+          </pattern>
         </defs>
 
         {/* 水平网格与 Y 轴刻度 */}
@@ -578,7 +594,7 @@ export function NativeAreaLineChart({
         {showArea
           ? geometry.primaryPaths.map((seg, idx) =>
               seg.area ? (
-                <path key={`area-${idx}`} d={seg.area} fill={`url(#${areaGradId})`} />
+                <path key={`area-${idx}`} d={seg.area} fill={`url(#${areaGradId}-hatch)`} />
               ) : null,
             )
           : null}
@@ -595,6 +611,7 @@ export function NativeAreaLineChart({
               strokeDasharray="4 3"
               strokeLinecap="round"
               strokeLinejoin="round"
+              filter="url(#ys-handdrawn-ink)"
             />
           ) : null,
         )}
@@ -610,6 +627,7 @@ export function NativeAreaLineChart({
               strokeWidth={2.25}
               strokeLinecap="round"
               strokeLinejoin="round"
+              filter="url(#ys-handdrawn-ink)"
             />
           ) : null,
         )}
@@ -799,7 +817,7 @@ export function NativeBarChart({
           <div className="mb-1.5 flex min-h-6 flex-wrap items-center justify-between gap-2">
             <span
               data-testid="bar-peak-badge"
-              className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/70 px-2 py-0.5 text-[11px] font-medium text-foreground"
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/70 px-2 py-0.5 text-2xs font-medium text-foreground"
             >
               <span>峰值 {peakDatum.label}</span>
               <span className="num text-primary">{formatValue(peakDatum.value)}</span>
@@ -860,7 +878,7 @@ export function NativeBarChart({
                   y={safeCoord(y + 18)}
                   textAnchor="end"
                   fill="var(--foreground)"
-                  className="text-[11px]"
+                  className="text-2xs"
                 >
                   {item.label.length > 8 ? `${item.label.slice(0, 7)}…` : item.label}
                 </text>
@@ -894,7 +912,7 @@ export function NativeBarChart({
                   y={safeCoord(y + 18)}
                   textAnchor="start"
                   fill="var(--muted-foreground)"
-                  className="num text-[11px]"
+                  className="num text-2xs"
                 >
                   {formatValue(item.value)}
                 </text>
@@ -949,7 +967,7 @@ export function NativeBarChart({
         <div className="mb-1.5 flex min-h-6 flex-wrap items-center justify-between gap-2">
           <span
             data-testid="bar-peak-badge"
-            className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/70 px-2 py-0.5 text-[11px] font-medium text-foreground"
+            className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/70 px-2 py-0.5 text-2xs font-medium text-foreground"
           >
             <span>峰值 {peakDatum.label}</span>
             <span className="num text-primary">{formatValue(peakDatum.value)}</span>
@@ -1043,14 +1061,16 @@ export function NativeBarChart({
                 fill={hoverIdx === idx ? "var(--muted)" : "transparent"}
                 fillOpacity={hoverIdx === idx ? 0.35 : 0}
               />
-              <rect
-                x={safeCoord(x)}
-                y={safeCoord(barY)}
-                width={safeCoord(barW)}
-                height={safeCoord(barH)}
-                rx={4}
-                fill={fill}
-              />
+              {barH > 0 ? (
+                <IsometricBar3D
+                  x={x}
+                  y={barY}
+                  width={barW}
+                  height={barH}
+                  fill={fill}
+                  depth={5}
+                />
+              ) : null}
               {isBroken ? (
                 <path
                   d={`M ${safeCoord(x - 1)} ${safeCoord(barY + 11)} l ${safeCoord(barW / 3)} -3 l ${safeCoord(barW / 3)} 5 l ${safeCoord(barW / 3 + 2)} -3`}
@@ -1246,7 +1266,7 @@ export function NativeStackedBar({
               onMouseEnter={() => !isHidden && setHoverId(seg.id)}
               onMouseLeave={() => setHoverId((cur) => (cur === seg.id ? null : cur))}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-[11px] transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "inline-flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-2xs transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 isHidden ? "bg-muted/40 text-muted-foreground line-through opacity-50" : "bg-card text-foreground hover:bg-accent",
               )}
             >
@@ -1645,18 +1665,18 @@ export function NativeDonutChart({
 
         {/* 中心指标读数 */}
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
-          <span className="truncate text-[11px] text-muted-foreground">
+          <span className="truncate text-2xs text-muted-foreground">
             {activeSeg ? activeSeg.label : (centerLabel ?? "总计")}
           </span>
           <span className="num max-w-full truncate text-base font-semibold text-foreground">
             {activeSeg ? formatValue(activeSeg.value) : (centerValue ?? formatValue(total))}
           </span>
           {activeSeg ? (
-            <span className="num text-[11px] text-primary">
+            <span className="num text-2xs text-primary">
               {((activeSeg.value / total) * 100).toFixed(1)}%
             </span>
           ) : centerSublabel != null ? (
-            <span className="truncate text-[11px] text-muted-foreground">{centerSublabel}</span>
+            <span className="truncate text-2xs text-muted-foreground">{centerSublabel}</span>
           ) : null}
         </div>
       </div>
@@ -1683,7 +1703,7 @@ export function NativeDonutChart({
                   />
                   <span className="truncate">{seg.label}</span>
                 </span>
-                <span className="num shrink-0 text-[11px] text-muted-foreground">
+                <span className="num shrink-0 text-2xs text-muted-foreground">
                   {formatValue(seg.value)} · {pct}%
                 </span>
               </button>
@@ -1795,7 +1815,7 @@ export function NativeDumbbellChart({
 
   return (
     <div ref={containerRef} className={cn("relative w-full", className)}>
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
         <div className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1">
             <span className="size-2.5 rounded-full border-2 border-foreground bg-card" aria-hidden="true" />
@@ -1958,7 +1978,7 @@ export function NativeDumbbellChart({
                 y={safeCoord(cy + 4)}
                 textAnchor="start"
                 fill={row.diffDays == null ? "var(--muted-foreground)" : tone}
-                className="num text-[11px] font-medium"
+                className="num text-2xs font-medium"
               >
                 {deltaLabel}
               </text>
@@ -2048,7 +2068,7 @@ export function NativeSparkline({
   if (!geom) {
     return (
       <span
-        className={cn("inline-block text-[11px] text-muted-foreground", className)}
+        className={cn("inline-block text-2xs text-muted-foreground", className)}
         aria-hidden={decorative || undefined}
       >
         —
@@ -2283,7 +2303,7 @@ export function NativeCalendarHeatmap({
         <span className="font-medium text-foreground">
           {year}年{month}月收支热力
         </span>
-        <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+        <span className="flex items-center gap-1 text-2xs text-muted-foreground">
           <span>低</span>
           {[0, 0.25, 0.55, 0.9].map((lvl, idx) => {
             const tone = heatmapFill(lvl, metric, metric === "income" ? 1 : -1);
@@ -2343,7 +2363,7 @@ export function NativeCalendarHeatmap({
             y={14}
             textAnchor="middle"
             fill="var(--muted-foreground)"
-            className="text-[11px] font-medium"
+            className="text-2xs font-medium"
           >
             {wd}
           </text>
@@ -2397,7 +2417,7 @@ export function NativeCalendarHeatmap({
                 y={safeCoord(y + 18)}
                 textAnchor="middle"
                 fill={strongBg ? "var(--primary-foreground)" : "var(--foreground)"}
-                className="num text-[11px] font-medium"
+                className="num text-2xs font-medium"
               >
                 {cell.dayNum}
               </text>

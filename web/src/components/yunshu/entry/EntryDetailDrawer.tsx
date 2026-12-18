@@ -433,7 +433,7 @@ export function EntryDetailDrawer({
                 color: brandTheme.inkColor,
                 boxShadow: `inset 0 0 0 1px ${brandTheme.borderColor}`,
               }}
-              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-2xs font-medium"
             >
               <DirIcon className="size-3 shrink-0" strokeWidth={1.8} aria-hidden="true" />
               <span>{directionLabel(liveRow.direction)}</span>
@@ -447,7 +447,7 @@ export function EntryDetailDrawer({
               {isForeignCurrency && settledCnyMinor == null && (
                 <span
                   data-testid="drawer-unsettled-badge"
-                  className="rounded-md border border-warning/40 bg-warning-bg px-2 py-0.5 text-[11px] font-medium text-warning"
+                  className="rounded-md border border-warning/40 bg-warning-bg px-2 py-0.5 text-2xs font-medium text-warning"
                 >
                   待结算
                 </span>
@@ -459,7 +459,7 @@ export function EntryDetailDrawer({
           <div className="flex flex-col gap-1.5">
             <span
               style={{ color: brandTheme.mutedInkColor }}
-              className="text-[11px] font-medium tracking-wide"
+              className="text-2xs font-medium tracking-wide"
             >
               {settledCnyMinor != null ? "人民币结算金额" : "入账金额"}
             </span>
@@ -663,7 +663,7 @@ export function EntryDetailDrawer({
           {/* 2. 模块化 2×2 元数据 Bento 卡片网格（分类支持行内直接调整） */}
           <div className="grid grid-cols-2 gap-2.5" data-testid="entry-detail-meta-grid">
             <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-3">
-              <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+              <span className="flex items-center gap-1 text-2xs text-muted-foreground">
                 <Tag className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 分类
               </span>
@@ -710,7 +710,7 @@ export function EntryDetailDrawer({
             </div>
 
             <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-3">
-              <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+              <span className="flex items-center gap-1 text-2xs text-muted-foreground">
                 <Wallet className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 账户
               </span>
@@ -720,7 +720,7 @@ export function EntryDetailDrawer({
             </div>
 
             <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-3">
-              <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+              <span className="flex items-center gap-1 text-2xs text-muted-foreground">
                 <CalendarDays className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 发生时间
               </span>
@@ -730,14 +730,14 @@ export function EntryDetailDrawer({
             </div>
 
             <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-3">
-              <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+              <span className="flex items-center gap-1 text-2xs text-muted-foreground">
                 <DirIcon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 交易方向
               </span>
               <span className="truncate text-xs font-medium text-foreground">
                 {directionLabel(liveRow.direction)}
                 {analytics.monthImpact.sameDayCount > 1 && (
-                  <span className="num ml-1 text-[11px] font-normal text-muted-foreground">
+                  <span className="num ml-1 text-2xs font-normal text-muted-foreground">
                     · 当日共 {analytics.monthImpact.sameDayCount} 笔
                   </span>
                 )}
@@ -758,11 +758,11 @@ export function EntryDetailDrawer({
                   外币原币与人民币结算
                 </span>
                 {settledCnyMinor != null ? (
-                  <span className="rounded-md border border-positive/35 bg-positive-bg px-1.5 py-0.5 text-[11px] font-medium text-positive">
+                  <span className="rounded-md border border-positive/35 bg-positive-bg px-1.5 py-0.5 text-2xs font-medium text-positive">
                     {settlementModeLabel(settledMode)}
                   </span>
                 ) : (
-                  <span className="rounded-md border border-warning/40 bg-warning-bg px-1.5 py-0.5 text-[11px] font-medium text-warning">
+                  <span className="rounded-md border border-warning/40 bg-warning-bg px-1.5 py-0.5 text-2xs font-medium text-warning">
                     待结算
                   </span>
                 )}
@@ -802,7 +802,7 @@ export function EntryDetailDrawer({
               </dl>
 
               {settlements.length > 1 && (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   共 {settlements.length} 条结算记录，当前以最新一条为准（旧记录保留审计）。
                 </p>
               )}
@@ -834,10 +834,10 @@ export function EntryDetailDrawer({
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-semibold text-foreground">
-                凭证截图与远程外链（{attachments.length}）
+                凭证与附件（{attachments.length}）
               </h3>
-              <span className="text-[11px] text-muted-foreground">
-                支持本地粘贴与外链落盘
+              <span className="text-2xs text-muted-foreground">
+                支持粘贴图片或添加链接
               </span>
             </div>
             <EvidenceGallery
@@ -907,7 +907,7 @@ export function EntryDetailDrawer({
                       onClose();
                       onCreateSimilar(target);
                     }}
-                    className="inline-flex min-h-7 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-10 max-md:px-2.5"
+                    className="inline-flex min-h-7 items-center gap-1 rounded px-1.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-10 max-md:px-2.5"
                   >
                     <Plus className="size-3" aria-hidden="true" />
                     再记一笔
@@ -925,7 +925,7 @@ export function EntryDetailDrawer({
                           {peer.category_name || "未归类"}
                         </span>
                         {peer.status === "pending" && (
-                          <span className="rounded bg-[var(--state-warning-bg)] px-1.5 py-0.5 text-[11px] text-warning">
+                          <span className="rounded bg-[var(--state-warning-bg)] px-1.5 py-0.5 text-2xs text-warning">
                             待确认
                           </span>
                         )}

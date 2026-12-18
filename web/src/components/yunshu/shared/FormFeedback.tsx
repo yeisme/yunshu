@@ -52,7 +52,7 @@ export function DomainApiErrorAlert({
     <div
       role="alert"
       data-testid={testId}
-      className="flex flex-col gap-2 rounded-lg border border-negative/40 bg-negative-bg p-3 text-xs text-negative"
+      className="ys-alert-in flex flex-col gap-2 rounded-lg border border-negative/40 bg-negative-bg p-3 text-xs text-negative"
     >
       <div className="flex items-start gap-2">
         <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -88,7 +88,7 @@ export function EditDiffPreview({
     >
       <div className="mb-2 flex items-center justify-between text-xs">
         <span className="font-medium text-foreground">修改前后对比</span>
-        <span className="num text-[11px] text-muted-foreground">
+        <span className="num text-2xs text-muted-foreground">
           {diffs.length > 0 ? `共 ${diffs.length} 项变更` : "暂无变更"}
         </span>
       </div>

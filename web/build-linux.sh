@@ -5,6 +5,13 @@ export CGO_ENABLED=0
 # Keep macOS extended attributes out of archives read by Linux tar.
 export COPYFILE_DISABLE=1
 
+APP_VERSION=$(node -e 'const s=require("fs").readFileSync("mygo.config.ts","utf8"); console.log((s.match(/version:\s*"([^"]+)"/)||[])[1]||"1.0.0")')
+CONTRACT_HASH=$(node ../tools/update/contract-hash.mjs)
+BUILD_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "dev")
+BUILD_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+UPDATER_LDFLAGS="-X yunshu/internal/updater.EngineVersion=${APP_VERSION} -X yunshu/internal/updater.BuiltInWebVersion=${APP_VERSION} -X yunshu/internal/updater.RPCContractHash=${CONTRACT_HASH} -X yunshu/internal/updater.BuildCommit=${BUILD_COMMIT} -X yunshu/internal/updater.BuildDate=${BUILD_DATE}"
+export MYGO_LDFLAGS="${MYGO_LDFLAGS:+${MYGO_LDFLAGS} }${UPDATER_LDFLAGS}"
+
 arch=${1:-amd64}
 if (( $# )); then shift; fi
 case "$arch" in
@@ -17,7 +24,7 @@ mkdir -p build
 stage=$(mktemp -d "$PWD/build/.linux-tools.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 for tool in yunshu yunshu-mcp; do
-  GOOS=linux GOARCH="$arch" go -C "../cmd/$tool" build -trimpath -o "$stage/$tool-linux-$arch" .
+  GOOS=linux GOARCH="$arch" go -C "../cmd/$tool" build -trimpath -ldflags "-s -w ${UPDATER_LDFLAGS}" -o "$stage/$tool-linux-$arch" .
 done
 node_modules/.bin/mygo build -platform "linux/$arch" "$@"
 

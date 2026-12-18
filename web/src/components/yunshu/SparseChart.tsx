@@ -393,7 +393,7 @@ export function SparseChart({
       cls: "border-2 border-dashed border-[var(--series-accent)] bg-[color-mix(in_oklab,var(--series-accent)_22%,transparent)]",
       text: "进行中",
     },
-    { state: "no_record", cls: "h-[3px] bg-muted-foreground/65", text: "无记录（有来源，没花钱）" },
+    { state: "no_record", cls: "h-[3px] bg-muted-foreground/65", text: "无消费" },
     { state: "future", cls: "border border-dashed border-muted-foreground/70", text: "未到" },
     { state: "gap", cls: "", isGap: true, text: GAP_PATTERN.label },
   ];
@@ -407,7 +407,7 @@ export function SparseChart({
           className="mb-1.5"
           right={
             hasOutlierPeak ? (
-              <span className="num text-[11px] text-muted-foreground">
+              <span className="num text-2xs text-muted-foreground">
                 断轴缩放（峰值 {formatAxisTick(peak)}）
               </span>
             ) : undefined
@@ -423,7 +423,7 @@ export function SparseChart({
               return (
                 <span
                   key={tickVal}
-                  className="num absolute right-0 translate-y-1/2 text-[11px] leading-none whitespace-nowrap text-muted-foreground"
+                  className="num absolute right-0 translate-y-1/2 text-2xs leading-none whitespace-nowrap text-muted-foreground"
                   style={{ bottom: `${pct}%` }}
                 >
                   {formatAxisTick(tickVal)}
@@ -518,7 +518,7 @@ export function SparseChart({
                     {showPeakCallout && (
                       <span
                         className={cn(
-                          "num pointer-events-none absolute top-0 z-20 rounded bg-card/95 px-1 text-[11px] leading-4 font-semibold whitespace-nowrap text-foreground",
+                          "num pointer-events-none absolute top-0 z-20 rounded bg-card/95 px-1 text-2xs leading-4 font-semibold whitespace-nowrap text-foreground",
                           nearRight ? "right-0" : nearLeft ? "left-0" : "left-1/2 -translate-x-1/2",
                         )}
                       >
@@ -530,8 +530,8 @@ export function SparseChart({
                       <span className="mb-1 flex flex-col items-center text-xs leading-tight whitespace-nowrap">
                         {shown(p) && <span className={cn("num font-medium", p.highlight && "text-[var(--series-accent)]")}>{label(p.value ?? 0)}</span>}
                         {share != null && <span className="num text-muted-foreground">{share}%</span>}
-                        {p.state === "no_record" && <span className="text-[11px] text-muted-foreground">无记录</span>}
-                        {p.state === "future" && <span className="text-[11px] text-muted-foreground">未到</span>}
+                        {p.state === "no_record" && <span className="text-2xs text-muted-foreground">无记录</span>}
+                        {p.state === "future" && <span className="text-2xs text-muted-foreground">未到</span>}
                       </span>
                     )}
                     {p.state === "observed" && (
@@ -577,7 +577,7 @@ export function SparseChart({
                         aria-hidden="true"
                       >
                         {!compactBars && (
-                          <span className="rounded bg-background/90 px-0.5 text-[11px] text-warning [writing-mode:vertical-rl]">
+                          <span className="rounded bg-background/90 px-0.5 text-2xs text-warning [writing-mode:vertical-rl]">
                             无数据
                           </span>
                         )}
@@ -595,7 +595,7 @@ export function SparseChart({
               style={{ bottom: `${Math.min(PLOT, (reference.value / scaleCap) * PLOT)}%` }}
               aria-hidden="true"
             >
-              <span className="num absolute -top-2.5 right-0 rounded bg-card px-1 text-[11px] leading-5 text-[var(--series-reference)]">
+              <span className="num absolute -top-2.5 right-0 rounded bg-card px-1 text-2xs leading-5 text-[var(--series-reference)]">
                 {reference.label}
               </span>
             </div>
@@ -608,7 +608,7 @@ export function SparseChart({
         {showYAxis && <div className="w-12 shrink-0" aria-hidden="true" />}
         <div className="min-w-0 flex-1">
           {visibleXIndices ? (
-            <div className="relative mt-1.5 h-4 text-[11px] text-muted-foreground">
+            <div className="relative mt-1.5 h-4 text-2xs text-muted-foreground">
               {points.map((p, i) => {
                 if (!visibleXIndices.has(i)) return null;
                 const isFirst = i === 0;
@@ -631,7 +631,7 @@ export function SparseChart({
             </div>
           ) : (
             <div
-              className={cn("mt-1.5 grid text-center text-[11px] text-muted-foreground", compactBars ? "gap-1" : "gap-2")}
+              className={cn("mt-1.5 grid text-center text-2xs text-muted-foreground", compactBars ? "gap-1" : "gap-2")}
               style={{ gridTemplateColumns: `repeat(${points.length}, minmax(0, 1fr))` }}
             >
               {points.map((p) => (
@@ -674,7 +674,7 @@ export function SparseChart({
               >
                 <span className="absolute inset-x-0 top-1 h-0.5 -rotate-6 bg-background" />
               </i>
-              单日峰值断口标注
+              峰值缩放
             </span>
           )}
           {legend && reference && reference.value > 0 && (
@@ -685,7 +685,7 @@ export function SparseChart({
           )}
           {analysis.gapRanges.length > 0 && (
             <span className="num ml-auto text-warning">
-              缺口锚点：{analysis.gapRanges.map((r) => (r.from === r.to ? r.from : `${r.from}–${r.to}`)).join("、")}
+              未覆盖：{analysis.gapRanges.map((r) => (r.from === r.to ? r.from : `${r.from}–${r.to}`)).join("、")}
             </span>
           )}
         </figcaption>

@@ -195,7 +195,7 @@ export function ConflictReviewDrawer({
             <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-border-hairline bg-muted/25 px-4 py-8 text-center">
               <CheckCircle2 className="size-6 text-positive" aria-hidden="true" />
               <div className="text-sm font-medium text-foreground">当前没有待处理冲突</div>
-              <p className="text-xs text-muted-foreground">所有多端变更均已无冲突合并并写入本机 SQLite。</p>
+              <p className="text-xs text-muted-foreground">所有多端记录均已合并完成。</p>
             </div>
           ) : (
             <div className="flex flex-col gap-3.5">
@@ -222,7 +222,7 @@ export function ConflictReviewDrawer({
                           {conflict.entity_id}
                         </span>
                       </div>
-                      <span className="num text-[11px] text-muted-foreground">
+                      <span className="num text-2xs text-muted-foreground">
                         本机 rev {conflict.local_rev} / 远端 rev {conflict.remote_rev}
                       </span>
                     </div>
@@ -240,7 +240,7 @@ export function ConflictReviewDrawer({
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-medium text-foreground">{fieldDisplayLabel(field)}</span>
-                              <span className="num truncate text-[11px] text-muted-foreground">
+                              <span className="num truncate text-2xs text-muted-foreground">
                                 自动合并值：{mergedVal}
                               </span>
                             </div>
@@ -257,7 +257,7 @@ export function ConflictReviewDrawer({
                                 )}
                               >
                                 <span className="min-w-0">
-                                  <span className="block text-[11px] text-muted-foreground">本机修改</span>
+                                  <span className="block text-2xs text-muted-foreground">本机修改</span>
                                   <span className="num block truncate font-medium">{localVal}</span>
                                 </span>
                                 {picked === "local" && (
@@ -276,7 +276,7 @@ export function ConflictReviewDrawer({
                                 )}
                               >
                                 <span className="min-w-0">
-                                  <span className="block text-[11px] text-muted-foreground">远端修改</span>
+                                  <span className="block text-2xs text-muted-foreground">远端修改</span>
                                   <span className="num block truncate font-medium">{remoteVal}</span>
                                 </span>
                                 {picked === "remote" && (

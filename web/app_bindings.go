@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"yunshu/internal/agentauth"
+	"yunshu/internal/agentrt"
 	"yunshu/internal/app"
 	"yunshu/internal/desktop"
 	"yunshu/internal/model"
@@ -488,6 +489,111 @@ func (AgentAuth) ListPendingConfirmations() ([]app.PendingConfirmationItem, erro
 func (AgentAuth) RejectPendingConfirmation(tokenID, reason string) error {
 	logCall("AgentAuth.RejectPendingConfirmation")
 	return shared.RejectPendingAgentConfirmation(tokenID, reason)
+}
+
+// ApprovePendingConfirmation approves and executes a pending agent confirmation item under local owner identity.
+func (AgentAuth) ApprovePendingConfirmation(tokenID, reason string) (app.ApproveConfirmationResult, error) {
+	logCall("AgentAuth.ApprovePendingConfirmation")
+	return shared.ApprovePendingAgentConfirmation(tokenID, reason)
+}
+
+// ApproveLedgerEntry confirms a specific pending ledger entry through the audited D→C pipeline.
+func (AgentAuth) ApproveLedgerEntry(entryID, reason string) (app.ApproveConfirmationResult, error) {
+	logCall("AgentAuth.ApproveLedgerEntry")
+	return shared.ApproveLedgerEntryDirect(entryID, reason)
+}
+
+// AgentRuntime exposes the built-in autonomous financial Agent runtime, provider profiles,
+// multi-session async runs, live event streaming, reusable artifacts, and memories.
+type AgentRuntime struct{}
+
+func (AgentRuntime) Workspace() (agentrt.WorkspaceSnapshot, error) {
+	logCall("AgentRuntime.Workspace")
+	return shared.AgentWorkspace()
+}
+func (AgentRuntime) ListProviders() ([]agentrt.ProviderProfile, error) {
+	logCall("AgentRuntime.ListProviders")
+	return shared.AgentListProviders()
+}
+func (AgentRuntime) SaveProvider(req agentrt.ProviderProfileSaveRequest) (agentrt.ProviderProfile, error) {
+	logCall("AgentRuntime.SaveProvider")
+	return shared.AgentSaveProvider(req)
+}
+func (AgentRuntime) DeleteProvider(profileID string) error {
+	logCall("AgentRuntime.DeleteProvider")
+	return shared.AgentDeleteProvider(profileID)
+}
+func (AgentRuntime) TestProvider(req agentrt.ProviderTestRequest) (agentrt.ProviderTestResult, error) {
+	logCall("AgentRuntime.TestProvider")
+	return shared.AgentTestProvider(req)
+}
+func (AgentRuntime) ListProviderModels(req agentrt.ProviderTestRequest) ([]string, error) {
+	logCall("AgentRuntime.ListProviderModels")
+	return shared.AgentListProviderModels(req)
+}
+func (AgentRuntime) ListSessions(includeArchived bool) ([]agentrt.SessionSummary, error) {
+	logCall("AgentRuntime.ListSessions")
+	return shared.AgentListSessions(includeArchived)
+}
+func (AgentRuntime) CreateSession(req agentrt.SessionCreateRequest) (agentrt.SessionSummary, error) {
+	logCall("AgentRuntime.CreateSession")
+	return shared.AgentCreateSession(req)
+}
+func (AgentRuntime) RenameSession(sessionID, title string) (agentrt.SessionSummary, error) {
+	logCall("AgentRuntime.RenameSession")
+	return shared.AgentRenameSession(sessionID, title)
+}
+func (AgentRuntime) ArchiveSession(sessionID string) error {
+	logCall("AgentRuntime.ArchiveSession")
+	return shared.AgentArchiveSession(sessionID)
+}
+func (AgentRuntime) GetSession(sessionID string) (agentrt.SessionDetail, error) {
+	logCall("AgentRuntime.GetSession")
+	return shared.AgentGetSession(sessionID)
+}
+func (AgentRuntime) StartRun(req agentrt.RunStartRequest) (agentrt.RunSnapshot, error) {
+	logCall("AgentRuntime.StartRun")
+	return shared.AgentStartRun(req)
+}
+func (AgentRuntime) GetRun(runID string) (agentrt.RunSnapshot, error) {
+	logCall("AgentRuntime.GetRun")
+	return shared.AgentGetRun(runID)
+}
+func (AgentRuntime) PollRunEvents(runID string, afterEventID int64) (agentrt.RunEventsPage, error) {
+	logCall("AgentRuntime.PollRunEvents")
+	return shared.AgentPollRunEvents(runID, afterEventID)
+}
+func (AgentRuntime) CancelRun(runID string) (agentrt.RunSnapshot, error) {
+	logCall("AgentRuntime.CancelRun")
+	return shared.AgentCancelRun(runID)
+}
+func (AgentRuntime) RetryRun(runID string) (agentrt.RunSnapshot, error) {
+	logCall("AgentRuntime.RetryRun")
+	return shared.AgentRetryRun(runID)
+}
+func (AgentRuntime) ListArtifacts(sessionID string, limit int) ([]agentrt.ArtifactRecord, error) {
+	logCall("AgentRuntime.ListArtifacts")
+	return shared.AgentListArtifacts(sessionID, limit)
+}
+func (AgentRuntime) UpdateArtifact(artifactID string, req agentrt.ArtifactUpdateRequest) (agentrt.ArtifactRecord, error) {
+	logCall("AgentRuntime.UpdateArtifact")
+	return shared.AgentUpdateArtifact(artifactID, req)
+}
+func (AgentRuntime) DeleteArtifact(artifactID string) error {
+	logCall("AgentRuntime.DeleteArtifact")
+	return shared.AgentDeleteArtifact(artifactID)
+}
+func (AgentRuntime) ListMemories(enabledOnly bool) ([]agentrt.MemoryRecord, error) {
+	logCall("AgentRuntime.ListMemories")
+	return shared.AgentListMemories(enabledOnly)
+}
+func (AgentRuntime) UpsertMemory(req agentrt.MemoryUpsertRequest) (agentrt.MemoryRecord, error) {
+	logCall("AgentRuntime.UpsertMemory")
+	return shared.AgentUpsertMemory(req)
+}
+func (AgentRuntime) DeleteMemory(memoryID string) error {
+	logCall("AgentRuntime.DeleteMemory")
+	return shared.AgentDeleteMemory(memoryID)
 }
 
 // GetUsageStats aggregates agent key counts, policy flags, 7-day call & entry-write metrics,

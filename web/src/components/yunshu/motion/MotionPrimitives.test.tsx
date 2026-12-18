@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ThemeProvider } from "@/lib/theme";
 import { PrivacyProvider, PRIVACY_MASK_TEXT } from "@/lib/privacy";
-import { AnimatedAmount, AnimatedNumber, IconTile, RubberStamp, splitMoneyText, TicketSplitBar } from "./MotionPrimitives";
+import { AnimatedAmount, IconTile, RubberStamp, splitMoneyText, TicketSplitBar } from "./MotionPrimitives";
 
 const render = (node: ReactNode) => renderToStaticMarkup(<ThemeProvider>{node}</ThemeProvider>);
 
@@ -17,8 +17,6 @@ test("first paint contains final cents, a single accessible value, and an explic
   for (const minor of [null, undefined, Number.NaN, 2.5, 2 ** 53]) {
     expect(render(<AnimatedAmount minor={minor} />).includes('class="sr-only">—')).toBe(true);
   }
-  expect(render(<AnimatedNumber value={1.25} format={(v) => v.toFixed(2)} nullText="未知" />).includes('class="sr-only">1.25')).toBe(true);
-  expect(render(<AnimatedNumber value={null} format={String} nullText="未知" />).includes('class="sr-only">未知')).toBe(true);
 });
 
 test("deck odometer starts at the requested digits and masking removes all amount content", () => {

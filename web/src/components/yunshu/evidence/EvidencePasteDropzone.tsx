@@ -552,7 +552,7 @@ export function EvidencePasteDropzone({
           </button>
         </div>
 
-        <span className="shrink-0 text-[11px] text-muted-foreground">
+        <span className="shrink-0 text-2xs text-muted-foreground">
           {mode === "local"
             ? `自动清 EXIF/GPS · 支持 ${pasteShortcut} 粘贴截图或链接`
             : "支持飞书 / S3 / OSS / 外链直连"}
@@ -710,7 +710,7 @@ export function EvidencePasteDropzone({
               {remotePreviewCheck?.ok && (
                 <span
                   data-testid={`${testId}-remote-provider-preview`}
-                  className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-border bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground"
+                  className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-border bg-muted px-1.5 py-0.5 text-2xs font-medium text-foreground"
                 >
                   {remoteProviderLabel(remotePreviewCheck.provider)}
                 </span>

@@ -6,6 +6,7 @@ WEB_DIR="${ROOT_DIR}/web"
 WIDGET_SRC_DIR="${ROOT_DIR}/mobile/ios-widget/YunshuWidgets"
 OUT_DIR="${ROOT_DIR}/dist/mobile/ios"
 TARGET_MODE="simulator"
+DISABLE_WEB_OTA=0
 CHECK_ONLY=0
 DRY_RUN=0
 
@@ -14,12 +15,13 @@ usage() {
 Usage: tools/mobile/build-ios.sh [options]
 
 Options:
-  --simulator     Build for iOS Simulator (default)
-  --device        Build signed archive for physical iOS device
-  --out <dir>     Output directory (default: dist/mobile/ios)
-  --check-only    Verify toolchain and widget sources without compiling
-  --dry-run       Print planned commands without executing build steps
-  -h, --help      Show this help message
+  --simulator       Build for iOS Simulator (default)
+  --device          Build signed archive for physical iOS device
+  --app-store       Disable runtime Web UI OTA (-X yunshu/internal/updater.DisableWebOTA=1) for App Store review compliance
+  --out <dir>       Output directory (default: dist/mobile/ios)
+  --check-only      Verify toolchain and widget sources without compiling
+  --dry-run         Print planned commands without executing build steps
+  -h, --help        Show this help message
 EOF
 }
 
@@ -27,6 +29,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --simulator) TARGET_MODE="simulator"; shift ;;
     --device) TARGET_MODE="device"; shift ;;
+    --app-store) TARGET_MODE="device"; DISABLE_WEB_OTA=1; shift ;;
     --out)
       [[ $# -ge 2 ]] || { echo "error: --out requires a directory argument" >&2; exit 2; }
       OUT_DIR="$2"
@@ -120,15 +123,24 @@ main() {
     log "(dry-run) (cd ${WEB_DIR} && bun run build)"
   fi
 
-  log "Step 2/3: Building MyGo iOS app (platform=ios, target=${TARGET_MODE})..."
+  log "Step 2/3: Building MyGo iOS app (platform=ios, target=${TARGET_MODE}, disable_web_ota=${DISABLE_WEB_OTA})..."
+  local app_ver contract_hash commit_sha build_date updater_ldflags
+  app_ver="$(node -e 'const s=require("fs").readFileSync(process.argv[1],"utf8"); console.log((s.match(/\bversion:\s*"([^"]+)"/)||[])[1]||"1.0.0")' "${WEB_DIR}/mygo.config.ts")"
+  contract_hash="$(node "${ROOT_DIR}/tools/update/contract-hash.mjs")"
+  commit_sha="$(git -C "${ROOT_DIR}" rev-parse --short HEAD 2>/dev/null || echo dev)"
+  build_date="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+  updater_ldflags="-X yunshu/internal/updater.EngineVersion=${app_ver} -X yunshu/internal/updater.BuiltInWebVersion=${app_ver} -X yunshu/internal/updater.RPCContractHash=${contract_hash} -X yunshu/internal/updater.BuildCommit=${commit_sha} -X yunshu/internal/updater.BuildDate=${build_date}"
+  if [[ "${DISABLE_WEB_OTA}" -eq 1 ]]; then
+    updater_ldflags="${updater_ldflags} -X yunshu/internal/updater.DisableWebOTA=1"
+  fi
   local mygo_args=(build -platform ios)
   if [[ "${TARGET_MODE}" == "simulator" ]]; then
     mygo_args+=(-sim)
   fi
   if [[ "${DRY_RUN}" -eq 0 ]]; then
-    (cd "${WEB_DIR}" && mygo "${mygo_args[@]}")
+    (cd "${WEB_DIR}" && MYGO_LDFLAGS="${MYGO_LDFLAGS:+${MYGO_LDFLAGS} }${updater_ldflags}" mygo "${mygo_args[@]}")
   else
-    log "(dry-run) (cd ${WEB_DIR} && mygo ${mygo_args[*]})"
+    log "(dry-run) (cd ${WEB_DIR} && MYGO_LDFLAGS=\"${updater_ldflags}\" mygo ${mygo_args[*]})"
   fi
 
   log "Step 3/3: Staging YunshuWidgets WidgetKit extension bundle..."

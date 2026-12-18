@@ -247,11 +247,11 @@ export function GoogleTaskChecklist({
           <span className="text-xs font-semibold text-foreground">
             推进清单
           </span>
-          <span className="num rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+          <span className="num rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground">
             {stats.done}/{stats.total} 已完成
           </span>
           {stats.overdue > 0 ? (
-            <span className="num rounded-full bg-negative-bg px-2 py-0.5 text-[11px] font-medium text-negative">
+            <span className="num rounded-full bg-negative-bg px-2 py-0.5 text-2xs font-medium text-negative">
               {stats.overdue} 逾期
             </span>
           ) : null}
@@ -274,7 +274,7 @@ export function GoogleTaskChecklist({
                 style={{ width: `${stats.completionPct}%` }}
               />
             </div>
-            <span className="num text-[11px] text-muted-foreground">{stats.completionPct}%</span>
+            <span className="num text-2xs text-muted-foreground">{stats.completionPct}%</span>
           </div>
         ) : null}
       </div>
@@ -312,7 +312,7 @@ export function GoogleTaskChecklist({
             aria-pressed={draftToday}
             onClick={() => setDraftToday((v) => !v)}
             className={cn(
-              "inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              "inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border px-2.5 text-2xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
               draftToday
                 ? "border-primary/40 bg-info-bg text-info-text"
                 : "border-border bg-card text-muted-foreground hover:text-foreground",
@@ -326,7 +326,7 @@ export function GoogleTaskChecklist({
             aria-pressed={draftStarred}
             onClick={() => setDraftStarred((v) => !v)}
             className={cn(
-              "inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              "inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border px-2.5 text-2xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
               draftStarred
                 ? "border-warning/40 bg-warning-bg text-warning"
                 : "border-border bg-card text-muted-foreground hover:text-foreground",
@@ -340,7 +340,7 @@ export function GoogleTaskChecklist({
             aria-pressed={draftHigh}
             onClick={() => setDraftHigh((v) => !v)}
             className={cn(
-              "inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              "inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border px-2.5 text-2xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
               draftHigh
                 ? "border-negative/40 bg-negative-bg text-negative"
                 : "border-border bg-card text-muted-foreground hover:text-foreground",
@@ -394,7 +394,7 @@ export function GoogleTaskChecklist({
                       {task.title}
                     </span>
                     {activeSubtasks.length > 0 ? (
-                      <span className="num block text-[11px] text-muted-foreground">
+                      <span className="num block text-2xs text-muted-foreground">
                         子步骤 {doneSubCount}/{activeSubtasks.length}
                       </span>
                     ) : null}
@@ -408,7 +408,7 @@ export function GoogleTaskChecklist({
                         onClick={() => toggleExpand(task)}
                         aria-label={`修改截止日期（当前：${dueBadge}）：${task.title}`}
                         className={cn(
-                          "num inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                          "num inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border px-2 text-2xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                           overdue
                             ? "border-negative/30 bg-negative-bg text-negative"
                             : task.due_date === asOfYmd
@@ -428,7 +428,7 @@ export function GoogleTaskChecklist({
                       }
                       aria-label={`切换优先级（当前：${pMeta.label}）：${task.title}`}
                       className={cn(
-                        "inline-flex min-h-6 min-w-6 max-md:min-h-9 max-md:min-w-9 items-center justify-center gap-1 rounded-full border px-2 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                        "inline-flex min-h-6 min-w-6 max-md:min-h-9 max-md:min-w-9 items-center justify-center gap-1 rounded-full border px-2 text-2xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                         pMeta.cls,
                       )}
                     >
@@ -482,7 +482,7 @@ export function GoogleTaskChecklist({
                     className="space-y-3 border-t border-border/70 bg-card/60 px-3 py-2.5"
                   >
                     <div className="space-y-2">
-                      <label className="block text-[11px] font-medium text-muted-foreground">
+                      <label className="block text-2xs font-medium text-muted-foreground">
                         待办标题
                         <input
                           type="text"
@@ -496,7 +496,7 @@ export function GoogleTaskChecklist({
                         />
                       </label>
 
-                      <label className="block text-[11px] font-medium text-muted-foreground">
+                      <label className="block text-2xs font-medium text-muted-foreground">
                         推进备注
                         <textarea
                           rows={2}
@@ -513,7 +513,7 @@ export function GoogleTaskChecklist({
 
                     {/* Quick Due-Date Presets + Date Picker */}
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <span className="text-[11px] text-muted-foreground">截止时间：</span>
+                      <span className="text-2xs text-muted-foreground">截止时间：</span>
                       {(
                         [
                           { id: "today", label: "今天" },
@@ -530,7 +530,7 @@ export function GoogleTaskChecklist({
                             aria-pressed={active}
                             onClick={() => void onUpdateTask(task.task_id, { due_date: targetYmd })}
                             className={cn(
-                              "inline-flex min-h-6 max-md:min-h-9 items-center rounded-full border px-2 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                              "inline-flex min-h-6 max-md:min-h-9 items-center rounded-full border px-2 text-2xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                               active
                                 ? "border-primary/40 bg-info-bg text-info-text"
                                 : "border-border bg-background text-muted-foreground hover:text-foreground",
@@ -544,7 +544,7 @@ export function GoogleTaskChecklist({
                         <button
                           type="button"
                           onClick={() => void onUpdateTask(task.task_id, { clear_due_date: true })}
-                          className="inline-flex min-h-6 max-md:min-h-9 items-center rounded-full border border-border bg-background px-2 text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                          className="inline-flex min-h-6 max-md:min-h-9 items-center rounded-full border border-border bg-background px-2 text-2xs text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                         >
                           清除
                         </button>
@@ -564,7 +564,7 @@ export function GoogleTaskChecklist({
 
                     {/* Nested Subtasks */}
                     <div className="space-y-2 border-t border-border/60 pt-2">
-                      <span className="block text-[11px] font-medium text-muted-foreground">
+                      <span className="block text-2xs font-medium text-muted-foreground">
                         子步骤 ({doneSubCount}/{activeSubtasks.length})
                       </span>
                       {activeSubtasks.length > 0 ? (
@@ -640,7 +640,7 @@ export function GoogleTaskChecklist({
                       <button
                         type="button"
                         onClick={() => void onArchiveTask(task.task_id)}
-                        className="inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-negative transition-colors hover:bg-negative-bg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                        className="inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-md px-2 text-2xs font-medium text-negative transition-colors hover:bg-negative-bg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                       >
                         <Archive aria-hidden="true" className="size-3" />
                         <span>归档此待办</span>
@@ -678,7 +678,7 @@ export function GoogleTaskChecklist({
             <button
               type="button"
               onClick={() => void onClearCompleted(subjectKind, subjectId)}
-              className="inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-md px-2 text-2xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               <Trash2 aria-hidden="true" className="size-3" />
               <span>清理已完成</span>

@@ -606,7 +606,7 @@ export function SubscriptionFormDialog({
                         )}
                       >
                         <span>{preset.merchant}</span>
-                        <span className="num text-[11px] text-muted-foreground">{preset.badge}</span>
+                        <span className="num text-2xs text-muted-foreground">{preset.badge}</span>
                       </button>
                     );
                   })}
@@ -730,7 +730,7 @@ export function SubscriptionFormDialog({
                 <label htmlFor={periodId} className="text-xs font-medium text-foreground">
                   扣费周期<span className="text-negative" aria-hidden="true"> *</span>
                 </label>
-                <span className="text-[11px] text-muted-foreground">当前：{billingPeriodLabel(billingPeriod)}</span>
+                <span className="text-2xs text-muted-foreground">当前：{billingPeriodLabel(billingPeriod)}</span>
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_9.5rem]">
                 <div

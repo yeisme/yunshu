@@ -80,7 +80,7 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
       <div
         role="alert"
         data-testid="app-error-boundary"
-        className="mx-auto my-8 flex max-w-lg flex-col gap-4 rounded-xl border border-negative/35 bg-card p-6 text-foreground"
+        className="ys-alert-in mx-auto my-8 flex max-w-lg flex-col gap-4 rounded-xl border border-negative/35 bg-card p-6 text-foreground"
       >
         <div className="flex items-start gap-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-full bg-negative-bg text-negative" aria-hidden="true">

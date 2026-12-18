@@ -120,15 +120,15 @@ function RemoteEvidenceCard({
         </span>
         <span
           data-testid={`evidence-provider-badge-${item.link_id}`}
-          className="inline-flex items-center rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary"
+          className="inline-flex items-center rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-2xs font-medium text-primary"
         >
           {providerLabel} · 外链
         </span>
-        <span className="max-w-full truncate text-[11px] text-muted-foreground" title={safeUrl ?? undefined}>
+        <span className="max-w-full truncate text-2xs text-muted-foreground" title={safeUrl ?? undefined}>
           {host}
         </span>
 
-        <span className="absolute top-1.5 left-1.5 rounded bg-popover/90 px-1.5 py-0.5 text-[11px] font-medium text-foreground ring-1 ring-border">
+        <span className="absolute top-1.5 left-1.5 rounded bg-popover/90 px-1.5 py-0.5 text-2xs font-medium text-foreground ring-1 ring-border">
           {evidenceRoleLabel(item.role)}
         </span>
 
@@ -152,7 +152,7 @@ function RemoteEvidenceCard({
           <span className="truncate text-xs font-medium text-foreground">
             {item.caption || item.orig_filename || host}
           </span>
-          <span className="truncate text-[11px] text-muted-foreground">
+          <span className="truncate text-2xs text-muted-foreground">
             仅存远程引用 · 未落盘
           </span>
         </div>
@@ -164,7 +164,7 @@ function RemoteEvidenceCard({
               target="_blank"
               rel="noopener noreferrer"
               data-testid={`evidence-remote-open-${item.link_id}`}
-              className="inline-flex min-h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex min-h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-2xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
               打开外链
@@ -177,7 +177,7 @@ function RemoteEvidenceCard({
             disabled={promoting || removing}
             data-testid={`evidence-promote-btn-${item.link_id}`}
             onClick={() => void handlePromote()}
-            className="h-7 px-2 text-[11px]"
+            className="h-7 px-2 text-2xs"
           >
             <CloudDownload className="size-3 shrink-0" aria-hidden="true" />
             {promoting ? "转存中…" : "转存本地档案"}
@@ -185,7 +185,7 @@ function RemoteEvidenceCard({
         </div>
 
         {error && (
-          <p role="alert" className="text-[11px] leading-4 text-negative">
+          <p role="alert" className="text-2xs leading-4 text-negative">
             {error}
           </p>
         )}
@@ -294,7 +294,7 @@ function EvidenceThumbCard({
         {isPdf ? (
           <div className="flex size-full flex-col items-center justify-center gap-1 px-2 text-center">
             <FileText className="size-6 text-foreground" strokeWidth={1.75} aria-hidden="true" />
-            <span className="rounded border border-border bg-card px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+            <span className="rounded border border-border bg-card px-1.5 py-0.5 text-2xs font-medium text-foreground">
               PDF
             </span>
           </div>
@@ -319,7 +319,7 @@ function EvidenceThumbCard({
             <span className="flex size-9 items-center justify-center rounded-xl border border-border bg-card text-muted-foreground shadow-xs">
               <FallbackGlyph className="size-4" strokeWidth={1.75} aria-hidden="true" />
             </span>
-            <span className="max-w-full truncate text-[11px] font-medium text-muted-foreground">
+            <span className="max-w-full truncate text-2xs font-medium text-muted-foreground">
               {isReceiptLike ? "票据凭证" : "图片凭证"}
             </span>
           </div>
@@ -327,13 +327,13 @@ function EvidenceThumbCard({
           <Skeleton className="size-full rounded-none" />
         )}
 
-        <span className="absolute top-1.5 left-1.5 rounded bg-popover/90 px-1.5 py-0.5 text-[11px] font-medium text-foreground ring-1 ring-border">
+        <span className="absolute top-1.5 left-1.5 rounded bg-popover/90 px-1.5 py-0.5 text-2xs font-medium text-foreground ring-1 ring-border">
           {evidenceRoleLabel(item.role)}
         </span>
         {providerTag && (
           <span
             title={`已从${providerTag}抓取并本地归档`}
-            className="absolute top-1.5 right-1.5 rounded bg-popover/90 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border"
+            className="absolute top-1.5 right-1.5 rounded bg-popover/90 px-1.5 py-0.5 text-2xs font-medium text-muted-foreground ring-1 ring-border"
           >
             {providerTag}
           </span>
@@ -341,7 +341,7 @@ function EvidenceThumbCard({
         {item.exif_stripped && (
           <span
             title="已清除 EXIF/GPS 位置元数据"
-            className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-0.5 rounded bg-popover/90 px-1 py-0.5 text-[11px] text-positive ring-1 ring-border"
+            className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-0.5 rounded bg-popover/90 px-1 py-0.5 text-2xs text-positive ring-1 ring-border"
           >
             <ShieldCheck className="size-3" aria-hidden="true" />
           </span>
@@ -351,7 +351,7 @@ function EvidenceThumbCard({
         <span className="truncate text-xs font-medium text-foreground">
           {item.caption || item.orig_filename}
         </span>
-        <span className="num truncate text-[11px] text-muted-foreground">
+        <span className="num truncate text-2xs text-muted-foreground">
           {formatEvidenceSize(item.byte_size)}
         </span>
       </div>

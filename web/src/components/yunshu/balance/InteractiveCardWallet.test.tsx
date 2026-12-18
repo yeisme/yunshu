@@ -5,7 +5,7 @@ import type { WalletCard } from "@/lib/derive/wallet";
 import { PrivacyProvider } from "@/lib/privacy";
 import { ThemeProvider } from "@/lib/theme";
 import type { EntityAppearance } from "@/mygo";
-import { InteractiveCardWallet } from "./InteractiveCardWallet";
+import { InteractiveCardWallet, resolveNextWalletCardId } from "./InteractiveCardWallet";
 
 const account: WalletCard["account"] = { account_id: "acct", name: "外币信用卡", account_type: "card", institution: "招商银行", currency: "USD",
   last4: "1234", card_network: "visa", status: "active", source_id: null, opened_on: null, closed_on: null, revision: 1, updated_at: null };
@@ -58,4 +58,31 @@ test("mask covers converted balances, original amounts, statement amounts and ca
     if (previous === undefined) delete g.window;
     else g.window = previous;
   }
+});
+
+test("keyboard traversal resolves ArrowDown, ArrowUp, Home, End, Escape and renders accessible live status", () => {
+  const cards: WalletCard[] = [
+    valued,
+    { ...empty, account: { ...account, account_id: "acct-2", name: "备用金" } },
+    { ...empty, account: { ...account, account_id: "acct-3", name: "零钱通" } },
+  ];
+  expect(resolveNextWalletCardId(cards, null, "ArrowDown")).toBe("acct");
+  expect(resolveNextWalletCardId(cards, "acct", "ArrowDown")).toBe("acct-2");
+  expect(resolveNextWalletCardId(cards, "acct-3", "ArrowDown")).toBe("acct-3");
+
+  expect(resolveNextWalletCardId(cards, null, "ArrowUp")).toBe("acct-3");
+  expect(resolveNextWalletCardId(cards, "acct-2", "ArrowUp")).toBe("acct");
+  expect(resolveNextWalletCardId(cards, "acct", "ArrowUp")).toBe("acct");
+
+  expect(resolveNextWalletCardId(cards, "acct-2", "Home")).toBe("acct");
+  expect(resolveNextWalletCardId(cards, "acct-2", "End")).toBe("acct-3");
+  expect(resolveNextWalletCardId(cards, "acct-2", "Escape")).toBe(null);
+  expect(resolveNextWalletCardId(cards, null, "Escape")).toBe(undefined);
+  expect(resolveNextWalletCardId(cards, "acct-2", "Tab")).toBe(undefined);
+  expect(resolveNextWalletCardId([], null, "ArrowDown")).toBe(undefined);
+
+  expect(wallet([]).includes("暂无启用的账户")).toBe(true);
+  const html = wallet(cards);
+  expect(html.includes('data-testid="interactive-card-wallet"')).toBe(true);
+  expect(html.includes('aria-live="polite"')).toBe(true);
 });

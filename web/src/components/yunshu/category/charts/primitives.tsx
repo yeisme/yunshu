@@ -339,14 +339,14 @@ export function CategoryFloatingTooltip({
               ) : null}
               <span className="truncate">{title}</span>
               {badge && (
-                <span className="shrink-0 rounded bg-muted px-1 py-0 text-[11px] font-normal text-muted-foreground">
+                <span className="shrink-0 rounded bg-muted px-1 py-0 text-2xs font-normal text-muted-foreground">
                   {badge}
                 </span>
               )}
             </span>
             {value != null && <span className={cn("num shrink-0 font-semibold", valueClassName)}>{value}</span>}
           </div>
-          {subtitle != null && <div className="mt-0.5 text-[11px] text-muted-foreground">{subtitle}</div>}
+          {subtitle != null && <div className="mt-0.5 text-2xs text-muted-foreground">{subtitle}</div>}
           {children != null && (
             <div className="mt-1.5 flex flex-col gap-1 border-t border-border/70 pt-1.5">{children}</div>
           )}

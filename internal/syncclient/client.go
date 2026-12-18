@@ -781,3 +781,25 @@ func (c *Client) doAuthJSON(ctx context.Context, state localSyncState, method, p
 		return doJSONRequest(ctx, httpClient, method, fullURL, token, reqBody, compress, respDst)
 	})
 }
+
+// UpdateProxyCredentials returns the paired Sync Hub URL, a fresh device bearer access token,
+// and the configured HTTP client (preserving cert pinning and proxy settings) for authenticated
+// update cache proxy calls (/v1/updates/*).
+func (c *Client) UpdateProxyCredentials(ctx context.Context) (hubURL, accessToken string, httpClient *http.Client, ok bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	state, err := c.loadSyncState(ctx)
+	if err != nil || state.HubURL == "" || state.HubID == "" || state.Status == "disconnected" || state.Status == "revoked" {
+		return "", "", nil, false
+	}
+	token, err := c.currentAccessToken(ctx, state)
+	if err != nil || strings.TrimSpace(token) == "" {
+		return "", "", nil, false
+	}
+	hc, err := c.httpClientForState(state, 60*time.Second)
+	if err != nil {
+		hc = nil
+	}
+	return state.HubURL, token, hc, true
+}

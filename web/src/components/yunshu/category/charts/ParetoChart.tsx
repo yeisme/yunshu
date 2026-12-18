@@ -164,7 +164,7 @@ export function CategoryParetoChart({
           <span className="num font-medium text-foreground">
             {kbItem.name}：{money(kbItem.amountMinor, suite.currency)} · 累计 {kbItem.cumPct.toFixed(1)}%
           </span>
-          <span className="text-[11px] text-muted-foreground">左右键切换，回车查分类</span>
+          <span className="text-2xs text-muted-foreground">左右键切换，回车查分类</span>
         </div>
       )}
 
@@ -335,7 +335,7 @@ export function CategoryParetoChart({
             ? `前 ${suite.pareto80Count} 类达到 80% 累计支出${suite.top3Names.length > 0 ? ` · Top 3：${suite.top3Names.join("、")}（${percent(suite.top3Share, 1)}）` : ""}`
             : "—"}
         </span>
-        {suite.concentrationIndex != null && <span className="num text-[11px]">集中度 HHI {suite.concentrationIndex}</span>}
+        {suite.concentrationIndex != null && <span className="num text-2xs">集中度 HHI {suite.concentrationIndex}</span>}
       </div>
 
       <ParetoHighlights suite={suite} items={items} onSelectCategory={onSelectCategory} />

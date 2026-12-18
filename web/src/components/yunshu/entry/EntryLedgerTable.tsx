@@ -19,6 +19,7 @@ import {
   CircleCheck,
   ClockAlert,
   Columns3,
+  Download,
   Ellipsis,
   Hash,
   Layers,
@@ -60,6 +61,7 @@ import {
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
+import { exportFilteredLedgerCsv } from "@/lib/ledger-export";
 
 const COLUMN_LABEL: Record<string, string> = {
   business_date: "日期",
@@ -101,7 +103,7 @@ function EntryAmountDisplay({ row, className }: { row: EntryRow; className?: str
         />
         <span
           data-testid={`entry-settled-sub-${row.entry_id}`}
-          className="num font-mono text-[11px] leading-4 text-muted-foreground whitespace-nowrap"
+          className="num font-mono text-2xs leading-4 text-muted-foreground whitespace-nowrap"
         >
           {masked ? PRIVACY_MASK_TEXT : `${origText}${rateShort && rateShort !== "—" ? ` · @${rateShort}` : ""}`}
         </span>
@@ -129,7 +131,7 @@ function EntryAmountDisplay({ row, className }: { row: EntryRow; className?: str
         </span>
         <span
           data-testid={`entry-unsettled-tag-${row.entry_id}`}
-          className="text-[11px] leading-4 text-warning whitespace-nowrap"
+          className="text-2xs leading-4 text-warning whitespace-nowrap"
         >
           待结算
         </span>
@@ -218,7 +220,7 @@ function PhoneEntryRow({
               <span
                 aria-label={`包含 ${attachmentCount} 份凭证`}
                 data-testid={`entry-mobile-attachment-badge-${r.entry_id}`}
-                className="num inline-flex shrink-0 items-center gap-0.5 rounded border border-border/70 bg-muted/40 px-1 py-0.5 text-[11px] leading-none text-muted-foreground"
+                className="num inline-flex shrink-0 items-center gap-0.5 rounded border border-border/70 bg-muted/40 px-1 py-0.5 text-2xs leading-none text-muted-foreground"
               >
                 <Paperclip className="size-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span>{attachmentCount}</span>
@@ -233,13 +235,13 @@ function PhoneEntryRow({
           <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
             <PhoneStatusBadge row={r} />
             {(r as AppEntryRow).transfer_group_id && (
-              <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+              <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
                 <ArrowRightLeft className="size-2.5" aria-hidden="true" />
                 互转
               </span>
             )}
             {((r as AppEntryRow).split_count ?? 0) > 0 && (
-              <span className="num inline-flex items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+              <span className="num inline-flex items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-2xs font-medium text-primary">
                 <Split className="size-2.5" aria-hidden="true" />
                 已拆 {(r as AppEntryRow).split_count}
               </span>
@@ -247,7 +249,7 @@ function PhoneEntryRow({
             {((r as AppEntryRow).tags ?? []).slice(0, 2).map((t) => (
               <span
                 key={t.tag_id}
-                className="inline-flex items-center rounded-full border border-border-hairline bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                className="inline-flex items-center rounded-full border border-border-hairline bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground"
               >
                 #{t.name}
               </span>
@@ -278,6 +280,7 @@ export interface EntryLedgerTableProps {
   onVoid: (row: EntryRow) => void;
   onSplitTags?: (row: AppEntryRow) => void;
   onCreateClick?: () => void;
+  onExportFeedback?: (result: { ok: boolean; text: string; detail?: string }) => void;
 }
 
 /**
@@ -294,6 +297,7 @@ export function EntryLedgerTable({
   onVoid,
   onSplitTags,
   onCreateClick,
+  onExportFeedback,
 }: EntryLedgerTableProps) {
   const [sorting, setSorting] = useState<SortingState>([{ id: "business_date", desc: true }]);
   const [globalFilter, setGlobalFilter] = useState("");
@@ -305,6 +309,26 @@ export function EntryLedgerTable({
   const isMobile = useIsMobile();
   const query = ledgerTableQuery(scope, globalFilter, status, sorting[0]?.id, sorting[0]?.desc);
   const page = useLedgerPages(query, version, !grouped);
+  const [exporting, setExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState("");
+  const exportCsv = async () => {
+    if (exporting || page.loading || !page.data?.total) return;
+    setExporting(true);
+    try {
+      const result = await exportFilteredLedgerCsv(query, (request) => Ledger.queryEntriesPage(request));
+      const feedback = result.ok
+        ? { ok: true, text: `已导出 ${result.filename}`, detail: `共 ${result.count} 笔流水` }
+        : { ok: false, text: "当前筛选范围没有可导出的流水" };
+      setExportStatus(feedback.detail ? `${feedback.text}（${feedback.detail}）` : feedback.text);
+      onExportFeedback?.(feedback);
+    } catch (error) {
+      const feedback = { ok: false, text: "导出流水失败", detail: error instanceof Error ? error.message : "请稍后重试" };
+      setExportStatus(`${feedback.text}：${feedback.detail}`);
+      onExportFeedback?.(feedback);
+    } finally {
+      setExporting(false);
+    }
+  };
   const needGroups = grouped && Boolean(query.keyword || query.status);
   const groupSummary = useLedgerRead(needGroups ? JSON.stringify([version, query]) : null, () => Ledger.entriesSummary(query));
   const groupData = (needGroups ? groupSummary.data : summary)?.groups;
@@ -363,14 +387,14 @@ export function EntryLedgerTable({
                   }}
                   aria-label={`包含 ${attachmentCount} 份凭证`}
                   data-testid={`entry-attachment-badge-${r.entry_id}`}
-                  className="num inline-flex shrink-0 items-center gap-0.5 rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 text-[11px] leading-4 font-medium text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  className="num inline-flex shrink-0 items-center gap-0.5 rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 text-2xs leading-4 font-medium text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   <Paperclip className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   <span>{attachmentCount}</span>
                 </button>
               )}
               {(r as AppEntryRow).transfer_group_id && (
-                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[11px] leading-4 font-medium text-muted-foreground">
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-2xs leading-4 font-medium text-muted-foreground">
                   <ArrowRightLeft className="size-2.5 shrink-0" aria-hidden="true" />
                   互转
                 </span>
@@ -382,7 +406,7 @@ export function EntryLedgerTable({
                     e.stopPropagation();
                     onSplitTags?.(r as AppEntryRow);
                   }}
-                  className="num inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] leading-4 font-medium text-primary hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  className="num inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-2xs leading-4 font-medium text-primary hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   <Split className="size-2.5 shrink-0" aria-hidden="true" />
                   已拆 {(r as AppEntryRow).split_count}
@@ -391,7 +415,7 @@ export function EntryLedgerTable({
               {((r as AppEntryRow).tags ?? []).slice(0, 3).map((t) => (
                 <span
                   key={t.tag_id}
-                  className="inline-flex shrink-0 items-center rounded-full border border-border-hairline bg-muted/60 px-1.5 py-0.5 text-[11px] leading-4 text-muted-foreground"
+                  className="inline-flex shrink-0 items-center rounded-full border border-border-hairline bg-muted/60 px-1.5 py-0.5 text-2xs leading-4 text-muted-foreground"
                 >
                   #{t.name}
                 </span>
@@ -523,11 +547,13 @@ export function EntryLedgerTable({
     const open = () => onInspect(entry);
     const focused = focusedEntryId === entry.entry_id;
     const common = { tabIndex: focusId === entry.entry_id ? 0 : -1, onFocus: () => setActiveId(entry.entry_id), onKeyDown: (e: KeyboardEvent<HTMLElement>) => onRowKey(e, open) };
-    if (isMobile) return <PhoneEntryRow key={row.id} row={row} focused={focused} {...common} onOpen={open} />;
     const selected = selectedId === entry.entry_id;
+    if (isMobile) return <PhoneEntryRow key={row.id} row={row} focused={focused || selected} {...common} onOpen={open} />;
     return <TableRow key={row.id} data-row data-entry-id={entry.entry_id} data-vim-focused={focused || undefined}
+      data-selected={selected ? "true" : undefined}
       {...common} onClick={open} aria-selected={selected} data-state={selected ? "selected" : undefined}
-      className={cn("group h-11 cursor-pointer focus-visible:bg-muted/50 [&[data-state=selected]>td:first-child]:shadow-[inset_2px_0_0_var(--ring)]",
+      className={cn("group h-11 cursor-pointer focus-visible:bg-muted/50 [&[data-state=selected]>td:first-child]:shadow-[inset_3px_0_0_var(--primary)]",
+        selected && "ys-selected-table-row",
         focused && "bg-muted/65 outline-1 -outline-offset-1 outline-ring/70 [&>td:first-child]:shadow-[inset_2px_0_0_var(--ring)]")}>
       {row.getVisibleCells().map(cell => <TableCell key={cell.id} className={cn("py-1.5", (cell.column.columnDef.meta as { align?: string })?.align === "right" && "text-right")}>
         {flexRender(cell.column.columnDef.cell, cell.getContext())}
@@ -593,6 +619,12 @@ export function EntryLedgerTable({
       按分类分组
     </Button>
   );
+  const exportButton = (
+    <Button type="button" size={isMobile ? "lg" : "sm"} variant="outline" disabled={exporting || page.loading || !page.data?.total} onClick={() => void exportCsv()} data-testid="ledger-export-filtered-btn" className={isMobile ? "h-10 shrink-0" : undefined}>
+      <Download className="size-4" strokeWidth={1.75} aria-hidden="true" />
+      {exporting ? "导出中…" : "导出"}
+    </Button>
+  );
 
   const sortValue = sorting[0] ? `${sorting[0].id}:${sorting[0].desc ? "desc" : "asc"}` : "";
 
@@ -640,6 +672,7 @@ export function EntryLedgerTable({
               </SelectContent>
             </Select>
             {groupButton}
+            {exportButton}
           </div>
         </div>
       ) : (
@@ -660,6 +693,7 @@ export function EntryLedgerTable({
           </div>
           {statusToggle}
           {groupButton}
+          {exportButton}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button type="button" size="sm" variant="outline" aria-label="选择显示的列">
@@ -684,6 +718,7 @@ export function EntryLedgerTable({
           </DropdownMenu>
         </div>
       )}
+      <span className="sr-only" role="status" aria-live="polite">{exportStatus}</span>
 
       {error ? <LoadError error={error} onRetry={grouped ? groupSummary.reload : page.reload} /> :
         !content?.length && loading ? <p role="status" className="text-sm text-muted-foreground">正在读取流水…</p> : !content?.length ? (

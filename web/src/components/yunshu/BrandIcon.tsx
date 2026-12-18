@@ -23,7 +23,7 @@ const GLYPH = {
 } as const;
 
 const INITIAL_TEXT = {
-  xs: "text-[11px]",
+  xs: "text-2xs",
   sm: "text-xs",
   md: "text-sm",
   lg: "text-base",

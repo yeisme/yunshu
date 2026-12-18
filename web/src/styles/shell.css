@@ -1,0 +1,614 @@
+/* ============================================================================================
+ * UI-SYSTEM-V3 · 壳层「光与节律」（spec/UI-SYSTEM-V3.md §3.1–§3.4）
+ *
+ * 一盏台灯 + 一束指光，整台只有这两个光源：
+ *   台灯 Lamp    —— 壳层背景左上方的静态环境光（不动、不呼吸），玻璃顶栏 / 侧栏透出它，形成纵深。
+ *   指光 Pointer —— 指针是唯一会移动的光：附近面板的描边被同一个光心照亮，相邻面板沿缝隙连成一片；
+ *                  可点卡片在指针下方另有柔光。由 lib/motion/desk-light.ts 写 --lx / --ly
+ *                  （@property inherits:false → 每帧只重算面板自身，不波及子树）。
+ *
+ * 节律 Rhythm：层级越远、面积越大，动得越慢；退场 ≈ 入场 × 0.6，用加速曲线离开。
+ * 区域语言：侧栏 = 书签滑块；顶栏 = 玻璃抬升 + 标题换场；台面 = 指光描边；可点卡片 = 浮起 + 柔光；
+ *          列表行 = 墨染；控件 = 按压缩放（主按钮加涟漪）；浮层 = 按层级的时长阶梯；状态 = 骨架流光 / 空态递进 / 错误定格 / 成功落定。
+ * 只动 transform / translate / scale / opacity / filter；hover 效果只在 (hover: hover) 生效，触屏由 :active 给等价反馈。
+ * reduced 档与系统「减弱动态」由 style.css 的全局规则清零；指光与涟漪在 JS 侧同时关闭。
+ * ========================================================================================== */
+
+@property --lx {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --ly {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --ripple-r {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* ---------------------------------------------------------------------------- 令牌 */
+:root {
+  /* 浮层时长阶梯：tooltip < 菜单 / 选择 / 弹层 < 对话框 < 抽屉 / 检视器 */
+  --dur-overlay-xs: 120ms;
+  --dur-overlay-sm: 170ms;
+  --dur-overlay-md: 240ms;
+  --dur-overlay-lg: 320ms;
+  --dur-exit-xs: 80ms;
+  --dur-exit-sm: 110ms;
+  --dur-exit-md: 150ms;
+  --dur-exit-lg: 200ms;
+  --dur-ripple: 520ms;
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  /* 按压：缩放而不是位移（translate 常被用来定位，按压时不能动它） */
+  --press-scale: 0.97;
+  --press-scale-icon: 0.92;
+  --press-scale-wide: 0.99;
+
+  /* 光：同一套颜色给描边光、柔光、台灯；只用语义色派生 */
+  --light-reach: 180px;
+  --light-edge: color-mix(in oklab, var(--primary) 42%, transparent);
+  --light-fill: color-mix(in oklab, var(--primary) 5%, transparent);
+  --lamp-key: color-mix(in oklab, white 62%, transparent);
+  --lamp-tint: color-mix(in oklab, var(--primary) 4%, transparent);
+  --row-wash: color-mix(in oklab, var(--muted) 65%, transparent);
+  --row-press: color-mix(in oklab, var(--muted) 90%, transparent);
+  --ripple-ink: color-mix(in oklab, white 30%, transparent);
+  --skeleton-shine: color-mix(in oklab, white 60%, transparent);
+}
+.dark {
+  --light-edge: color-mix(in oklab, var(--primary) 58%, transparent);
+  --light-fill: color-mix(in oklab, white 4.5%, transparent);
+  --lamp-key: color-mix(in oklab, var(--primary) 8%, transparent);
+  --lamp-tint: color-mix(in oklab, white 2.5%, transparent);
+  --ripple-ink: color-mix(in oklab, white 22%, transparent);
+  --skeleton-shine: color-mix(in oklab, white 6%, transparent);
+}
+html[data-motion="subtle"] {
+  --dur-overlay-md: 200ms;
+  --dur-overlay-lg: 260ms;
+  --dur-ripple: 380ms;
+  --press-scale: 0.985;
+  --press-scale-icon: 0.96;
+}
+
+/* ---------------------------------------------------------------------------- 台灯（静态环境光） */
+/* 只铺在第一屏高度、随页面滚走；不用 background-attachment: fixed（滚动时整屏重绘）。 */
+.yunshu-shell {
+  background-image:
+    radial-gradient(ellipse 60% 46% at 6% -6%, var(--lamp-key), transparent 72%),
+    radial-gradient(ellipse 44% 38% at 98% -4%, var(--lamp-tint), transparent 70%);
+  background-repeat: no-repeat;
+  background-size: 100% 100svh;
+}
+@media (prefers-contrast: more) {
+  .yunshu-shell {
+    background-image: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------- 壳层开场（只在应用启动时一次） */
+/* 层次：侧栏先到 → 顶栏 → 正文区块按 motion.css 的 40ms 交错上浮；移动端 Dock 最后从底部落位。 */
+@keyframes ys-shell-in-side {
+  from {
+    opacity: 0;
+    translate: -10px 0;
+  }
+}
+@keyframes ys-shell-in-top {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+}
+@keyframes ys-shell-in-dock {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
+}
+.ys-sidebar-capsule {
+  animation: ys-shell-in-side var(--dur-deal) var(--ease-emphasized) both;
+}
+.yunshu-topbar {
+  animation: ys-shell-in-top var(--dur-enter) var(--ease-emphasized) 40ms both;
+}
+.ys-dock {
+  animation: ys-shell-in-dock var(--dur-deal) var(--ease-emphasized) 120ms both;
+}
+
+/* ---------------------------------------------------------------------------- 顶栏：玻璃抬升 + 标题换场 */
+.ys-glass-topbar {
+  transition:
+    background-color var(--dur-panel) var(--ease-standard),
+    box-shadow var(--dur-panel) var(--ease-standard);
+}
+@keyframes ys-title-in {
+  from {
+    opacity: 0;
+    translate: 0 3px;
+    filter: blur(3px);
+  }
+}
+.ys-title-swap {
+  animation: ys-title-in var(--dur-enter) var(--ease-emphasized) both;
+}
+.ys-spatial-command-pill {
+  position: relative;
+}
+.ys-spatial-command-pill:active {
+  scale: 0.985;
+  transition-duration: var(--dur-press);
+}
+
+/* ---------------------------------------------------------------------------- 侧栏：书签滑块 */
+/* 选中态由 .ys-nav-indicator（style.css）这张「书签卡」弹簧滑过去承担；条目本身只换字色。 */
+.ys-nav-pill {
+  transition:
+    color var(--dur-micro) var(--ease-standard),
+    background-color var(--dur-micro) var(--ease-standard),
+    scale var(--dur-panel) var(--ease-emphasized);
+}
+.ys-nav-pill:active {
+  scale: 0.97;
+  transition-duration: var(--dur-press);
+}
+.ys-nav-pill > svg {
+  transition:
+    translate var(--dur-panel) var(--ease-emphasized),
+    color var(--dur-micro) var(--ease-standard);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ys-nav-pill:not([aria-current="page"]):hover > svg {
+    translate: 1.5px 0;
+  }
+}
+
+/* ---------------------------------------------------------------------------- 台面：指光描边 + 可点卡片柔光 */
+@layer components {
+  /* 指光要画在面板里，补齐定位上下文（这两类面板内没有依赖外层定位的 absolute 子元素） */
+  .today-split,
+  .ys-kpi-strip {
+    position: relative;
+  }
+}
+/* 描边光：只亮面板内侧 1px 一圈（mask 抠掉内容区），光心 = 指针，半径 --light-reach。 */
+[data-light]::after {
+  --lx: inherit;
+  --ly: inherit;
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(circle var(--light-reach) at var(--lx) var(--ly), var(--light-edge), transparent 100%);
+  -webkit-mask:
+    linear-gradient(black 0 0) content-box,
+    linear-gradient(black 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(black 0 0) content-box exclude,
+    linear-gradient(black 0 0);
+  opacity: 0;
+  transition: opacity var(--dur-tween) var(--ease-standard);
+}
+[data-light="on"]::after {
+  opacity: 1;
+  transition-duration: var(--dur-micro);
+}
+/* 柔光：只给可点卡片与 Hero（读数据的台面面板不加，保持安静） */
+[data-light-fill]::before {
+  --lx: inherit;
+  --ly: inherit;
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(circle 280px at var(--lx) var(--ly), var(--light-fill), transparent 100%);
+  opacity: 0;
+  transition: opacity var(--dur-tween) var(--ease-standard);
+}
+[data-light-fill="on"]::before {
+  opacity: 1;
+}
+
+/* 可点卡片：浮起 2px + 抬升阴影；按下回落（触屏同样有 :active 反馈） */
+.ys-spatial-card-interactive {
+  transition:
+    box-shadow var(--dur-panel) var(--ease-standard),
+    border-color var(--dur-panel) var(--ease-standard),
+    translate var(--dur-panel) var(--ease-emphasized),
+    scale var(--dur-panel) var(--ease-emphasized);
+}
+@media (hover: hover) and (pointer: fine) {
+  html:not([data-motion="reduced"]) .ys-spatial-card-interactive:hover {
+    translate: 0 -2px;
+  }
+}
+.ys-spatial-card-interactive:active {
+  translate: 0 0;
+  scale: 0.995;
+  transition-duration: var(--dur-press);
+}
+
+/* ---------------------------------------------------------------------------- 列表行：墨染 */
+/* 悬停时底色从左向右晕开（只重绘这一行）；按下加深；虚拟列表的行挂载时不做任何动画。 */
+.today-entry-row {
+  background-image: linear-gradient(var(--row-wash), var(--row-wash));
+  background-repeat: no-repeat;
+  background-size: 0% 100%;
+  transition:
+    background-size var(--dur-panel) var(--ease-emphasized),
+    background-color var(--dur-micro) var(--ease-standard),
+    opacity var(--dur-micro) var(--ease-standard);
+}
+@media (hover: hover) {
+  .today-entry-row:hover {
+    background-size: 100% 100%;
+  }
+}
+.today-entry-row:focus-visible {
+  background-size: 100% 100%;
+}
+.today-entry-row:active {
+  background-size: 100% 100%;
+  background-image: linear-gradient(var(--row-press), var(--row-press));
+  transition-duration: var(--dur-press);
+}
+[data-slot="table-row"] {
+  transition: background-color var(--dur-micro) var(--ease-standard);
+}
+[data-slot="table-row"]:active {
+  background-color: var(--row-press);
+}
+
+/* ---------------------------------------------------------------------------- 控件：按压 / 涟漪 / 焦点 / 禁用 / 忙碌 */
+@layer components {
+  /* 涟漪需要定位上下文；放在 components 层，页面上的 absolute / fixed 工具类仍然优先。 */
+  [data-slot="button"]:is([data-variant="default"], [data-variant="destructive"]) {
+    position: relative;
+  }
+}
+:is(
+    [data-slot="button"],
+    [data-slot="toggle"],
+    [data-slot="toggle-group-item"],
+    [data-slot="select-trigger"],
+    [data-slot="date-picker-trigger"],
+    [data-slot="date-range-picker-trigger"],
+    .ys-subnav-btn
+  ) {
+  transition-property: color, background-color, border-color, box-shadow, opacity, scale, filter;
+  transition-duration: var(--dur-micro);
+  transition-timing-function: var(--ease-standard);
+}
+:is([data-slot="button"], [data-slot="toggle"], [data-slot="toggle-group-item"], .ys-subnav-btn):active:not(
+    :disabled,
+    [aria-disabled="true"],
+    [aria-haspopup]
+  ) {
+  scale: var(--press-scale);
+  transition-duration: var(--dur-press);
+}
+[data-slot="button"]:is([data-size^="icon"]):active:not(:disabled, [aria-disabled="true"], [aria-haspopup]) {
+  scale: var(--press-scale-icon);
+}
+.w-full[data-slot="button"]:active:not(:disabled, [aria-disabled="true"]) {
+  scale: var(--press-scale-wide);
+}
+[data-slot="button"]:is([data-variant="default"], [data-variant="destructive"]):active:not(:disabled, [aria-disabled="true"]) {
+  filter: brightness(0.94);
+}
+
+/* 涟漪：从按下点扩散（键盘触发从中心）；data-ripple 在 a / b 间交替以重启动画，无需强制回流。 */
+@keyframes ys-ripple-a {
+  from {
+    --ripple-r: 0px;
+    opacity: 1;
+  }
+  to {
+    --ripple-r: var(--ripple-max, 160px);
+    opacity: 0;
+  }
+}
+@keyframes ys-ripple-b {
+  from {
+    --ripple-r: 0px;
+    opacity: 1;
+  }
+  to {
+    --ripple-r: var(--ripple-max, 160px);
+    opacity: 0;
+  }
+}
+[data-ripple]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(circle var(--ripple-r) at var(--rx, 50%) var(--ry, 50%), var(--ripple-ink) 0 96%, transparent 100%);
+  opacity: 0;
+}
+[data-ripple="a"]::before {
+  animation: ys-ripple-a var(--dur-ripple) var(--ease-emphasized);
+}
+[data-ripple="b"]::before {
+  animation: ys-ripple-b var(--dur-ripple) var(--ease-emphasized);
+}
+
+/* 焦点：环在出现时从外向内收拢一次（只动 outline-offset，纯绘制、160ms）。 */
+@keyframes ys-focus-settle {
+  from {
+    outline-offset: 6px;
+  }
+}
+:is(.ys-nav-pill, .ys-subnav-btn, .ys-dock-tab, .ys-spatial-command-pill, .today-entry-row):focus-visible {
+  animation: ys-focus-settle var(--dur-micro) var(--ease-emphasized);
+}
+
+/* 禁用：去饱和 + 半透明，不再响应按压 / 涟漪 / 光 */
+[data-slot="button"]:is(:disabled, [aria-disabled="true"]):not([aria-busy="true"]) {
+  filter: saturate(0.35);
+  box-shadow: none;
+}
+
+/* 忙碌：按钮上一道流光自右向左扫过（取代转圈图标）；忙碌时不按禁用态变灰。 */
+@keyframes ys-busy-sweep {
+  from {
+    background-position: 160% 0;
+  }
+  to {
+    background-position: -60% 0;
+  }
+}
+:is(button, [role="button"])[aria-busy="true"] {
+  cursor: progress;
+  background-image: linear-gradient(100deg, transparent 35%, color-mix(in oklab, currentColor 16%, transparent) 50%, transparent 65%);
+  background-size: 250% 100%;
+  background-repeat: no-repeat;
+  animation: ys-busy-sweep 1.15s linear infinite;
+}
+[data-slot="button"][aria-busy="true"]:disabled {
+  opacity: 0.86;
+}
+
+/* 开关：拇指用真弹簧落位 */
+[data-slot="switch-thumb"] {
+  transition:
+    translate var(--dur-tween) var(--ease-spring-snap),
+    background-color var(--dur-micro) var(--ease-standard);
+}
+
+/* 输入：边框与焦点环渐入；校验失败时轻推一次（2px，不弹跳） */
+:is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]) {
+  transition-property: color, background-color, border-color, box-shadow, opacity;
+  transition-duration: var(--dur-micro);
+  transition-timing-function: var(--ease-standard);
+}
+@keyframes ys-field-nudge {
+  30% {
+    translate: -2px 0;
+  }
+  65% {
+    translate: 1.5px 0;
+  }
+}
+:is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"])[aria-invalid="true"] {
+  animation: ys-field-nudge 280ms var(--ease-standard);
+}
+
+/* 菜单 / 选项：高亮底色快速淡入，按下加深 */
+:is(
+    [data-slot="dropdown-menu-item"],
+    [data-slot="dropdown-menu-checkbox-item"],
+    [data-slot="dropdown-menu-radio-item"],
+    [data-slot="dropdown-menu-sub-trigger"],
+    [data-slot="select-item"],
+    [data-slot="command-item"]
+  ) {
+  transition:
+    background-color var(--dur-press) var(--ease-standard),
+    color var(--dur-press) var(--ease-standard);
+}
+:is(
+    [data-slot="dropdown-menu-item"],
+    [data-slot="dropdown-menu-checkbox-item"],
+    [data-slot="dropdown-menu-radio-item"],
+    [data-slot="select-item"],
+    [data-slot="command-item"]
+  ):active {
+  background-color: color-mix(in oklab, var(--accent) 100%, var(--foreground) 6%);
+}
+
+/* ---------------------------------------------------------------------------- 浮层：按层级的时长阶梯 */
+/* tw-animate-css 的 animate-in / animate-out 优先读 --tw-animation-duration，这里统一接管时长与曲线；
+ * 入场用 emphasized 减速落位，退场用加速曲线、约 0.6 倍时长离开。方向（slide-in-from-*）仍由组件按 side 决定。 */
+[data-slot="tooltip-content"] {
+  --tw-animation-duration: var(--dur-overlay-xs);
+  --tw-ease: var(--ease-emphasized);
+}
+[data-slot="tooltip-content"][data-state="closed"] {
+  --tw-animation-duration: var(--dur-exit-xs);
+  --tw-ease: var(--ease-exit);
+}
+:is(
+    [data-slot="dropdown-menu-content"],
+    [data-slot="dropdown-menu-sub-content"],
+    [data-slot="select-content"],
+    [data-slot="popover-content"],
+    [data-slot="account-select-popover"],
+    [data-slot="date-picker-content"],
+    [data-slot="date-range-picker-content"]
+  ) {
+  --tw-animation-duration: var(--dur-overlay-sm);
+  --tw-ease: var(--ease-emphasized);
+}
+:is(
+    [data-slot="dropdown-menu-content"],
+    [data-slot="dropdown-menu-sub-content"],
+    [data-slot="select-content"],
+    [data-slot="popover-content"],
+    [data-slot="account-select-popover"],
+    [data-slot="date-picker-content"],
+    [data-slot="date-range-picker-content"]
+  )[data-state="closed"] {
+  --tw-animation-duration: var(--dur-exit-sm);
+  --tw-ease: var(--ease-exit);
+}
+:is([data-slot="dialog-overlay"], [data-slot="sheet-overlay"], [data-slot="drawer-overlay"]) {
+  --tw-animation-duration: var(--dur-overlay-md);
+  --tw-ease: var(--ease-standard);
+}
+:is([data-slot="dialog-overlay"], [data-slot="sheet-overlay"], [data-slot="drawer-overlay"])[data-state="closed"] {
+  --tw-animation-duration: var(--dur-exit-md);
+  --tw-ease: var(--ease-exit);
+}
+:is([data-slot="dialog-content"], [data-slot="sheet-content"][data-floating="true"]) {
+  --tw-animation-duration: var(--dur-overlay-md);
+  --tw-ease: var(--ease-emphasized);
+  --tw-enter-translate-y: 6px;
+}
+:is([data-slot="dialog-content"], [data-slot="sheet-content"][data-floating="true"])[data-state="closed"] {
+  --tw-animation-duration: var(--dur-exit-md);
+  --tw-ease: var(--ease-exit);
+  --tw-exit-translate-y: 4px;
+}
+[data-slot="sheet-content"]:not([data-floating="true"]) {
+  --tw-animation-duration: var(--dur-overlay-lg);
+  --tw-ease: var(--ease-emphasized);
+}
+[data-slot="sheet-content"]:not([data-floating="true"])[data-state="closed"] {
+  --tw-animation-duration: var(--dur-exit-lg);
+  --tw-ease: var(--ease-exit);
+}
+
+/* ---------------------------------------------------------------------------- 状态：加载 / 空 / 错误 / 成功 */
+/* 加载：骨架屏一道流光（合成层 translate），同批骨架同时起跑，读起来是一整片在加载。 */
+@layer components {
+  [data-slot="skeleton"] {
+    position: relative;
+    overflow: hidden;
+  }
+}
+@keyframes ys-skeleton-sheen {
+  to {
+    translate: 100% 0;
+  }
+}
+[data-slot="skeleton"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  translate: -100% 0;
+  pointer-events: none;
+  background-image: linear-gradient(90deg, transparent, var(--skeleton-shine), transparent);
+  animation: ys-skeleton-sheen 1.5s var(--ease-standard) infinite;
+}
+/* 整页骨架：120ms 后才淡入，快速加载时不闪一下 */
+@keyframes ys-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.ys-page-skeleton {
+  animation: ys-fade-in var(--dur-enter) var(--ease-standard) 120ms both;
+}
+
+/* 空态：图标、标题、说明、操作依次浮现 */
+.ys-empty > * {
+  animation: ys-enter-rise var(--dur-enter) var(--ease-emphasized) both;
+}
+.ys-empty > :nth-child(2) {
+  animation-delay: 50ms;
+}
+.ys-empty > :nth-child(3) {
+  animation-delay: 90ms;
+}
+.ys-empty > :nth-child(n + 4) {
+  animation-delay: 130ms;
+}
+
+/* 错误：落下后左右定格一次（≤ 3px，不弹跳） */
+@keyframes ys-alert-settle {
+  0% {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+  45% {
+    opacity: 1;
+    translate: 2.5px 0;
+  }
+  72% {
+    translate: -1.5px 0;
+  }
+  100% {
+    translate: 0 0;
+  }
+}
+.ys-alert-in,
+.ys-notice[data-tone="negative"][role="alert"] {
+  animation: ys-alert-settle 360ms var(--ease-emphasized) both;
+}
+
+/* 成功：上浮落定 + 正向色描边环收拢一次；图标先缩后定 */
+@keyframes ys-success-ring {
+  from {
+    outline: 2px solid color-mix(in oklab, var(--state-positive) 45%, transparent);
+    outline-offset: 0;
+  }
+  to {
+    outline: 2px solid transparent;
+    outline-offset: 4px;
+  }
+}
+@keyframes ys-success-icon {
+  from {
+    scale: 0.6;
+    opacity: 0;
+  }
+}
+.ys-feedback-success {
+  animation:
+    ys-enter-rise var(--dur-enter) var(--ease-emphasized) both,
+    ys-success-ring 640ms var(--ease-standard) 80ms;
+}
+.ys-feedback-success > :first-child > svg:first-child,
+.ys-feedback-success > svg:first-child {
+  animation: ys-success-icon var(--dur-tween) var(--ease-spring-pop) 60ms both;
+}
+
+/* ---------------------------------------------------------------------------- 触屏 */
+/* iOS 需要文档上有 touchstart 监听才会触发 :active（desk-light.ts 已注册被动监听）。 */
+@media (hover: none) {
+  .ys-nav-pill:active,
+  .ys-dock-tab:active {
+    background-color: color-mix(in oklab, var(--foreground) 6%, transparent);
+  }
+}
+
+/* ---------------------------------------------------------------------------- 档位回退 */
+html[data-motion="reduced"] [data-light-fill]::before,
+html[data-motion="reduced"] [data-light]::after {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="skeleton"]::after {
+    animation: none;
+    opacity: 0;
+  }
+  :is(button, [role="button"])[aria-busy="true"] {
+    animation: none;
+    background-image: none;
+  }
+}
+html[data-motion="reduced"] [data-slot="skeleton"]::after {
+  animation: none;
+  opacity: 0;
+}

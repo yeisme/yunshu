@@ -76,6 +76,7 @@ var (
 	v21Objects = createdObjectNames(schemaV21)
 	v22Objects = createdObjectNames(schemaV22 + "\n" + migrationV22)
 	v23Objects = createdObjectNames(schemaV23 + "\n" + migrationV23)
+	v24Objects = createdObjectNames(schemaV24 + "\n" + migrationV24)
 )
 
 type schemaStep struct {
@@ -162,6 +163,7 @@ var postAppSchemaSteps = []schemaStep{
 	},
 	{version: 22, ddl: schemaV22 + "\n" + migrationV22, objects: v22Objects},
 	{version: 23, ddl: schemaV23 + "\n" + migrationV23, objects: v23Objects},
+	{version: 24, ddl: schemaV24 + "\n" + migrationV24, objects: v24Objects},
 }
 
 func stepForVersion(version int) (schemaStep, bool) {

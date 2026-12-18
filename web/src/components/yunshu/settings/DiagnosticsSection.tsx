@@ -235,7 +235,7 @@ export function DiagnosticsSection({ onAnnounce }: { onAnnounce?: (msg: string) 
                 <button
                   type="button"
                   onClick={() => void handleCopyPath()}
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-muted hover:text-foreground"
                 >
                   {copiedPath ? <Check className="size-3 text-positive" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
                   {copiedPath ? "已复制" : "复制路径"}
@@ -254,7 +254,7 @@ export function DiagnosticsSection({ onAnnounce }: { onAnnounce?: (msg: string) 
                       aria-pressed={active}
                       onClick={() => void handleToggleDebug(lvl)}
                       className={cn(
-                        "rounded-sm px-2 py-0.5 font-mono text-[11px] font-medium transition-colors",
+                        "rounded-sm px-2 py-0.5 font-mono text-2xs font-medium transition-colors",
                         active ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
                       )}
                     >
@@ -296,7 +296,7 @@ export function DiagnosticsSection({ onAnnounce }: { onAnnounce?: (msg: string) 
                   aria-pressed={levelFilter === lvl}
                   onClick={() => setLevelFilter(lvl)}
                   className={cn(
-                    "rounded-sm px-2 py-0.5 text-[11px] font-medium transition-colors",
+                    "rounded-sm px-2 py-0.5 text-2xs font-medium transition-colors",
                     levelFilter === lvl ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -346,7 +346,7 @@ export function DiagnosticsSection({ onAnnounce }: { onAnnounce?: (msg: string) 
                       onClick={() => setSelectedKey(open ? null : item.key)}
                       className="flex min-h-9 w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-muted/40"
                     >
-                      <span className="num shrink-0 text-[11px] text-muted-foreground">{timeHM(item.ts)}</span>
+                      <span className="num shrink-0 text-2xs text-muted-foreground">{timeHM(item.ts)}</span>
                       <span className={cn("shrink-0 rounded border px-1.5 py-0 text-[10px] font-medium", badgeCls)}>
                         {item.level}
                       </span>
@@ -355,11 +355,11 @@ export function DiagnosticsSection({ onAnnounce }: { onAnnounce?: (msg: string) 
                       </span>
                       <span className="min-w-0 flex-1 truncate font-sans text-xs text-foreground">{item.msg}</span>
                       {item.duration_ms != null && (
-                        <span className="num shrink-0 text-[11px] text-muted-foreground">{item.duration_ms}ms</span>
+                        <span className="num shrink-0 text-2xs text-muted-foreground">{item.duration_ms}ms</span>
                       )}
                     </button>
                     {open && (
-                      <pre className="overflow-x-auto border-t border-border/60 bg-muted/20 p-2.5 text-[11px] leading-relaxed text-muted-foreground">
+                      <pre className="overflow-x-auto border-t border-border/60 bg-muted/20 p-2.5 text-2xs leading-relaxed text-muted-foreground">
                         {JSON.stringify(
                           {
                             ts: item.ts,

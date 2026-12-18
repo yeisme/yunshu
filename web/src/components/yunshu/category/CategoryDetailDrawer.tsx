@@ -1,24 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  Activity,
-  BarChart3,
-  CalendarDays,
-  ChevronRight,
-  Layers,
-  PenLine,
-  Plus,
-  ReceiptText,
-  Scale,
-  SlidersHorizontal,
-  Store,
-  Wallet,
-} from "lucide-react";
+import { ChevronRight, PenLine, Plus } from "lucide-react";
 import type { EntryRow, Source } from "@/mygo";
 import {
   CATEGORY_GROUP_LABEL,
   CATEGORY_KIND_LABEL,
   type ManagedCategory,
 } from "@/lib/categories";
+import { resolveCategoryTokens } from "@/lib/category-palette";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import {
   deriveCategoryDrilldownAnalytics,
@@ -28,15 +16,10 @@ import {
 import { mmdd, money, moneyCompact, moneyLabel, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { ChartDetailSheet, type ChartDetailCollectorProps } from "@/components/yunshu/ChartDetailSheet";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
-import {
-  SidebarMetricStrip,
-  SidebarSignalList,
-  type SidebarMetricItem,
-} from "@/components/yunshu/sidebar/SidebarAnalyticsWidgets";
 
 export interface CategoryDetailDrawerProps {
   categoryId: string | null;
@@ -52,13 +35,37 @@ export interface CategoryDetailDrawerProps {
   onEditCategory?: (category: ManagedCategory) => void;
 }
 
+type StripMetricTone = "default" | "positive" | "negative" | "warning" | "muted";
+
+interface FlatStripMetric {
+  id: string;
+  label: string;
+  value: string;
+  sublabel?: string;
+  tone?: StripMetricTone;
+}
+
+const STRIP_TONE_CLASS: Record<StripMetricTone, string> = {
+  default: "text-foreground",
+  positive: "text-positive",
+  negative: "text-negative",
+  warning: "text-warning",
+  muted: "text-muted-foreground",
+};
+
+const SIGNAL_DOT_CLASS: Record<"warning" | "positive" | "info" | "neutral", string> = {
+  warning: "bg-warning",
+  positive: "bg-positive",
+  info: "bg-info",
+  neutral: "bg-muted-foreground",
+};
+
 /**
- * 分类深度分析右侧抽屉（严格遵循 LAYOUT-SYSTEM-V1 size="md" = 448px）：
- * - 3 格核心指标条（总额+环比 / 笔数+均价 / 排名+最大单笔）
- * - 确定性事实信号列表
- * - 6–12 个月趋势微图（纯 SVG + CSS 变量 + 缺口斜线 + 月均虚线）
- * - 分类内 Top 5 商户分布条
- * - 星期分布微条 + 近期流水清单（点按直接切入单笔 EntryDetailDrawer）
+ * 分类深度分析右侧抽屉（UI-SYSTEM-V3 器物标本卡 + 发丝线台面分组，size="md" = 448px）：
+ * - 顶部 3D 翻面棉质标本卡展示主金额、占比与排名；背面瓷面规格表展示口径版本、统计范围、笔数与来源覆盖
+ * - 发丝线三栏平铺指标条（零卡片套卡片、零装饰微图标，数字即主角）
+ * - 仅在存在真实异常/待处理/显著集中时显示克制的事实提示，无「结构平稳」类填充横幅
+ * - 多月趋势微图、月度上限、Top 5 商户、一周分布与近期流水统一用发丝线分隔
  */
 export function CategoryDetailDrawer({
   categoryId,
@@ -87,58 +94,130 @@ export function CategoryDetailDrawer({
   }, [categoryId, suite, rows, categories, sources, asOf, loadedFrom]);
 
   const managed = useMemo(
-    () => (categoryId && categoryId !== UNCATEGORIZED_ID ? categories.find((c) => c.category_id === categoryId) ?? null : null),
+    () =>
+      categoryId && categoryId !== UNCATEGORIZED_ID
+        ? categories.find((c) => c.category_id === categoryId) ?? null
+        : null,
     [categoryId, categories],
   );
 
-  const metricItems = useMemo<SidebarMetricItem[]>(() => {
+  const isUncat = categoryId === UNCATEGORIZED_ID;
+  const categoryTokens = useMemo(
+    () => resolveCategoryTokens(categoryId, analytics?.iconKey),
+    [categoryId, analytics?.iconKey],
+  );
+
+  const coveredMonthCount = useMemo(
+    () => analytics?.monthlySeries.filter((m) => m.covered).length ?? 0,
+    [analytics],
+  );
+
+  const activeSourceCount = useMemo(
+    () => sources.filter((s) => s.status !== "disabled" && s.coverage_start != null).length,
+    [sources],
+  );
+
+  const stripMetrics = useMemo<FlatStripMetric[]>(() => {
     if (!analytics) return [];
-    const deltaText =
+    const deltaValue =
       analytics.deltaRatio != null
         ? percent(analytics.deltaRatio, 1, true)
         : analytics.deltaMinor != null
           ? analytics.deltaMinor === 0
             ? "持平"
             : money(analytics.deltaMinor, suite.currency, { whole: true, sign: true })
-          : "无上期对照";
+          : "—";
+
+    const deltaTone: StripMetricTone =
+      analytics.deltaMinor == null
+        ? "muted"
+        : analytics.deltaMinor > 0
+          ? "warning"
+          : analytics.deltaMinor < 0
+            ? "positive"
+            : "muted";
 
     return [
       {
-        id: "cat-total",
-        icon: Wallet,
-        label: "区间已确认",
-        value: analytics.amountMinor > 0 ? moneyCompact(analytics.amountMinor) : "—",
-        sublabel: `占总额 ${percent(analytics.share, 1)}`,
-      },
-      {
         id: "cat-avg",
-        icon: Scale,
-        label: "均价与环比",
+        label: "单笔均价",
         value: analytics.avgTicketMinor != null ? moneyCompact(analytics.avgTicketMinor) : "—",
-        sublabel: deltaText,
-        sublabelTone:
-          analytics.deltaMinor == null
-            ? "muted"
-            : analytics.deltaMinor > 0
-              ? "warning"
-              : analytics.deltaMinor < 0
-                ? "positive"
-                : "muted",
-      },
-      {
-        id: "cat-rank",
-        icon: BarChart3,
-        label: "区间排名",
-        value: analytics.rank != null ? `第 ${analytics.rank} 位` : "—",
         sublabel:
           analytics.maxEntry != null
             ? `最大 ${moneyCompact(analytics.maxEntry.amount_minor)}`
             : `${analytics.entryCount} 笔`,
       },
+      {
+        id: "cat-monthly-avg",
+        label: "覆盖月均",
+        value: analytics.monthlyAvgMinor != null ? moneyCompact(analytics.monthlyAvgMinor) : "—",
+        sublabel: `${coveredMonthCount}/${analytics.monthlySeries.length} 月覆盖`,
+      },
+      {
+        id: "cat-delta",
+        label: "较上期",
+        value: deltaValue,
+        tone: deltaTone,
+        sublabel:
+          analytics.prevMinor != null
+            ? `上期 ${moneyCompact(analytics.prevMinor)}`
+            : "无上期对照",
+      },
     ];
-  }, [analytics, suite.currency]);
+  }, [analytics, coveredMonthCount, suite.currency]);
 
-  const isUncat = categoryId === UNCATEGORIZED_ID;
+  const collectorProps = useMemo<ChartDetailCollectorProps | undefined>(() => {
+    if (!analytics) return undefined;
+    const kindLabel = CATEGORY_KIND_LABEL[analytics.kind];
+    const kicker =
+      analytics.rank != null
+        ? `${kindLabel} · 排名 #${analytics.rank}`
+        : `${kindLabel} · ${isUncat ? "待归类项" : analytics.isSystem ? "系统分类" : "自定义分类"}`;
+
+    const primaryValue =
+      analytics.amountMinor > 0 ? money(analytics.amountMinor, suite.currency) : "—";
+
+    const primarySubParts = [
+      analytics.share != null ? `占总额 ${percent(analytics.share, 1)}` : null,
+      `${analytics.entryCount} 笔已确认`,
+      analytics.pendingCount > 0 ? `另 ${analytics.pendingCount} 笔待确认` : null,
+    ].filter(Boolean);
+
+    const coverageText =
+      activeSourceCount > 0
+        ? `${coveredMonthCount}/${analytics.monthlySeries.length} 月 · ${activeSourceCount} 个来源`
+        : `${coveredMonthCount}/${analytics.monthlySeries.length} 月覆盖`;
+
+    return {
+      kicker,
+      title: analytics.name,
+      primaryValue,
+      primarySub: primarySubParts.join(" · "),
+      backSpecs: [
+        { label: "口径版本", value: `第 ${analytics.revision} 版 · 仅已确认` },
+        { label: "统计范围", value: `${suite.from} 至 ${suite.to}`, mono: true },
+        {
+          label: "已确认笔数",
+          value:
+            analytics.pendingCount > 0
+              ? `${analytics.entryCount} 笔 · ${analytics.pendingCount} 笔待确认`
+              : `${analytics.entryCount} 笔`,
+        },
+        { label: "来源覆盖", value: coverageText },
+      ],
+    };
+  }, [analytics, activeSourceCount, coveredMonthCount, isUncat, suite.currency, suite.from, suite.to]);
+
+  const headerSubtitle = useMemo(() => {
+    if (!analytics) return undefined;
+    const parts = [
+      CATEGORY_KIND_LABEL[analytics.kind],
+      analytics.isSystem ? "系统内置" : isUncat ? "待归类项" : "自定义",
+      analytics.groupTag ? CATEGORY_GROUP_LABEL[analytics.groupTag] : null,
+      analytics.status === "archived" ? "已归档" : null,
+    ].filter(Boolean);
+    return parts.join(" · ");
+  }, [analytics, isUncat]);
 
   const actions = analytics ? (
     <div className="flex w-full items-center justify-between gap-2" data-testid="category-drawer-actions">
@@ -184,16 +263,12 @@ export function CategoryDetailDrawer({
       onClose={onClose}
       size="md"
       headerLeading={<CategoryIconBadge categoryId={categoryId} iconKey={analytics?.iconKey} size="lg" />}
-      title={analytics ? `分类分析 · ${analytics.name}` : "分类分析"}
-      subtitle={
-        analytics
-          ? `${CATEGORY_KIND_LABEL[analytics.kind]} · ${analytics.isSystem ? "系统内置" : isUncat ? "待归类项" : "自定义分类"}${analytics.groupTag ? ` · ${CATEGORY_GROUP_LABEL[analytics.groupTag]}` : ""}${analytics.status === "archived" ? "（已归档）" : ""} · ${analytics.rangeLabel}`
-          : undefined
-      }
+      heroWashColor={categoryTokens.color}
+      collector={collectorProps}
+      title={analytics ? analytics.name : "分类分析"}
+      subtitle={headerSubtitle}
       evidenceSummary={
-        analytics
-          ? `口径核验 · 第 ${analytics.revision} 版 · 只算已确认`
-          : undefined
+        analytics ? `口径核验 · 第 ${analytics.revision} 版 · 只算已确认` : undefined
       }
       evidence={
         analytics ? (
@@ -212,23 +287,74 @@ export function CategoryDetailDrawer({
       actions={actions}
     >
       {analytics && (
-        <div className="flex flex-col gap-4" data-testid="category-detail-body">
-          {/* 1. 3 格核心指标 */}
-          <SidebarMetricStrip items={metricItems} ariaLabel="分类核心指标摘要" />
+        <div className="flex flex-col gap-5" data-testid="category-detail-body">
+          {/* 1. 安静发丝线平铺指标条（零外框、零微图标，数字即主角） */}
+          <div
+            role="group"
+            aria-label="分类核心指标摘要"
+            data-testid="category-metric-strip"
+            className="grid grid-cols-3 divide-x divide-border-hairline border-y border-border-hairline py-3"
+          >
+            {stripMetrics.map((metric, idx) => (
+              <div
+                key={metric.id}
+                className={cn(
+                  "flex min-w-0 flex-col gap-0.5",
+                  idx > 0 && "pl-3",
+                  idx < stripMetrics.length - 1 && "pr-3",
+                )}
+              >
+                <span className="truncate text-2xs leading-4 text-muted-foreground">
+                  {metric.label}
+                </span>
+                <span
+                  className={cn(
+                    "num truncate text-base leading-snug font-semibold tracking-tight",
+                    STRIP_TONE_CLASS[metric.tone ?? "default"],
+                  )}
+                  title={metric.value}
+                >
+                  {metric.value}
+                </span>
+                {metric.sublabel ? (
+                  <span
+                    className="num truncate text-2xs leading-4 text-muted-foreground"
+                    title={metric.sublabel}
+                  >
+                    {metric.sublabel}
+                  </span>
+                ) : null}
+              </div>
+            ))}
+          </div>
 
-          {/* 2. 确定性事实信号 */}
+          {/* 2. 确定性事实提示（仅在存在真实异常/待处理时显示，发丝线克制排版） */}
           {analytics.signals.length > 0 && (
-            <SidebarSignalList
-              signals={analytics.signals.map((s) => ({
-                ...s,
-                icon:
-                  s.tone === "warning"
-                    ? "trending-up"
-                    : s.tone === "positive"
-                      ? "check"
-                      : "store",
-              }))}
-            />
+            <ul
+              aria-label="核对信号"
+              data-testid="category-fact-signals"
+              className="divide-y divide-border-hairline border-b border-border-hairline pb-1"
+            >
+              {analytics.signals.map((signal) => (
+                <li key={signal.id} className="flex items-start gap-2.5 py-2 first:pt-0">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "mt-1.5 inline-block size-1.5 shrink-0 rounded-full",
+                      SIGNAL_DOT_CLASS[signal.tone],
+                    )}
+                  />
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="text-xs leading-4 font-medium text-foreground">
+                      {signal.title}
+                    </span>
+                    <span className="num text-2xs leading-4 text-muted-foreground">
+                      {signal.detail}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
 
           {/* 3. 多月趋势微图（纯 SVG + CSS 变量 + 避让均值线胶囊标签 + 交互选月） */}
@@ -238,14 +364,11 @@ export function CategoryDetailDrawer({
             currency={suite.currency}
           />
 
-          {/* 3.5 月度参考上限进度（仅当已设置上限或属于可配置分类时显示） */}
+          {/* 3.5 月度参考上限进度 */}
           {!isUncat && (
-            <div className="rounded-lg border border-border bg-muted/20 p-3.5" data-testid="drawer-budget-box">
+            <div className="border-t border-border-hairline pt-4" data-testid="drawer-budget-box">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                  <SlidersHorizontal className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                  本月参考上限
-                </h3>
+                <h3 className="text-xs font-medium text-foreground">本月参考上限</h3>
                 {managed && onEditCategory && (
                   <button
                     type="button"
@@ -253,14 +376,14 @@ export function CategoryDetailDrawer({
                       onClose();
                       onEditCategory(managed);
                     }}
-                    className="text-[11px] font-medium text-info-text hover:underline"
+                    className="text-2xs font-medium text-info-text hover:underline focus-visible:rounded focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                   >
                     {analytics.monthlyBudgetMinor != null ? "调整上限" : "去设置上限"}
                   </button>
                 )}
               </div>
               {analytics.monthlyBudgetMinor != null ? (
-                <div className="mt-2 flex flex-col gap-1.5">
+                <div className="mt-2.5 flex flex-col gap-1.5">
                   <div className="num flex items-baseline justify-between gap-2 text-xs">
                     <span className="font-medium text-foreground">
                       本月已确认 {money(analytics.currentMonthMinor, suite.currency)}
@@ -275,10 +398,11 @@ export function CategoryDetailDrawer({
                             : "text-muted-foreground",
                       )}
                     >
-                      上限 {money(analytics.monthlyBudgetMinor, suite.currency)}（{percent(analytics.budgetUsageRatio, 0)}）
+                      上限 {money(analytics.monthlyBudgetMinor, suite.currency)}（
+                      {percent(analytics.budgetUsageRatio, 0)}）
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
                     <div
                       className="h-full rounded-full"
                       style={{
@@ -295,40 +419,44 @@ export function CategoryDetailDrawer({
                 </div>
               ) : (
                 <p className="mt-1.5 text-xs text-muted-foreground">
-                  尚未设置月度上限（显示 —）。配置后将在走势与稳定性视图中标出月度上限线。
+                  尚未设置月度上限（显示 —）。配置后将在走势图中标出上限线。
                 </p>
               )}
             </div>
           )}
 
           {/* 4. 该分类 Top 5 商户分布 */}
-          <div className="rounded-lg border border-border bg-muted/20 p-3.5">
+          <div className="border-t border-border-hairline pt-4">
             <div className="mb-2.5 flex items-center justify-between gap-2">
-              <h3 className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                <Store className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                该分类主要商户
-              </h3>
-              <span className="num text-[11px] text-muted-foreground">
+              <h3 className="text-xs font-medium text-foreground">主要商户</h3>
+              <span className="num text-2xs text-muted-foreground">
                 前 {analytics.topMerchants.length} 名
               </span>
             </div>
             {analytics.topMerchants.length === 0 ? (
               <p className="text-xs text-muted-foreground">本区间暂无商户消费记录。</p>
             ) : (
-              <ul className="flex flex-col gap-2">
+              <ul className="flex flex-col gap-2.5">
                 {analytics.topMerchants.map((m, idx) => (
                   <li key={m.merchant} className="flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="flex min-w-0 items-center gap-1.5">
-                        <BrandIcon merchant={m.merchant} categoryId={isUncat ? null : analytics.categoryId} size="sm" decorative />
+                        <BrandIcon
+                          merchant={m.merchant}
+                          categoryId={isUncat ? null : analytics.categoryId}
+                          size="sm"
+                          decorative
+                        />
                         <span className="truncate font-medium text-foreground">{m.merchant}</span>
-                        <span className="num shrink-0 text-[11px] text-muted-foreground">{m.count} 笔</span>
+                        <span className="num shrink-0 text-2xs text-muted-foreground">
+                          {m.count} 笔
+                        </span>
                       </span>
                       <span className="num flex shrink-0 items-baseline gap-1.5">
                         <span className="font-medium text-foreground">
                           {moneyLabel(m.amountMinor, suite.currency)}
                         </span>
-                        <span className="text-[11px] text-muted-foreground">
+                        <span className="text-2xs text-muted-foreground">
                           {percent(m.share, 0)}
                         </span>
                       </span>
@@ -350,22 +478,26 @@ export function CategoryDetailDrawer({
 
           {/* 5. 星期消费节律微条 */}
           {analytics.amountMinor > 0 && (
-            <div className="rounded-lg border border-border bg-muted/20 p-3.5">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <h3 className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                  <CalendarDays className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                  一周分布
-                </h3>
-                <span className="num text-[11px] text-muted-foreground">
+            <div className="border-t border-border-hairline pt-4">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <h3 className="text-xs font-medium text-foreground">一周分布</h3>
+                <span className="num text-2xs text-muted-foreground">
                   周末占比 {percent(analytics.weekendRatio, 0)}
                 </span>
               </div>
-              <div className="grid grid-cols-7 gap-1.5" role="img" aria-label={`一周分布，周末占比 ${percent(analytics.weekendRatio, 0)}`}>
+              <div
+                className="grid grid-cols-7 gap-1.5"
+                role="img"
+                aria-label={`一周分布，周末占比 ${percent(analytics.weekendRatio, 0)}`}
+              >
                 {analytics.weekdayShares.map((w, idx) => {
                   const pct = Math.max(w.amountMinor > 0 ? 14 : 0, Math.round(w.ratio * 100));
                   return (
                     <div key={w.label} className="flex flex-col items-center gap-1">
-                      <div className="flex h-12 w-full items-end rounded bg-muted/60 p-0.5" aria-hidden="true">
+                      <div
+                        className="flex h-12 w-full items-end rounded-sm bg-muted/60 p-0.5"
+                        aria-hidden="true"
+                      >
                         {pct > 0 && (
                           <div
                             className="w-full rounded-sm"
@@ -376,7 +508,9 @@ export function CategoryDetailDrawer({
                           />
                         )}
                       </div>
-                      <span className="text-[11px] text-muted-foreground">{w.label.replace("周", "")}</span>
+                      <span className="text-2xs text-muted-foreground">
+                        {w.label.replace("周", "")}
+                      </span>
                     </div>
                   );
                 })}
@@ -385,28 +519,30 @@ export function CategoryDetailDrawer({
           )}
 
           {/* 6. 近期流水列表 */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                <ReceiptText className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+          <div className="border-t border-border-hairline pt-4">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h3 className="text-xs font-medium text-foreground">
                 区间内流水（最近 {analytics.recentEntries.length} 笔）
               </h3>
-              <span className="text-[11px] text-muted-foreground">点按查看单笔详情</span>
+              <span className="text-2xs text-muted-foreground">点按查看单笔</span>
             </div>
             {analytics.recentEntries.length === 0 ? (
-              <p className="rounded-lg border border-border bg-muted/20 p-3.5 text-xs text-muted-foreground">
-                本区间内暂无该分类记录。
-              </p>
+              <p className="py-2 text-xs text-muted-foreground">本区间内暂无该分类记录。</p>
             ) : (
-              <ul className="divide-y divide-border rounded-lg border border-border">
+              <ul className="divide-y divide-border-hairline border-y border-border-hairline">
                 {analytics.recentEntries.map((row) => (
                   <li key={row.entry_id}>
                     <button
                       type="button"
                       onClick={() => onSelectEntry(row)}
-                      className="flex min-h-11 w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-muted/50"
+                      className="flex min-h-11 w-full items-center gap-2.5 px-1.5 py-2 text-left transition-colors hover:bg-muted/45 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                     >
-                      <BrandIcon merchant={row.merchant_name} categoryId={row.category_id} size="sm" decorative />
+                      <BrandIcon
+                        merchant={row.merchant_name}
+                        categoryId={row.category_id}
+                        size="sm"
+                        decorative
+                      />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium text-foreground">
                           {row.merchant_name ?? "未知商户"}
@@ -429,7 +565,10 @@ export function CategoryDetailDrawer({
                         struck={row.status === "excluded" || row.status === "voided"}
                         className="text-sm font-medium"
                       />
-                      <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <ChevronRight
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
                     </button>
                   </li>
                 ))}
@@ -447,7 +586,13 @@ function CategoryMonthlySparkChart({
   avgMinor,
   currency,
 }: {
-  series: Array<{ month: string; label: string; covered: boolean; amountMinor: number | null; entryCount: number }>;
+  series: Array<{
+    month: string;
+    label: string;
+    covered: boolean;
+    amountMinor: number | null;
+    entryCount: number;
+  }>;
   avgMinor: number | null;
   currency: string;
 }) {
@@ -467,11 +612,7 @@ function CategoryMonthlySparkChart({
   const activeIdx = Math.min(series.length - 1, Math.max(0, focusedIdx));
   const activePoint = series[activeIdx] ?? null;
 
-  const maxMinor = Math.max(
-    100,
-    ...series.map((s) => s.amountMinor ?? 0),
-    avgMinor ?? 0,
-  );
+  const maxMinor = Math.max(100, ...series.map((s) => s.amountMinor ?? 0), avgMinor ?? 0);
   const viewW = 360;
   const viewH = 112;
   const padX = 12;
@@ -500,7 +641,6 @@ function CategoryMonthlySparkChart({
     const barH = Math.max(4, Math.round((amt / maxMinor) * plotH));
     const barTopY = baselineY - barH;
 
-    // 默认放在柱顶上方 5px；若与均值虚线 avgY 垂直碰撞，则自动抬升到均值线上方清晰留白处
     let pillBottomY = barTopY - 5;
     let pillTopY = pillBottomY - pillH;
     let needsLeader = false;
@@ -514,7 +654,6 @@ function CategoryMonthlySparkChart({
           pillTopY = pillBottomY - pillH;
           needsLeader = barTopY - pillBottomY > 8;
         } else {
-          // 均值线接近顶边时，向下移至均值线下方安全留白
           pillTopY = avgY + 5;
           pillBottomY = pillTopY + pillH;
         }
@@ -548,13 +687,10 @@ function CategoryMonthlySparkChart({
   const ariaLabel = `分类近 ${series.length} 个月趋势，覆盖月均 ${avgMinor != null ? money(avgMinor, currency) : "未知"}`;
 
   return (
-    <div className="rounded-lg border border-border bg-muted/20 p-3.5" data-testid="drawer-monthly-spark">
+    <div data-testid="drawer-monthly-spark">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-          <Activity className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-          近 {series.length} 个月走势
-        </h3>
-        <div className="num flex items-center gap-2 text-[11px] text-muted-foreground">
+        <h3 className="text-xs font-medium text-foreground">近 {series.length} 个月走势</h3>
+        <div className="num flex items-center gap-2 text-2xs text-muted-foreground">
           {avgMinor != null && (
             <span className="inline-flex items-center gap-1 text-info-text">
               <i
@@ -570,7 +706,7 @@ function CategoryMonthlySparkChart({
       {/* 交互月度读数条：选中任意月即刻显示精确金额、笔数与较月均偏离 */}
       {activePoint && (
         <div
-          className="num mb-1.5 flex items-center justify-between gap-2 text-[11px]"
+          className="num mb-1.5 flex items-center justify-between gap-2 text-2xs"
           aria-live="polite"
         >
           <span className="font-medium text-foreground">
@@ -593,11 +729,32 @@ function CategoryMonthlySparkChart({
           preserveAspectRatio="xMidYMid meet"
         >
           <defs>
-            <pattern id="cat-drawer-gap" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-              <line x1="0" y1="0" x2="0" y2="5" stroke="var(--state-warning)" strokeOpacity={0.55} strokeWidth="1.2" />
+            <pattern
+              id="cat-drawer-gap"
+              width="5"
+              height="5"
+              patternUnits="userSpaceOnUse"
+              patternTransform="rotate(45)"
+            >
+              <line
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="5"
+                stroke="var(--state-warning)"
+                strokeOpacity={0.55}
+                strokeWidth="1.2"
+              />
             </pattern>
           </defs>
-          <line x1={padX} y1={baselineY} x2={viewW - padX} y2={baselineY} stroke="var(--border)" strokeWidth={1} />
+          <line
+            x1={padX}
+            y1={baselineY}
+            x2={viewW - padX}
+            y2={baselineY}
+            stroke="var(--border)"
+            strokeWidth={1}
+          />
           {avgY != null && (
             <line
               x1={padX}
@@ -646,7 +803,6 @@ function CategoryMonthlySparkChart({
             );
           })}
 
-          {/* 焦点金额胶囊（带不透明 card 底色与发丝边 + 避让均值线引导线，永不与虚线重叠） */}
           {activeBadge && (
             <g>
               {activeBadge.needsLeader && (
@@ -685,7 +841,6 @@ function CategoryMonthlySparkChart({
           )}
         </svg>
 
-        {/* 可点击月份刻度按钮（兼顾鼠标悬停与键盘聚焦切月） */}
         <div
           className="grid gap-0.5 px-0.5"
           style={{ gridTemplateColumns: `repeat(${series.length}, minmax(0, 1fr))` }}
@@ -704,9 +859,9 @@ function CategoryMonthlySparkChart({
                 onClick={() => setFocusedIdx(idx)}
                 aria-label={`${s.month}，${s.covered ? money(s.amountMinor, currency) : "未覆盖"}`}
                 className={cn(
-                  "num truncate rounded py-0.5 text-center text-[11px] transition-colors",
+                  "num truncate rounded-sm py-0.5 text-center text-2xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                   selected
-                    ? "bg-card font-semibold text-foreground ring-1 ring-border"
+                    ? "bg-muted font-semibold text-foreground"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -718,8 +873,7 @@ function CategoryMonthlySparkChart({
       </div>
 
       {series.some((s) => !s.covered) && (
-        <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-          <Layers className="size-3 text-warning" aria-hidden="true" />
+        <p className="mt-1.5 text-2xs text-muted-foreground">
           斜线柱表示来源未覆盖月份（不补 0）
         </p>
       )}

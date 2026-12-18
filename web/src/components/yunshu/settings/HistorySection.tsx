@@ -192,7 +192,7 @@ export function HistorySection({ rows, sources, comparison }: { rows: EntryRow[]
             <span
               data-testid="audit-chain-badge"
               className={cn(
-                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-medium",
                 chainReport.valid
                   ? "border-positive/35 bg-positive-bg text-positive"
                   : "border-negative/35 bg-negative-bg text-negative",
@@ -268,7 +268,7 @@ export function HistorySection({ rows, sources, comparison }: { rows: EntryRow[]
             </div>
             <div className="flex items-center gap-2">
               {chainReport?.head_hash && (
-                <span className="num hidden font-mono text-[11px] text-muted-foreground sm:inline" title={chainReport.head_hash}>
+                <span className="num hidden font-mono text-2xs text-muted-foreground sm:inline" title={chainReport.head_hash}>
                   链头 {shortHash(chainReport.head_hash)}
                 </span>
               )}
@@ -289,7 +289,7 @@ export function HistorySection({ rows, sources, comparison }: { rows: EntryRow[]
           {mode === "audit" ? (
             <>
               {isPreview() && (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   当前为浏览器预览快照；真实桌面模式下直读本地 SQLite 不可变 `audit_events` 表。
                 </p>
               )}
@@ -357,14 +357,14 @@ export function HistorySection({ rows, sources, comparison }: { rows: EntryRow[]
                           <span className="flex min-w-0 flex-col gap-0.5">
                             <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-foreground">
                               <span>{actionLabel}</span>
-                              <span className="rounded border border-border bg-muted/60 px-1.5 py-0 text-[11px] font-normal text-muted-foreground">
+                              <span className="rounded border border-border bg-muted/60 px-1.5 py-0 text-2xs font-normal text-muted-foreground">
                                 {epLabel}
                               </span>
-                              <span className="rounded border border-border px-1.5 py-0 font-mono text-[11px] font-normal text-muted-foreground">
+                              <span className="rounded border border-border px-1.5 py-0 font-mono text-2xs font-normal text-muted-foreground">
                                 {ev.permission_used}
                               </span>
                             </span>
-                            <span className="num truncate font-mono text-[11px] text-muted-foreground">
+                            <span className="num truncate font-mono text-2xs text-muted-foreground">
                               {ev.audit_id} · {ev.resource_refs.slice(0, 2).join(", ") || "—"}
                             </span>
                           </span>
@@ -375,7 +375,7 @@ export function HistorySection({ rows, sources, comparison }: { rows: EntryRow[]
                         </button>
                         {isOpen && (
                           <div className="flex flex-col gap-2 border-t border-border/60 bg-muted/20 px-3 py-2.5 text-xs">
-                            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 font-mono text-[11px]">
+                            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 font-mono text-2xs">
                               <dt className="text-muted-foreground">action</dt>
                               <dd className="text-right text-foreground">{ev.action}</dd>
                               <dt className="text-muted-foreground">trace_id</dt>
@@ -396,7 +396,7 @@ export function HistorySection({ rows, sources, comparison }: { rows: EntryRow[]
                               <dd className="truncate text-right text-foreground">{shortHash(ev.event_hash)}</dd>
                             </dl>
                             <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2">
-                              <span className="truncate text-[11px] text-muted-foreground">
+                              <span className="truncate text-2xs text-muted-foreground">
                                 资源：{ev.resource_refs.join(", ") || "无"}
                               </span>
                               <Button type="button" size="xs" variant="ghost" onClick={() => void handleCopyAudit(ev)}>

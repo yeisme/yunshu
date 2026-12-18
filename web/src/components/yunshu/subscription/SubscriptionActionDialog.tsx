@@ -203,7 +203,7 @@ export function SubscriptionActionDialog({
                     )}
                   >
                     <div>立即结束</div>
-                    <div className="mt-0.5 text-[11px] font-normal text-muted-foreground">停止后续预计扣费</div>
+                    <div className="mt-0.5 text-2xs font-normal text-muted-foreground">停止后续预计扣费</div>
                   </button>
                   <button
                     type="button"
@@ -223,7 +223,7 @@ export function SubscriptionActionDialog({
                     )}
                   >
                     <div>周期末结束</div>
-                    <div className="mt-0.5 text-[11px] font-normal text-muted-foreground">已付期内仍有效</div>
+                    <div className="mt-0.5 text-2xs font-normal text-muted-foreground">已付期内仍有效</div>
                   </button>
                 </div>
               </div>

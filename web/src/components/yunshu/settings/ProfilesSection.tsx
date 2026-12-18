@@ -154,7 +154,7 @@ export function ProfilesSection({ onAnnounce }: { onAnnounce?: (msg: string) => 
                   {activeProfile?.name ?? (preview ? "演示账本" : "本地账本")}
                 </h3>
                 {activeProfile && (
-                  <span className="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                  <span className="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary">
                     {profileSharingLabel(activeProfile)}
                   </span>
                 )}
@@ -323,13 +323,13 @@ export function ProfilesSection({ onAnnounce }: { onAnnounce?: (msg: string) => 
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="truncate text-sm font-medium text-foreground">{profile.name}</span>
                         {isActive && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-positive-bg px-2 py-0.5 text-[11px] font-medium text-positive">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-positive-bg px-2 py-0.5 text-2xs font-medium text-positive">
                             <Check className="size-3" aria-hidden="true" />
                             使用中
                           </span>
                         )}
                         {profile.is_default && (
-                          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                          <span className="rounded-full bg-muted px-2 py-0.5 text-2xs text-muted-foreground">
                             默认
                           </span>
                         )}

@@ -74,7 +74,6 @@ export interface PlanningTimelineViewProps {
   asOfYmd: string;
   dataset?: string;
   version?: number;
-  onVisibleBucketsChange?: (bucketIds: readonly TimelineBucketId[]) => void;
 }
 
 function readStoredLayout(): TimelineLayoutMode {
@@ -147,7 +146,6 @@ export function PlanningTimelineContent({
   asOfYmd,
   dataset = "real",
   version = 0,
-  onVisibleBucketsChange,
 }: PlanningTimelineViewProps & { tasksCtrl: ReturnType<typeof useTimelineTasks> }) {
   const safeAsOf = /^\d{4}-\d{2}-\d{2}$/.test(asOfYmd) ? asOfYmd : "2026-12-10";
   const activeMonth = safeAsOf.slice(0, 7);
@@ -237,17 +235,6 @@ export function PlanningTimelineContent({
     () => bucketTimelineNodes(filteredNodes, safeAsOf),
     [filteredNodes, safeAsOf],
   );
-
-  const lastBucketSigRef = useRef<string>("");
-  useEffect(() => {
-    if (!onVisibleBucketsChange) return;
-    const ids = buckets.map((b) => b.id);
-    const sig = ids.join(",");
-    if (sig !== lastBucketSigRef.current) {
-      lastBucketSigRef.current = sig;
-      onVisibleBucketsChange(ids);
-    }
-  }, [buckets, onVisibleBucketsChange]);
 
   // Bounded LIFO Undo Stack for task/subtask completions
   const [undoStack, setUndoStack] = useState<UndoCompletionItem[]>([]);
@@ -656,7 +643,7 @@ export function PlanningTimelineContent({
                   )}
                 >
                   <span>{opt.label}</span>
-                  <span className="num text-[11px] opacity-80">{opt.count}</span>
+                  <span className="num text-2xs opacity-80">{opt.count}</span>
                 </button>
               );
             })}
@@ -726,7 +713,7 @@ export function PlanningTimelineContent({
               <Flag aria-hidden="true" className="size-4 text-primary" />
               <span>新建独立里程碑</span>
             </h3>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-2xs text-muted-foreground">
               写入本地账本
             </span>
           </div>
@@ -875,7 +862,7 @@ export function PlanningTimelineContent({
                       <CalendarClock aria-hidden="true" className="size-3.5 text-primary" />
                     )}
                     <span>{bucket.label}</span>
-                    <span className="num rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    <span className="num rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground">
                       {bucket.nodes.length} 项
                     </span>
                   </div>
@@ -1056,7 +1043,7 @@ function SpineNode({
         )}
       </div>
 
-      <span className="num hidden rounded-full border border-border bg-card px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground md:inline-block">
+      <span className="num hidden rounded-full border border-border bg-card px-1.5 py-0.5 text-2xs font-medium text-muted-foreground md:inline-block">
         {tickText}
       </span>
     </div>
@@ -1099,13 +1086,13 @@ function MilestoneCard({
       {achieved && <RubberStamp label="已达成" size={40} className="pointer-events-none absolute! top-3 right-4" />}
       <div className={cn("flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2.5", achieved && "min-h-10 pr-12")}>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground">
+          <span className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-2xs font-medium text-foreground">
             <ModuleIcon module={node.module} />
             <span>{TIMELINE_MODULE_META[node.module].label}</span>
           </span>
           <span
             className={cn(
-              "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
+              "inline-flex items-center rounded-full px-2 py-0.5 text-2xs font-medium",
               STATUS_BADGE_CLS[node.statusTone],
             )}
           >
@@ -1116,7 +1103,7 @@ function MilestoneCard({
         <button
           type="button"
           onClick={() => navigateToRoute(node.navigateRoute)}
-          className="inline-flex min-h-6 max-md:min-h-9 shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="inline-flex min-h-6 max-md:min-h-9 shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           <span>{ROUTE_LABEL[node.navigateRoute]}</span>
           <ArrowUpRight aria-hidden="true" className="size-3" />
@@ -1143,13 +1130,13 @@ function MilestoneCard({
             </span>
           ) : null}
         </div>
-        <span className="num text-[11px] text-muted-foreground">{dateText}</span>
+        <span className="num text-2xs text-muted-foreground">{dateText}</span>
       </div>
 
       {/* Progress Bar */}
       {node.progressPct != null ? (
         <div className="mt-3 space-y-1">
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+          <div className="flex items-center justify-between text-2xs text-muted-foreground">
             <span>阶段完成度</span>
             <span className="num font-medium text-foreground">{node.progressPct}%</span>
           </div>

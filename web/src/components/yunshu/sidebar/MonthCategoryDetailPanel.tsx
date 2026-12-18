@@ -459,7 +459,7 @@ export function MonthCategoryDetailPanel({
             <YunshuIcon icon={BarChart3} size="xs" plate="tinted" tone="info" decorative />
             近 {detail.recentMonths.length} 月切换
           </span>
-          <span className="num text-[11px] text-muted-foreground">{detail.month}</span>
+          <span className="num text-2xs text-muted-foreground">{detail.month}</span>
         </div>
         <div
           className="flex h-28 items-end gap-1.5 pt-2"
@@ -507,7 +507,7 @@ export function MonthCategoryDetailPanel({
                 </div>
                 <span
                   className={cn(
-                    "num text-[11px] leading-none",
+                    "num text-2xs leading-none",
                     m.isCurrent ? "font-semibold text-primary" : "text-muted-foreground",
                   )}
                 >
@@ -618,10 +618,10 @@ export function MonthCategoryDetailPanel({
                     iconKey={focusedCategory.iconKey}
                     size="sm"
                   />
-                  <span className="mt-1 max-w-14 truncate text-[11px] font-medium text-foreground">
+                  <span className="mt-1 max-w-14 truncate text-2xs font-medium text-foreground">
                     {focusedCategory.name}
                   </span>
-                  <span className="num text-[11px] text-muted-foreground">
+                  <span className="num text-2xs text-muted-foreground">
                     {percent(focusedCategory.share, 0)}
                   </span>
                 </>
@@ -630,7 +630,7 @@ export function MonthCategoryDetailPanel({
           </div>
 
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <span className="text-[11px] font-medium text-muted-foreground">核心构成（前 {Math.min(4, detail.categories.length)} 类）</span>
+            <span className="text-2xs font-medium text-muted-foreground">核心构成（前 {Math.min(4, detail.categories.length)} 类）</span>
             <ul className="flex flex-col gap-1">
               {detail.categories.slice(0, 4).map((cat) => {
                 const isActive = hoveredCategoryId === cat.categoryId;
@@ -650,7 +650,7 @@ export function MonthCategoryDetailPanel({
                         <CategoryIconBadge categoryId={cat.categoryId} iconKey={cat.iconKey} size="xs" />
                         <span className="truncate font-medium text-foreground">{cat.name}</span>
                       </span>
-                      <span className="num shrink-0 text-[11px]">{percent(cat.share, 0)}</span>
+                      <span className="num shrink-0 text-2xs">{percent(cat.share, 0)}</span>
                     </button>
                   </li>
                 );
@@ -671,7 +671,7 @@ export function MonthCategoryDetailPanel({
             <span>分类构成排行（{detail.categories.length} 类）</span>
           </h3>
           {onSelectCategory && (
-            <span className="text-[11px] text-muted-foreground">点按分类看深度分析</span>
+            <span className="text-2xs text-muted-foreground">点按分类看深度分析</span>
           )}
         </div>
         <ul className="divide-y divide-border rounded-xl border border-border bg-card">
@@ -720,14 +720,14 @@ export function MonthCategoryDetailPanel({
                       <CategoryIconBadge categoryId={cat.categoryId} iconKey={cat.iconKey} size="sm" />
                       <span className="truncate text-sm font-medium text-foreground">{cat.name}</span>
                       {cat.count > 0 && (
-                        <span className="num shrink-0 text-[11px] text-muted-foreground">
+                        <span className="num shrink-0 text-2xs text-muted-foreground">
                           {cat.count} 笔
                         </span>
                       )}
                       {deltaText && (
                         <span
                           className={cn(
-                            "num shrink-0 rounded-full border px-1.5 py-0 text-[11px] font-medium",
+                            "num shrink-0 rounded-full border px-1.5 py-0 text-2xs font-medium",
                             deltaToneCls,
                           )}
                         >
@@ -772,7 +772,7 @@ export function MonthCategoryDetailPanel({
               <YunshuIcon icon={Store} size="xs" plate="tinted" tone="accent" decorative />
               <span>本月主要商户</span>
             </h3>
-            <span className="num text-[11px] text-muted-foreground">
+            <span className="num text-2xs text-muted-foreground">
               前 {detail.topMerchants.length} 名
             </span>
           </div>
@@ -793,7 +793,7 @@ export function MonthCategoryDetailPanel({
                     <span className="truncate text-sm font-medium text-foreground">
                       {item.merchant}
                     </span>
-                    <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
                       <CategoryIconBadge
                         categoryId={item.primaryCategoryId}
                         iconKey={item.primaryIconKey}

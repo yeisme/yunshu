@@ -422,7 +422,7 @@ export function ImportWizardDialog({
                 >
                   <span
                     className={cn(
-                      "num grid size-5 place-items-center rounded-full border text-[11px]",
+                      "num grid size-5 place-items-center rounded-full border text-2xs",
                       active && "border-info bg-info-bg text-info-text",
                       completed && "border-positive/40 bg-positive-bg text-positive",
                     )}

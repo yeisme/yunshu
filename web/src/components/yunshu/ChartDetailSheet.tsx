@@ -38,6 +38,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
+import {
+  InspectorCollectorCard,
+  type InspectorCollectorFact,
+  type InspectorCollectorSpecRow,
+} from "@/components/yunshu/InspectorCollectorCard";
 import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { resolveCategoryTokens } from "@/lib/category-palette";
 import { useIsMobile } from "@/lib/use-mobile";
@@ -213,6 +218,24 @@ export type ChartPointSelectHandler<T = unknown> = (
   payload: ChartDrilldownPayload<T>,
 ) => void;
 
+export interface ChartDetailCollectorProps {
+  /** 顶部左侧发丝轨眉标（如「支出分类 · 排名 #5」） */
+  kicker?: string;
+  /** 卡片标目（未传时复用 Sheet title） */
+  title?: string;
+  subtitle?: string;
+  /** 正面核心财务主数（传入时呈现财务标本卡排版） */
+  primaryValue?: string;
+  /** 核心主数辅助说明 */
+  primarySub?: string;
+  /** 正面底部发丝分隔的精炼事实读数（最多 3 项） */
+  facts?: readonly InspectorCollectorFact[];
+  backSummary?: string;
+  backMeta?: string;
+  /** 背面手表保修卡式发丝线规格表 */
+  backSpecs?: readonly InspectorCollectorSpecRow[];
+}
+
 export interface ChartDetailSheetProps {
   open: boolean;
   onClose: () => void;
@@ -221,6 +244,8 @@ export interface ChartDetailSheetProps {
   subtitle?: string;
   /** 可选头部前置视觉标识（如品牌图标或分类图标） */
   headerLeading?: ReactNode;
+  /** 可选顶部 3D 翻面财务标本卡扩展数据（传入主数与规格表，避免重复顶栏标题） */
+  collector?: ChartDetailCollectorProps;
   /** 可选顶部 Hero 横幅插槽（品牌色金额卡 / 摘要横幅，与头部柔光自然衔接） */
   hero?: ReactNode;
   /** 可选头部微醺品牌色 token（如 OKLCH 品牌主色），仅做极轻表面晕染，不写死渐变 */
@@ -301,6 +326,7 @@ export function ChartDetailSheet({
   title,
   subtitle,
   headerLeading,
+  collector,
   hero,
   heroWashColor,
   size = "md",
@@ -578,7 +604,7 @@ export function ChartDetailSheet({
                       {item.deltaLabel ? (
                         <span
                           className={cn(
-                            "num shrink-0 rounded-full border px-1.5 py-0 text-[11px] font-medium",
+                            "num shrink-0 rounded-full border px-1.5 py-0 text-2xs font-medium",
                             DELTA_PILL_TONE[item.deltaTone ?? "muted"],
                           )}
                         >
@@ -624,7 +650,7 @@ export function ChartDetailSheet({
         <p>
           {payload.source || "本地账本"} · {payload.statusLabel}
         </p>
-        {payload.formula && <p className="font-mono text-[11px]">计算口径：{payload.formula}</p>}
+        {payload.formula && <p className="font-mono text-2xs">计算口径：{payload.formula}</p>}
       </div>
     ) : undefined);
 
@@ -635,8 +661,8 @@ export function ChartDetailSheet({
     footer ??
     actions ?? (
       <div className="flex w-full items-center justify-between gap-2">
-        <span className="text-[11px] text-muted-foreground">
-          按 <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px]">Esc</kbd> 关闭
+        <span className="text-2xs text-muted-foreground">
+          按 <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-2xs">Esc</kbd> 关闭
         </span>
         <Button size="sm" variant="outline" onClick={onClose}>
           关闭
@@ -653,6 +679,27 @@ export function ChartDetailSheet({
           backgroundColor: "color-mix(in oklab, var(--primary) 5%, var(--popover))",
         }
       : undefined;
+
+  const collectorKicker = collector?.kicker ?? (payload?.time || undefined);
+  const collectorTitle = collector?.title ?? resolvedTitle;
+  const collectorSubtitle = collector?.subtitle ?? (payload ? payload.note : resolvedSubtitle);
+  const collectorPrimaryValue =
+    collector?.primaryValue ?? (payload ? (isMissingData ? "—" : payload.value) : undefined);
+  const collectorPrimarySub =
+    collector?.primarySub ??
+    (payload
+      ? [payload.unit ? `单位：${payload.unit}` : null, payload.statusLabel].filter(Boolean).join(" · ")
+      : undefined);
+  const collectorBackSpecs: readonly InspectorCollectorSpecRow[] | undefined =
+    collector?.backSpecs ??
+    (payload
+      ? [
+          { label: "时间", value: payload.time || "—", mono: true },
+          { label: "状态", value: payload.statusLabel },
+          { label: "来源", value: payload.source || "本地账本" },
+          ...(payload.formula ? [{ label: "口径", value: payload.formula, mono: true }] : []),
+        ]
+      : undefined);
 
   return (
     <Sheet
@@ -745,7 +792,7 @@ export function ChartDetailSheet({
                       >
                         <ChevronLeft className="size-3.5" aria-hidden="true" />
                       </Button>
-                      <span className="num px-1 text-[11px] text-muted-foreground">
+                      <span className="num px-1 text-2xs text-muted-foreground">
                         {navigation.index + 1}/{navigation.total}
                       </span>
                       <Button
@@ -833,10 +880,28 @@ export function ChartDetailSheet({
           </div>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto">
+          {open && (headerLeading || resolvedTitle) && (
+            <div className="px-5 pt-4 pb-1 max-md:px-4 max-md:pt-3.5">
+              <InspectorCollectorCard
+                cardKey={`${collectorTitle}::${collectorKicker ?? ""}::${resolvedSubtitle ?? ""}`}
+                emblem={headerLeading}
+                kicker={collectorKicker}
+                title={collectorTitle}
+                subtitle={collectorSubtitle}
+                primaryValue={collectorPrimaryValue}
+                primarySub={collectorPrimarySub}
+                facts={collector?.facts}
+                accentColor={heroWashColor}
+                backSummary={collector?.backSummary ?? resolvedEvidenceSummary}
+                backMeta={collector?.backMeta ?? payload?.formula ?? payload?.source}
+                backSpecs={collectorBackSpecs}
+              />
+            </div>
+          )}
           {hero && (
             <div
               data-slot="inspector-hero"
-              className="px-5 pt-4 pb-1.5 max-md:px-4 max-md:pt-3.5"
+              className="px-5 pt-3 pb-1.5 max-md:px-4 max-md:pt-3"
             >
               {hero}
             </div>

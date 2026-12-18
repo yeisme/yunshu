@@ -45,12 +45,12 @@ export function SvgChartTooltip({
         {value != null ? <span className="num shrink-0 font-semibold">{value}</span> : null}
       </div>
       {subtitle != null ? (
-        <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{subtitle}</div>
+        <div className="mt-0.5 truncate text-2xs text-muted-foreground">{subtitle}</div>
       ) : null}
       {items && items.length > 0 ? (
         <div className="mt-1 flex flex-col gap-0.5 border-t border-border/70 pt-1">
           {items.map((item, idx) => (
-            <div key={`${item.label}-${idx}`} className="flex items-center justify-between gap-3 text-[11px] whitespace-nowrap">
+            <div key={`${item.label}-${idx}`} className="flex items-center justify-between gap-3 text-2xs whitespace-nowrap">
               <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
                 {item.color ? (
                   <span
@@ -376,7 +376,7 @@ export function SvgDonutChart({
         {activeSegment ? (
           <>
             <span className="num text-base font-semibold text-foreground">{activeSegment.pct}%</span>
-            <span className="max-w-[68px] truncate text-[11px] text-muted-foreground">{activeSegment.label}</span>
+            <span className="max-w-[68px] truncate text-2xs text-muted-foreground">{activeSegment.label}</span>
           </>
         ) : (
           <>
@@ -384,7 +384,7 @@ export function SvgDonutChart({
               <span className="num text-base font-semibold text-foreground">{centerLabel}</span>
             ) : null}
             {centerSublabel != null ? (
-              <span className="text-[11px] text-muted-foreground">{centerSublabel}</span>
+              <span className="text-2xs text-muted-foreground">{centerSublabel}</span>
             ) : null}
           </>
         )}
@@ -527,7 +527,7 @@ export function SvgStackedRatioBar({
                   onFocus={() => setHoveredId(seg.id)}
                   onBlur={() => setHoveredId((cur) => (cur === seg.id ? null : cur))}
                   className={cn(
-                    "inline-flex min-h-6 max-md:min-h-9 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                    "inline-flex min-h-6 max-md:min-h-9 items-center gap-1.5 rounded-full border px-2 py-0.5 text-2xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                     activePill
                       ? "border-primary/40 bg-info-bg font-medium text-info-text"
                       : "border-border bg-card text-muted-foreground hover:text-foreground",
@@ -548,7 +548,7 @@ export function SvgStackedRatioBar({
                 key={seg.id}
                 onMouseEnter={() => setHoveredId(seg.id)}
                 onMouseLeave={() => setHoveredId((cur) => (cur === seg.id ? null : cur))}
-                className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"
+                className="inline-flex items-center gap-1.5 text-2xs text-muted-foreground"
               >
                 <span
                   aria-hidden="true"
@@ -657,7 +657,7 @@ export function SvgPaceCurve({
 
   if (!chart) {
     return (
-      <div className={cn("rounded-lg border border-dashed border-border px-3 py-2 text-[11px] text-muted-foreground", className)}>
+      <div className={cn("rounded-lg border border-dashed border-border px-3 py-2 text-2xs text-muted-foreground", className)}>
         <svg
           viewBox={`0 0 ${width} 42`}
           className="block h-9 w-full"
@@ -808,7 +808,7 @@ export function SvgPaceCurve({
         </svg>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
         <span className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1">
             <span aria-hidden="true" className="inline-block h-0.5 w-3 bg-primary" />

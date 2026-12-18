@@ -708,7 +708,7 @@ export function GoalFormDialog({
                   <label htmlFor={amtId} className="text-xs font-medium text-foreground">
                     目标金额（元，留空为未知）
                   </label>
-                  <span className="num text-[11px] whitespace-nowrap text-muted-foreground">
+                  <span className="num text-2xs whitespace-nowrap text-muted-foreground">
                     {amountInput.trim() === ""
                       ? "显示 —"
                       : parsedAmount.ok && parsedAmount.minor != null
@@ -911,7 +911,7 @@ export function GoalFormDialog({
                     {fieldErrors.priorityRank}
                   </p>
                 ) : (
-                  <span className="text-[11px] text-muted-foreground">数字越小优先级越高（1 最高）</span>
+                  <span className="text-2xs text-muted-foreground">数字越小优先级越高（1 最高）</span>
                 )}
               </div>
 

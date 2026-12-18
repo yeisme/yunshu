@@ -289,19 +289,19 @@ export function TimelineTaskUndoToast({
                   已完成「{formatUndoItemLabel(latest)}」
                 </span>
               </div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
                 <span>{latest.kind === "subtask" ? "子步骤已保存" : "进度已立即保存"}</span>
                 {items.length > 1 ? (
                   <span
                     data-testid="timeline-task-undo-count"
-                    className="num rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground"
+                    className="num rounded-full bg-muted px-1.5 py-0.5 text-2xs font-medium text-foreground"
                   >
                     可连续撤销 {items.length} 项
                   </span>
                 ) : null}
                 <kbd
                   aria-hidden="true"
-                  className="ys-kbd num hidden rounded px-1 py-0.5 font-mono text-[11px] leading-none text-muted-foreground md:inline-flex"
+                  className="ys-kbd num hidden rounded px-1 py-0.5 font-mono text-2xs leading-none text-muted-foreground md:inline-flex"
                 >
                   ⌘Z
                 </kbd>

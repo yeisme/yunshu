@@ -6,6 +6,8 @@ import { check as checkTimezone } from "../contracts/timezone.mjs";
 import { check as checkRoutes } from "../contracts/routes.mjs";
 import { check as checkSpecSync } from "../contracts/spec-sync.mjs";
 import { check as checkBindingParity } from "../contracts/binding-parity.mjs";
+import { check as checkFrontendCraft } from "../contracts/frontend-craft.mjs";
+import { check as checkUpdateContract } from "../contracts/update-contract.mjs";
 
 export const name = "contracts";
 export const parallelGroup = 2;
@@ -20,6 +22,8 @@ const checks = [
   ["routes", checkRoutes],
   ["spec-sync", checkSpecSync],
   ["binding-parity", checkBindingParity],
+  ["frontend-craft", checkFrontendCraft],
+  ["update-contract", checkUpdateContract],
 ];
 
 export async function run(ctx) {

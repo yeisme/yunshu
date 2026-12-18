@@ -154,7 +154,7 @@ export function ShortcutHelpDialog({
                       data-testid={`shortcut-keymap-mode-${opt.id}`}
                       onClick={() => handleModeChange(opt.id)}
                       className={cn(
-                        "rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                        "rounded-md px-2 py-0.5 text-2xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                         active
                           ? "bg-background text-foreground shadow-xs"
                           : "text-muted-foreground hover:text-foreground",
@@ -168,7 +168,7 @@ export function ShortcutHelpDialog({
               <Badge
                 variant="outline"
                 data-testid="shortcut-keymap-mode"
-                className="num h-5 px-2 text-[11px] font-normal text-muted-foreground"
+                className="num h-5 px-2 text-2xs font-normal text-muted-foreground"
               >
                 {pendingChord
                   ? `和弦等待中：${pendingChord} → …`
@@ -214,7 +214,7 @@ export function ShortcutHelpDialog({
 
         {/* Go-To 速查条 */}
         {!query.trim() && config.preset !== "compact" && (
-          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/20 px-3 py-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/20 px-3 py-2 text-2xs">
             <span className="mr-1 font-medium text-muted-foreground">g 跳转：</span>
             {GO_TO_SEQUENCES.filter((s, idx, arr) => arr.findIndex((x) => x.route === s.route) === idx).map((seq) => {
               const isHere = currentRoute === seq.route;
@@ -226,7 +226,7 @@ export function ShortcutHelpDialog({
                     isHere ? "bg-primary/10 font-medium text-primary" : "text-muted-foreground",
                   )}
                 >
-                  <kbd className="ys-kbd num inline-flex h-4 min-w-4 items-center justify-center rounded px-1 font-mono text-[11px]">
+                  <kbd className="ys-kbd num inline-flex h-4 min-w-4 items-center justify-center rounded px-1 font-mono text-2xs">
                     {seq.key}
                   </kbd>
                   <span>{seq.label}</span>
@@ -256,7 +256,7 @@ export function ShortcutHelpDialog({
                       <Badge
                         variant="outline"
                         data-testid="shortcut-current-page-badge"
-                        className="h-4 border-primary/40 bg-primary/10 px-1.5 text-[11px] font-medium text-primary"
+                        className="h-4 border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary"
                       >
                         当前页可用
                       </Badge>
@@ -280,13 +280,13 @@ export function ShortcutHelpDialog({
                         >
                           <div className="min-w-0 flex-1">
                             <p className="text-xs font-medium text-foreground">{item.label}</p>
-                            {item.note && <p className="text-[11px] text-muted-foreground">{item.note}</p>}
+                            {item.note && <p className="text-2xs text-muted-foreground">{item.note}</p>}
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
                             {item.keys.map((k, idx) => (
                               <kbd
                                 key={`${item.label}-${k}-${idx}`}
-                                className="ys-kbd num inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 font-mono text-[11px] font-medium"
+                                className="ys-kbd num inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 font-mono text-2xs font-medium"
                               >
                                 {k}
                               </kbd>

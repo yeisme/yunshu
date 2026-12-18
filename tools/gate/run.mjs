@@ -16,12 +16,16 @@ function parseOptions() {
       fast: { type: "boolean", default: false },
       only: { type: "string" },
       json: { type: "boolean", default: false },
+      dark: { type: "boolean", default: false },
+      "both-themes": { type: "boolean", default: false },
     },
   });
   return {
     fast: values.fast,
     only: values.only === undefined ? undefined : values.only.split(",").map((name) => name.trim()),
     json: values.json,
+    dark: values.dark,
+    bothThemes: values["both-themes"],
   };
 }
 

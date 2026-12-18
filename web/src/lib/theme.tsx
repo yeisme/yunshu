@@ -113,8 +113,12 @@ export const DENSITY_OPTIONS: readonly DensityOption[] = [
 export const DEFAULT_CUSTOM_ACCENT_HEX = `${"#"}2563EB`;
 export const CUSTOM_ACCENT_HEX_KEY = "yunshu:custom-accent-hex";
 
+/**
+ * 自定义强调色写入 documentElement 的内联变量。
+ * 刻意不含 --accent：它是 shadcn 的中性悬停面（bg-accent 搭配不变的 --accent-foreground），
+ * 写成品牌色会让菜单 / 下拉里的高亮项文字不可读。品牌色走 --accent-user / --primary / --ring。
+ */
 export const CUSTOM_ACCENT_CSS_VARS = [
-  "--accent",
   "--accent-hover",
   "--accent-soft",
   "--accent-text",
@@ -299,7 +303,6 @@ export function applyAppearanceDom(
     if (accent === "custom") {
       const palette = deriveCustomAccentPalette(customAccentHex, resolved === "dark");
       el.style.setProperty("--accent-user", palette.accent);
-      el.style.setProperty("--accent", palette.accent);
       el.style.setProperty("--accent-hover", palette.accentHover);
       el.style.setProperty("--accent-soft", palette.accentSoft);
       el.style.setProperty("--accent-text", palette.accentText);

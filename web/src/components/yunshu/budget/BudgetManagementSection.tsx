@@ -222,7 +222,7 @@ export function BudgetManagementSection({ month, categories }: {
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-medium text-foreground">预算分配与消耗节奏</span>
                 {calendarPacePct !== null && report && (
-                  <span className="num text-[11px] text-muted-foreground">
+                  <span className="num text-2xs text-muted-foreground">
                     本月第 {report.days_elapsed}/{report.days_in_month} 天（日历 {calendarPacePct}%）
                   </span>
                 )}
@@ -273,7 +273,7 @@ export function BudgetManagementSection({ month, categories }: {
                   )}
                 >
                   <span>{opt.label}</span>
-                  <span className="num text-[11px] opacity-80">{opt.count}</span>
+                  <span className="num text-2xs opacity-80">{opt.count}</span>
                 </button>
               );
             })}

@@ -42,7 +42,7 @@ function fullGate() {
   const results = Array.isArray(report?.sections) ? report.sections : [];
   const failed = results.filter((section) => section.ok === false);
   if (result.status !== 0 || report?.ok !== true || failed.length > 0
-      || !['go', 'fe', 'audits'].every((name) => results.some((section) => section.name === name && section.ok === true))) {
+      || !['go', 'fe', 'contracts', 'audits'].every((name) => results.some((section) => section.name === name && section.ok === true))) {
     for (const section of failed) console.error(`[FAIL] ${section.name} (${section.ms} ms) ${section.detail}`);
     const only = failed.find((section) => section.name !== 'audits')?.name ?? failed[0]?.name;
     throw new Error(`本次完整门禁未通过。请运行 ./tools/gate/run.sh${only ? ` --only ${only}` : ''} 查看详情，修复并提交后重试。`);

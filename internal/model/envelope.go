@@ -34,8 +34,11 @@ type DateRange struct {
 }
 
 type CoverageSource struct {
-	SourceID      string  `json:"source_id"`
-	Name          string  `json:"name"`
+	SourceID string `json:"source_id"`
+	Name     string `json:"name"`
+	// SourceType mirrors model.Source (csv|ofx|health_connect|probe|manual|other).
+	// UI groups per-day manual sources (src_manual_<date>) into one logical source.
+	SourceType    string  `json:"source_type,omitempty"`
 	Status        string  `json:"status"`
 	CoverageStart *string `json:"coverage_start"`
 	CoverageEnd   *string `json:"coverage_end"`

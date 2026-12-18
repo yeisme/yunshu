@@ -18,7 +18,9 @@ import (
 	"yunshu/internal/agentauth"
 	"yunshu/internal/app"
 	"yunshu/internal/cli"
+	"yunshu/internal/desktop"
 	"yunshu/internal/model"
+	"yunshu/internal/syncclient"
 )
 
 type agentTokenRecord struct {
@@ -172,6 +174,10 @@ func encodeAuthJSON(stdout io.Writer, v any) int {
 
 func authFail(stderr io.Writer, err error) int {
 	fmt.Fprintln(stderr, err)
+	var ae *app.AppError
+	if errors.As(err, &ae) {
+		return cli.ExitCodeForError(ae)
+	}
 	switch {
 	case errors.Is(err, agentauth.ErrInvalidPassphrase), errors.Is(err, agentauth.ErrVaultTampered),
 		errors.Is(err, agentauth.ErrKillSwitchActive), errors.Is(err, agentauth.ErrAuthRequired),
@@ -189,7 +195,48 @@ func authReply(stdout, stderr io.Writer, v any, err error) int {
 	return encodeAuthJSON(stdout, v)
 }
 
-func runAuthCommand(_ context.Context, args []string, stdout, stderr io.Writer) int {
+type authRemoteOpts struct {
+	hub        string
+	ctxName    string
+	forceLocal bool
+}
+
+func (o authRemoteOpts) shouldUseRemote(subHub, subCtx string) (string, string, bool) {
+	if o.forceLocal {
+		return "", "", false
+	}
+	hub := firstNonEmpty(subHub, o.hub)
+	ctxName := firstNonEmpty(subCtx, o.ctxName)
+	if strings.EqualFold(ctxName, contextLocalName) && hub == "" {
+		return "", "", false
+	}
+	if hub != "" || ctxName != "" {
+		return hub, ctxName, true
+	}
+	if envHub := strings.TrimSpace(os.Getenv("YUNSHU_HUB_URL")); envHub != "" {
+		return envHub, "", true
+	}
+	if envCtx := strings.TrimSpace(os.Getenv("YUNSHU_CONTEXT")); envCtx != "" && !strings.EqualFold(envCtx, contextLocalName) {
+		return "", envCtx, true
+	}
+	// Preserve local vault tests when YUNSHU_AGENT_VAULT_DIR is set explicitly without remote flags.
+	if strings.TrimSpace(os.Getenv("YUNSHU_AGENT_VAULT_DIR")) != "" {
+		return "", "", false
+	}
+	st, _, err := loadContextStore()
+	if err == nil && st.Active != "" && !strings.EqualFold(st.Active, contextLocalName) {
+		if _, ok := st.Contexts[st.Active]; ok {
+			return "", st.Active, true
+		}
+	}
+	return "", "", false
+}
+
+func runAuthCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return runAuthCommandWithRemote(ctx, args, stdout, stderr, "", "", false)
+}
+
+func runAuthCommandWithRemote(ctx context.Context, args []string, stdout, stderr io.Writer, defaultHub, defaultCtx string, forceLocal bool) int {
 	if stdout == nil {
 		stdout = os.Stdout
 	}
@@ -197,23 +244,31 @@ func runAuthCommand(_ context.Context, args []string, stdout, stderr io.Writer) 
 		stderr = os.Stderr
 	}
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
-		fmt.Fprintln(stderr, "usage: yunshu auth init|status|pair|pause|resume|rotate|revoke|policy|scopes list|export-config")
+		fmt.Fprintln(stderr, "usage: yunshu auth init|status|pair|pause|resume|rotate|revoke|policy|scopes list|export-config [--remote --hub <URL>]")
 		if len(args) == 0 {
 			return cli.ExitInvalidInput
 		}
 		return cli.ExitOK
 	}
-	table := map[string]func([]string, io.Writer, io.Writer) int{
-		"init": authInit, "status": authStatus, "pair": authPair, "rotate": authRotate,
-		"pause":         func(a []string, o, e io.Writer) int { return authToggleEnabled(a, false, o, e) },
-		"resume":        func(a []string, o, e io.Writer) int { return authToggleEnabled(a, true, o, e) },
+	opts := authRemoteOpts{hub: defaultHub, ctxName: defaultCtx, forceLocal: forceLocal}
+	table := map[string]func(context.Context, []string, io.Writer, io.Writer, authRemoteOpts) int{
+		"init":   authInit,
+		"status": authStatus,
+		"pair":   authPair,
+		"rotate": authRotate,
+		"pause": func(c context.Context, a []string, o, e io.Writer, ro authRemoteOpts) int {
+			return authToggleEnabled(c, a, false, o, e, ro)
+		},
+		"resume": func(c context.Context, a []string, o, e io.Writer, ro authRemoteOpts) int {
+			return authToggleEnabled(c, a, true, o, e, ro)
+		},
 		"revoke":        authRevoke,
 		"policy":        authPolicy,
 		"scopes":        authScopes,
 		"export-config": authExportConfig,
 	}
 	if fn, ok := table[args[0]]; ok {
-		return fn(args[1:], stdout, stderr)
+		return fn(ctx, args[1:], stdout, stderr, opts)
 	}
 	fmt.Fprintf(stderr, "unknown auth command %q\n", args[0])
 	return cli.ExitInvalidInput
@@ -225,10 +280,11 @@ func authFlagSet(name string, stderr io.Writer) *flag.FlagSet {
 	return fs
 }
 
-func authInit(args []string, stdout, stderr io.Writer) int {
+func authInit(ctx context.Context, args []string, stdout, stderr io.Writer, opts authRemoteOpts) int {
 	fs := authFlagSet("yunshu auth init", stderr)
 	passF, passEnv := fs.String("passphrase", "", ""), fs.String("passphrase-env", "", "")
 	reqMCP, reqCLI, kill := fs.Bool("require-mcp-key", true, ""), fs.Bool("require-cli-key", false, ""), fs.Bool("kill-switch", false, "")
+	hubF, ctxF := fs.String("hub", "", ""), fs.String("context", "", "")
 	if fs.Parse(args) != nil {
 		return cli.ExitInvalidInput
 	}
@@ -236,24 +292,42 @@ func authInit(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return authFail(stderr, err)
 	}
+	if hub, ctxName, remote := opts.shouldUseRemote(*hubF, *ctxF); remote {
+		var st agentauth.VaultStatus
+		err := callRemoteAgentAuthRPC(ctx, hub, ctxName, "InitializeVault", []any{desktop.InitializeAgentVaultRequest{
+			Passphrase:    pass,
+			RequireMCPKey: *reqMCP,
+			RequireCLIKey: *reqCLI,
+			KillSwitch:    *kill,
+		}}, &st)
+		return authReply(stdout, stderr, st, err)
+	}
 	st, err := agentauth.InitializeVault("", pass, agentauth.AgentAccessPolicy{RequireMCPKey: *reqMCP, RequireCLIKey: *reqCLI, KillSwitch: *kill}, time.Now().UTC())
 	return authReply(stdout, stderr, st, err)
 }
 
-func authStatus(args []string, stdout, stderr io.Writer) int {
-	if authFlagSet("yunshu auth status", stderr).Parse(args) != nil {
+func authStatus(ctx context.Context, args []string, stdout, stderr io.Writer, opts authRemoteOpts) int {
+	fs := authFlagSet("yunshu auth status", stderr)
+	hubF, ctxF := fs.String("hub", "", ""), fs.String("context", "", "")
+	if fs.Parse(args) != nil {
 		return cli.ExitInvalidInput
+	}
+	if hub, ctxName, remote := opts.shouldUseRemote(*hubF, *ctxF); remote {
+		var st agentauth.VaultStatus
+		err := callRemoteAgentAuthRPC(ctx, hub, ctxName, "Status", []any{}, &st)
+		return authReply(stdout, stderr, st, err)
 	}
 	st, err := agentauth.Status("", time.Now().UTC())
 	return authReply(stdout, stderr, st, err)
 }
 
-func authPair(args []string, stdout, stderr io.Writer) int {
+func authPair(ctx context.Context, args []string, stdout, stderr io.Writer, opts authRemoteOpts) int {
 	fs := authFlagSet("yunshu auth pair", stderr)
 	name, channel, scope := fs.String("name", "", ""), fs.String("channel", agentauth.ChannelMCP, ""), fs.String("scopes", "R", "")
 	accounts, tools, commands, expires := fs.String("accounts", "", ""), fs.String("tools", "", ""), fs.String("commands", "", ""), fs.String("expires", "", "")
 	allowSens, noRender := fs.Bool("allow-sensitive", false, ""), fs.Bool("no-render", false, "")
 	passF, passEnv := fs.String("passphrase", "", ""), fs.String("passphrase-env", "", "")
+	hubF, ctxF := fs.String("hub", "", ""), fs.String("context", "", "")
 	if err := fs.Parse(args); err != nil || strings.TrimSpace(*name) == "" {
 		if err == nil {
 			fmt.Fprintln(stderr, "--name is required")
@@ -263,6 +337,30 @@ func authPair(args []string, stdout, stderr io.Writer) int {
 	scopes, err := normalizeTokenScopes(*scope)
 	if err != nil {
 		return authFail(stderr, err)
+	}
+	if hub, ctxName, remote := opts.shouldUseRemote(*hubF, *ctxF); remote {
+		pass, err := resolveAuthPassphrase(*passF, *passEnv)
+		if err != nil {
+			return authFail(stderr, err)
+		}
+		var issued agentauth.IssuedKeyResult
+		err = callRemoteAgentAuthRPC(ctx, hub, ctxName, "CreateKey", []any{desktop.CreateAgentKeyRequest{
+			Passphrase:      pass,
+			Name:            strings.TrimSpace(*name),
+			Channel:         strings.TrimSpace(*channel),
+			Scopes:          scopes,
+			AllowedTools:    splitCSVFlags(*tools),
+			AllowedCommands: splitCSVFlags(*commands),
+			AccountIDs:      splitCSVFlags(*accounts),
+			AllowSensitive:  *allowSens,
+			AllowRender:     !*noRender,
+			ExpiresAt:       strings.TrimSpace(*expires),
+		}}, &issued)
+		return authReply(stdout, stderr, map[string]any{
+			"key_id": issued.Key.KeyID, "token_id": issued.Key.KeyID, "name": issued.Key.Name, "key_prefix": issued.Key.KeyPrefix,
+			"channel": issued.Key.Channel, "scopes": issued.Key.Scopes, "allow_render": issued.Key.AllowRender,
+			"plaintext_key": issued.PlaintextKey, "token": issued.PlaintextKey, "key": issued.Key, "stored": "remote-hub-vault-v2",
+		}, err)
 	}
 	if st, stErr := agentauth.Status("", time.Now().UTC()); stErr == nil && (st.VaultInitialized || !st.IndexValid) {
 		pass, err := resolveAuthPassphrase(*passF, *passEnv)
@@ -300,48 +398,67 @@ func authPair(args []string, stdout, stderr io.Writer) int {
 	return authReply(stdout, stderr, map[string]any{"token_id": tokenID, "name": strings.TrimSpace(*name), "scopes": scopes, "token": plaintext, "stored": "sha256-only"}, saveAgentTokenFile(path, f))
 }
 
-func parseAuthIDPass(cmd string, args []string, stderr io.Writer) (string, string, bool) {
+func parseAuthIDPass(cmd string, args []string, stderr io.Writer) (idVal, passVal, hubVal, ctxVal string, ok bool) {
 	fs := authFlagSet(cmd, stderr)
 	id, pF, pEnv := fs.String("id", "", ""), fs.String("passphrase", "", ""), fs.String("passphrase-env", "", "")
+	hubF, ctxF := fs.String("hub", "", ""), fs.String("context", "", "")
 	if err := fs.Parse(args); err != nil || strings.TrimSpace(*id) == "" {
 		if err == nil {
 			fmt.Fprintln(stderr, "--id is required")
 		}
-		return "", "", false
+		return "", "", "", "", false
 	}
 	p, err := resolveAuthPassphrase(*pF, *pEnv)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return "", "", false
+		return "", "", "", "", false
 	}
-	return strings.TrimSpace(*id), p, true
+	return strings.TrimSpace(*id), p, strings.TrimSpace(*hubF), strings.TrimSpace(*ctxF), true
 }
 
-func authToggleEnabled(args []string, enabled bool, stdout, stderr io.Writer) int {
+func authToggleEnabled(ctx context.Context, args []string, enabled bool, stdout, stderr io.Writer, opts authRemoteOpts) int {
 	cmd := "yunshu auth pause"
 	if enabled {
 		cmd = "yunshu auth resume"
 	}
-	id, pass, ok := parseAuthIDPass(cmd, args, stderr)
+	id, pass, subHub, subCtx, ok := parseAuthIDPass(cmd, args, stderr)
 	if !ok {
 		return cli.ExitInvalidInput
+	}
+	if hub, ctxName, remote := opts.shouldUseRemote(subHub, subCtx); remote {
+		var sum agentauth.AgentKeySummary
+		err := callRemoteAgentAuthRPC(ctx, hub, ctxName, "SetKeyEnabled", []any{desktop.SetAgentKeyEnabledRequest{
+			Passphrase: pass,
+			KeyID:      id,
+			Enabled:    enabled,
+		}}, &sum)
+		return authReply(stdout, stderr, sum, err)
 	}
 	sum, err := agentauth.SetKeyEnabled("", pass, id, enabled, time.Now().UTC())
 	return authReply(stdout, stderr, sum, err)
 }
 
-func authRotate(args []string, stdout, stderr io.Writer) int {
-	id, pass, ok := parseAuthIDPass("yunshu auth rotate", args, stderr)
+func authRotate(ctx context.Context, args []string, stdout, stderr io.Writer, opts authRemoteOpts) int {
+	id, pass, subHub, subCtx, ok := parseAuthIDPass("yunshu auth rotate", args, stderr)
 	if !ok {
 		return cli.ExitInvalidInput
+	}
+	if hub, ctxName, remote := opts.shouldUseRemote(subHub, subCtx); remote {
+		var issued agentauth.IssuedKeyResult
+		err := callRemoteAgentAuthRPC(ctx, hub, ctxName, "RotateKey", []any{desktop.RotateAgentKeyRequest{
+			Passphrase: pass,
+			KeyID:      id,
+		}}, &issued)
+		return authReply(stdout, stderr, map[string]any{"key_id": issued.Key.KeyID, "key_prefix": issued.Key.KeyPrefix, "plaintext_key": issued.PlaintextKey, "token": issued.PlaintextKey, "key": issued.Key}, err)
 	}
 	issued, err := agentauth.RotateKey("", pass, id, time.Now().UTC())
 	return authReply(stdout, stderr, map[string]any{"key_id": issued.Key.KeyID, "key_prefix": issued.Key.KeyPrefix, "plaintext_key": issued.PlaintextKey, "token": issued.PlaintextKey, "key": issued.Key}, err)
 }
 
-func authRevoke(args []string, stdout, stderr io.Writer) int {
+func authRevoke(ctx context.Context, args []string, stdout, stderr io.Writer, opts authRemoteOpts) int {
 	fs := authFlagSet("yunshu auth revoke", stderr)
 	id, passF, passEnv := fs.String("id", "", ""), fs.String("passphrase", "", ""), fs.String("passphrase-env", "", "")
+	hubF, ctxF := fs.String("hub", "", ""), fs.String("context", "", "")
 	if err := fs.Parse(args); err != nil || strings.TrimSpace(*id) == "" {
 		if err == nil {
 			fmt.Fprintln(stderr, "--id is required")
@@ -349,6 +466,18 @@ func authRevoke(args []string, stdout, stderr io.Writer) int {
 		return cli.ExitInvalidInput
 	}
 	tid := strings.TrimSpace(*id)
+	if hub, ctxName, remote := opts.shouldUseRemote(*hubF, *ctxF); remote {
+		pass, err := resolveAuthPassphrase(*passF, *passEnv)
+		if err != nil {
+			return authFail(stderr, err)
+		}
+		var sum agentauth.AgentKeySummary
+		err = callRemoteAgentAuthRPC(ctx, hub, ctxName, "RevokeKey", []any{desktop.RevokeAgentKeyRequest{
+			Passphrase: pass,
+			KeyID:      tid,
+		}}, &sum)
+		return authReply(stdout, stderr, map[string]any{"key_id": sum.KeyID, "token_id": sum.KeyID, "revoked": true, "key": sum}, err)
+	}
 	if st, stErr := agentauth.Status("", time.Now().UTC()); stErr == nil && (st.VaultInitialized || !st.IndexValid) {
 		pass, err := resolveAuthPassphrase(*passF, *passEnv)
 		if err != nil {
@@ -382,12 +511,45 @@ func authRevoke(args []string, stdout, stderr io.Writer) int {
 	return cli.ExitOK
 }
 
-func authPolicy(args []string, stdout, stderr io.Writer) int {
+func authPolicy(ctx context.Context, args []string, stdout, stderr io.Writer, opts authRemoteOpts) int {
 	fs := authFlagSet("yunshu auth policy", stderr)
 	reqMCP, reqCLI, kill := fs.Bool("require-mcp-key", false, ""), fs.Bool("require-cli-key", false, ""), fs.Bool("kill-switch", false, "")
 	passF, passEnv := fs.String("passphrase", "", ""), fs.String("passphrase-env", "", "")
+	hubF, ctxF := fs.String("hub", "", ""), fs.String("context", "", "")
 	if fs.Parse(args) != nil {
 		return cli.ExitInvalidInput
+	}
+	if hub, ctxName, remote := opts.shouldUseRemote(*hubF, *ctxF); remote {
+		var st agentauth.VaultStatus
+		if err := callRemoteAgentAuthRPC(ctx, hub, ctxName, "Status", []any{}, &st); err != nil {
+			return authFail(stderr, err)
+		}
+		if !st.VaultInitialized {
+			return authFail(stderr, agentauth.ErrVaultNotInitialized)
+		}
+		pass, err := resolveAuthPassphrase(*passF, *passEnv)
+		if err != nil {
+			return authFail(stderr, err)
+		}
+		next := st.Policy
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "require-mcp-key":
+				next.RequireMCPKey = *reqMCP
+			case "require-cli-key":
+				next.RequireCLIKey = *reqCLI
+			case "kill-switch":
+				next.KillSwitch = *kill
+			}
+		})
+		var updated agentauth.AgentAccessPolicy
+		err = callRemoteAgentAuthRPC(ctx, hub, ctxName, "UpdatePolicy", []any{desktop.UpdateAgentPolicyRequest{
+			Passphrase:    pass,
+			RequireMCPKey: next.RequireMCPKey,
+			RequireCLIKey: next.RequireCLIKey,
+			KillSwitch:    next.KillSwitch,
+		}}, &updated)
+		return authReply(stdout, stderr, updated, err)
 	}
 	st, err := agentauth.Status("", time.Now().UTC())
 	if err != nil {
@@ -415,12 +577,17 @@ func authPolicy(args []string, stdout, stderr io.Writer) int {
 	return authReply(stdout, stderr, updated, err)
 }
 
-func authScopes(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 1 || args[0] != "list" {
-		fmt.Fprintln(stderr, "usage: yunshu auth scopes list")
+func authScopes(ctx context.Context, args []string, stdout, stderr io.Writer, opts authRemoteOpts) int {
+	if len(args) == 0 || args[0] != "list" {
+		fmt.Fprintln(stderr, "usage: yunshu auth scopes list [--hub <URL>] [--context <name>]")
 		return cli.ExitInvalidInput
 	}
-	if st, err := agentauth.Status("", time.Now().UTC()); err == nil && st.VaultInitialized {
+	fs := authFlagSet("yunshu auth scopes list", stderr)
+	hubF, ctxF := fs.String("hub", "", ""), fs.String("context", "", "")
+	if fs.Parse(args[1:]) != nil || fs.NArg() != 0 {
+		return cli.ExitInvalidInput
+	}
+	formatVaultScopes := func(st agentauth.VaultStatus) int {
 		tokens := make([]map[string]any, 0, len(st.Keys))
 		for _, k := range st.Keys {
 			item := map[string]any{"token_id": k.KeyID, "key_id": k.KeyID, "name": k.Name, "key_prefix": k.KeyPrefix, "channel": k.Channel, "scopes": k.Scopes, "status": k.Status, "allow_render": k.AllowRender, "created_at": k.CreatedAt, "expires_at": k.ExpiresAt, "allow_sensitive": k.AllowSensitive}
@@ -430,6 +597,16 @@ func authScopes(args []string, stdout, stderr io.Writer) int {
 			tokens = append(tokens, item)
 		}
 		return encodeAuthJSON(stdout, map[string]any{"scopes": []string{"R", "D", "C"}, "vault_initialized": true, "policy": st.Policy, "tokens": tokens, "keys": st.Keys})
+	}
+	if hub, ctxName, remote := opts.shouldUseRemote(*hubF, *ctxF); remote {
+		var st agentauth.VaultStatus
+		if err := callRemoteAgentAuthRPC(ctx, hub, ctxName, "Status", []any{}, &st); err != nil {
+			return authFail(stderr, err)
+		}
+		return formatVaultScopes(st)
+	}
+	if st, err := agentauth.Status("", time.Now().UTC()); err == nil && st.VaultInitialized {
+		return formatVaultScopes(st)
 	}
 	path, err := agentTokenPath()
 	if err != nil {
@@ -451,15 +628,52 @@ func authScopes(args []string, stdout, stderr io.Writer) int {
 	return cli.ExitOK
 }
 
-func authExportConfig(args []string, stdout, stderr io.Writer) int {
+func authExportConfig(_ context.Context, args []string, stdout, stderr io.Writer, opts authRemoteOpts) int {
 	fs := authFlagSet("yunshu auth export-config", stderr)
 	client := fs.String("client", "", "codex|claude|dsh")
+	remoteFlag := fs.Bool("remote", false, "export Streamable HTTP remote MCP config")
+	hubFlag := fs.String("hub", "", "remote hub base URL (implies --remote)")
+	ctxFlag := fs.String("context", "", "remote context name (implies --remote)")
 	if err := fs.Parse(args); err != nil || strings.TrimSpace(*client) == "" {
 		if err == nil {
 			fmt.Fprintln(stderr, "--client is required")
 		}
 		return cli.ExitInvalidInput
 	}
+	const ref = "YUNSHU_MCP_TOKEN"
+	clientKind := strings.ToLower(strings.TrimSpace(*client))
+
+	wantRemote := *remoteFlag || strings.TrimSpace(*hubFlag) != "" || strings.TrimSpace(*ctxFlag) != "" || strings.TrimSpace(opts.hub) != "" || (strings.TrimSpace(opts.ctxName) != "" && !strings.EqualFold(strings.TrimSpace(opts.ctxName), contextLocalName))
+	if wantRemote {
+		hubCandidate := firstNonEmpty(*hubFlag, opts.hub)
+		ctxCandidate := firstNonEmpty(*ctxFlag, opts.ctxName)
+		target, err := resolveRemoteTargetFromInputs("", hubCandidate, ctxCandidate)
+		if err != nil {
+			return authFail(stderr, err)
+		}
+		if !target.IsRemote || strings.TrimSpace(target.HubURL) == "" {
+			fmt.Fprintln(stderr, "--hub is required (or activate a remote context via `yunshu login`) when exporting remote MCP config")
+			return cli.ExitInvalidInput
+		}
+		normHub, err := syncclient.ValidateHubURL(target.HubURL)
+		if err != nil {
+			return authFail(stderr, err)
+		}
+		endpoint := normHub + "/v1/mcp"
+		switch clientKind {
+		case "codex":
+			fmt.Fprintf(stdout, "# Yunshu Remote MCP; endpoint=%s; transport=streamable_http; token_ref=%s\n[mcp_servers.yunshu]\nurl = %q\nbearer_token_env_var = %q\n", endpoint, ref, endpoint, ref)
+		case "claude":
+			fmt.Fprintf(stdout, "{\n  \"mcpServers\": {\n    \"yunshu\": {\n      \"type\": \"http\",\n      \"transport\": \"streamable_http\",\n      \"url\": %q,\n      \"headers\": {\n        \"Authorization\": \"Bearer ${%s}\"\n      },\n      \"token_ref\": %q\n    }\n  }\n}\n", endpoint, ref, ref)
+		case "dsh":
+			fmt.Fprintf(stdout, "{\n  \"mcp_servers\": {\n    \"yunshu\": {\n      \"endpoint\": %q,\n      \"transport\": \"streamable_http\",\n      \"url\": %q,\n      \"headers\": {\n        \"Authorization\": \"Bearer ${%s}\"\n      },\n      \"token_ref\": %q\n    }\n  }\n}\n", endpoint, endpoint, ref, ref)
+		default:
+			fmt.Fprintf(stderr, "unsupported client %q (use codex, claude, or dsh)\n", *client)
+			return cli.ExitInvalidInput
+		}
+		return cli.ExitOK
+	}
+
 	mcpCmd := strings.TrimSpace(os.Getenv("YUNSHU_MCP_COMMAND"))
 	if mcpCmd == "" {
 		mcpCmd = "yunshu-mcp"
@@ -467,8 +681,7 @@ func authExportConfig(args []string, stdout, stderr io.Writer) int {
 			mcpCmd = filepath.Join(filepath.Dir(bin), "..", "yunshu-mcp", "yunshu-mcp")
 		}
 	}
-	const ref = "YUNSHU_MCP_TOKEN"
-	switch strings.ToLower(strings.TrimSpace(*client)) {
+	switch clientKind {
 	case "codex":
 		fmt.Fprintf(stdout, "# Yunshu MCP; endpoint=stdio://yunshu; transport=stdio; token_ref=%s\n[mcp_servers.yunshu]\ncommand = %q\nargs = [\"--token-env\", %q, \"--role\", \"agent\"]\nenv_vars = [%q]\n", ref, mcpCmd, ref, ref)
 	case "claude":
@@ -487,7 +700,8 @@ func enforceCLIAgentAuth(remaining []string, jsonOut bool, stdout, stderr io.Wri
 		return cli.ExitOK, nil
 	}
 	cmd := strings.ToLower(strings.TrimSpace(remaining[0]))
-	if cmd == "version" || cmd == "auth" || cmd == "help" || cmd == "--help" || cmd == "-h" {
+	if cmd == "version" || cmd == "auth" || cmd == "help" || cmd == "--help" || cmd == "-h" ||
+		cmd == "login" || cmd == "logout" || cmd == "whoami" || cmd == "context" || cmd == "agent" {
 		return cli.ExitOK, nil
 	}
 	rawToken := strings.TrimSpace(os.Getenv("YUNSHU_CLI_TOKEN"))

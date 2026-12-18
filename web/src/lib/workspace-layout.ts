@@ -10,7 +10,7 @@ export interface WorkspaceLayoutPrefs {
 
 export const WORKSPACE_LAYOUT_STORAGE_KEY = "yunshu:workspace-layout-v1";
 export const EVENT_WORKSPACE_LAYOUT_CHANGED = "yunshu:workspace-layout-changed";
-export const WIDE_SIDE_BY_SIDE_MIN_PX = 1600;
+export const WIDE_SIDE_BY_SIDE_MIN_PX = 1200;
 
 export const DEFAULT_WORKSPACE_LAYOUT_PREFS: WorkspaceLayoutPrefs = {
   sidebarCollapsed: false,

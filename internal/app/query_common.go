@@ -158,6 +158,7 @@ func computeCoverage(sources []model.Source, from, to time.Time) model.Coverage 
 		cov.Sources = append(cov.Sources, model.CoverageSource{
 			SourceID:      s.SourceID,
 			Name:          s.Name,
+			SourceType:    s.SourceType,
 			Status:        s.Status,
 			CoverageStart: s.CoverageStart,
 			CoverageEnd:   s.CoverageEnd,

@@ -328,7 +328,7 @@ export function CategoryMonthlyTrendChart({
           <span className="num font-medium text-foreground">
             {kbMonth.month}：{kbMonth.covered ? money(kbMonth.totalMinor, suite.currency) : "来源未覆盖（缺口）"}
           </span>
-          <span className="text-[11px] text-muted-foreground">左右键切换月份，回车查构成</span>
+          <span className="text-2xs text-muted-foreground">左右键切换月份，回车查构成</span>
         </div>
       )}
       <ChartUnitBar
@@ -852,7 +852,7 @@ function TrendCompareChips({
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="选择折线对比分类（最多 3 项）">
-        <span className="text-[11px] text-muted-foreground">对比分类（1–3 项）：</span>
+        <span className="text-2xs text-muted-foreground">对比分类（1–3 项）：</span>
         {poolIds.slice(0, 8).map((cid) => {
           const activeIdx = selectedIds.indexOf(cid);
           const active = activeIdx >= 0;

@@ -10,6 +10,13 @@ export PATH="/opt/homebrew/bin:$HOME/.bun/bin:$PATH"
 export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 export CGO_ENABLED=0
 
+APP_VERSION=$(node -e 'const s=require("fs").readFileSync("mygo.config.ts","utf8"); console.log((s.match(/version:\s*"([^"]+)"/)||[])[1]||"1.0.0")')
+CONTRACT_HASH=$(node ../tools/update/contract-hash.mjs)
+BUILD_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "dev")
+BUILD_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+UPDATER_LDFLAGS="-X yunshu/internal/updater.EngineVersion=${APP_VERSION} -X yunshu/internal/updater.BuiltInWebVersion=${APP_VERSION} -X yunshu/internal/updater.RPCContractHash=${CONTRACT_HASH} -X yunshu/internal/updater.BuildCommit=${BUILD_COMMIT} -X yunshu/internal/updater.BuildDate=${BUILD_DATE}"
+export MYGO_LDFLAGS="${MYGO_LDFLAGS:+${MYGO_LDFLAGS} }${UPDATER_LDFLAGS}"
+
 ARCH="${1:-$(uname -m)}"
 if [[ $# -gt 0 ]]; then
   shift
@@ -42,12 +49,12 @@ fi
 for tool in yunshu yunshu-mcp; do
   if [[ "$ARCH" == universal ]]; then
     for slice in arm64 amd64; do
-      GOOS=darwin GOARCH="$slice" go -C "../cmd/$tool" build -trimpath -o "$stage/$tool-$slice" .
+      GOOS=darwin GOARCH="$slice" go -C "../cmd/$tool" build -trimpath -ldflags "-s -w ${UPDATER_LDFLAGS}" -o "$stage/$tool-$slice" .
     done
     "$lipo_tool" -create "$stage/$tool-arm64" "$stage/$tool-amd64" -output "$stage/$tool"
     "$lipo_tool" "$stage/$tool" -verify_arch arm64 x86_64
   else
-    GOOS=darwin GOARCH="$ARCH" go -C "../cmd/$tool" build -trimpath -o "$stage/$tool" .
+    GOOS=darwin GOARCH="$ARCH" go -C "../cmd/$tool" build -trimpath -ldflags "-s -w ${UPDATER_LDFLAGS}" -o "$stage/$tool" .
   fi
 done
 

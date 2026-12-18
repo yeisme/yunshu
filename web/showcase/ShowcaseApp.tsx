@@ -1,16 +1,17 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { BookOpen, Eye, EyeOff, Moon, Sun, Waves } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { PrivacyProvider, usePrivacy } from "@/lib/privacy";
 import { ACCENT_PRESETS, ThemeProvider, useTheme } from "@/lib/theme";
-import { AgentView } from "./AgentView";
-import { ChartsView } from "./ChartsView";
-import { DownloadView } from "./DownloadView";
-import { HomeView } from "./HomeView";
-import { PassesView } from "./PassesView";
-import { PlanningView } from "./PlanningView";
 import { ShowcaseCommandPalette } from "./ShowcaseCommandPalette";
 import { accentNames, repository, routes, showcaseFonts, type ShowcaseFont } from "./navigation";
+
+const AgentView = lazy(() => import("./AgentView").then((module) => ({ default: module.AgentView })));
+const ChartsView = lazy(() => import("./ChartsView").then((module) => ({ default: module.ChartsView })));
+const DownloadView = lazy(() => import("./DownloadView").then((module) => ({ default: module.DownloadView })));
+const HomeView = lazy(() => import("./HomeView").then((module) => ({ default: module.HomeView })));
+const PassesView = lazy(() => import("./PassesView").then((module) => ({ default: module.PassesView })));
+const PlanningView = lazy(() => import("./PlanningView").then((module) => ({ default: module.PlanningView })));
 
 function subscribe(update: () => void) {
   window.addEventListener("hashchange", update);
@@ -164,7 +165,9 @@ function Shell() {
       </header>
       <InstrumentBar font={font} onFont={setFont} />
       <main className="showcase-main" id="content" tabIndex={-1}>
+      <Suspense fallback={<p className="route-loading" role="status">正在打开展厅页面…</p>}>
         <View />
+      </Suspense>
       </main>
       <footer className="site-footer">
         <span>云枢 · 个人账本</span>

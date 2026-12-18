@@ -149,7 +149,7 @@ export function CategoryWeekdayHeatmap({
                       {!isMobile && <CategoryIconBadge categoryId={row.categoryId} iconKey={row.iconKey} size="xs" />}
                       <span className="truncate font-medium text-foreground max-md:max-w-full">{row.name}</span>
                       {isMobile && (
-                        <span className="num text-[11px] leading-4 whitespace-nowrap text-muted-foreground">
+                        <span className="num text-2xs leading-4 whitespace-nowrap text-muted-foreground">
                           周末 {row.weekendRatio != null ? percent(row.weekendRatio, 0) : "—"}
                         </span>
                       )}
@@ -170,7 +170,7 @@ export function CategoryWeekdayHeatmap({
                             style={heatCellStyle(activeLevel)}
                             aria-label={`${row.name} ${cell.weekdayLabel}，${money(cell.amountMinor, suite.currency)}，${cell.count} 笔，点击查看明细`}
                             className={cn(
-                              "num flex h-9 w-full items-center justify-center rounded-md px-1 text-[11px] font-medium transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:rounded max-md:px-0",
+                              "num flex h-9 w-full items-center justify-center rounded-md px-1 text-2xs font-medium transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:rounded max-md:px-0",
                               activeLevel >= 4 ? "text-primary-foreground" : "text-foreground",
                             )}
                           >
@@ -178,7 +178,7 @@ export function CategoryWeekdayHeatmap({
                           </button>
                         ) : (
                           <span
-                            className="flex h-9 w-full items-center justify-center rounded-md text-[11px] text-muted-foreground/60 max-md:rounded"
+                            className="flex h-9 w-full items-center justify-center rounded-md text-2xs text-muted-foreground/60 max-md:rounded"
                             style={heatCellStyle(0)}
                             aria-label={`${row.name} ${cell.weekdayLabel}，无消费`}
                           >
@@ -198,11 +198,11 @@ export function CategoryWeekdayHeatmap({
             })}
           </tbody>
           <tfoot>
-            <tr className="border-t border-border text-[11px] text-muted-foreground">
+            <tr className="border-t border-border text-2xs text-muted-foreground">
               <th scope="row" className="py-2 pr-2 text-left font-medium max-md:pr-1">
                 合计
                 {isMobile && (
-                  <span className="num block text-[11px] leading-4 font-normal whitespace-nowrap">周末 {weekendAllText}</span>
+                  <span className="num block text-2xs leading-4 font-normal whitespace-nowrap">周末 {weekendAllText}</span>
                 )}
               </th>
               {weekdayTotals.map((amt, idx) => (
@@ -250,7 +250,7 @@ export function CategoryWeekdayHeatmap({
       )}
 
       {/* 4 阶色阶图例 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-2xs text-muted-foreground">
         <span>点按有数格展开该日流水明细</span>
         <HeatScaleLegend />
       </div>
@@ -281,7 +281,7 @@ export function WeekdayCellDrillList({
       <div className="grid grid-cols-3 divide-x divide-border rounded-lg border border-border">
         {stats.map((s) => (
           <div key={s.key} className="flex min-w-0 flex-col gap-0.5 px-3 py-2.5">
-            <span className="truncate text-[11px] text-muted-foreground">{s.label}</span>
+            <span className="truncate text-2xs text-muted-foreground">{s.label}</span>
             <span className="num text-base font-semibold text-foreground">{s.value}</span>
           </div>
         ))}

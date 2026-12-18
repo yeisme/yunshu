@@ -9,6 +9,35 @@
 
 export const EVENT_PWA_AUTH_REQUIRED = "yunshu:pwa-auth-required";
 export const EVENT_PWA_AUTH_READY = "yunshu:pwa-auth-ready";
+export const EVENT_DEVICE_LOGIN_REQUESTED = "yunshu:device-login-requested";
+export const EVENT_APPROVAL_REQUESTED = "yunshu:approval-requested";
+export const EVENT_APPROVAL_DECIDED = "yunshu:approval-decided";
+export const EVENT_APPROVAL_UPDATED = "yunshu:approval-updated";
+export const EVENT_AGENT_HEARTBEAT = "yunshu:agent-heartbeat";
+export const EVENT_ROUTINE_RUN_UPDATED = "yunshu:routine-run-updated";
+export const EVENT_SECURITY_ALERT = "yunshu:security-alert";
+
+export interface DeviceLoginRequestedEventPayload {
+  request_id: string;
+  user_code: string;
+  device_name: string;
+  platform: string;
+  client_ip?: string;
+  network_zone?: string;
+  requested_scope?: string;
+  user_agent?: string;
+  created_at?: string;
+  expires_at: string;
+  require_passkey?: boolean;
+}
+
+export interface ApprovalUpdatedEventPayload {
+  kind: "requested" | "decided";
+  approval_id?: string;
+  state?: string;
+  pending_count?: number;
+  raw?: Record<string, unknown>;
+}
 
 export interface HttpRpcCallError extends Error {
   name: "CallError";
@@ -19,6 +48,8 @@ export interface HttpRpcCallError extends Error {
 export interface HttpRpcOptions {
   /** Base origin for `/api/*` requests (default `""`, same-origin or Vite `/api` proxy). */
   baseUrl?: string;
+  /** Ordered failover hub origins tried on network error (LAN -> Tailscale -> Public). */
+  candidateUrls?: readonly string[];
   /** Injectable `fetch` implementation for unit tests. */
   fetchImpl?: typeof fetch;
   /** Optional dynamic access token reader (defaults to private memory token closure). */
@@ -60,6 +91,7 @@ interface RpcEnvelope {
 // 私有内存态：绝不写入 localStorage / sessionStorage / window。
 let rpcMemoryAccessToken: string | null = null;
 let rpcBaseUrlOverride = "";
+let rpcCandidateUrls: string[] = [];
 
 export function setRpcAccessToken(token: string | null): void {
   rpcMemoryAccessToken = token && token.trim() ? token.trim() : null;
@@ -70,11 +102,38 @@ export function getRpcAccessToken(): string | null {
 }
 
 export function setRpcBaseUrl(baseUrl: string): void {
-  rpcBaseUrlOverride = normalizeBaseUrl(baseUrl);
+  const clean = normalizeBaseUrl(baseUrl);
+  rpcBaseUrlOverride = clean;
+  if (clean) {
+    rpcCandidateUrls = [clean, ...rpcCandidateUrls.filter((u) => u !== clean)];
+  }
 }
 
 export function getRpcBaseUrl(): string {
   return rpcBaseUrlOverride;
+}
+
+/**
+ * Configures ordered multi-candidate Hub URLs (e.g. LAN -> Tailscale -> Public)
+ * for automatic network-failure failover without breaking single-flight 401 refresh.
+ */
+export function setRpcCandidateUrls(urls: readonly string[]): void {
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const item of urls) {
+    const clean = normalizeBaseUrl(item);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    normalized.push(clean);
+  }
+  rpcCandidateUrls = normalized;
+  if (normalized.length > 0 && (!rpcBaseUrlOverride || !seen.has(rpcBaseUrlOverride))) {
+    rpcBaseUrlOverride = normalized[0]!;
+  }
+}
+
+export function getRpcCandidateUrls(): readonly string[] {
+  return [...rpcCandidateUrls];
 }
 
 function normalizeBaseUrl(baseUrl?: string): string {
@@ -115,19 +174,67 @@ function dispatchAuthRequired(code?: string, status?: number): void {
 
 export function createHttpRpcRuntime(options: HttpRpcOptions = {}): HttpRpcRuntime {
   const staticBaseUrl = options.baseUrl !== undefined ? normalizeBaseUrl(options.baseUrl) : null;
+  const staticCandidates =
+    options.candidateUrls && options.candidateUrls.length > 0
+      ? Array.from(
+          new Set(
+            [
+              ...(staticBaseUrl ? [staticBaseUrl] : []),
+              ...options.candidateUrls.map((u) => normalizeBaseUrl(u)).filter(Boolean),
+            ],
+          ),
+        )
+      : null;
+  let activeStaticOrigin = staticCandidates?.[0] ?? staticBaseUrl;
   const fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const readToken = options.getAccessToken ?? getRpcAccessToken;
   const writeToken = options.setAccessToken ?? setRpcAccessToken;
   let channelSeq = 0;
   let inflightRefresh: Promise<boolean> | null = null;
 
-  const resolveOrigin = () => (staticBaseUrl !== null ? staticBaseUrl : rpcBaseUrlOverride);
+  const resolveOrigin = () =>
+    activeStaticOrigin !== null ? activeStaticOrigin : rpcBaseUrlOverride;
 
-  const attemptRefresh = async (): Promise<boolean> => {
+  const resolveCandidates = (): string[] => {
+    if (staticCandidates && staticCandidates.length > 0) {
+      const current = activeStaticOrigin ?? staticCandidates[0]!;
+      return [current, ...staticCandidates.filter((u) => u !== current)];
+    }
+    if (staticBaseUrl !== null) {
+      return [staticBaseUrl];
+    }
+    if (rpcCandidateUrls.length > 0) {
+      const current = rpcBaseUrlOverride || rpcCandidateUrls[0]!;
+      return [current, ...rpcCandidateUrls.filter((u) => u !== current)];
+    }
+    return [rpcBaseUrlOverride];
+  };
+
+  const promoteOrigin = (origin: string) => {
+    if (staticCandidates && staticCandidates.length > 0) {
+      activeStaticOrigin = origin;
+    } else if (staticBaseUrl === null && origin !== rpcBaseUrlOverride) {
+      rpcBaseUrlOverride = origin;
+      if (origin) {
+        rpcCandidateUrls = [origin, ...rpcCandidateUrls.filter((u) => u !== origin)];
+      }
+    }
+  };
+
+  const isAbortFailure = (err: unknown, signal?: AbortSignal): boolean => {
+    if (signal?.aborted) return true;
+    if (err && typeof err === "object" && "name" in err && (err as { name?: string }).name === "AbortError") {
+      return true;
+    }
+    return false;
+  };
+
+  const attemptRefresh = async (originOverride?: string): Promise<boolean> => {
     if (inflightRefresh) return inflightRefresh;
+    const refreshOrigin = originOverride ?? resolveOrigin();
     inflightRefresh = (async () => {
       try {
-        const res = await fetchFn(`${resolveOrigin()}/v1/vault/refresh`, {
+        const res = await fetchFn(`${refreshOrigin}/v1/vault/refresh`, {
           method: "POST",
           credentials: "include",
           headers: {
@@ -176,19 +283,46 @@ export function createHttpRpcRuntime(options: HttpRpcOptions = {}): HttpRpcRunti
     });
   };
 
+  const executeWithFailover = async (
+    path: string,
+    args: unknown[],
+    signal?: AbortSignal,
+  ): Promise<{ response: Response; origin: string }> => {
+    const candidates = resolveCandidates();
+    let lastError: unknown;
+    for (let idx = 0; idx < candidates.length; idx += 1) {
+      const origin = candidates[idx]!;
+      try {
+        const response = await executeRpc(`${origin}${path}`, args, signal);
+        if (idx > 0) {
+          promoteOrigin(origin);
+        }
+        return { response, origin };
+      } catch (err) {
+        if (isAbortFailure(err, signal) || idx === candidates.length - 1) {
+          throw err;
+        }
+        lastError = err;
+      }
+    }
+    throw lastError ?? makeCallError("所有中枢候选地址均不可达", "YUNSHU_NETWORK_ERROR");
+  };
+
   const callWith = async (
     method: string,
     args: unknown[] = [],
     callOptions?: { signal?: AbortSignal },
   ): Promise<unknown> => {
     const [service, fn] = splitMethodName(method);
-    const url = `${resolveOrigin()}/api/rpc/${encodeURIComponent(service)}/${encodeURIComponent(fn)}`;
-    let response = await executeRpc(url, args, callOptions?.signal);
+    const rpcPath = `/api/rpc/${encodeURIComponent(service)}/${encodeURIComponent(fn)}`;
+    const firstAttempt = await executeWithFailover(rpcPath, args, callOptions?.signal);
+    let response = firstAttempt.response;
+    const activeOrigin = firstAttempt.origin;
 
     if (response.status === 401) {
-      const refreshed = await attemptRefresh();
+      const refreshed = await attemptRefresh(activeOrigin);
       if (refreshed) {
-        response = await executeRpc(url, args, callOptions?.signal);
+        response = await executeRpc(`${activeOrigin}${rpcPath}`, args, callOptions?.signal);
       }
     }
 
@@ -254,15 +388,44 @@ export function createHttpRpcRuntime(options: HttpRpcOptions = {}): HttpRpcRunti
   };
 }
 
+export interface WorkspaceEventCallbacks {
+  baseUrl?: string;
+  onDeviceLoginRequested?: (payload: DeviceLoginRequestedEventPayload) => void;
+  onApprovalRequested?: (payload: Record<string, unknown>) => void;
+  onApprovalDecided?: (payload: Record<string, unknown>) => void;
+  onAgentHeartbeat?: (payload: Record<string, unknown>) => void;
+  onRoutineRunUpdated?: (payload: Record<string, unknown>) => void;
+  onSecurityAlert?: (payload: Record<string, unknown>) => void;
+}
+
+function parseSseData<T = Record<string, unknown>>(ev: Event): T | null {
+  const raw = (ev as MessageEvent<string>).data;
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function dispatchWindowEvent(name: string, detail?: unknown): void {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent(name, { detail }));
+  }
+}
+
 /**
- * 订阅鉴权服务端 SSE 变更通知（`/api/events`），用于 PWA 多设备实时同步刷新。
+ * 订阅鉴权服务端 SSE 变更通知（`/api/events`），用于 PWA 多设备实时同步刷新、
+ * 设备登录审批弹窗（`device_login_requested`）、远程 C 级落印审批（`approval_*`）与安全哨兵告警。
  */
 export function subscribeWorkspaceEvents(
   onChanged: () => void,
-  options: { baseUrl?: string } = {},
+  options: WorkspaceEventCallbacks = {},
 ): () => void {
   if (typeof EventSource === "undefined") return () => {};
-  const origin = options.baseUrl !== undefined ? normalizeBaseUrl(options.baseUrl) : rpcBaseUrlOverride;
+  const resolveStreamOrigin = () =>
+    options.baseUrl !== undefined ? normalizeBaseUrl(options.baseUrl) : rpcBaseUrlOverride;
   let closed = false;
   let es: EventSource | null = null;
   let retryTimer: number | null = null;
@@ -271,6 +434,7 @@ export function subscribeWorkspaceEvents(
   const connect = () => {
     if (closed) return;
     try {
+      const origin = resolveStreamOrigin();
       es = new EventSource(`${origin}/api/events`, { withCredentials: true });
       const handle = () => {
         retryMs = 1500;
@@ -278,6 +442,55 @@ export function subscribeWorkspaceEvents(
       };
       es.addEventListener("workspace_changed", handle);
       es.addEventListener("sync_head", handle);
+      es.addEventListener("device_login_requested", (ev) => {
+        retryMs = 1500;
+        const payload = parseSseData<DeviceLoginRequestedEventPayload>(ev);
+        if (!payload || !payload.request_id) return;
+        options.onDeviceLoginRequested?.(payload);
+        dispatchWindowEvent(EVENT_DEVICE_LOGIN_REQUESTED, payload);
+      });
+      es.addEventListener("approval_requested", (ev) => {
+        retryMs = 1500;
+        const payload = parseSseData<Record<string, unknown>>(ev) ?? {};
+        options.onApprovalRequested?.(payload);
+        dispatchWindowEvent(EVENT_APPROVAL_REQUESTED, payload);
+        dispatchWindowEvent(EVENT_APPROVAL_UPDATED, {
+          kind: "requested",
+          approval_id: typeof payload.approval_id === "string" ? payload.approval_id : undefined,
+          state: "pending",
+          raw: payload,
+        } satisfies ApprovalUpdatedEventPayload);
+      });
+      es.addEventListener("approval_decided", (ev) => {
+        retryMs = 1500;
+        const payload = parseSseData<Record<string, unknown>>(ev) ?? {};
+        options.onApprovalDecided?.(payload);
+        dispatchWindowEvent(EVENT_APPROVAL_DECIDED, payload);
+        dispatchWindowEvent(EVENT_APPROVAL_UPDATED, {
+          kind: "decided",
+          approval_id: typeof payload.approval_id === "string" ? payload.approval_id : undefined,
+          state: typeof payload.state === "string" ? payload.state : undefined,
+          raw: payload,
+        } satisfies ApprovalUpdatedEventPayload);
+      });
+      es.addEventListener("agent_heartbeat", (ev) => {
+        retryMs = 1500;
+        const payload = parseSseData<Record<string, unknown>>(ev) ?? {};
+        options.onAgentHeartbeat?.(payload);
+        dispatchWindowEvent(EVENT_AGENT_HEARTBEAT, payload);
+      });
+      es.addEventListener("routine_run_updated", (ev) => {
+        retryMs = 1500;
+        const payload = parseSseData<Record<string, unknown>>(ev) ?? {};
+        options.onRoutineRunUpdated?.(payload);
+        dispatchWindowEvent(EVENT_ROUTINE_RUN_UPDATED, payload);
+      });
+      es.addEventListener("security_alert", (ev) => {
+        retryMs = 1500;
+        const payload = parseSseData<Record<string, unknown>>(ev) ?? {};
+        options.onSecurityAlert?.(payload);
+        dispatchWindowEvent(EVENT_SECURITY_ALERT, payload);
+      });
       es.addEventListener("device_revoked", () => {
         setRpcAccessToken(null);
         dispatchAuthRequired("YUNSHU_DEVICE_REVOKED", 401);
@@ -302,6 +515,47 @@ export function subscribeWorkspaceEvents(
     if (retryTimer != null && typeof window !== "undefined") {
       window.clearTimeout(retryTimer);
     }
+    es?.close();
+  };
+}
+
+/**
+ * 订阅原生 Agent 实时流式事件（`/api/events` 中的 `agent_run_event`）。
+ * 在浏览器 / Preview / PWA 模式下提供低延迟推送，并与 `AgentRuntime.pollRunEvents` 互补。
+ */
+export function subscribeAgentRunEvents(
+  runId: string,
+  onEvent: (ev: { event_id: number; run_id: string; event_type: string; payload_json: string; created_at: string }) => void,
+  options: { baseUrl?: string } = {},
+): () => void {
+  if (typeof EventSource === "undefined" || isNativeMyGo()) return () => {};
+  const origin = options.baseUrl !== undefined ? normalizeBaseUrl(options.baseUrl) : rpcBaseUrlOverride;
+  let closed = false;
+  let es: EventSource | null = null;
+  try {
+    es = new EventSource(`${origin}/api/events`, { withCredentials: true });
+    es.addEventListener("agent_run_event", (raw) => {
+      if (closed) return;
+      try {
+        const parsed = JSON.parse((raw as MessageEvent).data) as {
+          event_id: number;
+          run_id: string;
+          event_type: string;
+          payload_json: string;
+          created_at: string;
+        };
+        if (parsed && (!runId || parsed.run_id === runId)) {
+          onEvent(parsed);
+        }
+      } catch {
+        // ignore malformed chunk
+      }
+    });
+  } catch {
+    // EventSource unavailable
+  }
+  return () => {
+    closed = true;
     es?.close();
   };
 }

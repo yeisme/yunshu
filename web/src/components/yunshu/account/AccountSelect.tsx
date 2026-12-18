@@ -221,22 +221,22 @@ export function AccountSelect({
                           {acct.name}
                         </span>
                         {acct.last4 && (
-                          <span className="num shrink-0 text-[11px] text-muted-foreground">
+                          <span className="num shrink-0 text-2xs text-muted-foreground">
                             ···· {acct.last4}
                           </span>
                         )}
                       </div>
                       {acct.institution && (
-                        <span className="truncate text-[11px] text-muted-foreground">{acct.institution}</span>
+                        <span className="truncate text-2xs text-muted-foreground">{acct.institution}</span>
                       )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       <CardNetworkBadge network={acct.card_network} variant="compact" />
-                      <Badge variant="outline" className="num h-5 px-1.5 font-mono text-[11px] font-normal">
+                      <Badge variant="outline" className="num h-5 px-1.5 font-mono text-2xs font-normal">
                         {acct.currency}
                       </Badge>
                       {isArchived && (
-                        <Badge variant="outline" className="h-5 px-1.5 text-[11px] font-normal text-muted-foreground">
+                        <Badge variant="outline" className="h-5 px-1.5 text-2xs font-normal text-muted-foreground">
                           已停用
                         </Badge>
                       )}
@@ -296,11 +296,11 @@ export function AccountSelect({
                   <AccountAvatar acct={selectedAccount} size="xs" />
                   <span className="truncate font-medium">{selectedAccount.name}</span>
                   {selectedAccount.last4 && (
-                    <span className="num hidden shrink-0 text-[11px] text-muted-foreground sm:inline">
+                    <span className="num hidden shrink-0 text-2xs text-muted-foreground sm:inline">
                       ···· {selectedAccount.last4}
                     </span>
                   )}
-                  <Badge variant="outline" className="num ml-auto h-5 shrink-0 px-1.5 font-mono text-[11px] font-normal">
+                  <Badge variant="outline" className="num ml-auto h-5 shrink-0 px-1.5 font-mono text-2xs font-normal">
                     {selectedAccount.currency}
                   </Badge>
                 </>

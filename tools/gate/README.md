@@ -4,9 +4,10 @@
 
 | 命令 | 用途 |
 | --- | --- |
-| `./tools/gate/run.sh` | 合并前检查。并行检查六个 Go 模块和前端，再跑七条契约与依赖本次 `web/dist` 的四个 CDP 审计。 |
-| `./tools/gate/run.sh --fast` | 提交前检查。执行六模块的 `go vet`、前端 `typecheck` 和 `contracts`，报告中将审计标记为 `skipped by --fast`。 |
-| `./tools/gate/run.sh --only contracts` | 单独执行七条契约检查，无需前端构建。 |
+| `./tools/gate/run.sh` | 合并前检查。并行检查五个核心 Go 模块（含 `server`）和前端，再跑九条契约与依赖本次 `web/dist` 的四个 CDP 审计。 |
+| `./tools/gate/run.sh --fast` | 提交前检查。执行五模块的 `gofmt + go vet`、前端 `typecheck` 和九条 `contracts`，报告中将审计标记为 `skipped by --fast`。 |
+| `./tools/gate/run.sh --only contracts` | 单独执行九条契约检查（含 `frontend-craft` 与全量 `web/src` `hex` 检查），无需前端构建。 |
+| `./tools/gate/run.sh --only audits --dark` | 复用单个共享 Go Preview Server 并行运行四个暗色主题 CDP 审计；加 `--both-themes` 可顺序跑完亮+暗双主题共 8 项审计。 |
 | `./tools/gate/run.sh --only go,fe` | 按逗号分隔的 section 名称运行指定检查。单独运行 `--only audits` 时需要已有 `web/dist/index.html`。可用 `--only fe,audits` 先重建。 |
 
 任一 section 失败时退出 1，全部已执行的检查通过时退出 0。每次运行写入 `.gate/report.json`，报告包含 `startedAt`、`durationMs`、`ok` 和 `sections`。每段有 `name`、`ok`、`ms`、`detail`、`items`；跳过时 `ok` 为 `null`，失败时为 `false`。加 `--json` 可在 stdout 获取与报告文件一致的 JSON，诊断日志仍可从 stderr 读取。
@@ -38,13 +39,13 @@ export async function run(ctx) {
 
 ## 契约检查
 
-`sections/contracts.mjs` 在第 2 组并行执行 `contracts/` 下的七条检查。可从仓库根目录用 `node tools/gate/contracts/<name>.mjs` 单跑某条检查。检查范围、精确白名单和隔离反例输出见 [七条契约与验证记录](../../docs/gate-contracts-2026-11-27.md)。
+`sections/contracts.mjs` 在第 2 组并行执行 `contracts/` 下的九条检查（`money`、`visual`、`hex`、`ledger-delete`、`timezone`、`routes`、`spec-sync`、`binding-parity`、`frontend-craft`）。可从仓库根目录用 `node tools/gate/contracts/<name>.mjs` 单跑某条检查。基础契约背景见 [七条契约与验证记录](../../docs/gate-contracts-2026-11-27.md)。
 
 ## Git hooks
 
 运行 `bash tools/gate/setup-hooks.sh`，可重复执行。它设置 `core.hooksPath=.githooks`，该配置由同一仓库的 linked worktree 共享。
 
-- **pre-commit** 检查暂存区的文件路径、blob 大小和 Go 格式，再运行 `--fast`。拒绝 `web/build/` 下的文件、超过 5 MB（5,000,000 字节）的文件、`.env`、`*.pem`、`id_rsa` 和 `*.p12`。
+- **pre-commit** 检查暂存区的文件路径、blob 大小和 Go 格式，再运行 `--fast`。拒绝 `web/build/`、`web/dist/`、`web/dist-pages/` 产物、本地编译二进制（`server/yunshud*`、`cmd/yunshu/yunshu*`、`cmd/yunshu-mcp/yunshu-mcp*`）、本地数据库/归档（`*.db*`、`*.sqlite*`、`*.ysarchive.zip`）、超过 5 MB（5,000,000 字节）的文件，以及凭据文件名（`.env*` 除 `.env.example`、`*.pem`、`*.key`、`id_rsa`、`id_ed25519`、`*.p12`、`*.pfx`）。
 - **pre-push** 仅在任一推送目标是 `refs/heads/main` 时对当前工作树运行完整门禁。推送其他分支会提示并放行。
 
 `git commit --no-verify` 和 `git push --no-verify` 可以绕过本地 hooks。门禁读取当前工作树，CI 应在干净的检出中对实际待合并的提交运行完整门禁，作为最后一道检查。

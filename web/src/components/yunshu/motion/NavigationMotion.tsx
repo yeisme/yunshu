@@ -1,7 +1,5 @@
 import {
-  Children,
   useCallback,
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -9,15 +7,14 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { computeDockScale } from "@/lib/motion/physics";
 import { useChoreography, useMotionMode } from "@/lib/motion/use-motion";
 import { cn } from "@/lib/utils";
 
 /*
- * 导航 / 浮层 / Dock 动效模块。
+ * 导航 / 浮层动效模块。
  *
  * 契约：
- * - 浮层（面板、抽屉、Tooltip、FAB 菜单）关闭时：等退场动画播完再卸载（useChoreography），
+ * - 浮层（面板、抽屉、Tooltip）关闭时：等退场动画播完再卸载（useChoreography），
  *   期间 inert + aria-hidden，焦点不会落入隐藏区域；reduced 直接卸载 / 挂载，无过渡。
  * - 进入与退出对称：transform-origin 由触发点方位决定，位移方向与 side 一致。
  * - 不用 scale(0)：面板最小从 scale(0.96) 起，内容始终可读。
@@ -62,28 +59,6 @@ const CSS = `
 @keyframes ys-nm-drawer-in { from { transform: translate3d(var(--dx), var(--dy), 0); } to { transform: none; } }
 @keyframes ys-nm-drawer-out { to { transform: translate3d(var(--dx), var(--dy), 0); } }
 
-/* 通知堆叠 */
-.ys-nm-toast-stack { display: flex; flex-direction: column; gap: 0.5rem; }
-.ys-nm-toast { animation: ys-nm-toast-in var(--m-glide) var(--ease-spring-glide) both; }
-.ys-nm-toast[data-phase="exit"] { animation: ys-nm-toast-out var(--m-out) var(--m-ease) both forwards; pointer-events: none; }
-.ys-nm-toast-stack[data-motion="subtle"] .ys-nm-toast { animation-duration: var(--m-expand); }
-.ys-nm-toast-stack[data-motion="reduced"] .ys-nm-toast { animation: none; }
-@keyframes ys-nm-toast-in { from { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.98); } to { opacity: 1; transform: none; } }
-@keyframes ys-nm-toast-out { to { opacity: 0; transform: translate3d(24px, 0, 0); } }
-
-/* FAB 菜单：主按钮旋转交叉，菜单项从触发点径向展开（stagger）。 */
-.ys-nm-fab { position: relative; display: inline-flex; flex-direction: column; align-items: flex-end; gap: 0.625rem; }
-.ys-nm-fab-trigger { position: relative; z-index: 2; transition: transform var(--m-snap) var(--ease-spring-snap); }
-.ys-nm-fab[data-open="true"] .ys-nm-fab-trigger { transform: rotate(45deg); }
-.ys-nm-fab-menu { position: absolute; bottom: calc(100% + 0.625rem); right: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 0.5rem; transform-origin: 100% 100%; }
-.ys-nm-fab-item { animation: ys-nm-fab-item-in var(--m-glide) var(--ease-spring-glide) var(--delay, 0ms) both; }
-.ys-nm-fab[data-phase="exit"] .ys-nm-fab-item { animation: ys-nm-fab-item-out var(--m-out) var(--m-ease) calc(var(--delay, 0ms) * 0.3) both forwards; }
-.ys-nm-fab[data-motion="subtle"] .ys-nm-fab-item { animation-duration: var(--m-expand); }
-.ys-nm-fab[data-motion="reduced"] .ys-nm-fab-item { animation: none; }
-.ys-nm-fab[data-motion="reduced"] .ys-nm-fab-trigger { transition: none; }
-@keyframes ys-nm-fab-item-in { from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.9); } to { opacity: 1; transform: none; } }
-@keyframes ys-nm-fab-item-out { to { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.96); } }
-
 /* Tooltip：方向性微弹出，位移方向与 side 相反（从触发点长出来）。 */
 .ys-nm-tooltip-wrap { position: relative; display: inline-flex; }
 .ys-nm-tooltip { position: absolute; z-index: 30; max-width: 16rem; padding: 0.375rem 0.625rem; border-radius: 0.5rem; background-color: var(--foreground); color: var(--background); font-size: 0.75rem; line-height: 1.4; box-shadow: 0 6px 20px color-mix(in oklab, var(--foreground) 18%, transparent); animation: ys-nm-tip-in var(--m-in) var(--ease-out-quart) both; pointer-events: none; }
@@ -95,11 +70,6 @@ const CSS = `
 .ys-nm-tooltip-wrap[data-motion="reduced"] .ys-nm-tooltip { animation: none; }
 @keyframes ys-nm-tip-in { from { opacity: 0; transform: translate3d(var(--tx), var(--ty), 0); } to { opacity: 1; transform: translate3d(var(--tx), var(--ty), 0); } }
 @keyframes ys-nm-tip-out { to { opacity: 0; transform: translate3d(calc(var(--tx) + var(--ax)), var(--ty), 0); } }
-
-/* Dock 放大 */
-.ys-nm-dock { display: inline-flex; align-items: flex-end; gap: 0.25rem; padding: 0.5rem 0.75rem; border-radius: 1.25rem; background-color: color-mix(in oklab, var(--card) 88%, transparent); }
-.ys-nm-dock-item { display: inline-flex; transform-origin: 50% 100%; transform: translate3d(0, var(--lift, 0px), 0) scale(var(--sc, 1)); transition: transform var(--m-in) var(--m-ease); }
-.ys-nm-dock[data-motion="reduced"] .ys-nm-dock-item { transition: none; transform: none; }
 
 /* 滚动边缘渐隐：mask 渐变定义在 style.css（符合 visual 契约）。 */
 .ys-nm-edge { position: relative; }
@@ -208,159 +178,6 @@ export function DrawerSlideSpring({ open, side = "right", children, className }:
   );
 }
 
-/* ---------------- ToastStackMotion ---------------- */
-
-export interface ToastStackMotionProps<T> {
-  items: readonly T[];
-  renderItem: (item: T, index: number, dismiss: () => void) => ReactNode;
-  /** 调用方移除该项；渲染函数第三参给出便捷 dismiss() */
-  onDismiss?: (item: T, index: number) => void;
-  className?: string;
-}
-
-/** 退场时长（ms），与 CSS --m-out 对齐。 */
-export const TOAST_EXIT_MS = 180;
-
-/** 通知堆叠入场与滑动关闭。新项入场；被移除的项先在原位滑出再卸载。 */
-export function ToastStackMotion<T>({ items, renderItem, onDismiss, className }: ToastStackMotionProps<T>) {
-  const mode = useMotionMode();
-  const [exiting, setExiting] = useState<readonly { item: T; index: number }[]>([]);
-  const prev = useRef<readonly T[]>(items);
-  const dismissRef = useRef(onDismiss);
-  dismissRef.current = onDismiss;
-
-  useLayoutEffect(() => {
-    const prevItems = prev.current;
-    prev.current = items;
-    if (items.length >= prevItems.length) return;
-    const live = new Set<unknown>(items);
-    const removed = prevItems.map((item, index) => ({ item, index })).filter(({ item }) => !live.has(item));
-    if (removed.length === 0) return;
-    setExiting(removed);
-    const timer = window.setTimeout(() => setExiting([]), mode === "reduced" ? 0 : TOAST_EXIT_MS);
-    return () => window.clearTimeout(timer);
-  }, [items, mode]);
-
-  const dismiss = useCallback(
-    (item: T, index: number) => dismissRef.current?.(item, index),
-    [],
-  );
-
-  return (
-    <>
-      {useStyles()}
-      <div className={cn("ys-nm-toast-stack", className)} data-motion={mode} role="region" aria-label="通知" aria-live="polite">
-        {items.map((item, i) => (
-          <div className="ys-nm-toast" key={i} data-phase="enter">
-            {renderItem(item, i, () => dismiss(item, i))}
-          </div>
-        ))}
-        {exiting.map(({ item, index }, i) => (
-          <div className="ys-nm-toast" key={`exit-${index}-${i}`} data-phase="exit" aria-hidden="true" inert>
-            {renderItem(item, index, () => {})}
-          </div>
-        ))}
-      </div>
-    </>
-  );
-}
-
-/* ---------------- FloatingActionMorph ---------------- */
-
-export interface FloatingActionMorphProps {
-  open: boolean;
-  /** 受控关闭：Escape、点击菜单项后由调用方置 false */
-  onClose?: () => void;
-  trigger: ReactNode;
-  menu: ReactNode;
-  className?: string;
-}
-
-/**
- * FAB 悬浮按钮平滑展开菜单。
- * - 打开：焦点移入菜单第一个可聚焦项；菜单项从触发点依次展开。
- * - 关闭：焦点还给触发点；菜单反向收拢后退场。
- * - Escape 关闭；trigger 的事件完全由调用方掌握，组件不劫持点击。
- */
-export function FloatingActionMorph({ open, onClose, trigger, menu, className }: FloatingActionMorphProps) {
-  const { mode, phase, mounted } = usePresence(open);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const [focused, setFocused] = useState(false);
-  const lastActive = useRef<HTMLElement | null>(null);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-
-  useEffect(() => {
-    if (open) {
-      lastActive.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const first = menuRef.current?.querySelector<HTMLElement>("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
-      first?.focus();
-      return;
-    }
-    const el = lastActive.current;
-    lastActive.current = null;
-    // 关闭后焦点回到触发点（触发点在 root 内或就是之前的 activeElement）。
-    (rootRef.current?.querySelector<HTMLElement>("button, [href], [tabindex]") ?? el)?.focus();
-  }, [open]);
-
-  // 点击菜单外部关闭（只在打开时监听）。
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) closeRef.current?.();
-    };
-    document.addEventListener("pointerdown", onDown, true);
-    return () => document.removeEventListener("pointerdown", onDown, true);
-  }, [open]);
-
-  const onMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "Escape") return;
-    e.preventDefault();
-    e.stopPropagation();
-    (rootRef.current?.querySelector<HTMLElement>("button, [href], [tabindex]") ?? rootRef.current)?.focus();
-    closeRef.current?.();
-  };
-
-  return (
-    <>
-      {useStyles()}
-      <div
-        ref={rootRef}
-        className={cn("ys-nm-fab", className)}
-        data-motion={mode}
-        data-open={open ? "true" : undefined}
-        data-phase={phase}
-        onFocusCapture={() => setFocused(true)}
-        onBlurCapture={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
-        }}
-      >
-        {mounted && (
-          <div
-            ref={menuRef}
-            className="ys-nm-fab-menu"
-            role="menu"
-            data-phase={phase}
-            inert={!open}
-            aria-hidden={!open}
-            onKeyDown={onMenuKeyDown}
-          >
-            {Children.toArray(menu).map((child, i) => (
-              <div className="ys-nm-fab-item" role="none" key={i} style={{ "--delay": `${mode === "reduced" ? 0 : 40 + i * 35}ms` } as CSSProperties}>
-                {child}
-              </div>
-            ))}
-          </div>
-        )}
-        <div className="ys-nm-fab-trigger" data-focused={focused ? "true" : undefined}>
-          {trigger}
-        </div>
-      </div>
-    </>
-  );
-}
-
 /* ---------------- TooltipSpring ---------------- */
 
 export interface TooltipSpringProps {
@@ -392,88 +209,6 @@ export function TooltipSpring({ open, side = "top", content, children, className
           </span>
         )}
       </span>
-    </>
-  );
-}
-
-/* ---------------- DockMagnification ---------------- */
-
-export interface DockMagnificationProps<T> {
-  items: readonly T[];
-  renderItem: (item: T, index: number) => ReactNode;
-  maxScale?: number;
-  radiusPx?: number;
-  className?: string;
-}
-
-/** macOS Dock 邻近距离缩放曲线。鼠标 x → 每项 scale（复用 physics.computeDockScale）。 */
-export function dockScalesForPointer(
-  pointerX: number | null,
-  centers: readonly number[],
-  maxScale = 1.45,
-  radiusPx = 120,
-): number[] {
-  if (pointerX == null || !Number.isFinite(pointerX)) return centers.map(() => 1);
-  return centers.map((cx) => computeDockScale(pointerX - cx, maxScale, radiusPx));
-}
-
-/** macOS Dock 邻近距离缩放。键盘焦点同样放大（无 hover 也能看到焦点），reduced 关闭缩放。 */
-export function DockMagnification<T>({ items, renderItem, maxScale = 1.45, radiusPx = 120, className }: DockMagnificationProps<T>) {
-  const mode = useMotionMode();
-  const listRef = useRef<HTMLDivElement>(null);
-  const [pointer, setPointer] = useState<number | null>(null);
-  const [focusIdx, setFocusIdx] = useState<number | null>(null);
-  const reduced = mode === "reduced";
-
-  const centers = useCallback((): number[] => {
-    const el = listRef.current;
-    if (!el) return items.map(() => 0);
-    const base = el.getBoundingClientRect().left;
-    return Array.from(el.children).map((c) => {
-      const r = c.getBoundingClientRect();
-      return base + (r.left - base) + r.width / 2;
-    });
-  }, [items.length]);
-
-  const scales = reduced
-    ? items.map(() => 1)
-    : focusIdx != null
-      ? items.map((_, i) => (i === focusIdx ? maxScale : 1))
-      : dockScalesForPointer(pointer, centers(), maxScale, radiusPx);
-
-  return (
-    <>
-      {useStyles()}
-      <div
-        ref={listRef}
-        className={cn("ys-nm-dock", className)}
-        data-motion={mode}
-        role="toolbar"
-        aria-orientation="horizontal"
-        onPointerMove={(e) => !reduced && setPointer(e.clientX)}
-        onPointerLeave={() => setPointer(null)}
-        onFocusCapture={(e) => {
-          const el = e.target instanceof HTMLElement ? e.target.closest("[data-dock-index]") : null;
-          setFocusIdx(el ? Number(el.getAttribute("data-dock-index")) : null);
-        }}
-        onBlurCapture={() => setFocusIdx(null)}
-      >
-        {items.map((item, i) => {
-          const sc = scales[i] ?? 1;
-          const lift = reduced ? 0 : (sc - 1) * 18;
-          return (
-            <div
-              key={i}
-              className="ys-nm-dock-item"
-              data-dock-index={i}
-              data-scale={sc.toFixed(3)}
-              style={{ "--sc": sc, "--lift": `${lift.toFixed(2)}px` } as CSSProperties}
-            >
-              {renderItem(item, i)}
-            </div>
-          );
-        })}
-      </div>
     </>
   );
 }

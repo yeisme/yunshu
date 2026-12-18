@@ -112,7 +112,7 @@ export function DayDetailPanel({
             当日流水（{analytics.rows.length} 笔）
           </h3>
           {onSelectEntry && (
-            <span className="text-[11px] text-muted-foreground">点按单笔看深度分析</span>
+            <span className="text-2xs text-muted-foreground">点按单笔看深度分析</span>
           )}
         </div>
         <ul className="divide-y divide-border rounded-lg border border-border bg-card">
@@ -246,7 +246,7 @@ export function MerchantDetailPanel({
             近期记录（{analytics.rows.length} 笔）
           </h3>
           {onSelectEntry && (
-            <span className="text-[11px] text-muted-foreground">点按查看单笔分析</span>
+            <span className="text-2xs text-muted-foreground">点按查看单笔分析</span>
           )}
         </div>
         {analytics.rows.length === 0 ? (
@@ -373,7 +373,7 @@ export function WeekdayCellDetailPanel({
               {cell.weekdayLabel}流水（{cell.entries.length} 笔）
             </span>
           </h3>
-          {onSelectEntry && <span className="text-[11px] text-muted-foreground">点按查看单笔分析</span>}
+          {onSelectEntry && <span className="text-2xs text-muted-foreground">点按查看单笔分析</span>}
         </div>
         {cell.entries.length === 0 ? (
           <p className="rounded-lg border border-border bg-muted/20 p-4 text-xs text-muted-foreground">

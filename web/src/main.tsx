@@ -4,7 +4,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
 import { ThemeProvider } from "@/lib/theme";
 import { WorkspaceProvider } from "@/lib/go";
-import { AuthProvider } from "@/lib/auth-context";
 import { installHttpRpcRuntime } from "@/lib/go-rpc";
 import { logger } from "@/lib/logger";
 import App from "./App";
@@ -50,7 +49,20 @@ if (
   (window.location.protocol === "https:" || window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
 ) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    navigator.serviceWorker
+      .register("/sw.js")
+      .then((reg) => {
+        reg.addEventListener("updatefound", () => {
+          const worker = reg.installing;
+          if (!worker) return;
+          worker.addEventListener("statechange", () => {
+            if (worker.state === "installed" && navigator.serviceWorker.controller) {
+              window.dispatchEvent(new CustomEvent("yunshu:pwa-update-ready", { detail: { worker } }));
+            }
+          });
+        });
+      })
+      .catch(() => undefined);
   });
 }
 
@@ -60,9 +72,7 @@ createRoot(document.getElementById("root")!).render(
       <ThemeProvider>
         <TooltipProvider delayDuration={200}>
           <WorkspaceProvider>
-            <AuthProvider>
-              <App />
-            </AuthProvider>
+            <App />
           </WorkspaceProvider>
         </TooltipProvider>
       </ThemeProvider>

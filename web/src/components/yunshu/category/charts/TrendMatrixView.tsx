@@ -176,7 +176,7 @@ export function TrendMatrixView({
                       return (
                         <td key={pt.month} className="p-0.5 text-center">
                           <span
-                            className="flex min-h-8 w-full items-center justify-center rounded border border-dashed border-warning/50 text-[11px] text-warning"
+                            className="flex min-h-8 w-full items-center justify-center rounded border border-dashed border-warning/50 text-2xs text-warning"
                             style={GAP_PATTERN.htmlStyle}
                             aria-label={`${row.name} ${pt.month}，来源未覆盖（不补 0）`}
                             onMouseEnter={(e) =>
@@ -232,7 +232,7 @@ export function TrendMatrixView({
                           style={heatCellStyle(level)}
                           aria-label={`${row.name} ${pt.month}，${amt > 0 ? money(amt, suite.currency) : "无消费"}`}
                           className={cn(
-                            "num flex h-9 w-full items-center justify-center rounded px-1 text-[11px] font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-w-10",
+                            "num flex h-9 w-full items-center justify-center rounded px-1 text-2xs font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-w-10",
                             level >= 4 ? "text-primary-foreground" : amt > 0 ? "text-foreground" : "text-muted-foreground/60",
                           )}
                         >

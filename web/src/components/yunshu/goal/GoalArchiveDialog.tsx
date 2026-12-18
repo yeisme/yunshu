@@ -175,7 +175,7 @@ export function GoalArchiveDialog({
                       )}
                     >
                       <span>{opt.label}</span>
-                      <span className="text-[11px] font-normal text-muted-foreground">{opt.hint}</span>
+                      <span className="text-2xs font-normal text-muted-foreground">{opt.hint}</span>
                     </button>
                   );
                 })}

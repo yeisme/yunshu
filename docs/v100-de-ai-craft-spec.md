@@ -1,5 +1,7 @@
 # 云枢 Yunshu `v1.0.0` 全端「去 AI 味」设计规范与真组件复用规格
 
+> **已被 [UI-SYSTEM-V3](../spec/UI-SYSTEM-V3.md) 取代（2026-12-17）。** 去 AI 味原则并入 V3 §3 禁止清单与 UI-BEAUTY-V1 §G。
+
 > 本规范为 `v1.0.0` 旗舰重铸的唯一视觉与文案契约，同时约束 **桌面端应用（`web/src/**`）** 与 **GitHub Pages 多页互动展厅（`web/showcase/**`）**，并作为 Phase 3 Herdr Agy 独立质检评审的逐条判定红线。
 
 ---

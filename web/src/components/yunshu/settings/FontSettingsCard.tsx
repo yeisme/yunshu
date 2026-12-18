@@ -127,14 +127,14 @@ export function FontSettingsCard({
           <div className="min-w-0">
             <h3 className="text-sm font-semibold text-foreground">界面与账本字体</h3>
             <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-              全量离线内置 WOFF2 字体包，零外链 CDN，默认启用等宽数字（tabular-nums）对齐金额列
+              内置离线字体，金额数字默认等宽对齐
             </p>
           </div>
         </div>
         <Badge
           variant="outline"
           data-testid={`${testId}-license-badge`}
-          className="inline-flex shrink-0 items-center gap-1 border-positive/35 bg-positive/10 text-[11px] text-positive"
+          className="inline-flex shrink-0 items-center gap-1 border-positive/35 bg-positive/10 text-2xs text-positive"
         >
           <ShieldCheck className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
           SIL OFL 1.1 商用安全 · 离线内置
@@ -149,7 +149,7 @@ export function FontSettingsCard({
         className="ys-inspector-section flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
       >
         <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-2xs text-muted-foreground">
             当前效果预览 · {activePreset.title}
           </span>
           <span className="text-sm font-medium text-foreground">
@@ -160,7 +160,7 @@ export function FontSettingsCard({
           <span className="num text-xl leading-tight font-semibold tracking-tight text-foreground">
             {activePreset.previewAmount}
           </span>
-          <span className="num text-[11px] text-muted-foreground">
+          <span className="num text-2xs text-muted-foreground">
             月度结余 · 2026-12-07
           </span>
         </div>
@@ -197,7 +197,7 @@ export function FontSettingsCard({
                   <span className="text-[13px] font-semibold text-foreground">
                     {preset.title}
                   </span>
-                  <span className="rounded-md border border-border-hairline bg-muted/70 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                  <span className="rounded-md border border-border-hairline bg-muted/70 px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
                     {preset.tag}
                   </span>
                 </div>
@@ -225,10 +225,10 @@ export function FontSettingsCard({
               </div>
 
               <div className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate text-[11px] text-muted-foreground">
+                <span className="min-w-0 truncate text-2xs text-muted-foreground">
                   {preset.subtitle}
                 </span>
-                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                <span className="shrink-0 font-mono text-2xs text-muted-foreground">
                   {preset.license}
                 </span>
               </div>

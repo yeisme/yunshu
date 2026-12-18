@@ -5,7 +5,7 @@ export default defineConfig({
   // Keep release filenames and the Linux desktop entry in ASCII.
   slug: "yunshu",
   identifier: "app.yunshu.desktop",
-  version: "1.0.0",
+  version: "1.1.0",
   copyright: "2026 叶树根",
   // mygo dev 加载 devUrl；mygo build 跑 buildCommand 并把 frontendDist 嵌进应用。
   devUrl: "http://localhost:5173",
@@ -21,6 +21,12 @@ export default defineConfig({
   resourcesExclude: ["icon-dev.png", "icons"],
   urlSchemes: ["yunshu"],
   license: "MIT",
+  updates: {
+    publicKey: "5gsY+GDAJ++/gzfmWryHOpLNU3ZO3cVSw9r7Qan9wmg=",
+    github: "yeisme/yunshu",
+    deltas: 3,
+    changelog: "../CHANGELOG.md",
+  },
   linux: {
     formats: ["deb", "rpm", "pkgbuild"],
     comment: "Personal ledger, subscriptions and budgets stored locally in SQLite",

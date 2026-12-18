@@ -186,7 +186,7 @@ export function TimelineAnalyticsDashboard({
             {nodes.length} 个里程碑 · {overallTaskStats.done}/{overallTaskStats.total} 项待办已完成
           </span>
           {overallTaskStats.overdue > 0 ? (
-            <span className="num rounded-full bg-negative-bg px-2 py-0.5 text-[11px] font-medium text-negative">
+            <span className="num rounded-full bg-negative-bg px-2 py-0.5 text-2xs font-medium text-negative">
               {overallTaskStats.overdue} 项已逾期
             </span>
           ) : null}
@@ -199,7 +199,7 @@ export function TimelineAnalyticsDashboard({
           <article className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-border bg-background/60 p-3.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-semibold text-foreground">待办完成率</h3>
-              <span className="num text-[11px] text-muted-foreground">
+              <span className="num text-2xs text-muted-foreground">
                 点击圆环筛选
               </span>
             </div>
@@ -288,7 +288,7 @@ export function TimelineAnalyticsDashboard({
                 <button
                   type="button"
                   onClick={() => onModuleFilterChange(null)}
-                  className="min-h-6 max-md:min-h-9 rounded px-1.5 text-[11px] font-medium text-primary hover:bg-info-bg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  className="min-h-6 max-md:min-h-9 rounded px-1.5 text-2xs font-medium text-primary hover:bg-info-bg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   清除模块筛选
                 </button>
@@ -305,7 +305,7 @@ export function TimelineAnalyticsDashboard({
                     aria-pressed={active}
                     onClick={() => onModuleFilterChange(active ? null : item.module)}
                     className={cn(
-                      "flex min-h-6 max-md:min-h-9 w-full items-center gap-2 rounded-md border px-2 py-1 text-left text-[11px] transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                      "flex min-h-6 max-md:min-h-9 w-full items-center gap-2 rounded-md border px-2 py-1 text-left text-2xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                       active
                         ? "border-primary/40 bg-info-bg text-info-text"
                         : "border-transparent hover:bg-card",
@@ -338,7 +338,7 @@ export function TimelineAnalyticsDashboard({
                 aria-pressed={focusFilter === "starred"}
                 onClick={() => onFocusFilterChange(focusFilter === "starred" ? null : "starred")}
                 className={cn(
-                  "inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  "inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border px-2.5 text-2xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                   focusFilter === "starred"
                     ? "border-warning/40 bg-warning-bg text-warning"
                     : "border-border bg-card text-muted-foreground hover:text-foreground",
@@ -354,7 +354,7 @@ export function TimelineAnalyticsDashboard({
                 aria-pressed={focusFilter === "overdue"}
                 onClick={() => onFocusFilterChange(focusFilter === "overdue" ? null : "overdue")}
                 className={cn(
-                  "inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  "inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border px-2.5 text-2xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                   focusFilter === "overdue"
                     ? "border-negative/40 bg-negative-bg text-negative"
                     : "border-border bg-card text-muted-foreground hover:text-foreground",
@@ -370,7 +370,7 @@ export function TimelineAnalyticsDashboard({
                 aria-pressed={focusFilter === "high"}
                 onClick={() => onFocusFilterChange(focusFilter === "high" ? null : "high")}
                 className={cn(
-                  "inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  "inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border px-2.5 text-2xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                   focusFilter === "high"
                     ? "border-negative/40 bg-negative-bg text-negative"
                     : "border-border bg-card text-muted-foreground hover:text-foreground",
@@ -391,12 +391,12 @@ export function TimelineAnalyticsDashboard({
                 <button
                   type="button"
                   onClick={() => onBucketFilterChange(null)}
-                  className="min-h-6 max-md:min-h-9 rounded px-1.5 text-[11px] font-medium text-primary hover:bg-info-bg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  className="min-h-6 max-md:min-h-9 rounded px-1.5 text-2xs font-medium text-primary hover:bg-info-bg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   全部区间
                 </button>
               ) : (
-                <span className="num text-[11px] text-muted-foreground">
+                <span className="num text-2xs text-muted-foreground">
                   {activeBucketInfo
                     ? `${activeBucketInfo.label}：${activeBucketInfo.nodes} 节点 / ${activeBucketInfo.openTasks} 待办`
                     : "点击柱条筛选区间"}
@@ -488,7 +488,7 @@ export function TimelineAnalyticsDashboard({
                       onMouseEnter={() => setHoveredBucket(bucket.id)}
                       onMouseLeave={() => setHoveredBucket(null)}
                       className={cn(
-                        "min-h-6 max-md:min-h-9 truncate rounded px-1 text-center text-[11px] transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                        "min-h-6 max-md:min-h-9 truncate rounded px-1 text-center text-2xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                         active
                           ? "bg-info-bg font-semibold text-info-text"
                           : "text-muted-foreground hover:bg-card hover:text-foreground",

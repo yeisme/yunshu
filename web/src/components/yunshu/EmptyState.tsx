@@ -1,5 +1,7 @@
 import { Ban, CircleDashed, CloudOff, FileUp, History, Lock, PieChart, Plug, RotateCw, Settings2, Upload, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import type { DeckShape } from "@/components/yunshu/objects/deck-geometry";
+import { GhostDeck } from "@/components/yunshu/objects/GhostDeck";
 import { cn } from "@/lib/utils";
 
 /**
@@ -31,6 +33,15 @@ const TONE: Record<Tone, string> = {
   negative: "bg-negative-bg text-negative",
 };
 
+/** 幽灵器物：与该模块真实主角器物同形（UI-SYSTEM-V3 §1.1），告诉用户「这里将出现什么」。 */
+export interface EmptyArtifact {
+  shape?: DeckShape;
+  /** 幽灵卡面上的图标，默认沿用空态图标 */
+  icon?: LucideIcon;
+  /** 幽灵卡面上的一行小字，例如「订阅票根」「银行卡」 */
+  label: string;
+}
+
 export interface EmptyStateProps {
   variant: EmptyVariant;
   title?: string;
@@ -45,11 +56,17 @@ export interface EmptyStateProps {
   layout?: "block" | "compact" | "banner";
   /** @deprecated 用 layout="compact" */
   compact?: boolean;
+  /** 有主角器物的模块传入：渲染幽灵卡组而不是单个图标（banner 布局忽略） */
+  artifact?: EmptyArtifact;
   className?: string;
+  testId?: string;
 }
 
-/** 空态：图标 + 标题 + 说明 + 至多一个主动作，不用插画（LAYOUT-SYSTEM-V1 §七.3）。 */
-export function EmptyState({ variant, title, description, actionLabel, onAction, icon, actionIcon, layout, compact, className }: EmptyStateProps) {
+/**
+ * 空态：标题 + 说明 + 至多一个主动作。有主角器物的模块传 artifact，渲染同形的幽灵卡组
+ * （UI-SYSTEM-V3 §1.1：任何空态都不是空白框）；其余仍是图标 + 文案。
+ */
+export function EmptyState({ variant, title, description, actionLabel, onAction, icon, actionIcon, layout, compact, artifact, className, testId }: EmptyStateProps) {
   const s = SPEC[variant];
   const Icon = icon ?? s.icon;
   const ActionIcon = actionIcon ?? s.actionIcon ?? RotateCw;
@@ -63,9 +80,24 @@ export function EmptyState({ variant, title, description, actionLabel, onAction,
       {actionLabel ?? s.action ?? "重试"}
     </Button>
   );
+  if (artifact && mode !== "banner") {
+    return (
+      <GhostDeck
+        shape={artifact.shape}
+        icon={artifact.icon ?? Icon}
+        objectLabel={artifact.label}
+        title={title ?? s.title}
+        description={description ?? s.body}
+        actions={action || undefined}
+        size={mode === "compact" ? "compact" : "default"}
+        className={className}
+        testId={testId}
+      />
+    );
+  }
   if (mode === "banner") {
     return (
-      <div className={cn("flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3", className)} role={liveRole} aria-live={liveMode} data-variant={variant}>
+      <div className={cn("ys-empty flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3", className)} role={liveRole} aria-live={liveMode} data-variant={variant} data-testid={testId}>
         <span className={cn("grid size-8 shrink-0 place-items-center rounded-full", TONE[s.tone])} aria-hidden="true">
           <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
         </span>
@@ -78,7 +110,7 @@ export function EmptyState({ variant, title, description, actionLabel, onAction,
     );
   }
   return (
-    <div className={cn("flex flex-col items-center justify-center gap-2 text-center", mode === "compact" ? "py-6" : "py-12", className)} role={liveRole} aria-live={liveMode} data-variant={variant}>
+    <div className={cn("ys-empty flex flex-col items-center justify-center gap-2 text-center", mode === "compact" ? "py-6" : "py-12", className)} role={liveRole} aria-live={liveMode} data-variant={variant} data-testid={testId}>
       <span className={cn("grid size-10 place-items-center rounded-full", TONE[s.tone])} aria-hidden="true">
         <Icon className="size-5" strokeWidth={1.75} aria-hidden="true" />
       </span>

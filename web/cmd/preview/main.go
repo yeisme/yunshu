@@ -23,6 +23,7 @@ import (
 	"yunshu/internal/model"
 	"yunshu/internal/rpcgateway"
 	"yunshu/internal/store"
+	"yunshu/internal/synchub"
 	"yunshu/internal/testfixture"
 	previewfixture "yunshu/internal/testfixture/preview"
 )
@@ -48,6 +49,7 @@ type previewServer struct {
 	importer *importsvc.Importer
 	desktop  *desktop.Service
 	clock    func() time.Time
+	events   *synchub.EventBroker
 	gateway  *rpcgateway.Gateway
 }
 
@@ -110,7 +112,7 @@ func newPreviewServer(cfg previewConfig) (*previewServer, error) {
 	if cfg.useWallClock {
 		clock = time.Now
 	}
-	s := &previewServer{cfg: cfg, clock: clock}
+	s := &previewServer{cfg: cfg, clock: clock, events: synchub.NewEventBroker()}
 	s.desktop = desktop.New(s, desktop.WithAgentVaultDir(func() (string, error) {
 		s.mu.RLock()
 		defer s.mu.RUnlock()
@@ -127,6 +129,7 @@ func newPreviewServer(cfg previewConfig) (*previewServer, error) {
 		DistDir:     cfg.distDir,
 		RequireAuth: false,
 		AllowReset:  true,
+		Events:      s.events,
 		WithReadLock: func(fn func()) {
 			s.lifecycle.RLock()
 			defer s.lifecycle.RUnlock()
@@ -224,6 +227,9 @@ func (s *previewServer) resetStore(dataset string, seed bool) error {
 }
 
 func (s *previewServer) Close() {
+	if s.events != nil {
+		s.events.Close()
+	}
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
 	s.mu.Lock()
@@ -320,7 +326,14 @@ func (s *previewServer) Workspace() (desktop.WorkspaceStatus, error) {
 }
 
 func (s *previewServer) Handler() http.Handler {
-	return s.gateway
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if p == "/" || p == "/index.html" || p == "/sw.js" {
+			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+			w.Header().Set("Pragma", "no-cache")
+		}
+		s.gateway.ServeHTTP(w, r)
+	})
 }
 
 func resolveStaticDir(staticFlag, distFlag string) string {

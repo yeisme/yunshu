@@ -1,0 +1,116 @@
+name: Release Web UI OTA Bundle
+
+"on":
+  push:
+    tags: ['web-v*']
+  workflow_dispatch:
+    inputs:
+      web_version:
+        description: 'Web OTA version (e.g. 1.0.0+web.1)'
+        required: true
+        type: string
+      min_engine_version:
+        description: 'Minimum compatible native engine version (default: web/mygo.config.ts version)'
+        required: false
+        type: string
+      channel:
+        description: 'Release channel (stable or beta)'
+        required: false
+        default: 'stable'
+        type: choice
+        options:
+          - stable
+          - beta
+      notes:
+        description: 'Concise release notes shown in UpdateCenterCard'
+        required: false
+        default: '界面视觉与交互优化'
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-web-ota:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: '1.4.5'
+      - uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('web/bun.lock') }}
+      - name: Verify frontend tests, contract check, and build static dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/gate/contracts/update-contract.mjs
+          node --test tools/update/update-tools.test.mjs
+          (cd web && bun install --frozen-lockfile && bun run typecheck && bun test && bun run build:web)
+      - name: Pack, Ed25519-sign, and publish Web UI OTA GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          config_version=$(sed -n 's/^[[:space:]]*version:[[:space:]]*"\([^"]*\)".*/\1/p' web/mygo.config.ts | head -n 1)
+          if [[ "$GITHUB_REF" == refs/tags/web-v* ]]; then
+            tag_name="$GITHUB_REF_NAME"
+            web_version="${GITHUB_REF_NAME#web-v}"
+            min_engine="${config_version}"
+            channel="stable"
+            if [[ "$web_version" == *-* ]]; then channel="beta"; fi
+            notes="界面热更新 ${web_version}"
+          else
+            web_version="${{ inputs.web_version }}"
+            tag_name="web-v${web_version}"
+            min_engine="${{ inputs.min_engine_version }}"
+            [[ -z "$min_engine" ]] && min_engine="$config_version"
+            channel="${{ inputs.channel }}"
+            notes="${{ inputs.notes }}"
+          fi
+
+          out_dir="$RUNNER_TEMP/yunshu-web-ota"
+          mkdir -p "$out_dir"
+          node tools/update/pack-web-bundle.mjs \
+            --dist web/dist \
+            --out-dir "$out_dir" \
+            --version "$web_version" \
+            --engine-version "$config_version" \
+            --min-engine-version "$min_engine" \
+            --channel "$channel" \
+            --notes "$notes" \
+            --url-base "https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag_name}"
+
+          (cd "$out_dir" && sha256sum yunshu-web-*.tar.gz web-manifest.json > SHA256SUMS-web.txt && sha256sum -c SHA256SUMS-web.txt)
+
+          prerelease_flag=()
+          if [[ "$channel" == "beta" || "$web_version" == *-* ]]; then
+            prerelease_flag=(--prerelease)
+          fi
+
+          if [[ "$GITHUB_REF" == refs/tags/web-v* ]]; then
+            gh release create "$tag_name" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Yunshu Web UI ${web_version}" \
+              --notes "$notes" \
+              "${prerelease_flag[@]}" \
+              "$out_dir"/* \
+              --verify-tag
+          else
+            echo "Manual dispatch completed; signed OTA artifacts ready in $out_dir"
+            ls -lh "$out_dir"
+          fi

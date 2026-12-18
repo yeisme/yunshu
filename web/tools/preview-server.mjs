@@ -16,6 +16,7 @@ export async function startGoPreviewServer({
   webDir,
   distDir,
   dataset = "real",
+  seed = true,
   timeoutMs = 30_000,
 }) {
   const absWebDir = resolve(webDir);
@@ -43,7 +44,7 @@ export async function startGoPreviewServer({
 
   const child = spawn(
     binPath,
-    ["--addr", "127.0.0.1:0", "--static", absDistDir, "--dataset", dataset, "--seed=true"],
+    ["--addr", "127.0.0.1:0", "--static", absDistDir, "--dataset", dataset, `--seed=${seed ? "true" : "false"}`],
     {
       cwd: absWebDir,
       env: goEnv,

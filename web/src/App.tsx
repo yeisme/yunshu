@@ -24,19 +24,14 @@ import {
 } from "lucide-react";
 import { Popover } from "radix-ui";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { PageSkeleton } from "@/components/yunshu/kit/PageSkeleton";
+import { installDeskLight } from "@/lib/motion/desk-light";
 import { Switch } from "@/components/ui/switch";
 import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
 import { DesktopScrollTopButton } from "@/components/yunshu/DesktopScrollTopButton";
-import {
-  EVENT_OPEN_CREATE_ASSET,
-  EVENT_OPEN_CREATE_GOAL,
-  EVENT_OPEN_CREATE_SUB,
-} from "@/components/yunshu/FloatingQuickDock";
 import { GlobalDropImportOverlay } from "@/components/yunshu/GlobalDropImportOverlay";
 import { WorkspaceAccountMenu } from "@/components/yunshu/WorkspaceAccountMenu";
 import { YunshuMark } from "@/components/yunshu/YunshuMark";
-import { PageAnchorProvider } from "@/lib/page-anchors";
 import { TopbarSubnavProvider, TopbarSubnavSlot } from "@/lib/topbar-slot";
 import { readMotionMode } from "@/lib/motion/use-motion";
 import {
@@ -59,6 +54,9 @@ import {
   EVENT_KEYMAP_MODE_CHANGED,
   EVENT_OPEN_ACCOUNT_SWITCHER,
   EVENT_OPEN_APPEARANCE,
+  EVENT_OPEN_CREATE_ASSET,
+  EVENT_OPEN_CREATE_GOAL,
+  EVENT_OPEN_CREATE_SUB,
   EVENT_OPEN_IMPORT,
   EVENT_OPEN_QUICK_ENTRY,
   EVENT_OPEN_SHORTCUTS,
@@ -84,7 +82,36 @@ import {
   type KeymapPlatform,
 } from "@/lib/keymap";
 import { useWorkspace } from "@/lib/go";
-import { isNativeMyGo } from "@/lib/go-rpc";
+import {
+  EVENT_APPROVAL_UPDATED,
+  EVENT_DEVICE_LOGIN_REQUESTED,
+  getRpcAccessToken,
+  getRpcBaseUrl,
+  isNativeMyGo,
+  subscribeWorkspaceEvents,
+  type ApprovalUpdatedEventPayload,
+  type DeviceLoginRequestedEventPayload,
+} from "@/lib/go-rpc";
+import {
+  ackWebBootSafely,
+  EVENT_UPDATE_STATUS,
+  FALLBACK_BROWSER_UPDATE_STATUS,
+  hasActionableUpdate,
+} from "@/lib/updates";
+import { Updates, type UpdateStatusSnapshot } from "@/mygo";
+import { Notice } from "@/components/yunshu/kit";
+import {
+  beginPasskeyStepUp,
+  decideDeviceLogin,
+  getPasskeyAssertion,
+  listApprovals,
+  type PasskeyAssertionPayload,
+} from "@/lib/remote-auth";
+import type {
+  DeviceLoginApprovePayload,
+  DeviceLoginNetworkZone,
+  DeviceLoginRequestItem,
+} from "@/components/yunshu/sync/TrustedDeviceApproveSheet";
 import { cn } from "@/lib/utils";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
 import { MobileInstallPromptCard } from "@/components/yunshu/mobile/InstallGuideSheet";
@@ -93,9 +120,13 @@ import type { MobileQuickEntryPrefill } from "@/components/yunshu/mobile/MobileQ
 import { SyncStatusPill, useSyncOverview } from "@/components/yunshu/sync/SyncStatusPill";
 
 const GlobalSearchPalette = lazy(() => import("@/components/yunshu/search/GlobalSearchPalette").then(m => ({ default: m.GlobalSearchPalette })));
+const AgentCopilotSheet = lazy(() => import("@/components/yunshu/agent/AgentCopilotSheet").then(m => ({ default: m.AgentCopilotSheet })));
 const ShortcutHelpDialog = lazy(() => import("@/components/yunshu/ShortcutHelpDialog").then(m => ({ default: m.ShortcutHelpDialog })));
 const MobileQuickEntrySheet = lazy(() => import("@/components/yunshu/mobile/MobileQuickEntrySheet").then(m => ({ default: m.MobileQuickEntrySheet })));
 const PwaAuthGate = lazy(() => import("@/components/yunshu/sync/PwaAuthGate").then(m => ({ default: m.PwaAuthGate })));
+const TrustedDeviceApproveSheet = lazy(() =>
+  import("@/components/yunshu/sync/TrustedDeviceApproveSheet").then(m => ({ default: m.TrustedDeviceApproveSheet })),
+);
 
 const TodayPage = lazy(() => import("@/pages/Today"));
 const AssetsPage = lazy(() => import("@/pages/AssetsLiabilities"));
@@ -351,7 +382,7 @@ function AppearanceMenu({
             </div>
             <kbd
               aria-hidden="true"
-              className="num rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground"
+              className="num rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs leading-none text-muted-foreground"
             >
               {themeShortcutLabel}
             </kbd>
@@ -445,11 +476,11 @@ function AppearanceMenu({
                 className="mt-1 flex flex-col gap-1.5 rounded-lg border border-border/80 bg-muted/30 p-2"
                 data-testid="appearance-custom-accent-row"
               >
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <div className="flex items-center justify-between text-2xs text-muted-foreground">
                   <label htmlFor="appearance-custom-hex" className="font-medium text-foreground">
                     自定义颜色
                   </label>
-                  <span>{accent === "custom" ? "已启用" : "OKLCH 自动校正对比度"}</span>
+                  <span>{accent === "custom" ? "已启用" : "自动适配深浅色"}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <label
@@ -555,7 +586,7 @@ function AppearanceMenu({
                       )}
                     >
                       <span className="text-xs font-medium text-foreground">{opt.label}</span>
-                      <span className="num text-[11px] text-muted-foreground">{opt.hint}</span>
+                      <span className="num text-2xs text-muted-foreground">{opt.hint}</span>
                     </button>
                   );
                 })}
@@ -600,14 +631,14 @@ function AppearanceMenu({
             </div>
           </div>
 
-          <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2.5 text-[11px] text-muted-foreground">
+          <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2.5 text-2xs text-muted-foreground">
             <span>{themeShortcutLabel} 切换浅 / 深 / 系统</span>
             {isCustomized && (
               <button
                 type="button"
                 onClick={resetAppearance}
                 data-testid="appearance-reset"
-                className="inline-flex min-h-7 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="inline-flex min-h-7 items-center gap-1 rounded px-1.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden="true" />
                 恢复默认
@@ -645,7 +676,7 @@ function ThemeStatusLive({ themeShortcutLabel = "⌘⇧L" }: { themeShortcutLabe
             <span>{toast.message}</span>
             <kbd
               aria-hidden="true"
-              className="num rounded border border-border/80 bg-muted px-1 py-0.5 font-mono text-[11px] leading-none text-muted-foreground"
+              className="num rounded border border-border/80 bg-muted px-1 py-0.5 font-mono text-2xs leading-none text-muted-foreground"
             >
               {themeShortcutLabel}
             </kbd>
@@ -705,7 +736,7 @@ function MobilePrivacyDrawerButton() {
         )}
         <span>隐私遮罩</span>
       </span>
-      <span className="text-[11px] text-muted-foreground">{masked ? "已开启" : "已关闭"}</span>
+      <span className="text-2xs text-muted-foreground">{masked ? "已开启" : "已关闭"}</span>
     </button>
   );
 }
@@ -713,7 +744,6 @@ function MobilePrivacyDrawerButton() {
 export default function App() {
   const [route, go] = useRoute();
   const sidebarIndicator = useRef<HTMLSpanElement>(null);
-  const previousRoute = useRef(route);
 
   const { info, scopeKey } = useWorkspace();
   const { syncStatus, hostStatus, openConflictsCount, syncing, triggerPushPull } = useSyncOverview();
@@ -743,8 +773,7 @@ export default function App() {
     const active = nav.querySelector<HTMLElement>('[aria-current="page"]');
     if (!active) {
       indicator.hidden = true;
-      nav.style.removeProperty("--nav-y");
-      nav.style.removeProperty("--nav-h");
+      for (const prop of ["--nav-x", "--nav-y", "--nav-w", "--nav-h"]) nav.style.removeProperty(prop);
       return;
     }
     const measure = () => {
@@ -753,7 +782,9 @@ export default function App() {
         indicator.hidden = true;
         return;
       }
+      nav.style.setProperty("--nav-x", `${active.offsetLeft}px`);
       nav.style.setProperty("--nav-y", `${active.offsetTop}px`);
+      nav.style.setProperty("--nav-w", `${active.offsetWidth}px`);
       nav.style.setProperty("--nav-h", `${height}px`);
       indicator.hidden = false;
     };
@@ -763,17 +794,40 @@ export default function App() {
     return () => observer.disconnect();
   }, [route, sidebarCollapsed]);
 
+  // 指光与按压涟漪（styles/shell.css）：整个应用只挂一次。
+  useEffect(() => installDeskLight(), []);
+
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatusSnapshot>(FALLBACK_BROWSER_UPDATE_STATUS);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [pwaUpdateWorker, setPwaUpdateWorker] = useState<ServiceWorker | null>(null);
+
+  // Confirm clean frontend boot for Web UI OTA watchdog and subscribe to background update alerts.
   useEffect(() => {
-    if (previousRoute.current === route) return;
-    previousRoute.current = route;
-    const main = document.getElementById("main");
-    if (!main?.animate || readMotionMode() === "reduced") return;
-    const animation = main.animate(
-      [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
-      { duration: 180, easing: getComputedStyle(main).getPropertyValue("--ease-out-quart").trim() },
-    );
-    return () => animation.cancel();
-  }, [route]);
+    void ackWebBootSafely();
+    if (isNativeMyGo()) {
+      void Updates.status()
+        .then((snap) => setUpdateStatus(snap))
+        .catch(() => {});
+    }
+    const onUpdateStatus = (ev: Event) => {
+      const detail = (ev as CustomEvent<UpdateStatusSnapshot> | undefined)?.detail;
+      if (detail && typeof detail.engine_version === "string") {
+        setUpdateStatus(detail);
+        setUpdateBannerDismissed(false);
+      }
+    };
+    const onPwaUpdateReady = (ev: Event) => {
+      const worker = (ev as CustomEvent<{ worker?: ServiceWorker }> | undefined)?.detail?.worker ?? null;
+      setPwaUpdateWorker(worker);
+    };
+    window.addEventListener(EVENT_UPDATE_STATUS, onUpdateStatus);
+    window.addEventListener("yunshu:pwa-update-ready", onPwaUpdateReady);
+    return () => {
+      window.removeEventListener(EVENT_UPDATE_STATUS, onUpdateStatus);
+      window.removeEventListener("yunshu:pwa-update-ready", onPwaUpdateReady);
+    };
+  }, []);
+  const updateAvailable = hasActionableUpdate(updateStatus);
 
   useEffect(() => {
     document.documentElement.dataset.platform = devicePlatform;
@@ -790,6 +844,98 @@ export default function App() {
 
   const [mobileQuickEntryOpen, setMobileQuickEntryOpen] = useState(false);
   const [mobileQuickPrefill, setMobileQuickPrefill] = useState<MobileQuickEntryPrefill | null>(null);
+  const [deviceLoginRequest, setDeviceLoginRequest] = useState<DeviceLoginRequestItem | null>(null);
+  const [deviceApproveOpen, setDeviceApproveOpen] = useState(false);
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
+
+  const resolveActiveHubBaseUrl = useCallback(() => {
+    return getRpcBaseUrl() || hostStatus?.urls?.[0] || syncStatus?.hub_url || "";
+  }, [hostStatus?.urls, syncStatus?.hub_url]);
+
+  useEffect(() => {
+    const toZone = (raw?: string): DeviceLoginNetworkZone => {
+      const z = (raw ?? "").trim().toLowerCase();
+      if (z === "loopback" || z === "lan" || z === "tailscale" || z === "public") return z;
+      return "public";
+    };
+    const onDeviceLoginRequested = (ev: Event) => {
+      const detail = (ev as CustomEvent<DeviceLoginRequestedEventPayload | undefined>).detail;
+      if (!detail || !detail.request_id) return;
+      setDeviceLoginRequest({
+        requestId: detail.request_id,
+        deviceName: detail.device_name || "未命名设备",
+        platform: detail.platform || "web",
+        networkZone: toZone(detail.network_zone),
+        requestedScope: detail.requested_scope || "标准账本会话",
+        userCode: detail.user_code || "",
+        clientIp: detail.client_ip || "未知",
+        userAgent: detail.user_agent || "未知",
+        createdAt: detail.created_at,
+        expiresAt: detail.expires_at,
+        requirePasskey: detail.require_passkey,
+      });
+      setDeviceApproveOpen(true);
+    };
+    const onApprovalUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<ApprovalUpdatedEventPayload | undefined>).detail;
+      if (typeof detail?.pending_count === "number" && Number.isFinite(detail.pending_count)) {
+        setPendingApprovalsCount(Math.max(0, Math.round(detail.pending_count)));
+        return;
+      }
+      const baseUrl = resolveActiveHubBaseUrl();
+      void listApprovals(
+        { baseUrl, accessToken: getRpcAccessToken() },
+        { state: "pending", limit: 50 },
+      )
+        .then((res) => {
+          setPendingApprovalsCount(res.approvals?.length ?? 0);
+        })
+        .catch(() => {
+          if (detail?.kind === "requested") {
+            setPendingApprovalsCount((prev) => prev + 1);
+          } else if (detail?.kind === "decided") {
+            setPendingApprovalsCount((prev) => Math.max(0, prev - 1));
+          }
+        });
+    };
+    window.addEventListener(EVENT_DEVICE_LOGIN_REQUESTED, onDeviceLoginRequested);
+    window.addEventListener(EVENT_APPROVAL_UPDATED, onApprovalUpdated);
+    return () => {
+      window.removeEventListener(EVENT_DEVICE_LOGIN_REQUESTED, onDeviceLoginRequested);
+      window.removeEventListener(EVENT_APPROVAL_UPDATED, onApprovalUpdated);
+    };
+  }, [resolveActiveHubBaseUrl]);
+
+  // 桌面原生模式启用宿主机或已配对中枢时，订阅 SSE 实时接收设备授权与异步审批通知。
+  useEffect(() => {
+    if (!isNativeMyGo()) return;
+    const hubOrigin = hostStatus?.running ? hostStatus.urls?.[0] : syncStatus?.hub_url;
+    if (!hubOrigin) return;
+    return subscribeWorkspaceEvents(() => {}, { baseUrl: hubOrigin });
+  }, [hostStatus?.running, hostStatus?.urls, syncStatus?.hub_url]);
+
+  const handleDeviceLoginDecide = useCallback(
+    async (payload: DeviceLoginApprovePayload) => {
+      await decideDeviceLogin(
+        { baseUrl: resolveActiveHubBaseUrl(), accessToken: getRpcAccessToken() },
+        {
+          request_id: payload.requestId,
+          decision: payload.decision,
+          user_code: payload.confirmedCode,
+          passkey_assertion: payload.passkeyAssertion as PasskeyAssertionPayload | undefined,
+        },
+      );
+    },
+    [resolveActiveHubBaseUrl],
+  );
+
+  const handleDeviceLoginPasskeyStepUp = useCallback(async () => {
+    const begin = await beginPasskeyStepUp({
+      baseUrl: resolveActiveHubBaseUrl(),
+      accessToken: getRpcAccessToken(),
+    });
+    return getPasskeyAssertion(begin.publicKey);
+  }, [resolveActiveHubBaseUrl]);
 
   useEffect(() => {
     const parseQuickHash = () => {
@@ -856,6 +1002,7 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchMounted, setSearchMounted] = useState(false);
   if (searchOpen && !searchMounted) setSearchMounted(true);
+  const [copilotOpen, setCopilotOpen] = useState(false);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -956,7 +1103,7 @@ export default function App() {
           ? sectionId
           : sectionId === "settings-accounts" || sectionId === "settings-sources"
             ? "accounts"
-            : sectionId === "settings-backup" || sectionId === "settings-export"
+            : sectionId === "settings-backup" || sectionId === "settings-export" || sectionId === "settings-updates"
               ? "data"
               : sectionId === "settings-panel-general"
                 ? "appearance"
@@ -1070,6 +1217,12 @@ export default function App() {
         e.preventDefault();
         clearChord();
         setSearchOpen((open) => !open);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        clearChord();
+        setCopilotOpen((open) => !open);
         return;
       }
       if (matchesKeyBinding(e, effectiveBindings["toggle-sidebar"], shellPlatform)) {
@@ -1241,7 +1394,6 @@ export default function App() {
 
   return (
     <PrivacyProvider>
-    <PageAnchorProvider>
     <TopbarSubnavProvider>
     <div className="yunshu-shell flex min-h-svh bg-background" data-platform={devicePlatform} data-runtime={runtimeKind}>
       <ThemeStatusLive themeShortcutLabel={themeShortcutLabel} />
@@ -1290,12 +1442,15 @@ export default function App() {
             </div>
             <div className="app-titlebar-no-drag flex items-center gap-1">
               {!sidebarCollapsed && (
-                <span
+                <button
+                  type="button"
                   data-testid="sidebar-version-badge"
-                  className="num rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground"
+                  onClick={() => navigateSettingsSection("settings-updates")}
+                  title="查看版本与应用更新"
+                  className="num cursor-pointer rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-2xs font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.1] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
-                  1.0.0
-                </span>
+                  {updateStatus.engine_version || "1.1.0"}
+                </button>
               )}
               <button
                 type="button"
@@ -1360,6 +1515,17 @@ export default function App() {
                     aria-hidden="true"
                   />
                   {!sidebarCollapsed && <span className="truncate">{n.label}</span>}
+                  {n.route === "agents" && pendingApprovalsCount > 0 && (
+                    <span
+                      data-testid="nav-agents-approval-badge"
+                      className={cn(
+                        "num rounded-full bg-warning-bg px-1.5 py-0.5 text-2xs leading-none font-semibold text-warning",
+                        sidebarCollapsed ? "absolute top-1 right-1" : "ml-auto shrink-0",
+                      )}
+                    >
+                      {pendingApprovalsCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1395,6 +1561,16 @@ export default function App() {
                 aria-hidden="true"
               />
               {!sidebarCollapsed && <span className="truncate">设置</span>}
+              {updateAvailable && (
+                <span
+                  data-testid="settings-update-dot"
+                  aria-label="有可用更新"
+                  className={cn(
+                    "size-2 shrink-0 rounded-full bg-primary",
+                    sidebarCollapsed ? "absolute top-2 right-2" : "ml-auto",
+                  )}
+                />
+              )}
             </button>
             <WorkspaceAccountMenu
               collapsed={sidebarCollapsed}
@@ -1413,6 +1589,7 @@ export default function App() {
         </div>
       </aside>
       <div
+        data-inspector-docked={activeDockReserve > 0 ? "true" : undefined}
         className="ys-main-dock-aware flex min-w-0 flex-1 flex-col"
         style={activeDockReserve > 0 ? { paddingRight: `${activeDockReserve}px` } : undefined}
       >
@@ -1434,7 +1611,7 @@ export default function App() {
             }}
           />
           <div className="flex min-w-0 items-center gap-2.5">
-            <h1 className="truncate text-base leading-tight font-semibold tracking-tight md:text-xl">
+            <h1 key={route} className="ys-title-swap truncate text-base leading-tight font-semibold tracking-tight md:text-xl">
               {TITLE[route]}
             </h1>
             <span className="max-sm:hidden">
@@ -1444,28 +1621,57 @@ export default function App() {
             </div>
           </div>
 
-          {/* 居中全局命令与搜索触发器 */}
-          <div className="app-titlebar-no-drag hidden min-w-0 flex-1 justify-center md:flex">
+          {/* 居中全局命令与搜索触发器（右侧并排检视打开时自动收窄为图标触发，防止挤压顶部二级页签） */}
+          <div
+            className={cn(
+              "app-titlebar-no-drag hidden min-w-0 justify-center md:flex",
+              dockedReservePx > 0 ? "shrink-0" : "flex-1",
+            )}
+          >
             <button
               type="button"
               data-testid="global-search-trigger"
+              aria-label="全局搜索"
               onClick={() => setSearchOpen(true)}
-              className="ys-spatial-command-pill flex h-9 w-full min-w-0 max-w-sm cursor-pointer items-center justify-between gap-2 rounded-full px-3.5 text-xs text-muted-foreground"
+              className={cn(
+                "ys-spatial-command-pill flex h-9 cursor-pointer items-center rounded-full text-xs text-muted-foreground",
+                dockedReservePx > 0
+                  ? "w-9 justify-center px-0"
+                  : "w-full min-w-0 max-w-sm justify-between gap-2 px-3.5",
+              )}
             >
               <span className="flex min-w-0 items-center gap-2 truncate">
                 <Search className="size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-                <span className="truncate">搜索账目、账户、Agent 或命令…</span>
+                {dockedReservePx <= 0 && (
+                  <span className="truncate">搜索账目、账户、Agent 或命令…</span>
+                )}
               </span>
-              <kbd
-                data-testid="topbar-search-kbd"
-                className="ys-kbd hidden shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] lg:inline-flex"
-              >
-                {searchShortcutLabel}
-              </kbd>
+              {dockedReservePx <= 0 && (
+                <kbd
+                  data-testid="topbar-search-kbd"
+                  className="ys-kbd hidden shrink-0 rounded px-1.5 py-0.5 font-mono text-2xs lg:inline-flex"
+                >
+                  {searchShortcutLabel}
+                </kbd>
+              )}
             </button>
           </div>
 
           <div className="app-titlebar-no-drag ml-auto flex shrink-0 items-center gap-1.5 md:ml-0 md:gap-2">
+            {route !== "agents" && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="topbar-copilot-trigger"
+                aria-label={isMac ? "打开智能副驾 (⌘J)" : "打开智能副驾 (Ctrl+J)"}
+                onClick={() => setCopilotOpen(true)}
+                className="hidden md:inline-flex"
+              >
+                <Bot className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                <span className="hidden lg:inline">智能副驾</span>
+              </Button>
+            )}
             {topbarCta ? (
               <Button
                 type="button"
@@ -1522,11 +1728,66 @@ export default function App() {
             layoutPrefs.wideCanvasMode === "full" ? "max-w-none" : "max-w-[1880px]",
           )}
         >
+          {pwaUpdateWorker && (
+            <div className="mb-4" data-testid="pwa-update-banner">
+              <Notice
+                tone="info"
+                title="发现新版网页界面，刷新后立即生效"
+                action={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      pwaUpdateWorker.postMessage({ type: "SKIP_WAITING" });
+                      window.location.reload();
+                    }}
+                  >
+                    刷新生效
+                  </Button>
+                }
+              />
+            </div>
+          )}
+          {updateAvailable && !updateBannerDismissed && route !== "settings" && (
+            <div className="mb-4" data-testid="app-update-banner">
+              <Notice
+                tone="info"
+                title={
+                  updateStatus.available_engine
+                    ? `云枢 v${updateStatus.available_engine.version} 已发布，升级前自动备份本地账本`
+                    : updateStatus.available_android
+                      ? `发现新版 Android 安装包 v${updateStatus.available_android.version}`
+                      : `发现兼容的界面热更新 ${updateStatus.available_web?.version ?? ""}，免重装即可生效`
+                }
+                action={
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => navigateSettingsSection("settings-updates")}
+                    >
+                      查看更新
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setUpdateBannerDismissed(true)}
+                    >
+                      稍后
+                    </Button>
+                  </div>
+                }
+              />
+            </div>
+          )}
           {/* 先确认数据集，切换后丢弃旧页面的结果、筛选和抽屉。设置页单独保留分区。 */}
-          {!info && route !== "settings" && <Skeleton className="h-96 w-full rounded-2xl" />}
+          {!info && route !== "settings" && <PageSkeleton label="正在打开账本" />}
           {info && route !== "settings" && (
             <AppErrorBoundary key={`eb:${scopeKey}:${route}`} scope={TITLE[route]} onNavigateHome={() => go("overview")}>
-              <Suspense key={scopeKey} fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
+              <Suspense key={scopeKey} fallback={<PageSkeleton />}>
                 {route === "overview" && <TodayPage />}
                 {route === "ledger" && (
                   <LedgerPage
@@ -1544,7 +1805,7 @@ export default function App() {
           )}
           {route === "settings" && (
             <AppErrorBoundary key="eb:settings" scope="设置" onNavigateHome={() => go("overview")}>
-              <Suspense fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
+              <Suspense fallback={<PageSkeleton />}>
                 <SettingsPage onOpenLedgerForAccount={openLedgerForAccount} />
               </Suspense>
             </AppErrorBoundary>
@@ -1556,7 +1817,7 @@ export default function App() {
         primary={MOBILE_PRIMARY}
         route={route}
         moreOpen={moreOpen}
-        moreBadge={openConflictsCount}
+        moreBadge={openConflictsCount + pendingApprovalsCount}
         onNavigate={goMobile}
         onOpenMore={() => setMoreOpen(true)}
         onOpenSearch={() => setSearchOpen(true)}
@@ -1566,7 +1827,14 @@ export default function App() {
         onOpenChange={setMoreOpen}
         items={NAV}
         route={route}
-        badges={openConflictsCount > 0 ? { settings: openConflictsCount } : undefined}
+        badges={
+          openConflictsCount > 0 || pendingApprovalsCount > 0
+            ? {
+                ...(openConflictsCount > 0 ? { settings: openConflictsCount } : {}),
+                ...(pendingApprovalsCount > 0 ? { agents: pendingApprovalsCount } : {}),
+              }
+            : undefined
+        }
         onNavigate={goMobile}
       >
         <div className="mt-4 flex flex-col gap-2">
@@ -1608,8 +1876,30 @@ export default function App() {
       </MobileMoreDrawer>
       <Suspense fallback={null}>
         {runtimeKind === "web" && <PwaAuthGate />}
+        {deviceLoginRequest && (
+          <TrustedDeviceApproveSheet
+            open={deviceApproveOpen}
+            onOpenChange={(next) => {
+              setDeviceApproveOpen(next);
+              if (!next) setDeviceLoginRequest(null);
+            }}
+            request={deviceLoginRequest}
+            onDecide={handleDeviceLoginDecide}
+            onRequestPasskeyStepUp={handleDeviceLoginPasskeyStepUp}
+          />
+        )}
         {searchMounted && scopeKey && <GlobalSearchPalette key={scopeKey} open={searchOpen}
           onOpenChange={setSearchOpen} onNavigate={path => { location.hash = path; }} />}
+        {copilotOpen && (
+          <AgentCopilotSheet
+            open={copilotOpen}
+            onOpenChange={setCopilotOpen}
+            route={route}
+            onNavigateAgents={() => {
+              location.hash = "/agents";
+            }}
+          />
+        )}
         {shortcutHelpOpen && <ShortcutHelpDialog open onOpenChange={setShortcutHelpOpen}
           currentRoute={route} pendingChord={pendingChord} />}
         {mobileQuickEntryOpen && (
@@ -1627,7 +1917,7 @@ export default function App() {
           data-testid="chord-indicator"
           className="pointer-events-none fixed right-4 bottom-4 z-50 inline-flex items-center gap-1.5 rounded-lg border border-border bg-popover px-3 py-1.5 text-xs font-medium text-popover-foreground shadow-md max-md:bottom-[calc(var(--mobile-tabbar-h)+0.75rem)]"
         >
-          <kbd className="ys-kbd num inline-flex h-5 min-w-5 items-center justify-center rounded px-1 font-mono text-[11px]">
+          <kbd className="ys-kbd num inline-flex h-5 min-w-5 items-center justify-center rounded px-1 font-mono text-2xs">
             {pendingChord}
           </kbd>
           <span className="text-muted-foreground">→ 等待目标键 (o/l/a/i/s/p/k/,)</span>
@@ -1637,7 +1927,6 @@ export default function App() {
       <GlobalDropImportOverlay />
     </div>
     </TopbarSubnavProvider>
-    </PageAnchorProvider>
     </PrivacyProvider>
   );
 }

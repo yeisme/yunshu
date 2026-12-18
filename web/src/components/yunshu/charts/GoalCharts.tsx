@@ -232,7 +232,7 @@ export function RequiredVsPace({
                   </span>
                   <span className={cn("flex flex-col items-end", narrow ? "min-w-20" : "min-w-26")}>
                     <span className="num text-sm font-medium">{money(need, "CNY", { whole: true })}</span>
-                    <span className={cn("num text-[11px] whitespace-nowrap", short > 0 ? "text-negative" : "text-positive")}>
+                    <span className={cn("num text-2xs whitespace-nowrap", short > 0 ? "text-negative" : "text-positive")}>
                       {short > 0 ? `差 ${money(absShort, "CNY", { whole: true })}` : `余 ${money(absShort, "CNY", { whole: true })}`}
                     </span>
                   </span>
@@ -245,7 +245,7 @@ export function RequiredVsPace({
       {/* 坐标轴刻度 */}
       <div
         className={cn(
-          "grid items-center gap-2.5 px-1.5 text-[11px] text-muted-foreground",
+          "grid items-center gap-2.5 px-1.5 text-2xs text-muted-foreground",
           narrow ? "grid-cols-[4.75rem_1fr_auto]" : "grid-cols-[6rem_1fr_auto]",
         )}
         aria-hidden="true"
@@ -448,7 +448,7 @@ export function DeadlineTimeline({
       <ChartUnitBar unit="时间（年）" right={<span>点击目标行查看里程碑</span>} />
       <div
         className={cn(
-          "relative h-5 text-[11px] text-muted-foreground",
+          "relative h-5 text-2xs text-muted-foreground",
           narrow ? "ml-[4.75rem]" : "ml-[6rem]",
         )}
         aria-hidden="true"
@@ -591,12 +591,12 @@ export function DeadlineTimeline({
                           style={{ right: `${100 - leftMost + 2.2}%` }}
                         >
                           <span
-                            className="num text-[11px] font-medium whitespace-nowrap"
+                            className="num text-2xs font-medium whitespace-nowrap"
                             style={{ color: late || p == null ? theme.negativeSafe : theme.positiveSafe }}
                           >
                             {deltaText}
                           </span>
-                          <span className="num text-[11px] whitespace-nowrap text-muted-foreground">{dateText}</span>
+                          <span className="num text-2xs whitespace-nowrap text-muted-foreground">{dateText}</span>
                         </span>
                       ) : (
                         <span
@@ -604,12 +604,12 @@ export function DeadlineTimeline({
                           style={{ left: `${Math.min(82, rightMost + 2.2)}%` }}
                         >
                           <span
-                            className="num text-[11px] font-medium whitespace-nowrap"
+                            className="num text-2xs font-medium whitespace-nowrap"
                             style={{ color: late || p == null ? theme.negativeSafe : theme.positiveSafe }}
                           >
                             {deltaText}
                           </span>
-                          <span className="num text-[11px] whitespace-nowrap text-muted-foreground">{dateText}</span>
+                          <span className="num text-2xs whitespace-nowrap text-muted-foreground">{dateText}</span>
                         </span>
                       )}
                     </span>

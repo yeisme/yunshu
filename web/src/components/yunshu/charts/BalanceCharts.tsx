@@ -206,7 +206,7 @@ export function AllocationCompare({
         </button>
       </div>
       {exposureList.length > 1 && (
-        <span className="num text-[11px] text-muted-foreground">{exposureList.length} 种币种</span>
+        <span className="num text-2xs text-muted-foreground">{exposureList.length} 种币种</span>
       )}
     </div>
   );
@@ -270,17 +270,17 @@ export function AllocationCompare({
                         <div className="flex min-w-0 flex-col gap-1">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-mono text-sm font-semibold text-foreground">{item.currency}</span>
-                            <span className="text-[11px] text-muted-foreground">
+                            <span className="text-2xs text-muted-foreground">
                               {item.asset_count} 资产{item.liability_count > 0 ? ` · ${item.liability_count} 负债` : ""}
                             </span>
                             {item.fx_missing && (
-                              <Badge variant="outline" className="h-5 border-warning/50 px-1.5 text-[11px] text-warning">
+                              <Badge variant="outline" className="h-5 border-warning/50 px-1.5 text-2xs text-warning">
                                 <TriangleAlert className="mr-0.5 size-3" aria-hidden="true" />
                                 缺汇率快照
                               </Badge>
                             )}
                             {!item.fx_missing && item.fx_stale && (
-                              <Badge variant="outline" className="h-5 border-warning/50 px-1.5 text-[11px] text-warning">
+                              <Badge variant="outline" className="h-5 border-warning/50 px-1.5 text-2xs text-warning">
                                 <TriangleAlert className="mr-0.5 size-3" aria-hidden="true" />
                                 汇率已过期
                               </Badge>
@@ -295,7 +295,7 @@ export function AllocationCompare({
                               }}
                             />
                           </div>
-                          <span className="num text-[11px] text-muted-foreground">
+                          <span className="num text-2xs text-muted-foreground">
                             原币资产 {money(item.original_assets_minor, item.currency)} · {rateText}
                           </span>
                         </div>
@@ -304,7 +304,7 @@ export function AllocationCompare({
                           <span className="num text-sm font-semibold text-foreground">
                             {item.fx_missing ? "待折算" : money(item.cny_assets_minor, "CNY", { whole: true })}
                           </span>
-                          <span className="num text-[11px] text-muted-foreground">
+                          <span className="num text-2xs text-muted-foreground">
                             {item.share_ratio != null ? `占比 ${percent(item.share_ratio, 1)}` : "未纳入合计"}
                           </span>
                         </div>
@@ -417,7 +417,7 @@ export function AllocationCompare({
                     </span>
                     <span className="flex min-w-0 flex-col">
                       <span className="truncate text-sm font-medium">{v.label}</span>
-                      <span className="truncate text-[11px] text-muted-foreground">
+                      <span className="truncate text-2xs text-muted-foreground">
                         {v.note}
                       </span>
                     </span>
@@ -442,7 +442,7 @@ export function AllocationCompare({
                     <span className="num text-sm font-medium">{money(v.now, "CNY", { whole: true })}</span>
                     <span
                       className={cn(
-                        "num text-[11px] whitespace-nowrap",
+                        "num text-2xs whitespace-nowrap",
                         v.delta > 0 ? "text-positive" : v.delta < 0 ? "text-negative" : "text-muted-foreground",
                       )}
                     >
@@ -458,7 +458,7 @@ export function AllocationCompare({
       {/* 刻度尺 */}
       <div
         className={cn(
-          "grid items-center gap-2.5 px-1.5 text-[11px] text-muted-foreground",
+          "grid items-center gap-2.5 px-1.5 text-2xs text-muted-foreground",
           compact ? "grid-cols-[6rem_1fr_auto]" : "grid-cols-[7.25rem_1fr_auto]",
           "max-md:grid-cols-1 max-md:[&>span]:hidden",
         )}

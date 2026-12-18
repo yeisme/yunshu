@@ -157,7 +157,7 @@ export function EvidenceLightbox({
               </span>
             )}
           </DialogTitle>
-          <DialogDescription className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <DialogDescription className="flex flex-wrap items-center gap-1.5 text-2xs">
             <span className="inline-flex items-center rounded border border-border bg-muted/50 px-1.5 py-0.5 font-medium text-foreground">
               {evidenceRoleLabel(item.role)}
             </span>

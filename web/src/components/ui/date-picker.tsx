@@ -521,7 +521,7 @@ function CalendarPanel({
           </button>
         </div>
         {imeError ? (
-          <p className="text-[11px] text-negative" role="alert">
+          <p className="text-2xs text-negative" role="alert">
             {imeError}
           </p>
         ) : null}
@@ -549,7 +549,7 @@ function CalendarPanel({
                   }}
                   data-testid={`${testIdPrefix}-preset-${preset.id}`}
                   className={cn(
-                    "rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
+                    "rounded-full border px-2 py-0.5 text-2xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
                     active
                       ? "border-primary bg-primary text-primary-foreground"
                       : "border-border bg-muted/70 text-foreground hover:bg-accent",
@@ -574,7 +574,7 @@ function CalendarPanel({
                   }}
                   data-testid={`${testIdPrefix}-range-preset-${preset.id}`}
                   className={cn(
-                    "rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "rounded-full border px-2 py-0.5 text-2xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     active
                       ? "border-primary bg-primary text-primary-foreground"
                       : "border-border bg-muted/70 text-foreground hover:bg-accent",
@@ -727,7 +727,7 @@ function CalendarPanel({
                 key={wd}
                 role="columnheader"
                 className={cn(
-                  "py-1 text-[11px] font-medium",
+                  "py-1 text-2xs font-medium",
                   idx >= 5 ? "text-muted-foreground/80" : "text-muted-foreground",
                 )}
               >
@@ -799,7 +799,7 @@ function CalendarPanel({
       )}
 
       {/* 底部提示栏 */}
-      <div className="flex items-center justify-between border-t border-border pt-2 text-[11px] text-muted-foreground">
+      <div className="flex items-center justify-between border-t border-border pt-2 text-2xs text-muted-foreground">
         <span>
           {mode === "range"
             ? draftStart

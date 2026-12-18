@@ -100,7 +100,7 @@ function KeycapSequence({ keys }: { keys: readonly string[] }) {
       {keys.map((token, idx) => (
         <kbd
           key={`${token}-${idx}`}
-          className="num inline-flex min-h-6 min-w-6 items-center justify-center rounded-md border border-border bg-card px-1.5 font-mono text-[11px] font-medium text-foreground shadow-2xs"
+          className="num inline-flex min-h-6 min-w-6 items-center justify-center rounded-md border border-border bg-card px-1.5 font-mono text-2xs font-medium text-foreground shadow-2xs"
         >
           {token}
         </kbd>
@@ -165,7 +165,7 @@ export function ShortcutReferenceCard({
                   data-testid={`shortcut-platform-${opt.id}`}
                   onClick={() => setSelectedPlatform(opt.id)}
                   className={cn(
-                    "min-h-7 cursor-pointer rounded-md px-2 text-[11px] font-medium transition-colors",
+                    "min-h-7 cursor-pointer rounded-md px-2 text-2xs font-medium transition-colors",
                     FOCUS_RING,
                     active ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
                   )}
@@ -207,7 +207,7 @@ export function ShortcutReferenceCard({
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-medium text-foreground">{item.label}</p>
                       {item.detail && (
-                        <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{item.detail}</p>
+                        <p className="mt-0.5 text-2xs leading-4 text-muted-foreground">{item.detail}</p>
                       )}
                     </div>
                     <KeycapSequence keys={item.keys} />
