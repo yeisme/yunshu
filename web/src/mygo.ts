@@ -203,6 +203,21 @@ export interface AgentKeyUsage {
   last_used_at?: string;
 }
 
+export interface AgentProposal {
+  proposal_id: string;
+  kind: string;
+  action: string;
+  target_id: string;
+  token_id?: string;
+  title: string;
+  summary: string;
+  amount_minor?: number;
+  currency?: string;
+  needs_approval: boolean;
+  status: string;
+  refs: string[];
+}
+
 export interface AgentUsageStats {
   active_keys: number;
   paused_keys: number;
@@ -222,6 +237,18 @@ export interface AllocationBucket {
   asset_class: string;
   value_minor: number;
   ratio: number;
+}
+
+/** AndroidDownloadResult returns the verified local APK path and native PackageInstaller handoff status. */
+export interface AndroidDownloadResult {
+  version: string;
+  apk_path: string;
+  sha256: string;
+  cert_sha256?: string;
+  size_bytes: number;
+  launched: boolean;
+  needs_permission: boolean;
+  message?: string;
 }
 
 export interface AppEntryRow {
@@ -251,6 +278,41 @@ export interface AppEntryRow {
   tags?: TagBrief[];
   split_count?: number;
   transfer_group_id?: string;
+}
+
+export interface ApproveConfirmationResult {
+  token_id: string;
+  action: string;
+  target_id: string;
+  result_id: string;
+  status: string;
+  revision: number;
+  audit_id: string;
+  event_hash: string;
+  summary: string;
+  occurred_at: string;
+}
+
+export interface ArtifactRecord {
+  artifact_id: string;
+  session_id: string;
+  run_id?: string;
+  kind: string;
+  title: string;
+  summary: string;
+  content_md: string;
+  data_json: string;
+  refs: string[];
+  pinned: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ArtifactUpdateRequest {
+  title?: string;
+  summary?: string;
+  content_md?: string;
+  pinned?: boolean;
 }
 
 export interface AssetCreateRequest {
@@ -1038,6 +1100,7 @@ export interface Coverage {
 export interface CoverageSource {
   source_id: string;
   name: string;
+  source_type?: string;
   status: string;
   coverage_start: string | null;
   coverage_end: string | null;
@@ -1910,6 +1973,7 @@ export interface HostStatus {
   listen_addr: string;
   bound_addr?: string;
   urls: string[];
+  url_candidates: HubURLCandidate[];
   cert_fp?: string;
   device_count: number;
   head_seq: number;
@@ -1935,6 +1999,17 @@ export interface HubHealth {
   has_wrapped_data_key: boolean;
   cert_fp?: string;
   capabilities: string[];
+}
+
+export interface HubURLCandidate {
+  url: string;
+  kind: string;
+  interface: string;
+  rank: number;
+  in_pairing_uri: boolean;
+  recommended_for: string[];
+  secure_context: boolean;
+  note: string;
 }
 
 export interface ImportDraft {
@@ -2449,6 +2524,27 @@ export interface LogFilter {
   limit?: number;
 }
 
+export interface MemoryRecord {
+  memory_id: string;
+  scope: string;
+  title: string;
+  content: string;
+  source_run_id?: string;
+  confidence: number;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MemoryUpsertRequest {
+  memory_id?: string;
+  scope: string;
+  title: string;
+  content: string;
+  confidence?: number;
+  enabled?: boolean;
+}
+
 export interface Meta {
   request_id: string;
   as_of: string;
@@ -2538,6 +2634,7 @@ export interface PairingInfo {
   uri: string;
   qr_svg: string;
   qr_ascii: string;
+  url_candidates: HubURLCandidate[];
   pair_code?: string;
   pair_code_expires_at?: string;
 }
@@ -2603,6 +2700,13 @@ export interface PersonalBrief {
   refs: string[];
   formula: string;
   data_scope: string;
+}
+
+export interface PlanStep {
+  id: string;
+  title: string;
+  status: string;
+  detail?: string;
 }
 
 export interface PlanningBaseline {
@@ -2728,6 +2832,66 @@ export interface ProfileRecord {
 export interface ProfilesState {
   active_profile_id: string;
   profiles: ProfileRecord[];
+}
+
+export interface ProviderPreset {
+  provider: string;
+  label: string;
+  default_base_url: string;
+  default_model: string;
+  requires_key: boolean;
+  env_key_available: boolean;
+  env_key_label?: string;
+}
+
+export interface ProviderProfile {
+  profile_id: string;
+  name: string;
+  provider: string;
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+  key_hint: string;
+  is_default: boolean;
+  enabled: boolean;
+  max_steps: number;
+  temperature_bp: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProviderProfileSaveRequest {
+  profile_id?: string;
+  name: string;
+  provider: string;
+  base_url: string;
+  model: string;
+  api_key?: string;
+  use_env_key?: boolean;
+  clear_api_key?: boolean;
+  is_default: boolean;
+  enabled?: boolean;
+  max_steps?: number;
+  temperature_bp?: number;
+}
+
+export interface ProviderTestRequest {
+  profile_id?: string;
+  provider?: string;
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+  use_env_key?: boolean;
+}
+
+export interface ProviderTestResult {
+  ok: boolean;
+  provider: string;
+  base_url: string;
+  model: string;
+  latency_ms: number;
+  sample_reply?: string;
+  error?: string;
 }
 
 export interface ProxyConfigView {
@@ -2914,6 +3078,79 @@ export interface RotateAgentKeyRequest {
   key_id: string;
 }
 
+export interface RunContext {
+  route?: string;
+  entity_id?: string;
+  month?: string;
+  note?: string;
+}
+
+export interface RunEvent {
+  event_id: number;
+  run_id: string;
+  event_type: string;
+  payload_json: string;
+  created_at: string;
+}
+
+export interface RunEventsPage {
+  run: RunSnapshot;
+  events: RunEvent[];
+  last_event_id: number;
+  done: boolean;
+}
+
+export interface RunSnapshot {
+  run_id: string;
+  session_id: string;
+  prompt: string;
+  context: RunContext;
+  provider: string;
+  model: string;
+  status: string;
+  plan: PlanStep[];
+  steps: RunStep[];
+  proposals: AgentProposal[];
+  artifacts: ArtifactRecord[];
+  final_answer: string;
+  error_code?: string;
+  error_message?: string;
+  tool_call_count: number;
+  draft_count: number;
+  artifact_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  started_at: string;
+  finished_at?: string;
+  updated_at: string;
+}
+
+export interface RunStartRequest {
+  session_id?: string;
+  prompt: string;
+  profile_id?: string;
+  context?: RunContext;
+  max_steps?: number;
+  session_title?: string;
+}
+
+export interface RunStep {
+  step_id: string;
+  run_id: string;
+  seq: number;
+  kind: string;
+  tool_name: string;
+  title: string;
+  status: string;
+  input_json: string;
+  output_json: string;
+  refs: string[];
+  summary: string;
+  duration_ms: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface SafeToSpend {
   state: string;
   amount_minor: number | null;
@@ -2946,6 +3183,30 @@ export interface SaveProxyProfileRequest {
   password?: string;
   clear_password?: boolean;
   set_active?: boolean;
+}
+
+export interface SessionCreateRequest {
+  title?: string;
+  context_route?: string;
+  context_summary?: string;
+}
+
+export interface SessionDetail {
+  session: SessionSummary;
+  runs: RunSnapshot[];
+  artifacts: ArtifactRecord[];
+}
+
+export interface SessionSummary {
+  session_id: string;
+  title: string;
+  context_route: string;
+  context_summary: string;
+  status: string;
+  run_count: number;
+  last_run_status?: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface SetAgentKeyEnabledRequest {
@@ -3393,6 +3654,15 @@ export interface TodayScreen {
   data: TodayData;
 }
 
+export interface ToolCatalogItem {
+  name: string;
+  title: string;
+  category: string;
+  permission: string;
+  description: string;
+  concurrent_safe: boolean;
+}
+
 export interface TransferCreateRequest {
   idempotency_key: string;
   from_account_id: string;
@@ -3485,12 +3755,96 @@ export interface UpdateAgentPolicyRequest {
   kill_switch: boolean;
 }
 
+/** UpdateAvailableAndroid describes an available signed Android APK update. */
+export interface UpdateAvailableAndroid {
+  version: string;
+  version_code: number;
+  notes?: string;
+  published_at?: string;
+  size_bytes: number;
+  cert_sha256?: string;
+}
+
+/** UpdateAvailableEngine describes an available native engine / shell upgrade (full or bsdiff delta). */
+export interface UpdateAvailableEngine {
+  version: string;
+  notes?: string;
+  published_at?: string;
+  mandatory: boolean;
+  reason?: string;
+}
+
+/** UpdateAvailableWeb describes an available signed Web UI OTA bundle. */
+export interface UpdateAvailableWeb {
+  version: string;
+  min_engine_version: string;
+  notes?: string;
+  published_at?: string;
+  size_bytes: number;
+  compatible: boolean;
+  decision_kind: string;
+  decision_reason: string;
+}
+
+/** UpdateCheckResult returns the updated status snapshot after an explicit or background check. */
+export interface UpdateCheckResult {
+  status: UpdateStatusSnapshot;
+  has_update: boolean;
+  summary: string;
+  checked_at: string;
+  error_message?: string;
+}
+
+/** UpdateInstallResult reports pre-update backup and installation outcome. */
+export interface UpdateInstallResult {
+  backup_path?: string;
+  target_version: string;
+  relaunching: boolean;
+  status_message: string;
+}
+
+/** UpdatePrefsRequest updates user update preferences. */
+export interface UpdatePrefsRequest {
+  channel: string;
+  auto_apply_web: boolean;
+  mirror_url: string;
+}
+
 export interface UpdateProxySettingsRequest {
   enabled: boolean;
   active_profile_id: string;
   bypass_private_lan: boolean;
   bypass_hosts: string[];
   proxy_for_lan_hub: boolean;
+}
+
+/** UpdateStatusSnapshot summarizes the complete dual-track update state for Settings -> UpdateCenterCard. */
+export interface UpdateStatusSnapshot {
+  engine_version: string;
+  web_version: string;
+  built_in_web_version: string;
+  rpc_contract_hash: string;
+  build_commit: string;
+  build_date?: string;
+  platform: string;
+  channel: string;
+  auto_apply_web: boolean;
+  mirror_url?: string;
+  hub_proxy_active: boolean;
+  active_source: string;
+  updater_enabled: boolean;
+  web_ota_enabled: boolean;
+  web_ota_active: boolean;
+  web_ota_trial: boolean;
+  active_bundle_id?: string;
+  quarantined_count: number;
+  last_checked_at?: string;
+  last_check_error?: string;
+  checking: boolean;
+  installing: boolean;
+  available_engine?: UpdateAvailableEngine;
+  available_web?: UpdateAvailableWeb;
+  available_android?: UpdateAvailableAndroid;
 }
 
 export interface ValuationCheckinRequest {
@@ -3584,6 +3938,15 @@ export interface WorkspaceInfo {
   timezone: string;
   go_version: string;
   platform: string;
+}
+
+export interface WorkspaceSnapshot {
+  providers: ProviderProfile[];
+  presets: ProviderPreset[];
+  sessions: SessionSummary[];
+  artifacts: ArtifactRecord[];
+  memories: MemoryRecord[];
+  tools: ToolCatalogItem[];
 }
 
 export interface WriteRequest {
@@ -3897,6 +4260,10 @@ export const Appearance = {
 
 /** AgentAuth exposes encrypted agent vault governance, fine-grained MCP/CLI keys, and Kill Switch controls. */
 export const AgentAuth = {
+  /** ApproveLedgerEntry confirms a specific pending ledger entry through the audited D→C pipeline. */
+  approveLedgerEntry: bind<[string, string], ApproveConfirmationResult>("AgentAuth.ApproveLedgerEntry", (entryID: string, reason: string) => [entryID, reason]),
+  /** ApprovePendingConfirmation approves and executes a pending agent confirmation item under local owner identity. */
+  approvePendingConfirmation: bind<[string, string], ApproveConfirmationResult>("AgentAuth.ApprovePendingConfirmation", (tokenID: string, reason: string) => [tokenID, reason]),
   /** CreateKey issues a new fine-grained MCP/CLI key and returns the plaintext once. */
   createKey: bind<[CreateAgentKeyRequest], IssuedKeyResult>("AgentAuth.CreateKey", (req: CreateAgentKeyRequest) => [req]),
   /**
@@ -3920,6 +4287,35 @@ export const AgentAuth = {
   status: bind<[], VaultStatus>("AgentAuth.Status", () => []),
   /** UpdatePolicy updates require_mcp_key, require_cli_key, and global kill_switch under owner passphrase. */
   updatePolicy: bind<[UpdateAgentPolicyRequest], AgentAccessPolicy>("AgentAuth.UpdatePolicy", (req: UpdateAgentPolicyRequest) => [req]),
+} as const;
+
+/**
+ * AgentRuntime exposes the built-in autonomous financial Agent runtime, provider profiles,
+ * multi-session async runs, live event streaming, reusable artifacts, and memories.
+ */
+export const AgentRuntime = {
+  archiveSession: bind<[string], void>("AgentRuntime.ArchiveSession", (sessionID: string) => [sessionID]),
+  cancelRun: bind<[string], RunSnapshot>("AgentRuntime.CancelRun", (runID: string) => [runID]),
+  createSession: bind<[SessionCreateRequest], SessionSummary>("AgentRuntime.CreateSession", (req: SessionCreateRequest) => [req]),
+  deleteArtifact: bind<[string], void>("AgentRuntime.DeleteArtifact", (artifactID: string) => [artifactID]),
+  deleteMemory: bind<[string], void>("AgentRuntime.DeleteMemory", (memoryID: string) => [memoryID]),
+  deleteProvider: bind<[string], void>("AgentRuntime.DeleteProvider", (profileID: string) => [profileID]),
+  getRun: bind<[string], RunSnapshot>("AgentRuntime.GetRun", (runID: string) => [runID]),
+  getSession: bind<[string], SessionDetail>("AgentRuntime.GetSession", (sessionID: string) => [sessionID]),
+  listArtifacts: bind<[string, number], ArtifactRecord[]>("AgentRuntime.ListArtifacts", (sessionID: string, limit: number) => [sessionID, limit]),
+  listMemories: bind<[boolean], MemoryRecord[]>("AgentRuntime.ListMemories", (enabledOnly: boolean) => [enabledOnly]),
+  listProviderModels: bind<[ProviderTestRequest], string[]>("AgentRuntime.ListProviderModels", (req: ProviderTestRequest) => [req]),
+  listProviders: bind<[], ProviderProfile[]>("AgentRuntime.ListProviders", () => []),
+  listSessions: bind<[boolean], SessionSummary[]>("AgentRuntime.ListSessions", (includeArchived: boolean) => [includeArchived]),
+  pollRunEvents: bind<[string, number], RunEventsPage>("AgentRuntime.PollRunEvents", (runID: string, afterEventID: number) => [runID, afterEventID]),
+  renameSession: bind<[string, string], SessionSummary>("AgentRuntime.RenameSession", (sessionID: string, title: string) => [sessionID, title]),
+  retryRun: bind<[string], RunSnapshot>("AgentRuntime.RetryRun", (runID: string) => [runID]),
+  saveProvider: bind<[ProviderProfileSaveRequest], ProviderProfile>("AgentRuntime.SaveProvider", (req: ProviderProfileSaveRequest) => [req]),
+  startRun: bind<[RunStartRequest], RunSnapshot>("AgentRuntime.StartRun", (req: RunStartRequest) => [req]),
+  testProvider: bind<[ProviderTestRequest], ProviderTestResult>("AgentRuntime.TestProvider", (req: ProviderTestRequest) => [req]),
+  updateArtifact: bind<[string, ArtifactUpdateRequest], ArtifactRecord>("AgentRuntime.UpdateArtifact", (artifactID: string, req: ArtifactUpdateRequest) => [artifactID, req]),
+  upsertMemory: bind<[MemoryUpsertRequest], MemoryRecord>("AgentRuntime.UpsertMemory", (req: MemoryUpsertRequest) => [req]),
+  workspace: bind<[], WorkspaceSnapshot>("AgentRuntime.Workspace", () => []),
 } as const;
 
 /** Profiles manages local SQLite ledgers for this desktop user. */
@@ -4244,4 +4640,36 @@ export const Store = {
    * foreign_key_check, audit hash chain, and every attachment entry's SHA-256.
    */
   verifyArchiveBundle: bind<[string], StoreArchiveVerifyResult>("Store.VerifyArchiveBundle", (archivePath: string) => [archivePath]),
+} as const;
+
+/**
+ * UpdatesService exposes dual-track dynamic updates (Native Engine Delta + Web UI OTA + Android APK)
+ * to the desktop/mobile frontend via `mygo.BindAs("Updates", ...)`.
+ */
+export const Updates = {
+  /** AckWebBoot is invoked by the React App on mount to confirm the active Web UI booted cleanly. */
+  ackWebBoot: bind<[string], UpdateStatusSnapshot>("Updates.AckWebBoot", (bundleID: string) => [bundleID]),
+  /**
+   * ApplyWebUpdate downloads, verifies, and hot-swaps the pending compatible Web UI OTA bundle,
+   * activating the 10-second boot health watchdog before reloading the WebView.
+   */
+  applyWebUpdate: bind<[], UpdateStatusSnapshot>("Updates.ApplyWebUpdate", () => []),
+  /** Check checks both Track A (Native Engine via mygo.Updater / Android APK) and Track B (Web UI OTA). */
+  check: bind<[], UpdateCheckResult>("Updates.Check", () => []),
+  /**
+   * DownloadAndroidAPK downloads and Ed25519+SHA-256 verifies the pending Android APK into local cache
+   * so the Android native shell can launch PackageInstaller via FileProvider.
+   */
+  downloadAndroidAPK: bind<[], AndroidDownloadResult>("Updates.DownloadAndroidAPK", () => []),
+  /**
+   * InstallEngineUpdate executes a mandatory SQLite VACUUM INTO backup snapshot first,
+   * then downloads & verifies the signed native binary/delta update via mygo.Updater and relaunches.
+   */
+  installEngineUpdate: bind<[], UpdateInstallResult>("Updates.InstallEngineUpdate", () => []),
+  /** RollbackWeb clears any OTA frontend overlay and relaunches into the built-in embedded UI. */
+  rollbackWeb: bind<[], UpdateStatusSnapshot>("Updates.RollbackWeb", () => []),
+  /** SetPreferences persists channel (stable/beta), auto-apply-web, and optional mirror URL. */
+  setPreferences: bind<[UpdatePrefsRequest], UpdateStatusSnapshot>("Updates.SetPreferences", (req: UpdatePrefsRequest) => [req]),
+  /** Status returns the current dual-track update status, active versions, and pending updates. */
+  status: bind<[], UpdateStatusSnapshot>("Updates.Status", () => []),
 } as const;

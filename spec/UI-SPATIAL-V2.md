@@ -1,5 +1,7 @@
 # 云枢（Yunshu）v2.0.0 空间质感视觉与交互设计规范 (`UI-SPATIAL-V2`)
 
+> **已被 [UI-SYSTEM-V3](UI-SYSTEM-V3.md) 取代（2026-12-17）。** 壳层结构（侧栏、56px 顶栏、移动端 Dock）沿用；Bento 卡片墙、hero 径向柔光与 20px 面板圆角不再使用，面板统一为 V3 `Panel`。
+
 > **适用版本**：v2.0.0 旗舰重构  
 > **设计基调**：**Copilot Money × Apple Spatial Calm（温润宣纸白昼 · 深邃石墨夜色 · 空间层次 · 数字焦点 · 渐进披露）**  
 > **对齐契约**：[spec/CONTRACT-V2.md](./CONTRACT-V2.md)

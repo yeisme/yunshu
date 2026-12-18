@@ -29,8 +29,9 @@ func TestV22V23Upgrade(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			checkCount(t, s, "SELECT max(version) FROM schema_version", 23)
+			checkCount(t, s, "SELECT max(version) FROM schema_version", schemaVersion)
 			checkCount(t, s, "SELECT count(*) FROM sqlite_schema WHERE name IN ('investment_instrument','investment_trade','investment_quote_snapshot','ledger_entry_splits','tags','ledger_entry_tags','idx_entry_splits_entry','idx_entry_tags_tag')", 8)
+			checkCount(t, s, "SELECT count(*) FROM sqlite_schema WHERE name IN ('agent_provider_profiles','agent_sessions','agent_runs','agent_run_steps','agent_run_events','agent_artifacts','agent_memories')", 7)
 			if legacy {
 				checkCount(t, s, "SELECT amount_minor FROM ledger_entries WHERE entry_id='led_v1'", 8800)
 				const instrument = "INSERT INTO investment_instrument(instrument_id,symbol,name,market,asset_class,currency,account_id) VALUES ('ins_test','123','test',?,'equity','CNY','acct_v1')"

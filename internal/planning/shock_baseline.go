@@ -183,7 +183,7 @@ func (b *shockBaseline) addLiveSpending(data LiveShockInput, from, end time.Time
 
 func (b *shockBaseline) addCoverage(sources []model.Source, from, end time.Time, emitGapWarning bool) {
 	for _, s := range sources {
-		b.coverage.Sources = append(b.coverage.Sources, model.CoverageSource{SourceID: s.SourceID, Name: s.Name,
+		b.coverage.Sources = append(b.coverage.Sources, model.CoverageSource{SourceID: s.SourceID, Name: s.Name, SourceType: s.SourceType,
 			Status: s.Status, CoverageStart: s.CoverageStart, CoverageEnd: s.CoverageEnd, LastSuccessAt: s.LastSuccessAt})
 		if s.CoverageEnd != nil {
 			b.assumptions = append(b.assumptions, fmt.Sprintf("%s（%s）来源声明覆盖至 %s。", s.Name, s.SourceID, *s.CoverageEnd))

@@ -30,8 +30,8 @@ func TestMCPV22InitializeVersionAndRetiredToolsDenied(t *testing.T) {
 	if err := json.Unmarshal(raw, &ir); err != nil {
 		t.Fatalf("decode initializeResult: %v", err)
 	}
-	if ir.ServerInfo.Name != serverName || ir.ServerInfo.Version != "1.0.0" {
-		t.Fatalf("serverInfo = %+v, want version 1.0.0", ir.ServerInfo)
+	if ir.ServerInfo.Name != serverName || ir.ServerInfo.Version != "1.1.0" {
+		t.Fatalf("serverInfo = %+v, want version 1.1.0", ir.ServerInfo)
 	}
 
 	// Retired v2.1 tools must be absent from catalog and return YUNSHU_PERMISSION_DENIED.
@@ -106,7 +106,7 @@ func TestMCPV22AttachEvidenceURLAndPermissions(t *testing.T) {
 	rOnly := DefaultLocalPolicy()
 	rOnly.Role = "agent"
 	rOnly.AllowedLevels = map[string]bool{"R": true}
-	srv.policy = rOnly
+	srv.SetPolicy(rOnly)
 	if env := decodeErrorEnvelope(t, callV10Tool(t, srv, toolAttachEvidenceURL, map[string]any{
 		"entity_id": entry.EntryID, "url": "https://cdn.example.com/a.png", "mode": "link",
 	})); env.Error.Code != app.CodePermissionDenied {
@@ -116,7 +116,7 @@ func TestMCPV22AttachEvidenceURLAndPermissions(t *testing.T) {
 	// 5. Account-scoped session denied entry belonging to another account.
 	scoped := DefaultLocalPolicy()
 	scoped.ResourceScope.AccountIDs = []string{"acct_other_only"}
-	srv.policy = scoped
+	srv.SetPolicy(scoped)
 	if env := decodeErrorEnvelope(t, callV10Tool(t, srv, toolAttachEvidenceURL, map[string]any{
 		"entity_id": entry.EntryID, "url": "https://cdn.example.com/a.png", "mode": "link",
 	})); env.Error.Code != app.CodePermissionDenied {

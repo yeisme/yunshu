@@ -183,7 +183,7 @@ export function SyncStatusPill({
         </span>
         <span
           className={cn(
-            "num shrink-0 text-[11px]",
+            "num shrink-0 text-2xs",
             tone === "warning" ? "font-semibold text-warning" : tone === "positive" ? "text-positive" : "text-muted-foreground",
           )}
         >

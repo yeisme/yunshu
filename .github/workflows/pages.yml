@@ -51,6 +51,11 @@ jobs:
         with:
           bun-version: 1.4.5
 
+      - uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('web/bun.lock') }}
+
       - name: Build showcase
         working-directory: web
         env:

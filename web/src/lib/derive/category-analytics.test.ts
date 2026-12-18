@@ -108,6 +108,85 @@ describe("deriveCategoryAnalyticsSuite", () => {
     expect(drill.avgTicketMinor).toBe(10000);
     expect(drill.topMerchants[0]?.merchant).toBe("盒马鲜生");
   });
+
+  test("omits synthetic steady filler signal for sparse single-entry categories", () => {
+    const sparseRows: EntryRow[] = [
+      mkRow({
+        entry_id: "led_cloud_1",
+        business_date: "2026-11-12",
+        amount_minor: 33200,
+        category_id: "cat_subscription",
+        category_name: "订阅服务",
+        merchant_name: "Cloudflare",
+      }),
+    ];
+    const suite = deriveCategoryAnalyticsSuite({
+      rows: sparseRows,
+      categories: [...SEED_SYSTEM_CATEGORIES],
+      sources: SOURCES,
+      asOf: "2026-11-27",
+      rangeKey: "3m",
+      direction: "expense",
+    });
+    const drill = deriveCategoryDrilldownAnalytics({
+      categoryId: "cat_subscription",
+      suite,
+      rows: sparseRows,
+      categories: [...SEED_SYSTEM_CATEGORIES],
+      sources: SOURCES,
+      asOf: "2026-11-27",
+    });
+
+    expect(drill.entryCount).toBe(1);
+    expect(drill.signals).toEqual([]);
+    expect(drill.signals.some((s) => s.id === "steady" || s.title.includes("平稳"))).toBe(false);
+  });
+
+  test("emits factual merchant concentration signal only with at least 3 confirmed entries", () => {
+    const twoRows: EntryRow[] = [
+      mkRow({ entry_id: "m1", business_date: "2026-11-05", amount_minor: 5000, category_id: "cat_food", merchant_name: "星巴克" }),
+      mkRow({ entry_id: "m2", business_date: "2026-11-12", amount_minor: 5000, category_id: "cat_food", merchant_name: "星巴克" }),
+    ];
+    const twoSuite = deriveCategoryAnalyticsSuite({
+      rows: twoRows,
+      categories: [...SEED_SYSTEM_CATEGORIES],
+      sources: SOURCES,
+      asOf: "2026-11-27",
+      rangeKey: "3m",
+      direction: "expense",
+    });
+    const twoDrill = deriveCategoryDrilldownAnalytics({
+      categoryId: "cat_food",
+      suite: twoSuite,
+      rows: twoRows,
+      categories: [...SEED_SYSTEM_CATEGORIES],
+      sources: SOURCES,
+      asOf: "2026-11-27",
+    });
+    expect(twoDrill.signals.some((s) => s.id === "merchant-concentration")).toBe(false);
+
+    const threeRows: EntryRow[] = [
+      ...twoRows,
+      mkRow({ entry_id: "m3", business_date: "2026-11-19", amount_minor: 5000, category_id: "cat_food", merchant_name: "星巴克" }),
+    ];
+    const threeSuite = deriveCategoryAnalyticsSuite({
+      rows: threeRows,
+      categories: [...SEED_SYSTEM_CATEGORIES],
+      sources: SOURCES,
+      asOf: "2026-11-27",
+      rangeKey: "3m",
+      direction: "expense",
+    });
+    const threeDrill = deriveCategoryDrilldownAnalytics({
+      categoryId: "cat_food",
+      suite: threeSuite,
+      rows: threeRows,
+      categories: [...SEED_SYSTEM_CATEGORIES],
+      sources: SOURCES,
+      asOf: "2026-11-27",
+    });
+    expect(threeDrill.signals.some((s) => s.id === "merchant-concentration")).toBe(true);
+  });
 });
 
 describe("category store CRUD, optimistic locking & merge projection", () => {

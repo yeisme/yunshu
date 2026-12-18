@@ -40,7 +40,6 @@ import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, u
 import { addDays, money, mmdd } from "@/lib/format";
 import { buildRuleIdempotencyKey } from "@/lib/rules";
 import { useIsMobile } from "@/lib/use-mobile";
-import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { deriveAccountAnalytics } from "@/lib/derive/account-analytics";
 import { ledgerStatusAmount, type LedgerDay } from "@/lib/derive/ledger";
 import { formatCurrencyAmount } from "@/lib/fx";
@@ -592,19 +591,6 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
     [pending, selectedPendingIds],
   );
 
-  const ledgerAnchors = useMemo<readonly PageAnchorItem[]>(() => {
-    if (rows.loading && !rows.data) return [];
-    return [
-      ...(pendingCount > 0
-        ? [{ id: "ledger-pending-section", label: "待确认", icon: ClockAlert }]
-        : []),
-      { id: "ledger-overview", label: "收支概览", icon: Wallet },
-      { id: "ledger-trends", label: "趋势与商户", icon: ChartColumnBig },
-      { id: "ledger-all-entries", label: "全部流水", icon: ReceiptText },
-    ];
-  }, [rows.loading, rows.data, pendingCount]);
-  usePageAnchors(ledgerAnchors, "ledger");
-
   const reloadLedger = () => {
     invalidateQueryCache();
     setRefreshTick(n => n + 1);
@@ -1113,6 +1099,23 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
               <Plus className="size-3.5" aria-hidden="true" />
               补记该日一笔
             </Button>
+            {scoped && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                data-testid="ledger-reset-filters-btn"
+                onClick={() => {
+                  setSelectedAccountId("");
+                  setSelectedChartDate(null);
+                  setOnlyWithEvidence(false);
+                  setSelectedTagIds([]);
+                  announceResult({ tone: "success", text: "已重置筛选" });
+                }}
+              >
+                重置筛选
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
@@ -1357,6 +1360,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
           amount={deferredTriage ? null : pendingAmount}
           ready={pendingExpanded ? Boolean(pendingFull.data) : Boolean(pendingFull.data || pendingPreview.data)}
           selectedIds={selectedPendingIds}
+          inspectedEntryId={inspectTarget?.entry_id ?? null}
           modalOpen={anyModalOpen}
           disableJkNavigation={keymapMode === "vim"}
           onChangeSelectedIds={setSelectedPendingIds}
@@ -1449,7 +1453,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
                     setSelectedChartDate(null);
                   }}
                   className={cn(
-                    "min-h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
+                    "min-h-6 rounded-sm px-2 text-2xs font-medium transition-colors",
                     dailyWindowDays === d ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -1682,6 +1686,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
           onVoid={setVoidTarget}
           onSplitTags={(row) => setSplitsTarget(row)}
           onCreateClick={openEmptyCreate}
+          onExportFeedback={(result) => announceResult({ tone: result.ok ? "success" : "error", text: result.text, detail: result.detail })}
         />
       </Section>
         </>
@@ -1822,6 +1827,7 @@ function PendingQueue({
   rows,
   expanded, onExpand, totalCount, amount, ready,
   selectedIds,
+  inspectedEntryId = null,
   modalOpen = false,
   disableJkNavigation = false,
   onChangeSelectedIds,
@@ -1838,6 +1844,7 @@ function PendingQueue({
   amount: string | null;
   ready: boolean;
   selectedIds: string[];
+  inspectedEntryId?: string | null;
   modalOpen?: boolean;
   disableJkNavigation?: boolean;
   onChangeSelectedIds: (next: string[]) => void;
@@ -2144,18 +2151,20 @@ function PendingQueue({
           {renderedRows.map((row, offset) => {
             const idx = startIdx + offset;
             const checked = selectedSet.has(row.entry_id);
+            const inspected = inspectedEntryId === row.entry_id;
             const focused = keyboardActive && idx === focusedIdx;
             const label = row.merchant_name ?? "未知商户";
             return (
               <div
                 key={row.entry_id}
                 data-testid={`pending-row-${row.entry_id}`}
-                data-selected={checked ? "true" : undefined}
+                data-selected={checked || inspected ? "true" : undefined}
                 data-kbd-focused={focused ? "true" : undefined}
                 className={cn(
-                  "today-entry-row flex min-h-11 w-full items-center gap-2 px-1.5 py-1.5 max-md:min-h-14 max-md:gap-1 max-md:px-0",
-                  // 勾选 = 与账本表格选中行同一条 2px 强调竖线；j/k 游标不弱于悬停（65%）并带内描边
-                  checked && "bg-muted/40 shadow-[inset_2px_0_0_var(--ring)]",
+                  "today-entry-row flex min-h-11 w-full items-center gap-2 rounded-lg px-1.5 py-1.5 transition-all max-md:min-h-14 max-md:gap-1 max-md:px-0",
+                  // 勾选 = 与账本表格选中行同一条 2px 强调竖线；右侧检视中 = 统一高亮
+                  inspected && "ys-selected-row",
+                  !inspected && checked && "bg-muted/40 shadow-[inset_2px_0_0_var(--ring)]",
                   focused && "bg-muted/65 ring-1 ring-inset ring-ring",
                 )}
               >

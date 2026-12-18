@@ -38,14 +38,12 @@ function writeText(el: HTMLElement | null, text: string) {
   if (node?.nodeType === Node.TEXT_NODE) node.nodeValue = text;
 }
 
-const interpolate = (from: number, to: number, t: number) => from * (1 - t) + to * t;
-
 // React owns the accessible final value. Only the visual text nodes follow frames.
 function useNumberTween(
   value: number | null,
   mode: MotionChoice,
   write: (value: number) => void,
-  interpolateFrame: typeof interpolate,
+  interpolateFrame: (from: number, to: number, t: number) => number,
 ) {
   const displayed = useRef(value);
   const paint = useRef(write);
@@ -142,26 +140,22 @@ export function AnimatedAmount({ minor, currency = "CNY", whole, sign, split, cl
   );
 }
 
-export interface AnimatedNumberProps {
-  value: number | null;
-  format: (n: number) => string;
-  nullText: string;
-}
-
-export function AnimatedNumber({ value, format, nullText }: AnimatedNumberProps) {
-  const mode = useMotionMode();
-  const visual = useRef<HTMLSpanElement>(null);
-  const valid = value != null && Number.isFinite(value) ? value : null;
-  const text = valid == null ? nullText : format(valid);
-  useNumberTween(valid, mode, (n) => writeText(visual.current, format(n)), interpolate);
-  return <span className="num whitespace-nowrap">
-    <span aria-hidden="true" ref={visual}>{text}</span><span className="sr-only">{text}</span>
-  </span>;
-}
-
 /* ---------------- RubberStamp ---------------- */
 
-export type StampLabel = "已扣" | "已确认" | "已达成" | "已回本";
+export type StampLabel =
+  | "已扣"
+  | "已确认"
+  | "已达成"
+  | "已回本"
+  | "已授信"
+  | "已放行"
+  | "已拒绝"
+  | "已准"
+  | "已驳"
+  | "已暂停"
+  | "已吊销"
+  | "已熔断"
+  | "已过期";
 
 export interface RubberStampProps {
   label: StampLabel;
@@ -263,7 +257,7 @@ export function TicketSplitBar({ doneMinor, restMinor, currency, labels, tone = 
       aria-valuenow={role === "progressbar" ? progress?.now : undefined}
       aria-valuetext={role === "progressbar" ? progress?.text : undefined}>
       <div className="ys-split-wrap">
-        <div className="ys-split" style={{ "--split-at": pct + "%" } as CSSProperties} data-size={size} data-tone={tone}
+        <div className="ys-split ys-progress-track" style={{ "--split-at": pct + "%" } as CSSProperties} data-size={size} data-tone={tone}
           data-over={over || undefined} data-empty={done === 0 ? "done" : rest === 0 ? "rest" : undefined}>
           <div className={cn("ys-split-done", !inside && "px-0!")}>{inside && caption(labels.done, doneMinor)}</div>
           <div className={cn("ys-split-rest", rest === null ? "hatch absolute! inset-y-0 right-0 w-3.5" : "ys-hatch-future", !inside && "px-0!")}>

@@ -27,13 +27,14 @@ export function GoalProgressRing({ pct, paidPct = 0, size = 96, stroke = 9, tone
   const arc = (from: number, len: number) => ({ strokeDasharray: `${Math.max(0, len * c - 0.01)} ${c}`, strokeDashoffset: -from * c });
   return (
     <div className={cn("relative grid shrink-0 place-items-center", className)} style={{ width: size, height: size }}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" role="img" aria-label={`已完成 ${Math.round(done * 100)}%，还差 ${Math.round((1 - done) * 100)}%`}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="ys-goal-progress-ring -rotate-90" role="img" aria-label={`已完成 ${Math.round(done * 100)}%，还差 ${Math.round((1 - done) * 100)}%`}>
+        <circle cx={size / 2} cy={size / 2} r={r + stroke * 0.9} fill="none" stroke="currentColor" strokeOpacity={0.16} strokeWidth={1} strokeDasharray="1 5" />
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--border)" strokeWidth={stroke} />
         {done < 1 && (
           <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--muted-foreground)" strokeOpacity={0.45} strokeWidth={1.5} strokeDasharray="3 4" style={{ strokeDashoffset: -done * c }} />
         )}
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={TONE[tone]} strokeWidth={stroke} strokeLinecap="butt" className="ys-svg-transition" style={arc(paid, done - paid)} opacity={0.55} />
-        {paid > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={TONE[tone]} strokeWidth={stroke} className="ys-svg-transition" style={arc(0, paid)} />}
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={TONE[tone]} strokeWidth={stroke} strokeLinecap="butt" className="ys-svg-transition" filter="url(#ys-handdrawn-ink)" style={arc(paid, done - paid)} opacity={0.55} />
+        {paid > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={TONE[tone]} strokeWidth={stroke} className="ys-svg-transition" filter="url(#ys-handdrawn-ink)" style={arc(0, paid)} />}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center leading-tight">
         <span className="num text-base font-semibold">{label ?? `${Math.round(done * 100)}%`}</span>

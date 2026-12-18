@@ -244,7 +244,7 @@ export function CategoryQuadrantScatter({
               data-testid="scatter-exclude-top"
               onClick={() => setExcludeTop((v) => !v)}
               className={cn(
-                "min-h-6 rounded-md border px-2 text-[11px] transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-9 max-md:px-2.5",
+                "min-h-6 rounded-md border px-2 text-2xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-9 max-md:px-2.5",
                 toggleChipClass(excludeTop),
               )}
             >
@@ -277,7 +277,7 @@ export function CategoryQuadrantScatter({
           <span className="num font-medium text-foreground">
             {kbPoint.name}（{kbPoint.quadrantLabel}）：{kbPoint.entryCount} 笔 · 均 {money(kbPoint.avgTicketMinor, suite.currency)}
           </span>
-          <span className="text-[11px] text-muted-foreground">左右键切换，回车查分类</span>
+          <span className="text-2xs text-muted-foreground">左右键切换，回车查分类</span>
         </div>
       )}
 
@@ -285,14 +285,14 @@ export function CategoryQuadrantScatter({
       <div className="relative">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-14 top-2 z-10 flex justify-between text-[11px] text-muted-foreground/75"
+          className="pointer-events-none absolute inset-x-14 top-2 z-10 flex justify-between text-2xs text-muted-foreground/75"
         >
           <span>{isMobile ? "刚性" : "低频大额 · 刚性"}</span>
           <span>{isMobile ? "重点关注" : "高频大额 · 重点关注"}</span>
         </div>
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-14 bottom-9 z-10 flex justify-between text-[11px] text-muted-foreground/75"
+          className="pointer-events-none absolute inset-x-14 bottom-9 z-10 flex justify-between text-2xs text-muted-foreground/75"
         >
           <span>{isMobile ? "偶发" : "低频小额 · 偶发"}</span>
           <span>{isMobile ? "习惯" : "高频小额 · 习惯"}</span>
@@ -461,7 +461,7 @@ export function CategoryQuadrantScatter({
             type="button"
             onClick={() => onSelectCategory(p.categoryId)}
             className={cn(
-              "inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11px] text-foreground transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-9 max-md:px-2.5",
+              "inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-2xs text-foreground transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-9 max-md:px-2.5",
               kbPoint?.categoryId === p.categoryId && "border-primary/50 bg-info-bg text-info-text",
             )}
             aria-label={`${p.name}，${p.quadrantLabel}，点击查看明细`}

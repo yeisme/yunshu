@@ -80,7 +80,7 @@ export function BudgetUsage({
             <span
               data-testid="budget-pace-badge"
               className={cn(
-                "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                "rounded-full px-2 py-0.5 text-2xs font-medium",
                 paceFast
                   ? progress.status === "exceeded"
                     ? "bg-negative-bg text-negative"
@@ -96,7 +96,7 @@ export function BudgetUsage({
       </div>
       <div>
         {elapsedPct !== null && <div className="relative h-4" aria-hidden="true">
-          <span className="absolute -translate-x-1/2 text-[11px] leading-none text-(--seal-ink)" style={{ left: elapsedPct + "%" }}>今</span>
+          <span className="absolute -translate-x-1/2 text-2xs leading-none text-(--seal-ink)" style={{ left: elapsedPct + "%" }}>今</span>
         </div>}
         {/* Standalone static reports have no app shell to provide the motion theme. */}
         {typeof document === "undefined" ? <ThemeProvider>{bar}</ThemeProvider> : bar}

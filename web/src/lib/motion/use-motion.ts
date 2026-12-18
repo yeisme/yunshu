@@ -4,11 +4,8 @@ import {
   EXTENDED_SPRINGS,
   SPRINGS,
   advanceSpring,
-  clamp01,
-  clampWithRubber,
   estimateVelocity,
   isSpringAtRest,
-  projectRelease,
   type SpringConfig,
 } from "@/lib/motion/physics";
 
@@ -115,72 +112,6 @@ export function useSpring2D(
   }, [targetX, targetY, config, mode]);
 
   return pos;
-}
-
-/** 惯性滑行与越界橡皮筋回弹控制器。 */
-export function useInertia(
-  initial: number,
-  bounds: { min: number; max: number; dimension?: number },
-): {
-  value: number;
-  setRaw: (raw: number) => void;
-  release: (velocity: number, snapTo?: (projected: number) => number) => void;
-  jumpTo: (target: number) => void;
-} {
-  const [target, setTarget] = useState(initial);
-  const value = useSpringValue(target, SPRINGS.snap, 0.01);
-
-  const setRaw = useCallback(
-    (raw: number) => {
-      setTarget(clampWithRubber(raw, bounds.min, bounds.max, bounds.dimension ?? 120));
-    },
-    [bounds.min, bounds.max, bounds.dimension],
-  );
-
-  const release = useCallback(
-    (velocity: number, snapTo?: (projected: number) => number) => {
-      const projected = projectRelease(target, velocity, 0.16);
-      const clamped = Math.max(bounds.min, Math.min(bounds.max, projected));
-      setTarget(snapTo ? snapTo(clamped) : clamped);
-    },
-    [target, bounds.min, bounds.max],
-  );
-
-  const jumpTo = useCallback(
-    (next: number) => {
-      setTarget(Math.max(bounds.min, Math.min(bounds.max, next)));
-    },
-    [bounds.min, bounds.max],
-  );
-
-  return { value, setRaw, release, jumpTo };
-}
-
-/** 容器滚动进度 0..1 Hook（使用 passive listener + rAF 节流）。 */
-export function useScrollProgress(ref: RefObject<HTMLElement | null>): number {
-  const [progress, setProgress] = useState(0);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    let raf = 0;
-    const update = () => {
-      raf = 0;
-      const max = el.scrollHeight - el.clientHeight;
-      setProgress(max <= 0 ? 0 : clamp01(el.scrollTop / max));
-    };
-    const onScroll = () => {
-      if (!raf) raf = requestAnimationFrame(update);
-    };
-    update();
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      if (raf) cancelAnimationFrame(raf);
-    };
-  }, [ref]);
-
-  return progress;
 }
 
 /** 视口入场检测 Hook：reduced 模式默认直接可见，避免内容卡在隐藏态。 */

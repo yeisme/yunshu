@@ -59,11 +59,13 @@ function toSlices(items: CategoryBreakdownItem[], totalMinor: number): DonutSlic
 export function StructureDonutView({
   suite,
   items,
+  selectedCategoryId,
   onSelectCategory,
 }: {
   suite: CategoryAnalyticsSuite;
   /** 本区间金额 > 0 的分类 */
   items: CategoryBreakdownItem[];
+  selectedCategoryId?: string | null;
   onSelectCategory: (categoryId: string) => void;
 }) {
   const t = useAccessibleChartTheme();
@@ -116,7 +118,7 @@ export function StructureDonutView({
     const toneIdx = resolveCategoryColorIndex(s.id, s.iconKey);
     return t.categories[toneIdx] ?? t.series2Safe;
   };
-  const activeId = hoveredId ?? tappedId;
+  const activeId = hoveredId ?? tappedId ?? selectedCategoryId ?? null;
   const focused = slices.find((s) => s.id === activeId) ?? null;
   const focusedArc = activeId ? sliceArcs.find((a) => a.slice.id === activeId) ?? null : null;
   const tappedSlice = isMobile && tappedId ? slices.find((s) => s.id === tappedId) ?? null : null;
@@ -219,13 +221,13 @@ export function StructureDonutView({
                 />
               )
             )}
-            <span className="max-w-full truncate text-[11px] text-muted-foreground">
+            <span className="max-w-full truncate text-2xs text-muted-foreground">
               {focused ? focused.name : "已确认合计"}
             </span>
             <span className="num mt-0.5 text-base font-semibold text-foreground">
               {moneyCompact(focused ? focused.amountMinor : suite.totalConfirmedMinor)}
             </span>
-            <span className="num text-[11px] text-muted-foreground">
+            <span className="num text-2xs text-muted-foreground">
               {focused ? percent(focused.share, 1) : `${suite.activeCategoryCount} 类活跃`}
             </span>
           </div>
@@ -267,14 +269,17 @@ export function StructureDonutView({
                 ) : (
                   <button
                     type="button"
+                    data-selected={selectedCategoryId === s.id ? "true" : undefined}
+                    aria-current={selectedCategoryId === s.id ? "true" : undefined}
                     onMouseEnter={() => hoverSlice(s.id)}
                     onMouseLeave={() => setHoveredId(null)}
                     onFocus={() => hoverSlice(s.id)}
                     onBlur={() => setHoveredId(null)}
                     onClick={() => onSelectCategory(s.id)}
                     className={cn(
-                      "flex min-h-9 w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-all hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                      activeId === s.id && "bg-muted/50",
+                      "flex min-h-9 w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-all hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                      selectedCategoryId === s.id && "ys-selected-row",
+                      activeId === s.id && selectedCategoryId !== s.id && "bg-muted/50",
                       isDimmed && "opacity-50",
                     )}
                     aria-label={`${s.name}，${money(s.amountMinor, suite.currency)}，占比 ${percent(s.share, 1)}，点击查看分类分析`}

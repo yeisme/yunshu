@@ -634,7 +634,7 @@ export function ValuationCheckinSheet({
                           <p className="truncate text-xs font-medium text-foreground">
                             {q.caption || q.file.name || "剪贴板截图"}
                           </p>
-                          <p className="num truncate text-[11px] text-muted-foreground">
+                          <p className="num truncate text-2xs text-muted-foreground">
                             {evidenceRoleLabel(q.role)} · {formatEvidenceSize(q.file.size)}
                           </p>
                         </div>
@@ -813,18 +813,18 @@ export function ValuationCheckinSheet({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="truncate text-sm font-medium text-foreground">{asset.name}</span>
                         {cur !== "CNY" && (
-                          <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px]">
+                          <Badge variant="outline" className="h-5 px-1.5 font-mono text-2xs">
                             {cur}
                           </Badge>
                         )}
                         {isStale && !isSaved && (
-                          <Badge variant="outline" className="h-5 border-warning/50 px-1.5 text-[11px] text-warning">
+                          <Badge variant="outline" className="h-5 border-warning/50 px-1.5 text-2xs text-warning">
                             <TriangleAlert className="mr-0.5 size-3" strokeWidth={1.75} aria-hidden="true" />
                             过期 {asset.stale_days} 天
                           </Badge>
                         )}
                         {isSaved && (
-                          <Badge variant="outline" className="h-5 border-positive/40 bg-positive-bg px-1.5 text-[11px] text-positive">
+                          <Badge variant="outline" className="h-5 border-positive/40 bg-positive-bg px-1.5 text-2xs text-positive">
                             <Check className="mr-0.5 size-3" strokeWidth={1.75} aria-hidden="true" />
                             已更新
                           </Badge>

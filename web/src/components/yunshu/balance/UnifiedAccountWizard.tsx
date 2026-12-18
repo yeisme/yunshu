@@ -497,7 +497,7 @@ export function UnifiedAccountWizard({
                     aria-hidden="true"
                   />
                   <span className="text-xs font-semibold">{item.title}</span>
-                  <span className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                  <span className="line-clamp-2 text-2xs leading-snug text-muted-foreground">
                     {item.desc}
                   </span>
                 </button>
@@ -507,7 +507,7 @@ export function UnifiedAccountWizard({
 
           {/* 快捷本土模板 */}
           <div className="flex flex-col gap-1.5">
-            <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+            <span className="flex items-center gap-1 text-2xs font-medium text-muted-foreground">
               <SlidersHorizontal className="size-3 text-primary" aria-hidden="true" />
               常用快捷预设
             </span>

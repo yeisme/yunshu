@@ -136,7 +136,7 @@ export function SubscriptionCalendarView({
         </span>
       </div>
       <div className="ys-cal-tray">
-        <div className="ys-cal-grid pb-1 text-center text-[11px] text-muted-foreground">
+        <div className="ys-cal-grid pb-1 text-center text-2xs text-muted-foreground">
           {WEEKDAYS.map((d) => (
             <span key={d}>周{d}</span>
           ))}
@@ -180,7 +180,7 @@ export function SubscriptionCalendarView({
                     <span className="flex items-start justify-between gap-1 text-xs">
                       <span className="num">{cell.dayOfMonth}</span>
                       {isPeak(cell) && (
-                        <span className="inline-flex items-center gap-0.5 text-[11px] text-warning">
+                        <span className="inline-flex items-center gap-0.5 text-2xs text-warning">
                           <Flame className="size-3" aria-hidden="true" />
                           峰值
                         </span>
@@ -204,7 +204,7 @@ export function SubscriptionCalendarView({
                           </IconTile>
                         ))}
                     </span>
-                    {merchants.length > 1 && <span className="ys-tile-count num text-[11px]">{merchants.length}</span>}
+                    {merchants.length > 1 && <span className="ys-tile-count num text-2xs">{merchants.length}</span>}
                   </span>
                   {!mobile && <span className="num mt-1 truncate text-right text-xs">{summary(cell)}</span>}
                 </button>

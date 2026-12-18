@@ -17,6 +17,7 @@ import (
 	"yunshu/internal/desktop"
 	"yunshu/internal/obs"
 	"yunshu/internal/store"
+	"yunshu/internal/updater"
 )
 
 // 云枢 desktop app. Every exported method of the bound services below is callable from the page:
@@ -27,11 +28,20 @@ import (
 //	BalanceSheet 资产负债：估值、负债、净值曲线、四个健康指标（plan-v10 §6）
 //	Workspace    本地 SQLite 账本
 //	Importer     CSV 预览与一次决定式提交
-const desktopAppVersion = "1.0.0"
+func hasLaunchFlag(args []string, flag string) bool {
+	for _, a := range args {
+		if strings.TrimSpace(a) == flag {
+			return true
+		}
+	}
+	return false
+}
 
 func main() {
 	mygo.App.SetName(store.AppName)
-	mygo.App.SetVersion(desktopAppVersion)
+	mygo.App.SetVersion(updater.EngineVersion)
+	safeMode := hasLaunchFlag(os.Args[1:], "--safe-mode")
+	var updatesRoot string
 	// Binding generation must not open or mutate a user's database.
 	if os.Getenv("MYGO_GENERATE") == "" {
 		desktop.InitLogging()
@@ -43,8 +53,16 @@ func main() {
 		defer store.Close()
 		defer shared.Close()
 		setAppStore(store)
+		updatesRoot = resolveUpdatesRootDir(store.Path())
 		if _, err := desktop.ResolveInitialDataset(os.Getenv("YUNSHU_DATASET"), store.Path()); err != nil {
 			log.Fatal(err)
+		}
+	}
+	updatesSvc := newUpdatesService(updatesRoot, safeMode)
+	if os.Getenv("MYGO_GENERATE") == "" {
+		if otaDir, bundleID, ok := updatesSvc.resolveStartupFrontend(); ok {
+			mygo.SetFrontend(os.DirFS(otaDir))
+			obs.Default().Logger("updater").Info("web_ota_frontend_mounted", slog.String("bundle_id", bundleID))
 		}
 	}
 	if len(os.Args) > 1 && runLedgerCommand(os.Args[1:]) {
@@ -71,6 +89,7 @@ func main() {
 	mygo.Bind(Attachments{})
 	mygo.Bind(Appearance{})
 	mygo.Bind(AgentAuth{})
+	mygo.Bind(AgentRuntime{})
 	mygo.Bind(Profiles{})
 	mygo.Bind(Budgets{})
 	mygo.Bind(Tasks{})
@@ -106,6 +125,7 @@ func main() {
 	mygo.Bind(Audit{})
 	mygo.Bind(Diagnostics{})
 	mygo.BindAs("Store", StoreService{})
+	mygo.BindAs("Updates", updatesSvc)
 	installWebSyncHostGateway()
 
 	isMobile := isMobilePlatform(runtime.GOOS)
@@ -181,6 +201,10 @@ func main() {
 	mygo.App.WhenReady(func() {
 		initialRoute, initialQuick := resolveLaunchRoute(os.Args[1:])
 		mainWin = openWindow(initialRoute)
+		updatesSvc.attachWindowHooks(func() *mygo.Window { return mainWin })
+		if os.Getenv("YUNSHU_DISABLE_AUTO_UPDATE_CHECK") != "1" {
+			updatesSvc.startBackgroundChecks()
+		}
 		if runtime.GOOS == "windows" {
 			if err := mygo.App.JumpList.SetTasks(windowsJumpListTasks()); err != nil {
 				obs.Default().Logger("shell").Warn("jumplist_init_failed", slog.String("error", err.Error()))
@@ -288,6 +312,8 @@ func resolveDeepLink(rawURL string) (deepLinkAction, bool) {
 		return deepLinkAction{HashRoute: "#/recurring"}, true
 	case "sync":
 		return deepLinkAction{HashRoute: "#/settings?section=sync"}, true
+	case "updates":
+		return deepLinkAction{HashRoute: "#/settings?section=data"}, true
 	case "pair":
 		pairURI := strings.TrimSpace(q.Get("uri"))
 		detail := map[string]string{}

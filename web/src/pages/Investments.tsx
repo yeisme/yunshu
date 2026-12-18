@@ -304,12 +304,12 @@ export default function InvestmentsPage() {
             </p>
           ) : (
             <div className="flex flex-col gap-3">
-              <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted">
+              <div className="ys-progress-track flex h-3 w-full overflow-hidden rounded-full bg-muted">
                 {summary.alloc.map((b) => (
                   <div
                     key={b.cls}
                     style={{ width: `${Math.max(4, Math.round(b.ratio * 100))}%` }}
-                    className={cn("h-full transition-all", ALLOC_BAR_COLORS[b.cls] ?? "bg-primary")}
+                    className={cn("ys-progress-fill h-full transition-all", ALLOC_BAR_COLORS[b.cls] ?? "bg-primary")}
                     title={`${b.label} ${percent(b.ratio, 1)}`}
                   />
                 ))}
@@ -406,11 +406,11 @@ export default function InvestmentsPage() {
                         <span className="truncate text-sm font-semibold text-foreground">
                           {h.name}
                         </span>
-                        <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
+                        <Badge variant="outline" className="h-5 px-1.5 text-2xs">
                           {ASSET_CLASS_LABEL[h.asset_class] ?? h.asset_class}
                         </Badge>
                         {h.currency && h.currency !== "CNY" && (
-                          <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px]">
+                          <Badge variant="outline" className="h-5 px-1.5 font-mono text-2xs">
                             {h.currency}
                           </Badge>
                         )}
@@ -484,10 +484,10 @@ export default function InvestmentsPage() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="truncate text-sm font-semibold text-foreground">{pos.name}</span>
-                    <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px]">
+                    <Badge variant="outline" className="h-5 px-1.5 font-mono text-2xs">
                       {pos.symbol}
                     </Badge>
-                    <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
+                    <Badge variant="outline" className="h-5 px-1.5 text-2xs">
                       {pos.market}
                     </Badge>
                   </div>

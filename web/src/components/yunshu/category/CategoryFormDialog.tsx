@@ -431,7 +431,7 @@ export function CategoryFormDialog({
               })}
             </div>
             {isEdit && (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 已有分类不可更改收支方向，以免与历史账目方向约束冲突。
               </p>
             )}
@@ -475,7 +475,7 @@ export function CategoryFormDialog({
                 <button
                   type="button"
                   onClick={() => setShowAllIcons((v) => !v)}
-                  className="text-[11px] font-medium text-info-text hover:underline"
+                  className="text-2xs font-medium text-info-text hover:underline"
                 >
                   {showAllIcons ? "收起图标" : `展开全部 ${CATEGORY_ICON_CHOICES.length} 枚`}
                 </button>
@@ -486,7 +486,7 @@ export function CategoryFormDialog({
                 type="button"
                 onClick={() => setIconGroup("all")}
                 className={cn(
-                  "rounded-md px-2 py-0.5 text-[11px] transition-colors",
+                  "rounded-md px-2 py-0.5 text-2xs transition-colors",
                   iconGroup === "all" ? "bg-primary/12 font-medium text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
                 )}
               >
@@ -500,7 +500,7 @@ export function CategoryFormDialog({
                     type="button"
                     onClick={() => setIconGroup(gk)}
                     className={cn(
-                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition-colors",
+                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-2xs transition-colors",
                       iconGroup === gk ? "bg-primary/12 font-medium text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
                     )}
                   >

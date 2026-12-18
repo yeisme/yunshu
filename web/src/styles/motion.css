@@ -1,0 +1,52 @@
+/* ============================================================================================
+ * UI-SYSTEM-V3 动效词汇 · 入场（Enter）
+ * 规范：spec/UI-SYSTEM-V3.md §1.2。其余时刻所在位置：
+ *   发牌 Deal / 空闲 Idle / 翻面 Flip  → styles/objects.css
+ *   翻阅 Scrub                          → objects/scrub-channel.ts（弹簧，JS 驱动）
+ *   落印 Stamp                          → .ys-stamp（style.css，RubberStamp）
+ *   补间 Tween                          → AnimatedAmount / 各图表 transition
+ * 入场只用 opacity + translate（独立变换属性，不覆盖元素自身的 transform），纯合成层。
+ * ========================================================================================== */
+
+@keyframes ys-enter-rise {
+  from {
+    opacity: 0;
+    translate: 0 var(--enter-y, 8px);
+  }
+}
+
+/* 路由内容：页面根容器的直接子区块在挂载时依次上浮淡入（40ms 交错，最多 6 段，之后同批出现）。
+ * 数据刷新不会重挂载区块，所以只在进入页面 / 区块首次出现时播放一次。 */
+#main > * > * {
+  animation: ys-enter-rise var(--dur-enter) var(--ease-emphasized) both;
+}
+#main > * > :nth-child(2) {
+  animation-delay: 40ms;
+}
+#main > * > :nth-child(3) {
+  animation-delay: 80ms;
+}
+#main > * > :nth-child(4) {
+  animation-delay: 120ms;
+}
+#main > * > :nth-child(5) {
+  animation-delay: 160ms;
+}
+#main > * > :nth-child(6) {
+  animation-delay: 200ms;
+}
+#main > * > :nth-child(n + 7) {
+  animation-delay: 240ms;
+}
+
+html[data-motion="subtle"] {
+  --enter-y: 4px;
+}
+html[data-motion="reduced"] #main > * > * {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  #main > * > * {
+    animation: none;
+  }
+}

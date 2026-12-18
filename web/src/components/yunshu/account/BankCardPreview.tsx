@@ -72,7 +72,7 @@ export function BankCardPreview({
               </span>
             </div>
           </div>
-          <span className="ys-enamel-chip num shrink-0 font-mono text-[11px] font-medium">
+          <span className="ys-enamel-chip num shrink-0 font-mono text-2xs font-medium">
             {(currency || "CNY").toUpperCase()}
           </span>
         </div>
@@ -80,7 +80,7 @@ export function BankCardPreview({
         {/* 底部：卡号尾号 + 右下角单标/双标卡组织 */}
         <div className="mt-4 flex items-end justify-between gap-2">
           <div className="flex flex-col gap-0.5">
-            <span className="ys-enamel-muted text-[11px]">{accountTypeLabel(accountType)}</span>
+            <span className="ys-enamel-muted text-2xs">{accountTypeLabel(accountType)}</span>
             <span
               data-testid="bank-card-preview-last4"
               className="num font-mono text-xs tracking-wider"
@@ -95,7 +95,7 @@ export function BankCardPreview({
       {/* 卡面风格切换条 */}
       {onCardStyleChange && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[11px] text-muted-foreground">卡面风格</span>
+          <span className="text-2xs text-muted-foreground">卡面风格</span>
           <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="选择卡面风格">
             {CARD_STYLE_OPTIONS.map((opt) => {
               const active = styleId === opt.id;
@@ -109,7 +109,7 @@ export function BankCardPreview({
                   data-testid={`card-style-option-${opt.id}`}
                   onClick={() => onCardStyleChange(opt.id)}
                   className={cn(
-                    "inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     active
                       ? "border-primary bg-primary/10 font-medium text-foreground"
                       : "border-border bg-background text-muted-foreground hover:text-foreground",

@@ -89,10 +89,14 @@ func TestV20ToolsThroughRPC(t *testing.T) {
 	if err := json.Unmarshal(data, &splits); err != nil || len(splits) != 1 || splits[0].Counterparty != nil {
 		t.Fatal(string(data), err)
 	}
-	s.policy.ResourceScope.AccountIDs = []string{to}
+	pol := s.Policy()
+	pol.ResourceScope.AccountIDs = []string{to}
+	s.SetPolicy(pol)
 	call(v20Balances, nil, app.CodePermissionDenied)
 	call(v20Splits, map[string]any{"entry_id": entry.EntryID}, app.CodePermissionDenied)
-	s.policy.TransportMode = "remote"
+	pol = s.Policy()
+	pol.TransportMode = "remote"
+	s.SetPolicy(pol)
 	call(v20Trade, nil, app.CodePermissionDenied)
 }
 

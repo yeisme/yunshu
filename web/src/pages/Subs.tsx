@@ -50,6 +50,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Section } from "@/components/yunshu/Section";
+import { Panel, formatList } from "@/components/yunshu/kit";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import {
@@ -71,7 +72,7 @@ import {
 } from "@/lib/appearance-service";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { LifecycleGantt } from "@/components/yunshu/charts/LifecycleGantt";
-import { ForecastBars, ForecastLegend } from "@/components/yunshu/charts/ForecastBars";
+import { ForecastBars, ForecastLegend, hasForecastBarChart } from "@/components/yunshu/charts/ForecastBars";
 import { SubscriptionCalendarView } from "@/components/yunshu/charts/SubscriptionCalendarView";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { Sparkline } from "@/components/yunshu/charts/Sparkline";
@@ -85,8 +86,7 @@ import {
 } from "@/components/yunshu/subscription";
 import { SubscriptionBookDialog } from "@/components/yunshu/subscription/SubscriptionBookDialog";
 import { extractDateOnly } from "@/components/yunshu/shared/form-utils";
-import { EVENT_OPEN_CREATE_SUB } from "@/components/yunshu/FloatingQuickDock";
-import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
+import { EVENT_OPEN_CREATE_SUB } from "@/lib/shortcuts";
 import { navigateToPlanningTimeline } from "@/lib/timeline-events";
 import { useIsMobile } from "@/lib/use-mobile";
 import { buildAccountCoverage, buildDeckTickets, buildMonthSplit, knownCycle, snapshotForecasts } from "@/lib/derive/subscription-deck";
@@ -478,7 +478,7 @@ function SubDetail({
   const isEnded = s.lifecycle_status === "ended";
   const canPause = s.lifecycle_status === "active" || s.lifecycle_status === "trial";
   return (
-    <div className="grid gap-4 rounded-xl border p-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+    <div className="grid gap-4 border-t border-border pt-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <div className="flex flex-col gap-3">
         {/* 窄屏：名称整行在上，编辑 / 暂停 / 退订换到下一行并等分、放大到 36px 高，拇指好点 */}
         <div className="flex items-start justify-between gap-2 max-md:flex-wrap">
@@ -493,7 +493,9 @@ function SubDetail({
             />
             <div className="flex min-w-0 flex-col">
               <span className="truncate text-base font-semibold">{s.merchant_name}</span>
-              <span className="truncate text-xs text-muted-foreground">{s.plan_name ?? "套餐未知（不猜）"} · {cadenceText(s)}</span>
+              <span className="truncate text-xs text-muted-foreground">
+                {s.plan_name ? `${s.plan_name} · ${cadenceText(s)}` : cadenceText(s)}
+              </span>
             </div>
           </div>
           {!isEnded && (
@@ -532,7 +534,7 @@ function SubDetail({
       <div className="flex min-w-0 flex-col gap-2">
         <span className="text-xs text-muted-foreground">{chargeLabel} · 待确认不计入</span>
         {s.charges.length === 0 ? (
-          <EmptyState variant="no_data" layout="compact" title="还没有扣费记录 · 首笔扣费后生成序列" description="这是手工创建或声明的订阅，扣到第一笔之后才有序列。" />
+          <EmptyState variant="no_data" layout="compact" title="暂无扣费记录" description="记入首笔扣费后自动生成扣费记录。" />
         ) : (
           <SubChargeDetails key={s.subscription_id} sub={s} />
         )}
@@ -578,7 +580,14 @@ export default function SubsPage() {
   const [sortBy, setSortBy] = useState<SubSortBy>("next_renewal");
   const [viewMode, setViewMode] = useState<"gantt" | "calendar">("gantt");
   const [selected, setSelected] = useState<string | null>(null);
-  const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
+  const [drill, setDrill] = useState<{
+    subId?: string;
+    title: string;
+    subtitle: string;
+    headerLeading?: ReactNode;
+    body: ReactNode;
+    evidence?: ReactNode;
+  } | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
   const [formMode, setFormMode] = useState<"create" | "edit">("create");
@@ -590,6 +599,27 @@ export default function SubsPage() {
   const [iconDraft, setIconDraft] = useState<AppearanceDraft>({ icon_mode: "auto", icon_value: "", card_style: "auto" });
   const [iconSaving, setIconSaving] = useState(false);
   const [liveMsg, setLiveMsg] = useState("");
+  const [irregularExpanded, setIrregularExpanded] = useState(false);
+  const [methodologyOpen, setMethodologyOpen] = useState(false);
+  const methodologyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!methodologyOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (methodologyRef.current && !methodologyRef.current.contains(e.target as Node)) {
+        setMethodologyOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMethodologyOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [methodologyOpen]);
 
   const openCreate = useCallback((merchantName: string | null = null) => {
     pendingMerchant.current = merchantName;
@@ -724,22 +754,6 @@ export default function SubsPage() {
     persisted.reload();
   };
 
-  const hasSubsContent = Boolean(
-    entries.data && derived && !(entries.data.length === 0 && mergedSubs.length === 0),
-  );
-  const subsAnchors = useMemo<readonly PageAnchorItem[]>(
-    () =>
-      hasSubsContent
-        ? [
-            { id: "subs-overview", label: "订阅概览", icon: CalendarClock },
-            { id: "subs-lifecycle", label: "周期日历", icon: ChartGantt },
-            { id: "subs-all", label: "全部订阅", icon: ListChecks },
-          ]
-        : [],
-    [hasSubsContent],
-  );
-  usePageAnchors(subsAnchors, "subs");
-
   if ((!cutoff && !today.error) || entries.loading) {
     return (
       <div className="grid gap-4" aria-busy="true">
@@ -792,7 +806,7 @@ export default function SubsPage() {
   const normalizedSearch = searchQuery.trim().toLowerCase();
   const lifecycleRows = ofKind
     .filter((s) => {
-      if (!matchesCadence(s) || !matchesStatus(s)) return false;
+      if (!hasFlag(s, flag) || !matchesCadence(s) || !matchesStatus(s)) return false;
       if (!normalizedSearch) return true;
       const haystack = [s.merchant_name, s.plan_name ?? "", s.note ?? ""].join(" ").toLowerCase();
       return haystack.includes(normalizedSearch);
@@ -873,7 +887,36 @@ export default function SubsPage() {
   const from = addMonths(monthStart, -5, 1);
   const rangeEnd = addDays(addMonths(monthStart, 3, 1), -1);
   const sel = rows.find((s) => s.subscription_id === selected) ?? null;
-  const truncated = false;
+  const showForecastChart = hasForecastBarChart(fc.days);
+  const showKindToggle = bills.length > 0 || kind !== "subscription";
+  const hasActiveFilter = flag !== "any" || cadenceFilter !== "all" || statusFilter !== "all";
+
+  // 合并状态与关注点为单一克制筛选条：仅展示能真正划分列表的非零项（不出现计数为 0 或与全量等价的冗余胶囊，且绝不重复「试用中」）
+  type UnifiedChip =
+    | { kind: "status"; value: Exclude<SubStatusFilter, "all">; label: string; count: number; testId: string }
+    | { kind: "flag"; value: Exclude<Flag, "any" | "trial">; label: string; count: number; testId: string };
+  const unifiedFilterChips: UnifiedChip[] = [
+    ...(
+      [
+        { value: "active", label: "生效中", count: statusChipCounts.active },
+        { value: "trial", label: "试用中", count: statusChipCounts.trial },
+        { value: "cancelled_pending_end", label: "待到期退订", count: statusChipCounts.cancelled_pending_end },
+        { value: "stopped", label: "已暂停/已结束", count: statusChipCounts.stopped },
+      ] as const
+    )
+      .filter((c) => statusFilter === c.value || (c.count > 0 && c.count < ofKind.length))
+      .map((c) => ({ kind: "status" as const, ...c, testId: `subs-status-chip-${c.value}` })),
+    ...(
+      [
+        { value: "after_cancel", label: "已退仍扣", count: count("after_cancel") },
+        { value: "price_up", label: "涨价", count: count("price_up") },
+        { value: "manual", label: "需手动续", count: count("manual") },
+        { value: "unknown", label: "周期未知", count: count("unknown") },
+      ] as const
+    )
+      .filter((c) => flag === c.value || (c.count > 0 && c.count < ofKind.length))
+      .map((c) => ({ kind: "flag" as const, ...c, testId: `subs-flag-chip-${c.value}` })),
+  ];
 
   // 订阅 / 固定账单 / 全部：桌面放在区块标题右侧；窄屏挪进内容区首行、拉成等分满宽的分段控件（36px 高）
   const kindToggle = (
@@ -894,10 +937,21 @@ export default function SubsPage() {
 
   // select=false：窄屏清单点行只开抽屉。选中会把行内 SubDetail 插到清单上方，iOS Safari 没有滚动锚定，整页会被顶下去。
   const openSubDrill = (sub: Subscription, { select = true }: { select?: boolean } = {}) => {
-    if (select) setSelected((cur) => (cur === sub.subscription_id ? null : sub.subscription_id));
+    if (select) setSelected(sub.subscription_id);
     setDrill({
+      subId: sub.subscription_id,
       title: sub.merchant_name,
       subtitle: `${cadenceText(sub)} · ${sub.charges.length} 笔扣费`,
+      headerLeading: (
+        <EntityAvatar
+          entityType="subscription"
+          entityId={sub.subscription_id}
+          fallbackQuery={sub.merchant_name}
+          categoryId={sub.category_id}
+          size="lg"
+          decorative
+        />
+      ),
       body: (
         <div key={sub.subscription_id} className="grid min-w-0 gap-4">
           <SubFacts s={sub} />
@@ -998,7 +1052,7 @@ export default function SubsPage() {
   ];
 
   return (
-    <div className="grid gap-4" data-testid="subs-page">
+    <div className="grid gap-4 md:pb-14" data-testid="subs-page">
       {/* 常驻 aria-live 行内播报区 */}
       <div aria-live="polite" aria-atomic="true" className={liveMsg ? undefined : "sr-only"}>
         {liveMsg && (
@@ -1082,7 +1136,7 @@ export default function SubsPage() {
             action={
               <span className="flex flex-wrap items-center justify-end gap-1.5">
                 {urgentDecisionCount > 0 && (
-                  <span className="num inline-flex items-center rounded-full bg-[var(--state-warning-bg)] px-2 py-0.5 text-[11px] font-medium text-warning">
+                  <span className="num inline-flex items-center rounded-full bg-[var(--state-warning-bg)] px-2 py-0.5 text-2xs font-medium text-warning">
                     {urgentDecisionCount} 项待处理
                   </span>
                 )}
@@ -1094,8 +1148,8 @@ export default function SubsPage() {
               <EmptyState
                 variant="zero"
                 layout="compact"
-                title="最近无需决定 · 订阅状态平稳"
-                description="近期没有试用转正、手动续费或涨价需要处理。"
+                title="近期无需处理"
+                description="暂无待处理的试用转正、涨价或手动续费。"
               />
             ) : (
               <ul
@@ -1185,13 +1239,19 @@ export default function SubsPage() {
                         ? "bg-[var(--state-warning-bg)] text-warning"
                         : "bg-muted text-muted-foreground";
 
+                  const isDecisionSelected = selected === s.subscription_id || drill?.subId === s.subscription_id;
                   return (
                     <li key={`${s.subscription_id}-${f.date}`} className="first:pt-0 last:pb-0">
                       <button
                         type="button"
                         data-testid={`subs-decision-row-${s.subscription_id}-${f.date}`}
+                        data-selected={isDecisionSelected ? "true" : undefined}
+                        aria-current={isDecisionSelected ? "true" : undefined}
                         onClick={() => openSubDrill(s)}
-                        className="today-entry-row group flex min-h-14 w-full cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                        className={cn(
+                          "today-entry-row group flex min-h-14 w-full cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2.5 text-left transition-all hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                          isDecisionSelected && "ys-selected-row",
+                        )}
                       >
                         <span className="mt-0.5 shrink-0">
                           <EntityAvatar
@@ -1210,7 +1270,7 @@ export default function SubsPage() {
                             </span>
                             <span
                               className={cn(
-                                "inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[11px] leading-none font-medium whitespace-nowrap",
+                                "inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-2xs leading-none font-medium whitespace-nowrap",
                                 kindBadge.cls,
                               )}
                             >
@@ -1221,7 +1281,7 @@ export default function SubsPage() {
                             <span className="truncate">{subtitleText}</span>
                             <span
                               className={cn(
-                                "inline-flex shrink-0 items-center rounded border px-1.5 py-0 text-[11px] leading-4 whitespace-nowrap",
+                                "inline-flex shrink-0 items-center rounded border px-1.5 py-0 text-2xs leading-4 whitespace-nowrap",
                                 linkedAccount
                                   ? "border-border-hairline bg-muted/50 text-foreground/80"
                                   : "border-dashed border-border-hairline text-muted-foreground",
@@ -1244,7 +1304,7 @@ export default function SubsPage() {
                           </span>
                           <span
                             className={cn(
-                              "num inline-flex items-center rounded-full px-2 py-0.5 text-[11px] leading-none font-medium whitespace-nowrap",
+                              "num inline-flex items-center rounded-full px-2 py-0.5 text-2xs leading-none font-medium whitespace-nowrap",
                               urgencyCls,
                             )}
                           >
@@ -1261,141 +1321,126 @@ export default function SubsPage() {
         </div>
       </div>
 
-      {truncated && (
-        <p className="text-xs text-muted-foreground" role="note">
-          浏览器预览只回放最近 60 笔，部分订阅凑不齐两期扣费，周期会显示「未知」；在桌面端查看完整账本。
-        </p>
-      )}
-
-      {/* 周期与状态月化支出分布条（点击段或状态芯片联动筛选列表与时间轴） */}
-      <section
-        data-testid="subs-cadence-strip"
-        className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-foreground">周期与状态支出结构</h2>
-              <span className="num text-xs text-muted-foreground">
-                有效月均{" "}
-                <strong className="font-semibold text-foreground">
-                  {Number.isSafeInteger(totalMonthlyNormalizedMinor) ? money(totalMonthlyNormalizedMinor) : "—"}
-                </strong>
-              </span>
-              <span className="num rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
-                年化预计{" "}
-                {Number.isSafeInteger(totalAnnualizedNormalizedMinor) ? money(totalAnnualizedNormalizedMinor) : "—"}
-              </span>
-              {excludedFromMonthlyCount > 0 && (
-                <span data-testid="subs-cadence-excluded-note" className="num text-xs text-muted-foreground">
-                  另 {excludedFromMonthlyCount} 项周期、金额不定或外币，未计入人民币月均
+      {/* 台面 1：支出结构 + 生命周期（发丝线合并为单一 Panel，消除堆叠白卡墙与重复筛选胶囊） */}
+      <Panel padding="none" className="divide-y divide-border">
+        <section
+          data-testid="subs-cadence-strip"
+          className="flex flex-col gap-3 p-5 max-md:p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+              <h2 className="text-sm font-semibold text-foreground">周期与支出结构</h2>
+              {totalMonthlyNormalizedMinor > 0 ? (
+                <>
+                  <span className="num text-xs text-muted-foreground">
+                    有效月均{" "}
+                    <strong className="font-semibold text-foreground">
+                      {money(totalMonthlyNormalizedMinor)}
+                    </strong>
+                  </span>
+                  <span className="num text-xs text-muted-foreground">
+                    · 年化预计 {money(totalAnnualizedNormalizedMinor)}
+                  </span>
+                  {excludedFromMonthlyCount > 0 && (
+                    <span data-testid="subs-cadence-excluded-note" className="num text-xs text-muted-foreground">
+                      · 另 {excludedFromMonthlyCount} 项未计入人民币月均
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="num text-xs text-muted-foreground">
+                  暂无可月化人民币订阅
+                  {excludedFromMonthlyCount > 0 && (
+                    <span data-testid="subs-cadence-excluded-note">
+                      {" "}· {excludedFromMonthlyCount} 项周期、金额不定或为外币
+                    </span>
+                  )}
                 </span>
               )}
             </div>
-            <p className="text-xs text-muted-foreground">
-              点击周期色段或状态标签，可同步筛选下方生命周期视图与订阅清单。
-            </p>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {(cadenceFilter !== "all" || statusFilter !== "all") && (
+            <div className="flex flex-wrap items-center gap-2">
+              {hasActiveFilter && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  className="max-md:min-h-9"
+                  data-testid="subs-clear-cadence-status-btn"
+                  onClick={() => {
+                    setFlag("any");
+                    setCadenceFilter("all");
+                    setStatusFilter("all");
+                    setSelected(null);
+                  }}
+                >
+                  重置筛选
+                </Button>
+              )}
               <Button
                 type="button"
-                size="xs"
-                variant="ghost"
+                size="sm"
+                variant="outline"
                 className="max-md:min-h-9"
-                data-testid="subs-clear-cadence-status-btn"
-                onClick={() => {
-                  setCadenceFilter("all");
-                  setStatusFilter("all");
-                  setSelected(null);
-                }}
+                data-testid="subs-open-timeline-btn"
+                onClick={() => navigateToPlanningTimeline()}
               >
-                重置周期/状态筛选
+                <CalendarRange className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                在时间轴查看
               </Button>
-            )}
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="max-md:min-h-9"
-              data-testid="subs-open-timeline-btn"
-              onClick={() => navigateToPlanningTimeline()}
-            >
-              <CalendarRange className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              在时间轴查看
-            </Button>
+            </div>
           </div>
-        </div>
 
-        <SvgStackedRatioBar
-          segments={cadenceSegments}
-          height={12}
-          ariaLabel="按计费周期归一化的月度订阅支出分布"
-          selectedId={cadenceFilter === "all" ? null : cadenceFilter}
-          onSelectSegment={(seg) => {
-            setCadenceFilter((cur) => (cur === seg.id ? "all" : (seg.id as CadenceFilter)));
-            setSelected(null);
-          }}
-        />
+          {totalMonthlyNormalizedMinor > 0 && cadenceSegments.length > 0 && (
+            <SvgStackedRatioBar
+              segments={cadenceSegments}
+              height={10}
+              ariaLabel="按计费周期归一化的月度订阅支出分布"
+              selectedId={cadenceFilter === "all" ? null : cadenceFilter}
+              onSelectSegment={(seg) => {
+                setCadenceFilter((cur) => (cur === seg.id ? "all" : (seg.id as CadenceFilter)));
+                setSelected(null);
+              }}
+            />
+          )}
+        </section>
 
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="按生命周期状态筛选">
-          {(
-            [
-              { value: "all", label: "全部状态", count: statusChipCounts.all },
-              { value: "active", label: "生效中", count: statusChipCounts.active },
-              { value: "trial", label: "试用中", count: statusChipCounts.trial },
-              { value: "cancelled_pending_end", label: "待到期退订", count: statusChipCounts.cancelled_pending_end },
-              { value: "stopped", label: "已暂停/已结束", count: statusChipCounts.stopped },
-            ] as const
-          ).map((chip) => {
-            const active = statusFilter === chip.value;
-            return (
-              <button
-                key={chip.value}
-                type="button"
-                aria-pressed={active}
-                data-testid={`subs-status-chip-${chip.value}`}
-                onClick={() => {
-                  setStatusFilter(chip.value);
-                  setSelected(null);
-                }}
-                className={cn(
-                  "inline-flex min-h-6 max-md:min-h-9 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                  active
-                    ? "border-primary/40 bg-info-bg font-medium text-info-text"
-                    : "border-border bg-card text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <span>{chip.label}</span>
-                <span className="num text-[11px] font-medium">{chip.count}</span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      <Section
-        anchorId="subs-lifecycle"
-        size="sm"
-        title={
-          isMobile ? (
-            "生命周期"
-          ) : (
-            <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <span>生命周期</span>
-              <span className="num text-xs font-normal text-muted-foreground">
-                {from.slice(0, 7)} 至 {rangeEnd.slice(0, 7)} · 点一行看明细
+        <section
+          id="subs-lifecycle"
+          className="flex scroll-mt-28 flex-col gap-3 p-5 max-md:scroll-mt-24 max-md:p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+                <ChartGantt className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                生命周期
+              </h2>
+              <span className="num text-xs text-muted-foreground">
+                {from.slice(0, 7)} 至 {rangeEnd.slice(0, 7)}
               </span>
-            </span>
-          )
-        }
-        // 窄屏：时间窗与操作提示挪到说明行，标题单行、图标与标题对齐（桌面仍是标题右侧的行内小字）
-        description={isMobile ? <span className="num">{from.slice(0, 7)} 至 {rangeEnd.slice(0, 7)} · 点一行看明细</span> : undefined}
-        icon={ChartGantt}
-        action={
-          isMobile ? undefined : (
-            <div className="flex items-center gap-2">
+            </div>
+
+            {!isMobile && (
+              <div className="flex flex-wrap items-center gap-2">
+                <ToggleGroup
+                  type="single"
+                  size="sm"
+                  variant="segmented"
+                  value={viewMode}
+                  onValueChange={(v) => v && setViewMode(v as "gantt" | "calendar")}
+                  aria-label="切换时间轴或扣费日历视图"
+                  className="[&_[data-slot=toggle-group-item]]:text-xs"
+                >
+                  <ToggleGroupItem value="gantt" data-testid="subs-view-gantt">时间轴</ToggleGroupItem>
+                  <ToggleGroupItem value="calendar" data-testid="subs-view-calendar">扣费日历</ToggleGroupItem>
+                </ToggleGroup>
+                {showKindToggle && kindToggle}
+              </div>
+            )}
+          </div>
+
+          {isMobile && (
+            <div className="flex flex-col gap-2">
               <ToggleGroup
                 type="single"
                 size="sm"
@@ -1403,168 +1448,251 @@ export default function SubsPage() {
                 value={viewMode}
                 onValueChange={(v) => v && setViewMode(v as "gantt" | "calendar")}
                 aria-label="切换时间轴或扣费日历视图"
-                className="[&_[data-slot=toggle-group-item]]:text-xs"
+                className="w-full [&_[data-slot=toggle-group-item]]:h-9 [&_[data-slot=toggle-group-item]]:flex-1 [&_[data-slot=toggle-group-item]]:text-xs"
               >
                 <ToggleGroupItem value="gantt" data-testid="subs-view-gantt">时间轴</ToggleGroupItem>
                 <ToggleGroupItem value="calendar" data-testid="subs-view-calendar">扣费日历</ToggleGroupItem>
               </ToggleGroup>
-              {kindToggle}
+              {showKindToggle && kindToggle}
             </div>
-          )
-        }
-        contentClassName="flex flex-col gap-3"
-      >
-        {isMobile && (
-          <div className="flex flex-col gap-2">
-            <ToggleGroup
-              type="single"
-              size="sm"
-              variant="segmented"
-              value={viewMode}
-              onValueChange={(v) => v && setViewMode(v as "gantt" | "calendar")}
-              aria-label="切换时间轴或扣费日历视图"
-              className="w-full [&_[data-slot=toggle-group-item]]:h-9 [&_[data-slot=toggle-group-item]]:flex-1 [&_[data-slot=toggle-group-item]]:text-xs"
-            >
-              <ToggleGroupItem value="gantt" data-testid="subs-view-gantt">时间轴</ToggleGroupItem>
-              <ToggleGroupItem value="calendar" data-testid="subs-view-calendar">扣费日历</ToggleGroupItem>
-            </ToggleGroup>
-            {kindToggle}
-          </div>
-        )}
-        {/* 状态筛选：6 个胶囊在窄屏自然折成两行（全部可见，不藏屏外），每个 36px 高便于单手点按 */}
-        <ToggleGroup
-          type="single"
-          size="sm"
-          variant="outline"
-          value={flag}
-          onValueChange={(v) => v && (setFlag(v as Flag), setSelected(null))}
-          aria-label="按状态筛选"
-          className="flex-wrap justify-start [&_[data-slot=toggle-group-item]]:text-xs max-md:[&_[data-slot=toggle-group-item]]:h-9"
-        >
-          <ToggleGroupItem value="any"><Rows3 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />全部 <span className="num text-xs">{ofKind.length}</span></ToggleGroupItem>
-          <ToggleGroupItem value="trial" disabled={!count("trial")}><Hourglass className="size-3.5" strokeWidth={1.75} aria-hidden="true" />试用中 <span className="num text-xs">{count("trial")}</span></ToggleGroupItem>
-          <ToggleGroupItem value="after_cancel" disabled={!count("after_cancel")}><OctagonAlert className="size-3.5" strokeWidth={1.75} aria-hidden="true" />已退仍扣 <span className="num text-xs">{count("after_cancel")}</span></ToggleGroupItem>
-          <ToggleGroupItem value="price_up" disabled={!count("price_up")}><TrendingUp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />涨价 <span className="num text-xs">{count("price_up")}</span></ToggleGroupItem>
-          <ToggleGroupItem value="manual" disabled={!count("manual")}><CalendarClock className="size-3.5" strokeWidth={1.75} aria-hidden="true" />需手动续 <span className="num text-xs">{count("manual")}</span></ToggleGroupItem>
-          <ToggleGroupItem value="unknown" disabled={!count("unknown")}><CircleHelp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />周期未知 <span className="num text-xs">{count("unknown")}</span></ToggleGroupItem>
-        </ToggleGroup>
-        {rows.length === 0 ? (
-          <EmptyState
-            variant="zero"
-            layout="compact"
-            title="没有符合条件的订阅 · 切换筛选条件查看"
-            description="试试调整筛选条件；连续两期扣费后会自动识别周期。"
-            actionLabel={flag !== "any" || cadenceFilter !== "all" || statusFilter !== "all" ? "重置筛选" : undefined}
-            onAction={
-              flag !== "any" || cadenceFilter !== "all" || statusFilter !== "all"
-                ? () => {
-                    setFlag("any");
-                    setCadenceFilter("all");
-                    setStatusFilter("all");
-                  }
-                : undefined
-            }
-          />
-        ) : viewMode === "calendar" ? (
-          <SubscriptionCalendarView
-            subs={rows}
-            accountNames={accountNames}
-            asOf={asOf}
-            onSelectSubscription={(id) => {
-              const sub = rows.find((x) => x.subscription_id === id);
-              if (sub) openSubDrill(sub);
-            }}
-          />
-        ) : (
-          <div
-            data-testid="subs-gantt-compact"
-            className="[&>div]:gap-1 [&_[role=option]]:h-11 [&_[role=option]]:min-h-11 [&_[role=option]]:py-1 [&_[role=option]_.text-sm]:leading-[18px] [&_[role=option]_.text-xs]:leading-[15px]"
-          >
-            <LifecycleGantt
+          )}
+
+          {unifiedFilterChips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="按状态筛选订阅" data-testid="subs-unified-filters">
+              <button
+                type="button"
+                aria-pressed={statusFilter === "all" && flag === "any"}
+                data-testid="subs-status-chip-all"
+                onClick={() => {
+                  setStatusFilter("all");
+                  setFlag("any");
+                  setSelected(null);
+                }}
+                className={cn(
+                  "inline-flex min-h-7 max-md:min-h-9 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  statusFilter === "all" && flag === "any"
+                    ? "border-primary/40 bg-info-bg font-medium text-info-text"
+                    : "border-border bg-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                )}
+              >
+                <span>全部</span>
+                <span className="num text-2xs font-medium">{ofKind.length}</span>
+              </button>
+              {unifiedFilterChips.map((chip) => {
+                const active =
+                  chip.kind === "status"
+                    ? statusFilter === chip.value && flag === "any"
+                    : flag === chip.value && statusFilter === "all";
+                return (
+                  <button
+                    key={chip.testId}
+                    type="button"
+                    aria-pressed={active}
+                    data-testid={chip.testId}
+                    onClick={() => {
+                      if (active) {
+                        setStatusFilter("all");
+                        setFlag("any");
+                      } else if (chip.kind === "status") {
+                        setStatusFilter(chip.value);
+                        setFlag("any");
+                      } else {
+                        setFlag(chip.value);
+                        setStatusFilter("all");
+                      }
+                      setSelected(null);
+                    }}
+                    className={cn(
+                      "inline-flex min-h-7 max-md:min-h-9 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                      active
+                        ? "border-primary/40 bg-info-bg font-medium text-info-text"
+                        : "border-border bg-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                    )}
+                  >
+                    <span>{chip.label}</span>
+                    <span className="num text-2xs font-medium">{chip.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {rows.length === 0 ? (
+            <EmptyState
+              variant="zero"
+              layout="compact"
+              title="没有符合条件的订阅"
+              description="调整或清空筛选条件即可查看全部订阅。"
+              actionLabel={hasActiveFilter ? "重置筛选" : undefined}
+              onAction={
+                hasActiveFilter
+                  ? () => {
+                      setFlag("any");
+                      setCadenceFilter("all");
+                      setStatusFilter("all");
+                    }
+                  : undefined
+              }
+            />
+          ) : viewMode === "calendar" ? (
+            <SubscriptionCalendarView
               subs={rows}
-              from={from}
-              to={rangeEnd}
+              accountNames={accountNames}
               asOf={asOf}
-              selected={selected}
-              onSelect={(id) => {
+              onSelectSubscription={(id) => {
                 const sub = rows.find((x) => x.subscription_id === id);
                 if (sub) openSubDrill(sub);
               }}
-              chargeLabel={chargeLabel}
             />
-          </div>
-        )}
-        {sel && (
-          <SubDetail
-            s={sel}
-            asOf={asOf}
-            chargeLabel={chargeLabel}
-            onEdit={() => openEdit(sel)}
-            onBook={() => setBookTarget(sel)}
-            onCustomizeIcon={() => openCustomizeIcon(sel)}
-            onPause={() => openAction(sel, "pause")}
-            onCancel={() => openAction(sel, "cancel")}
-          />
-        )}
-        {irregular.length > 0 && (
-          <div className="grid gap-1.5">
-            <p className="text-xs text-muted-foreground">以下商户扣费不规律，尚未计入订阅。</p>
-            <div className="flex flex-wrap gap-1.5">
-              {irregular.map(({ merchant_name, count }) => (
-                <button key={merchant_name} type="button" onClick={() => openCreate(merchant_name)}
-                  className="inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border border-border bg-muted/40 px-2.5 text-xs text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                  {merchant_name}（{count} 笔）+ 设为订阅
-                </button>
-              ))}
+          ) : (
+            <div
+              data-testid="subs-gantt-compact"
+              className="[&>div]:gap-1 [&_[role=option]]:h-11 [&_[role=option]]:min-h-11 [&_[role=option]]:py-1 [&_[role=option]_.text-sm]:leading-[18px] [&_[role=option]_.text-xs]:leading-[15px]"
+            >
+              <LifecycleGantt
+                subs={rows}
+                from={from}
+                to={rangeEnd}
+                asOf={asOf}
+                selected={selected}
+                onSelect={(id) => {
+                  const sub = rows.find((x) => x.subscription_id === id);
+                  if (sub) openSubDrill(sub);
+                }}
+                chargeLabel={chargeLabel}
+              />
             </div>
-          </div>
-        )}
-      </Section>
+          )}
+          {sel && (
+            <SubDetail
+              s={sel}
+              asOf={asOf}
+              chargeLabel={chargeLabel}
+              onEdit={() => openEdit(sel)}
+              onBook={() => setBookTarget(sel)}
+              onCustomizeIcon={() => openCustomizeIcon(sel)}
+              onPause={() => openAction(sel, "pause")}
+              onCancel={() => openAction(sel, "cancel")}
+            />
+          )}
+          {irregular.length > 0 && (
+            <div className="grid gap-1.5 border-t border-border/70 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-muted-foreground">
+                  以下 {irregular.length} 个商户扣费不规律，尚未计入订阅。
+                </p>
+                {irregular.length > 6 && (
+                  <button
+                    type="button"
+                    onClick={() => setIrregularExpanded((v) => !v)}
+                    className="rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {irregularExpanded ? "收起" : `展开其余 ${irregular.length - 6} 项`}
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(irregularExpanded ? irregular : irregular.slice(0, 6)).map(({ merchant_name, count }) => (
+                  <button
+                    key={merchant_name}
+                    type="button"
+                    onClick={() => openCreate(merchant_name)}
+                    className="inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border border-border bg-muted/40 px-2.5 text-xs text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {merchant_name}（{count} 笔）+ 设为订阅
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      </Panel>
 
-      {/* 未来 30 天 + 生命周期清单：1px 发丝线合并为单一表面容器，消除连续 3 张卡片墙 */}
-      <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-        <section className="flex flex-col gap-4 p-6 max-md:p-4">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="flex min-w-0 flex-col gap-1">
-              <h2 className="flex items-center gap-2 text-base font-semibold">
+      {/* 台面 2：未来 30 天 + 生命周期清单（发丝线分组，单一 Panel 表面） */}
+      <Panel padding="none" className="divide-y divide-border">
+        <section className="flex flex-col gap-3 p-5 max-md:p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
                 <CalendarRange className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                 未来 30 天{ofKind.some(s => s.currency !== "CNY") && " · CNY"}
               </h2>
-              <p className="text-xs text-muted-foreground">
-                {mmdd(fc.days[0]?.date ?? asOf)} 至 {mmdd(fc.days[fc.days.length - 1]?.date ?? asOf)} · 柱高 = 预计金额，每一根都不进合计 · 虚框是往前 30 天同一天的实际扣费 · 点击单日柱看明细
-              </p>
+              <span className="num text-xs text-muted-foreground">
+                {mmdd(fc.days[0]?.date ?? asOf)} 至 {mmdd(fc.days[fc.days.length - 1]?.date ?? asOf)}
+                {showForecastChart ? " · 预计不计入合计" : ""}
+              </span>
             </div>
-            <span className="num text-xs text-muted-foreground">
-              预计 <span className="font-semibold text-foreground">{money(fc.predicted_minor)}</span> · 对照 {money(fc.prev_actual_minor)}
-            </span>
+            {(showForecastChart || fc.predicted_minor > 0) && (
+              <span className="num text-xs text-muted-foreground">
+                预计 <span className="font-semibold text-foreground">{money(fc.predicted_minor)}</span>
+                {fc.prev_actual_minor > 0 ? ` · 往期实付 ${money(fc.prev_actual_minor)}` : ""}
+              </span>
+            )}
           </div>
           <ForecastBars days={fc.days} />
-          <ForecastLegend />
+          {showForecastChart && <ForecastLegend />}
           {(fc.unknown.length > 0 || fc.variable.length > 0) && (
             <p className="text-xs text-muted-foreground">
-              {fc.unknown.length > 0 && `不预计：${fc.unknown.join("、")}（周期未知）。`}
-              {fc.variable.map((v) => `${v.name} ${mmdd(v.date)} 金额不定${v.range ? `（近几期 ${money(v.range.min)}–${money(v.range.max)}）` : ""}`).join("；")}
+              {[
+                fc.unknown.length > 0
+                  ? `未排期：${formatList(fc.unknown, { max: 3 })}（周期未知）`
+                  : "",
+                fc.variable.length > 0
+                  ? formatList(
+                      fc.variable.map(
+                        (v) =>
+                          `${v.name} ${mmdd(v.date)} 金额不定${v.range ? `（${money(v.range.min)}–${money(v.range.max)}）` : ""}`,
+                      ),
+                      { max: 3, separator: "；" },
+                    )
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
           )}
         </section>
 
-        <section id="subs-all" className="flex scroll-mt-28 flex-col gap-4 p-6 max-md:scroll-mt-24 max-md:p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="flex items-center gap-2 text-base font-semibold">
-                  <ListChecks className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                  生命周期清单
-                </h2>
-                <span className="num text-xs text-muted-foreground">
-                  {lifecycleRows.length === ofKind.length
-                    ? `共 ${ofKind.length} 项`
-                    : `显示 ${lifecycleRows.length} / ${ofKind.length} 项`}
-                </span>
+        <section id="subs-all" className="flex scroll-mt-28 flex-col gap-3 p-5 max-md:scroll-mt-24 max-md:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+                <ListChecks className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                生命周期清单
+              </h2>
+              <span className="num text-xs text-muted-foreground">
+                · {lifecycleRows.length === ofKind.length
+                  ? `${ofKind.length} 项`
+                  : `${lifecycleRows.length} / ${ofKind.length} 项`}
+              </span>
+              <div ref={methodologyRef} className="relative">
+                <button
+                  type="button"
+                  aria-expanded={methodologyOpen}
+                  aria-controls="subs-methodology-popover"
+                  data-testid="subs-methodology-trigger"
+                  onClick={() => setMethodologyOpen((open) => !open)}
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  <CircleHelp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  口径
+                </button>
+                {methodologyOpen && (
+                  <div
+                    id="subs-methodology-popover"
+                    role="region"
+                    aria-label="订阅计算口径"
+                    data-testid="subs-methodology-popover"
+                    className="absolute top-full left-0 z-30 mt-1.5 w-72 rounded-lg border border-border bg-popover p-3 text-xs leading-5 text-muted-foreground shadow-md sm:w-80"
+                  >
+                    <p className="font-medium text-popover-foreground">计算口径</p>
+                    <ul className="mt-1.5 flex flex-col gap-1">
+                      <li>开始日取首笔已记录扣费，无更早账单时标注「最早记录」。</li>
+                      <li>月化金额按已确认扣费周期折算，仅作横向比较，不计入账本合计。</li>
+                    </ul>
+                  </div>
+                )}
               </div>
-              <p className="text-xs text-muted-foreground">
-                开始日取第一笔扣费，没有更早账单就写「最早记录」，不猜 · 月化只用已确认扣费序列算，只用于比较，不是合计 · {isMobile ? "点一行看扣费详情，右侧「⋯」可编辑、暂停或退订" : "点按或回车看扣费详情，右侧菜单可编辑、暂停或退订"}
-              </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 max-md:w-full" data-testid="subs-list-toolbar">
@@ -1650,6 +1778,7 @@ export default function SubsPage() {
               actionLabel="清空筛选"
               onAction={() => {
                 setSearchQuery("");
+                setFlag("any");
                 setCadenceFilter("all");
                 setStatusFilter("all");
               }}
@@ -1702,9 +1831,13 @@ export default function SubsPage() {
                           openSubDrill(s);
                         }
                       }}
-                      data-state={selected === s.subscription_id ? "selected" : undefined}
+                      data-state={selected === s.subscription_id || drill?.subId === s.subscription_id ? "selected" : undefined}
+                      data-selected={selected === s.subscription_id || drill?.subId === s.subscription_id ? "true" : undefined}
                       data-testid={`sub-row-${s.subscription_id}`}
-                      className="group h-12 cursor-pointer transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+                      className={cn(
+                        "group h-12 cursor-pointer transition-all hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+                        (selected === s.subscription_id || drill?.subId === s.subscription_id) && "ys-selected-table-row",
+                      )}
                     >
                       <TableCell>
                         <span className="flex min-w-0 items-center gap-2.5">
@@ -1727,7 +1860,7 @@ export default function SubsPage() {
                         </span>
                       </TableCell>
                       <TableCell><StatusChip s={s} asOf={asOf} /></TableCell>
-                      <TableCell className="num text-muted-foreground">{s.started_on ? (s.started_at_earliest_record ? `最早记录 ${mmdd(s.started_on)}` : s.started_on) : "早于最早记录"}</TableCell>
+                      <TableCell className="num text-muted-foreground">{s.started_on ? (s.started_at_earliest_record ? `最早记录 ${mmdd(s.started_on)}` : s.started_on) : "暂无记录"}</TableCell>
                       <TableCell className="num text-muted-foreground">{last && s.next_renewal_at ? `${mmdd(last.date)} → ${mmdd(s.next_renewal_at)}` : last ? `${mmdd(last.date)} → ?` : "—"}</TableCell>
                       <TableCell className="num">
                         {s.next_renewal_at ? (
@@ -1806,9 +1939,16 @@ export default function SubsPage() {
             </Table>
           )}
         </section>
-      </div>
+      </Panel>
 
-      <ChartDetailSheet open={drill != null} onClose={() => setDrill(null)} title={drill?.title ?? ""} subtitle={drill?.subtitle} evidence={drill?.evidence}>
+      <ChartDetailSheet
+        open={drill != null}
+        onClose={() => setDrill(null)}
+        headerLeading={drill?.headerLeading}
+        title={drill?.title ?? ""}
+        subtitle={drill?.subtitle}
+        evidence={drill?.evidence}
+      >
         {drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}
       </ChartDetailSheet>
 

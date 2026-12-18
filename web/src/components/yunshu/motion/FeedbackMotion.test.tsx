@@ -6,8 +6,6 @@ import {
   AnimatedCheckmark,
   AnimatedCrossMark,
   AnimatedProgressRing,
-  ConfettiBurst,
-  LiquidProgressBar,
   MorphingStatusDot,
   PulseWaveBeacon,
   ShakeOnError,
@@ -31,12 +29,12 @@ test("SVG checkmark and crossmark render accessible roles and animation classes"
   expect(html.includes("ys-svg-draw-cross-2")).toBe(true);
 });
 
-test("MorphingStatusDot, AnimatedProgressRing, and LiquidProgressBar expose semantic states", () => {
+test("MorphingStatusDot and AnimatedProgressRing expose semantic states", () => {
   const html = render(
     <>
       <MorphingStatusDot status="syncing" label="同步中" />
       <AnimatedProgressRing value={120} label="100%" />
-      <LiquidProgressBar value={-10} aria-label="预算" />
+      <AnimatedProgressRing value={-10} />
     </>,
   );
   expect(html.includes('data-status="syncing"')).toBe(true);
@@ -45,17 +43,15 @@ test("MorphingStatusDot, AnimatedProgressRing, and LiquidProgressBar expose sema
   expect(html.includes('aria-valuenow="0"')).toBe(true);
 });
 
-test("ConfettiBurst, PulseWaveBeacon, SkeletonWave, ShakeOnError, and SuccessFlashBorder", () => {
+test("PulseWaveBeacon, SkeletonWave, ShakeOnError, and SuccessFlashBorder", () => {
   const html = render(
     <>
-      <ConfettiBurst active count={6} />
       <PulseWaveBeacon active tone="positive" />
       <SkeletonWave className="h-4 w-24" />
       <ShakeOnError trigger={1}><span>输入错误</span></ShakeOnError>
       <SuccessFlashBorder active><span>保存成功</span></SuccessFlashBorder>
     </>,
   );
-  expect(html.match(/ys-confetti-piece/g)?.length).toBe(6);
   expect(html.includes("ys-beacon-ring-delayed")).toBe(true);
   expect(html.includes("ys-skeleton-wave")).toBe(true);
   expect(html.includes('data-shake="true"')).toBe(true);

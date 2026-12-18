@@ -9,14 +9,14 @@ import {
 } from "./AboutLicenseCard";
 
 describe("AboutLicenseCard", () => {
-  test("renders Yunshu v1.0.0 identity, platform badge, sovereignty highlights, backup trigger, and license button", () => {
-    expect(YUNSHU_COMMERCIAL_VERSION).toBe("1.0.0");
+  test("renders Yunshu v1.1.0 identity, platform badge, sovereignty highlights, backup trigger, and license button", () => {
+    expect(YUNSHU_COMMERCIAL_VERSION).toBe("1.1.0");
     const html = renderToStaticMarkup(
       <AboutLicenseCard onExportBackup={() => {}} />,
     );
     expect(html.includes('data-testid="about-license-card"')).toBe(true);
     expect(html.includes("关于云枢 Yunshu")).toBe(true);
-    expect(html.includes("v1.0.0")).toBe(true);
+    expect(html.includes("v1.1.0")).toBe(true);
     expect(html.includes(`v${YUNSHU_COMMERCIAL_VERSION}`)).toBe(true);
     expect(html.includes('data-testid="about-platform-badge"')).toBe(true);
     expect(html.includes("macOS · Linux · Windows 本地桌面版")).toBe(true);

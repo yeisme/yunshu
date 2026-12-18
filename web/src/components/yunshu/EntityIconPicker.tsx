@@ -249,7 +249,7 @@ export function EntityIconPicker({
           />
           <div className="min-w-0 flex-1">
             <p className="text-xs font-medium text-foreground">自动匹配本地品牌库</p>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-2xs text-muted-foreground">
               根据名称或所属机构离线识别内置矢量徽记，未命中时回退为分类图标。
             </p>
           </div>
@@ -277,7 +277,7 @@ export function EntityIconPicker({
                 data-testid="entity-icon-preset-tab-brands"
                 onClick={() => setPresetTab("brands")}
                 className={cn(
-                  "h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
+                  "h-6 rounded-sm px-2 text-2xs font-medium transition-colors",
                   presetTab === "brands" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground",
                 )}
               >
@@ -289,7 +289,7 @@ export function EntityIconPicker({
                 data-testid="entity-icon-preset-tab-daily"
                 onClick={() => setPresetTab("daily")}
                 className={cn(
-                  "h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
+                  "h-6 rounded-sm px-2 text-2xs font-medium transition-colors",
                   presetTab === "daily" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground",
                 )}
               >
@@ -301,7 +301,7 @@ export function EntityIconPicker({
                 data-testid="entity-icon-preset-tab-scenes"
                 onClick={() => setPresetTab("scenes")}
                 className={cn(
-                  "h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
+                  "h-6 rounded-sm px-2 text-2xs font-medium transition-colors",
                   presetTab === "scenes" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground",
                 )}
               >
@@ -324,7 +324,7 @@ export function EntityIconPicker({
                     data-testid={`entity-icon-preset-brand-${b.key}`}
                     onClick={() => onChange({ ...value, icon_mode: "preset", icon_value: presetVal })}
                     className={cn(
-                      "relative flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      "relative flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 text-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       selected
                         ? "border-primary bg-primary/10 text-foreground"
                         : "border-transparent bg-muted/30 text-muted-foreground hover:bg-muted/70 hover:text-foreground",
@@ -368,7 +368,7 @@ export function EntityIconPicker({
                     data-testid={`entity-icon-preset-daily-${s.key}`}
                     onClick={() => onChange({ ...value, icon_mode: "preset", icon_value: presetVal })}
                     className={cn(
-                      "relative flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      "relative flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 text-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       selected
                         ? "border-primary bg-primary/10 text-foreground"
                         : "border-transparent bg-muted/30 text-muted-foreground hover:bg-muted/70 hover:text-foreground",
@@ -410,7 +410,7 @@ export function EntityIconPicker({
                     data-testid={`entity-icon-preset-scene-${s.key}`}
                     onClick={() => onChange({ ...value, icon_mode: "preset", icon_value: presetVal })}
                     className={cn(
-                      "relative flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      "relative flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 text-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       selected
                         ? "border-primary bg-primary/10 text-primary"
                         : "border-transparent bg-muted/30 text-muted-foreground hover:bg-muted/70 hover:text-foreground",
@@ -469,7 +469,7 @@ export function EntityIconPicker({
               {urlCheck.error}
             </p>
           )}
-          <p className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
+          <p className="flex items-start gap-1.5 text-2xs text-muted-foreground">
             <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
             <span>
               隐私提示：直接使用外链会在渲染时向目标站点发起图片请求；点击「缓存到本地」可一次性下载至本地加密证据库离线使用。
@@ -495,7 +495,7 @@ export function EntityIconPicker({
               <p className="text-xs font-medium text-foreground">
                 {value.icon_value ? "已绑定本地图标" : "尚未上传本地图标"}
               </p>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 支持 PNG / JPG / WebP（≤ 2 MB），自动剥离 EXIF 后存入本地证据库
               </p>
             </div>

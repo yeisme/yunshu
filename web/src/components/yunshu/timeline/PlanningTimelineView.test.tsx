@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Goal } from "@/mygo";
-import { resolveAnchorScrollBehavior } from "@/lib/page-anchors";
 import { ThemeProvider } from "@/lib/theme";
 import { useTimelineTasks } from "@/lib/timeline-tasks";
 import { listLocalTasks, clearLocalTaskStore, createLocalTask, updateLocalTask } from "@/lib/timeline-tasks.test-support";
@@ -458,27 +457,6 @@ describe("PlanningTimelineView", () => {
     cd = resumeUndoCountdown(cd, 9000);
     expect(getUndoRemainingMs(cd, 10500)).toBe(1500);
     expect(getUndoRemainingMs(cd, 12000)).toBe(0);
-  });
-
-  test("resolveAnchorScrollBehavior respects prefers-reduced-motion", () => {
-    const g = globalThis as Record<string, unknown>;
-    const hadWindow = "window" in g;
-    const prevWindow = g.window;
-
-    try {
-      g.window = {
-        matchMedia: () => ({ matches: true }),
-      };
-      expect(resolveAnchorScrollBehavior()).toBe("auto");
-
-      g.window = {
-        matchMedia: () => ({ matches: false }),
-      };
-      expect(resolveAnchorScrollBehavior()).toBe("smooth");
-    } finally {
-      if (hadWindow) g.window = prevWindow;
-      else delete g.window;
-    }
   });
 
   test("M3 touched files obey visual & accessibility gate invariants", async () => {

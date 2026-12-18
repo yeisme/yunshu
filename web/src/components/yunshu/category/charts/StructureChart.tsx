@@ -14,10 +14,12 @@ export type StructureViewMode = "bars" | "delta" | "treemap" | "donut";
 export function CategoryStructureChart({
   suite,
   mode,
+  selectedCategoryId,
   onSelectCategory,
 }: {
   suite: CategoryAnalyticsSuite;
   mode: StructureViewMode;
+  selectedCategoryId?: string | null;
   onSelectCategory: (categoryId: string) => void;
 }) {
   // 排序维度放在外层：在排行 / 构成 / 树图之间切换后回到排行，仍是用户上次选的维度。
@@ -38,7 +40,15 @@ export function CategoryStructureChart({
     );
   }
 
-  if (mode === "delta") return <StructureDeltaView suite={suite} onSelectCategory={onSelectCategory} />;
+  if (mode === "delta") {
+    return (
+      <StructureDeltaView
+        suite={suite}
+        selectedCategoryId={selectedCategoryId}
+        onSelectCategory={onSelectCategory}
+      />
+    );
+  }
 
   if (mode === "treemap") {
     // 复用深浅双态校准后的原生 SVG CategoryTreemap
@@ -61,7 +71,14 @@ export function CategoryStructureChart({
   }
 
   if (mode === "donut") {
-    return <StructureDonutView suite={suite} items={activeItems} onSelectCategory={onSelectCategory} />;
+    return (
+      <StructureDonutView
+        suite={suite}
+        items={activeItems}
+        selectedCategoryId={selectedCategoryId}
+        onSelectCategory={onSelectCategory}
+      />
+    );
   }
 
   return (
@@ -70,6 +87,7 @@ export function CategoryStructureChart({
       items={activeItems}
       sort={barSort}
       onSortChange={setBarSort}
+      selectedCategoryId={selectedCategoryId}
       onSelectCategory={onSelectCategory}
     />
   );

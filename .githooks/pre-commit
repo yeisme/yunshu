@@ -10,10 +10,26 @@ reject() {
 git diff --cached --raw --no-abbrev --no-renames --diff-filter=ACMT -z -- |
   while IFS= read -r -d '' entry && IFS= read -r -d '' path; do
     case "$path" in
-      web/build/*) reject 'staged build artifact under web/build/' "$path" ;;
+      web/build/*|web/dist/*|web/dist-pages/*)
+        reject 'staged frontend build artifact' "$path"
+        ;;
+      server/yunshud|server/yunshud.exe|server/yunshu-hub-data/*|\
+      cmd/yunshu/yunshu|cmd/yunshu/yunshu.exe|cmd/yunshu/yunshu-cli.exe|\
+      cmd/yunshu-mcp/yunshu-mcp|cmd/yunshu-mcp/yunshu-mcp.exe|\
+      yunshu-preview|yunshu-preview.exe|spike/native/yunshu-native-spike)
+        reject 'staged local compiled binary or hub runtime data' "$path"
+        ;;
     esac
-    case "${path##*/}" in
-      .env|*.pem|id_rsa|*.p12) reject 'staged credential filename' "$path" ;;
+
+    base="${path##*/}"
+    case "$base" in
+      .env.example) ;;
+      .env|.env.*|*.pem|*.key|id_rsa|id_ed25519|*.p12|*.pfx)
+        reject 'staged credential filename' "$path"
+        ;;
+      *.db|*.db-wal|*.db-shm|*.sqlite|*.sqlite3|*.ysarchive.zip)
+        reject 'staged local ledger database or archive' "$path"
+        ;;
     esac
 
     read -r _ mode _ oid _ <<< "$entry"

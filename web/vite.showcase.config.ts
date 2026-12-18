@@ -71,6 +71,12 @@ export default defineConfig({
               test: /node_modules\/(@radix-ui|radix-ui|cmdk|lucide-react|simple-icons)\//,
               priority: 10,
             },
+            {
+              // Shared by lazy routes without inflating the home entry chunk.
+              name: "showcase-fixtures",
+              test: /web[\\/]showcase[\\/]fixtures[\\/]/,
+              priority: 8,
+            },
           ],
         },
       },

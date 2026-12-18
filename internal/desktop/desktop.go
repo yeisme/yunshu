@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"yunshu/internal/agentauth"
+	"yunshu/internal/agentrt"
 	"yunshu/internal/app"
 	"yunshu/internal/mobilebridge"
 	"yunshu/internal/model"
@@ -91,6 +92,10 @@ type Service struct {
 	widgetsProfile string
 	widgetsMgr     *widgets.Manager
 	widgetsBridge  *mobilebridge.Bridge
+
+	agentRtMu   sync.Mutex
+	agentRtMgr  *agentrt.Manager
+	agentRtSink agentrt.EventSink
 }
 
 // SyncHostGatewayFactory builds the authenticated Web/PWA HTTP handler attached

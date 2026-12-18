@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { ArrowDownToLine, ArrowUpRight, Copy } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowDownToLine, ArrowUpRight, Check, Copy } from "lucide-react";
 import { assetUrl, release } from "./navigation";
 
 const mac = "yunshu-1.0.0.dmg";
@@ -29,26 +29,80 @@ function Asset({ name, label }: { name: string; label?: string }) {
     </a>
   );
 }
+export type CopyCommandStatus = "copied" | "selected";
+export interface CopyCommandDeps {
+  clipboard?: { writeText: (text: string) => Promise<void> };
+  getSelection?: () => Selection | null;
+  createRange?: () => Range;
+  execCommand?: (command: string) => boolean;
+}
+
+export async function copyCommandText(
+  command: string,
+  codeEl: HTMLElement | null,
+  deps: CopyCommandDeps = {},
+): Promise<CopyCommandStatus> {
+  const clipboard = deps.clipboard ?? (typeof navigator !== "undefined" ? navigator.clipboard : undefined);
+  if (clipboard?.writeText) {
+    try {
+      await clipboard.writeText(command);
+      return "copied";
+    } catch {
+      // Continue with the selection-based fallback below.
+    }
+  }
+
+  if (codeEl) {
+    const getSelection = deps.getSelection ?? (() => window.getSelection());
+    const createRange = deps.createRange ?? (() => document.createRange());
+    const selection = getSelection();
+    if (selection) {
+      const range = createRange();
+      range.selectNodeContents(codeEl);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+  }
+
+  const execCommand = deps.execCommand ?? ((name: string) => document.execCommand(name));
+  return execCommand("copy") ? "copied" : "selected";
+}
+
 function CopyCommand({ command }: { command: string }) {
   const [status, setStatus] = useState("");
+  const [copied, setCopied] = useState(false);
+  const codeRef = useRef<HTMLElement>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+  }, []);
+  const showCopied = () => {
+    setStatus("已复制");
+    setCopied(true);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setCopied(false);
+      setStatus("");
+    }, 2000);
+  };
   return (
     <div className="copy-command">
-      <code>{command}</code>
+      <code ref={codeRef}>{command}</code>
       <button
         aria-label={"复制命令 " + command}
         title="复制命令"
         onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(command);
-            setStatus("已复制");
-          } catch {
-            setStatus("请选中命令复制");
-          }
+          const result = await copyCommandText(command, codeRef.current);
+          if (result === "copied") showCopied();
+          else setStatus("已选中命令，请按 Ctrl/Cmd+C 复制");
         }}
       >
-        <Copy />
+        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
       </button>
-      <span role="status">{status}</span>
+      <span className={status.startsWith("已选中") ? "copy-status-fallback" : undefined} role="status" aria-live="polite">
+        {status}
+      </span>
     </div>
   );
 }

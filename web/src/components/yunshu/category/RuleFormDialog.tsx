@@ -496,7 +496,7 @@ export function RuleFormDialog({
                   if (fieldErrors.matcher_value) setFieldErrors((p) => ({ ...p, matcher_value: undefined }));
                 }}
               />
-              <p className="text-[11px] text-muted-foreground">{currentMatcherMeta.hint}</p>
+              <p className="text-2xs text-muted-foreground">{currentMatcherMeta.hint}</p>
               {fieldErrors.matcher_value && (
                 <p id={valueErrId} role="alert" data-testid="rule-matcher-value-error" className="text-xs text-negative">
                   {fieldErrors.matcher_value}
@@ -628,19 +628,19 @@ export function RuleFormDialog({
                 <>
                   <div className="grid grid-cols-3 divide-x divide-border rounded-md border border-border bg-card text-center">
                     <div className="flex flex-col gap-0.5 px-2 py-2">
-                      <span className="text-[11px] text-muted-foreground">命中流水</span>
+                      <span className="text-2xs text-muted-foreground">命中流水</span>
                       <span className="num text-sm font-semibold text-foreground" data-testid="rule-preview-matched">
                         {previewResult.matched_total} 笔
                       </span>
                     </div>
                     <div className="flex flex-col gap-0.5 px-2 py-2">
-                      <span className="text-[11px] text-muted-foreground">将改写待确认</span>
+                      <span className="text-2xs text-muted-foreground">将改写待确认</span>
                       <span className="num text-sm font-semibold text-foreground" data-testid="rule-preview-rewrite">
                         {previewResult.pending_rewrite} 笔
                       </span>
                     </div>
                     <div className="flex flex-col gap-0.5 px-2 py-2">
-                      <span className="text-[11px] text-muted-foreground">同级冲突</span>
+                      <span className="text-2xs text-muted-foreground">同级冲突</span>
                       <span
                         className={cn(
                           "num text-sm font-semibold",
@@ -664,7 +664,7 @@ export function RuleFormDialog({
                         {conflictSummary.headline}
                       </span>
                       {conflictSummary.peerLabels.length > 0 && (
-                        <ul className="flex flex-col gap-0.5 pl-5 text-[11px] text-foreground">
+                        <ul className="flex flex-col gap-0.5 pl-5 text-2xs text-foreground">
                           {conflictSummary.peerLabels.map((label) => (
                             <li key={label}>{label}</li>
                           ))}
@@ -679,7 +679,7 @@ export function RuleFormDialog({
                     </p>
                   ) : (
                     <div className="flex flex-col gap-1">
-                      <span className="text-[11px] text-muted-foreground">
+                      <span className="text-2xs text-muted-foreground">
                         样本命中明细（最多 8 条）
                       </span>
                       <ul className="divide-y divide-border rounded-md border border-border bg-card">
@@ -690,14 +690,14 @@ export function RuleFormDialog({
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5">
-                                <span className="num shrink-0 text-[11px] text-muted-foreground">
+                                <span className="num shrink-0 text-2xs text-muted-foreground">
                                   {mmdd(s.business_date)}
                                 </span>
                                 <span className="truncate font-medium text-foreground">
                                   {s.merchant_name || s.source_id}
                                 </span>
                               </div>
-                              <p className="truncate text-[11px] text-muted-foreground">
+                              <p className="truncate text-2xs text-muted-foreground">
                                 {s.current_category_name || "未归类"} → {targetCategoryLabel}
                               </p>
                             </div>
@@ -708,7 +708,7 @@ export function RuleFormDialog({
                               <Badge
                                 variant="outline"
                                 className={cn(
-                                  "h-5 px-1.5 text-[11px] font-normal",
+                                  "h-5 px-1.5 text-2xs font-normal",
                                   s.conflict
                                     ? "border-warning/40 bg-warning-bg text-warning"
                                     : s.will_rewrite

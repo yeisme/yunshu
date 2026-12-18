@@ -1,5 +1,5 @@
-// 真 CDP 截图：把云枢 6 个页面各截一张（1440×900 DPR2），无第三方依赖（Node 自带 WebSocket）。
-// 用法：node tools/shoot-pages.mjs [--dark] [--route today] [--out /tmp/pages]
+// 真 CDP 截图：把云枢 8 个规范路由各截一张（1440×900 DPR2），无第三方依赖（Node 自带 WebSocket）。
+// 用法：node tools/shoot-pages.mjs [--dark] [--route overview] [--out /tmp/pages]
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -14,7 +14,7 @@ const dark = args.includes('--dark');
 const only = args.includes('--route') ? args[args.indexOf('--route') + 1] : null;
 const outDir = args.includes('--out') ? args[args.indexOf('--out') + 1] : '/tmp/pages';
 const DIST_DIR = join(resolve(import.meta.dirname, '..'), 'dist');
-const ROUTES = [['today','今日'],['ledger','账本'],['goals','目标'],['ventures','事业'],['balance','资产负债'],['shock','压力测试'],['subs','订阅'],['categories','分类'],['settings','设置']];
+const ROUTES = [['overview','总览'],['ledger','流水'],['accounts','账户与净值'],['investments','投资'],['recurring','周期与目标'],['planning','规划与工具'],['agents','Agent'],['settings','设置']];
 const port = 9400 + Math.floor(Math.random() * 400);
 const prof = '/tmp/yunshu-shot-' + port;
 mkdirSync(outDir, { recursive: true });

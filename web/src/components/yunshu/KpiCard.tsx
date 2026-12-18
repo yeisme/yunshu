@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { Card } from "@/components/ui/card";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { cn } from "@/lib/utils";
 
@@ -77,18 +76,6 @@ function KpiBody({
 }
 
 /**
- * KPI 独立卡：仅用于单卡独立展示；连续 ≥3 格 KPI 请统一使用 KpiStrip + KpiCell 消除卡片墙。
- * 内边距遵循两档规范（默认 p-4）。
- */
-export function KpiCard({ className, ...props }: KpiCardProps) {
-  return (
-    <Card size="sm" className={cn("relative gap-2 p-4", className)}>
-      <KpiBody {...props} />
-    </Card>
-  );
-}
-
-/**
  * 统一发丝线 KPI 条（LAYOUT-SYSTEM-V1 §五）：
  * 用单外框 + 1px 发丝线承载 2–4 个同级指标格，替代 3–4 张独立卡片墙，与 Today / Settings 视觉一致。
  */
@@ -120,7 +107,7 @@ export function KpiStrip({
       aria-live={ariaLive}
       aria-atomic={ariaAtomic}
       className={cn(
-        "grid overflow-hidden rounded-xl border border-border bg-card",
+        "ys-kpi-strip grid overflow-hidden rounded-xl border border-border bg-card",
         colsCls,
         className,
       )}

@@ -289,7 +289,7 @@ export function AgentVaultOnboardingCard({
             <label className="flex cursor-pointer items-center justify-between gap-3">
               <span className="min-w-0">
                 <span className="block text-xs font-medium text-foreground">MCP 强制 Key 鉴权</span>
-                <span className="block text-[11px] text-muted-foreground">
+                <span className="block text-2xs text-muted-foreground">
                   推荐开启：拒绝未携带有效 Key 的 MCP 调用
                 </span>
               </span>
@@ -302,7 +302,7 @@ export function AgentVaultOnboardingCard({
             <label className="flex cursor-pointer items-center justify-between gap-3">
               <span className="min-w-0">
                 <span className="block text-xs font-medium text-foreground">CLI 强制 Key 鉴权</span>
-                <span className="block text-[11px] text-muted-foreground">
+                <span className="block text-2xs text-muted-foreground">
                   开启后本地命令行也需提供 YUNSHU_CLI_TOKEN
                 </span>
               </span>
@@ -708,7 +708,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
                   <span className="text-sm font-semibold text-foreground">
                     加密锁与全局安全策略
                   </span>
-                  <Badge variant="outline" className="border-positive/35 bg-positive/10 text-[11px] text-positive">
+                  <Badge variant="outline" className="border-positive/35 bg-positive/10 text-2xs text-positive">
                     已加密 · Ed25519 签名正常
                   </Badge>
                 </div>
@@ -730,7 +730,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background p-3">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-foreground">MCP 强制 Key 鉴权</p>
-                    <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                    <p className="mt-0.5 text-2xs leading-4 text-muted-foreground">
                       要求所有 MCP 连接必须携带有效 ys_mcp_ / ys_agt_ 密钥
                     </p>
                   </div>
@@ -753,7 +753,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background p-3">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-foreground">CLI 强制 Key 鉴权</p>
-                    <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                    <p className="mt-0.5 text-2xs leading-4 text-muted-foreground">
                       要求终端命令行通过 YUNSHU_CLI_TOKEN 验证身份
                     </p>
                   </div>
@@ -783,7 +783,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
                 >
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-negative">紧急全局暂停（Kill Switch）</p>
-                    <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                    <p className="mt-0.5 text-2xs leading-4 text-muted-foreground">
                       一键阻断全部 MCP 与 CLI Agent 访问，立即生效
                     </p>
                   </div>
@@ -817,7 +817,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
                 <div className="flex items-center gap-2">
                   <KeyRound className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                   <h3 className="text-sm font-semibold text-foreground">已签发 Agent Key</h3>
-                  <Badge variant="secondary" className="num text-[11px]">
+                  <Badge variant="secondary" className="num text-2xs">
                     {status.keys.length}
                   </Badge>
                 </div>
@@ -861,15 +861,15 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
                               <span className="truncate text-sm font-semibold text-foreground">
                                 {item.name}
                               </span>
-                              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
                                 {item.key_prefix}
                               </code>
-                              <Badge variant="outline" className="text-[11px]">
+                              <Badge variant="outline" className="text-2xs">
                                 {channelBadgeLabel(item.channel)}
                               </Badge>
                               <Badge
                                 variant="outline"
-                                className={cn("text-[11px]", stMeta.className)}
+                                className={cn("text-2xs", stMeta.className)}
                               >
                                 {stMeta.label}
                               </Badge>
@@ -878,14 +878,14 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
                             {/* 权限、脱敏、图表、账户范围 */}
                             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                               {item.scopes.map((sc) => (
-                                <Badge key={sc} variant="secondary" className="text-[11px]">
+                                <Badge key={sc} variant="secondary" className="text-2xs">
                                   {sc}
                                 </Badge>
                               ))}
-                              <Badge variant="outline" className="text-[11px]">
+                              <Badge variant="outline" className="text-2xs">
                                 {item.allow_render ? "允许图表渲染" : "禁止图表渲染"}
                               </Badge>
-                              <Badge variant="outline" className="text-[11px]">
+                              <Badge variant="outline" className="text-2xs">
                                 {item.allow_sensitive ? (
                                   "允许敏感字段"
                                 ) : (
@@ -895,13 +895,13 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
                                   </span>
                                 )}
                               </Badge>
-                              <span className="text-[11px] text-muted-foreground">
+                              <span className="text-2xs text-muted-foreground">
                                 {renderAccountScope(item.account_ids)}
                               </span>
                             </div>
 
                             {/* 有效期与使用统计 */}
-                            <div className="num mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                            <div className="num mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground">
                               <span>
                                 有效期：{item.expires_at ? formatShortTime(item.expires_at) : "永不过期"}
                               </span>
@@ -1004,7 +1004,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
                 <History className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                 <h3 className="text-sm font-semibold text-foreground">最近 Agent 访问与密钥审计</h3>
               </div>
-              <span className="num text-[11px] text-muted-foreground">
+              <span className="num text-2xs text-muted-foreground">
                 最近 {auditEvents.length} 条
               </span>
             </div>
@@ -1021,19 +1021,19 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
                     className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
                   >
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <Badge variant="outline" className="text-[11px]">
+                      <Badge variant="outline" className="text-2xs">
                         {ev.entrypoint}
                       </Badge>
                       <span className="font-medium text-foreground">
                         {formatAuditActionLabel(ev.action)}
                       </span>
                       {ev.resource_refs.length > 0 && (
-                        <code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                        <code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
                           {ev.resource_refs[0]}
                         </code>
                       )}
                     </div>
-                    <span className="num shrink-0 text-[11px] text-muted-foreground">
+                    <span className="num shrink-0 text-2xs text-muted-foreground">
                       {formatShortTime(ev.occurred_at)}
                     </span>
                   </li>

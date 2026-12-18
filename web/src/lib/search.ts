@@ -141,7 +141,7 @@ export const SEARCH_PAGES: PageNavSpec[] = [
   { route: "/accounts", label: "账户与净值", icon: "Wallet", subtitle: "实时余额、成对转账、信用卡一键还款、净值曲线与健康指标", keywords: "accounts balance 账户 资产 负债 净值 转账 还款 校准 健康指标 流动性 公积金 房贷" },
   { route: "/investments", label: "投资", icon: "TrendingUp", subtitle: "股票/ETF/基金持仓、买卖分红、浮盈亏与手动行情刷新", keywords: "investments 投资 持仓 股票 基金 etf 盈亏 分红 行情 收益" },
   { route: "/recurring", label: "周期与目标", icon: "CalendarSync", subtitle: "订阅一键扣款、房贷分期摊还计划表与储蓄目标", keywords: "recurring subs goals 订阅 周期 续费 房贷 分期 摊还 目标 储蓄" },
-  { route: "/planning", label: "规划与工具", icon: "Compass", subtitle: "月度现金流瀑布、分类预算与收支分析", keywords: "planning categories 规划 现金流 分类 预算 收支分析" },
+  { route: "/planning", label: "规划与工具", icon: "Compass", subtitle: "月度收支概览、分类预算与分析", keywords: "planning categories 规划 现金流 分类 预算 收支分析" },
   { route: "/agents", label: "Agent 与连接", icon: "Bot", subtitle: "MCP / CLI 加密密钥管理、14 日写入监控、工作流模板与待审队列", keywords: "agents agent mcp cli 密钥 连接 监控 审阅 飞书 deepseek dsh" },
   { route: "/settings", label: "设置", icon: "Settings", subtitle: "外观与离线字体、快捷键、账户汇率、本地备份与核算口径", keywords: "settings 设置 外观 字体 快捷键 账户 汇率 来源 规则 历史 主题 深浅色 备份" },
 ];

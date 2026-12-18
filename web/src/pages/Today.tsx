@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, ArrowRightLeft, Check, ChevronRight, Clock3, FileUp, ListChecks, Minus, Plus, RefreshCw, TrendingDown, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
+import { AlertCircle, ArrowRightLeft, CalendarDays, Check, ChevronRight, Clock3, FileUp, ListChecks, Minus, Plus, RefreshCw, RotateCw, ShieldCheck, TrendingDown, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
@@ -7,8 +7,11 @@ import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { FxSnapshotDialog } from "@/components/yunshu/FxSnapshotDialog";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { AnimatedAmount, useExitGhosts } from "@/components/yunshu/motion";
+import { Notice } from "@/components/yunshu/kit/Notice";
+import { FlipCard, ObjectSurface } from "@/components/yunshu/objects";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { CashflowRunwayStrip } from "@/components/yunshu/CashflowRunwayStrip";
 import { BudgetProgressStrip, readBudgetStatus } from "@/components/yunshu/budget/BudgetProgressStrip";
 import { NativeAreaLineChart, type AreaLinePoint } from "@/components/yunshu/charts/NativeSvgCharts";
@@ -42,7 +45,6 @@ import {
 } from "@/mygo";
 import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
-import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { EVENT_OPEN_QUICK_ENTRY } from "@/lib/shortcuts";
 import { money, moneyCompact, mmdd, timeHM } from "@/lib/format";
@@ -53,6 +55,7 @@ import {
   isTodayCurrencyMixed,
 } from "@/lib/fx";
 import { deriveTodayOnboarding } from "@/lib/onboarding";
+import { spanLabel, summarizeCoverage, type CoverageSummary } from "@/lib/coverage-summary";
 import { formatDailyAmount, formatKpiAmount, isBusinessDateCovered } from "@/lib/today-zero";
 import { paceVerdict, pendingSummary, type PaceTone, type PaceVerdict } from "@/lib/today-pace";
 import { mergePendingQueue } from "@/lib/today-pending";
@@ -66,18 +69,6 @@ function stateFrom(screen: EnvelopeLedgerTodayPayload | null, transportError: Er
   if (screen.state === "partial") return "partial";
   if (screen.state === "complete") return "complete";
   return "error";
-}
-
-function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const update = () => setReduced(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-  return reduced;
 }
 
 function toSparseState(point: DailyPoint): SparseState {
@@ -195,7 +186,7 @@ function MultiCurrencyTodayCard({
             {report && (
               <span
                 className={cn(
-                  "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                  "inline-flex items-center rounded-full border px-2 py-0.5 text-2xs font-medium",
                   report.state === "complete"
                     ? "border-positive/35 bg-positive-bg text-positive"
                     : "border-warning/40 bg-warning-bg text-warning",
@@ -308,7 +299,7 @@ function MultiCurrencyTodayCard({
                           )}
                         </div>
                         {(item.ref || item.snapshot_id || item.rate_ref) && (
-                          <p className="num mt-0.5 truncate text-[11px] text-muted-foreground">
+                          <p className="num mt-0.5 truncate text-2xs text-muted-foreground">
                             {[
                               matchedEntry?.merchant_name || item.ref,
                               item.rate_ref,
@@ -332,7 +323,7 @@ function MultiCurrencyTodayCard({
                       ) : !item.converted && item.source_currency !== reportingCurrency ? (
                         <a
                           href="#/ledger"
-                          className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-foreground hover:underline"
+                          className="inline-flex shrink-0 items-center gap-0.5 text-2xs font-medium text-foreground hover:underline"
                         >
                           去账本结算
                           <ChevronRight className="size-3" aria-hidden="true" />
@@ -345,7 +336,7 @@ function MultiCurrencyTodayCard({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
             <span className="num truncate">
               {report.refs.length > 0 ? `引用快照：${report.refs.join(" · ")}` : "尚未引用外部汇率快照"}
             </span>
@@ -372,96 +363,239 @@ function MultiCurrencyTodayCard({
   );
 }
 
-/** 右栏顶部摘要：唯一一处点名滞后来源与缺口区间，与下方覆盖环、待处理队列组成单一纵向节奏。 */
-function RightRailSummary({
+/**
+ * 右栏 V3 本月账页日格 3D 翻面卡（UI-SYSTEM-V3 §2）：
+ * - 正面（宣纸）：本月 31 格瓷砖日历（支出分档着色、/ 缺口、\ 未来、今日朱砂下划线），点击任意日直接打开右侧流水检视
+ * - 背面（瓷面）：由 lib/coverage-summary 合并后的逻辑来源清单（逐日手工记账折叠为 1 项且永不算滞后）与口径摘要
+ * - 完整保留 id="today-coverage-summary" / data-testid="today-coverage-summary" / data-testid="today-rings" 以兼容审计与读屏引用
+ */
+function TodayLedgerCalendarCard({
   state,
-  coverage,
-  asOf,
+  summary,
+  points,
+  today,
+  onSelectDate,
 }: {
   state: TodayState;
-  coverage: Coverage;
-  asOf?: string;
+  summary: CoverageSummary;
+  points: readonly DailyPoint[];
+  today: string;
+  onSelectDate: (date: string, point?: DailyPoint) => void;
 }) {
-  const asOfDate = asOf?.slice(0, 10) ?? "";
-  if (state === "partial") {
-    const lagging = coverage.sources.filter(
-      (s) => s.coverage_end != null && asOfDate.length > 0 && s.coverage_end < asOfDate,
-    );
-    const range = coverage.missing_ranges[0];
-    const laggingText = lagging
-      .map((s) => {
-        const end = s.coverage_end ?? "";
-        const next = end ? new Date(Date.parse(`${end}T00:00:00Z`) + 86400000).toISOString().slice(0, 10) : "";
-        return next && asOfDate
-          ? `${s.name}覆盖至 ${mmdd(end)}（${mmdd(next)} 至 ${mmdd(asOfDate)} 未覆盖）`
-          : `${s.name}覆盖至 ${mmdd(end)}`;
-      })
-      .join("、");
-    const gapSummary = range
-      ? `${lagging.length ? `${lagging.map((s) => `${s.name}至 ${mmdd(s.coverage_end ?? "")}`).join("、")}；` : ""}${mmdd(range.from)} 至 ${mmdd(range.to)} 未覆盖`
-      : laggingText || "部分来源存在覆盖缺口";
+  const [flipped, setFlipped] = useState(false);
 
-    return (
-      <div
-        id="today-coverage-summary"
-        role="status"
-        aria-live="polite"
-        data-state="partial"
-        data-testid="today-coverage-summary"
-        className="pb-3.5"
-      >
-        <div className="rounded-lg border border-warning/35 bg-[var(--state-warning-bg)] px-3 py-2 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 font-medium text-warning">
-              <span className="hatch size-3 shrink-0 rounded-[2px] border border-warning/50" aria-hidden />
-              {range ? "存在缺口" : "来源滞后"}
-            </span>
-            <a
-              href="#/settings"
-              className="inline-flex min-h-6 items-center gap-0.5 rounded px-1 text-xs font-medium text-warning hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              看来源
-              <ChevronRight className="size-3" aria-hidden />
-            </a>
-          </div>
-          <p className="mt-1 leading-relaxed text-foreground/85">
-            {gapSummary}，本月合计不含缺口日，不补 0。
-          </p>
-        </div>
-      </div>
-    );
-  }
+  const monthPoints = useMemo(
+    () =>
+      points.filter((p) => !summary.monthStart || p.business_date >= summary.monthStart),
+    [points, summary.monthStart],
+  );
 
-  if (state === "complete") {
-    return (
-      <div className="flex items-center justify-between gap-2 pb-3.5 text-xs text-muted-foreground">
-        <span className="num truncate">
-          {coverage.sources.length > 0
-            ? `来源 ${coverage.sources.length}/${coverage.sources.length} 正常 · 截至 ${asOfDate ? mmdd(asOfDate) : "今日"}`
-            : "本地账本正常"}
-        </span>
-        <a
-          href="#/settings"
-          className="inline-flex min-h-6 shrink-0 items-center gap-0.5 rounded px-1 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          看来源
-          <ChevronRight className="size-3" aria-hidden />
-        </a>
-      </div>
-    );
-  }
+  const spendThresholds = useMemo(() => {
+    const vals = monthPoints
+      .filter((p) => p.state === "observed" && (p.amount_minor ?? 0) > 0)
+      .map((p) => p.amount_minor ?? 0)
+      .sort((a, b) => a - b);
+    if (vals.length === 0) return [0, 0, 0] as const;
+    const at = (q: number) => vals[Math.min(vals.length - 1, Math.floor((vals.length - 1) * q))] ?? 0;
+    return [at(0.35), at(0.68), at(0.9)] as const;
+  }, [monthPoints]);
+
+  const cellLevel = (p: DailyPoint): 0 | 1 | 2 | 3 | 4 => {
+    if (p.state !== "observed" || !p.amount_minor || p.amount_minor <= 0) return 0;
+    const [t1, t2, t3] = spendThresholds;
+    if (p.amount_minor >= t3 && t3 > 0) return 4;
+    if (p.amount_minor >= t2 && t2 > 0) return 3;
+    if (p.amount_minor >= t1 && t1 > 0) return 2;
+    return 1;
+  };
+
+  const monthHeading = summary.asOfDate ? `${summary.asOfDate.slice(0, 4)} 年 ${Number(summary.asOfDate.slice(5, 7))} 月` : "本月日历";
+  const statusChip =
+    state === "error"
+      ? { label: "读取失败", tone: "negative" as const }
+      : state === "empty" || summary.groups.length === 0
+        ? { label: "未接入来源", tone: "neutral" as const }
+        : summary.month.gaps > 0
+          ? { label: `${summary.month.covered}/${summary.month.elapsed} 天已记`, tone: "warning" as const }
+          : summary.lagging.length > 0
+            ? { label: `${summary.lagging.length} 源待同步`, tone: "warning" as const }
+            : { label: "全部覆盖", tone: "positive" as const };
+
+  const visibleGroups = summary.groups.slice(0, 4);
+  const hiddenGroupCount = Math.max(0, summary.groups.length - visibleGroups.length);
 
   return (
-    <div className="flex items-center justify-between gap-2 pb-3.5 text-xs text-muted-foreground">
-      <span>{state === "error" ? "来源状态读取失败" : "尚未接入数据来源"}</span>
-      <a
-        href="#/settings"
-        className="inline-flex min-h-6 shrink-0 items-center gap-0.5 rounded px-1 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        去设置
-        <ChevronRight className="size-3" aria-hidden />
-      </a>
-    </div>
+    <section
+      id="today-coverage-summary"
+      data-state={state}
+      data-testid="today-coverage-summary"
+      className="pb-4"
+    >
+      <div data-testid="today-rings">
+        <FlipCard
+          flipped={flipped}
+          testId="today-calendar-flip-card"
+          front={
+            <ObjectSurface material="paper" className="flex h-full flex-col gap-3 p-4">
+              <div className="relative z-1 flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <CalendarDays className="size-4 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                  <h2 className="truncate text-sm font-semibold text-foreground">{monthHeading}</h2>
+                  <span
+                    className={cn(
+                      "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-2xs font-medium",
+                      statusChip.tone === "positive" && "bg-positive-bg text-positive",
+                      statusChip.tone === "warning" && "bg-warning-bg text-warning",
+                      statusChip.tone === "negative" && "bg-negative-bg text-negative",
+                      statusChip.tone === "neutral" && "bg-muted text-muted-foreground",
+                    )}
+                  >
+                    {statusChip.label}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="today-calendar-flip-btn"
+                  aria-pressed={flipped}
+                  onClick={() => setFlipped(true)}
+                  className="inline-flex min-h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border-hairline bg-card/85 px-2.5 py-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  <RotateCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                  看来源
+                </button>
+              </div>
+
+              {state === "error" ? (
+                <p className="relative z-1 py-4 text-xs text-negative">本月覆盖状态读取失败</p>
+              ) : monthPoints.length === 0 ? (
+                <p className="relative z-1 py-4 text-xs text-muted-foreground">记下第一笔或导入账单后，这里会按日呈现消费热力格。</p>
+              ) : (
+                <div className="ys-day-grid relative z-1" role="group" aria-label="本月每日支出日格，点击查看当日明细">
+                  {monthPoints.map((p) => {
+                    const dayNum = Number(p.business_date.slice(8, 10));
+                    const isToday = p.business_date === today;
+                    const isFuture = p.state === "future";
+                    const isGap = p.state === "unavailable" || p.state === "gap";
+                    const level = cellLevel(p);
+                    const amountText = p.state === "observed" && p.amount_minor != null ? money(p.amount_minor) : isGap ? "未覆盖" : isFuture ? "未到" : "无消费";
+                    if (isFuture) {
+                      return (
+                        <span
+                          key={p.business_date}
+                          className="ys-day-cell"
+                          data-kind="future"
+                          data-today={isToday ? "true" : undefined}
+                          title={`${mmdd(p.business_date)} · 未到`}
+                          aria-label={`${mmdd(p.business_date)} 未到`}
+                        >
+                          {dayNum}
+                        </span>
+                      );
+                    }
+                    return (
+                      <button
+                        key={p.business_date}
+                        type="button"
+                        className="ys-day-cell"
+                        data-kind={isGap ? "gap" : "covered"}
+                        data-level={isGap ? undefined : String(level)}
+                        data-today={isToday ? "true" : undefined}
+                        title={`${mmdd(p.business_date)} · ${amountText}`}
+                        aria-label={`${mmdd(p.business_date)} ${amountText}，点按查看明细`}
+                        onClick={() => onSelectDate(p.business_date, p)}
+                      >
+                        {dayNum}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="relative z-1 flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-2.5 text-2xs text-muted-foreground">
+                <span className="num truncate">{summary.headline}</span>
+                <span className="flex shrink-0 items-center gap-2.5">
+                  <span className="inline-flex items-center gap-1">
+                    <i className="inline-block size-2 rounded-sm bg-primary/45" aria-hidden="true" />
+                    有消费
+                  </span>
+                  {summary.month.gaps > 0 && (
+                    <span className="inline-flex items-center gap-1">
+                      <i className="hatch inline-block size-2 rounded-sm border border-warning/50" aria-hidden="true" />
+                      未覆盖
+                    </span>
+                  )}
+                </span>
+              </div>
+            </ObjectSurface>
+          }
+          back={
+            <ObjectSurface material="porcelain" className="flex h-full flex-col justify-between gap-3 p-4">
+              <div className="flex items-center justify-between gap-2 border-b border-border-hairline pb-2.5">
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                  <ShieldCheck className="size-4 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                  来源与口径
+                </span>
+                <button
+                  type="button"
+                  data-testid="today-calendar-flip-back-btn"
+                  aria-pressed={flipped}
+                  onClick={() => setFlipped(false)}
+                  className="inline-flex min-h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border-hairline bg-card/90 px-2.5 py-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  <RotateCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                  回日历
+                </button>
+              </div>
+
+              {visibleGroups.length === 0 ? (
+                <p className="py-3 text-xs text-muted-foreground">还没有接入账单来源，可在设置中导入或开启同步。</p>
+              ) : (
+                <ul className="flex flex-col divide-y divide-border-hairline text-xs">
+                  {visibleGroups.map((g) => (
+                    <li key={g.key} className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
+                      <span className="min-w-0 truncate font-medium text-foreground">{g.name}</span>
+                      <span className={cn("num shrink-0 text-2xs", g.lagging ? "text-warning" : "text-muted-foreground")}>
+                        {g.kind === "manual"
+                          ? `已记 ${g.manualDays} 天`
+                          : g.lagging && g.until
+                            ? `截至 ${mmdd(g.until)} · 滞后 ${g.lagDays} 天`
+                            : g.until
+                              ? `截至 ${mmdd(g.until)}`
+                              : "正常"}
+                      </span>
+                    </li>
+                  ))}
+                  {hiddenGroupCount > 0 && (
+                    <li className="pt-2 text-2xs text-muted-foreground">另有 {hiddenGroupCount} 个来源</li>
+                  )}
+                </ul>
+              )}
+
+              {(summary.currentGaps.length > 0 || summary.comparisonGaps.length > 0) && (
+                <p className="text-2xs leading-relaxed text-muted-foreground">
+                  {summary.currentGaps.length > 0
+                    ? `本月 ${spanLabel(summary.currentGaps[0]!)} 暂无记录，合计只计已记日期。`
+                    : `上月同期 ${spanLabel(summary.comparisonGaps[0]!)} 无记录，暂不计算同比。`}
+                </p>
+              )}
+
+              <div className="flex items-center justify-between border-t border-border-hairline pt-2.5 text-xs">
+                <span className="num text-2xs text-muted-foreground">
+                  本月 {summary.month.covered}/{summary.month.elapsed} 天
+                </span>
+                <a
+                  href="#/settings?section=accounts"
+                  className="inline-flex min-h-7 items-center gap-0.5 rounded-md px-1.5 text-xs font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  管理来源
+                  <ChevronRight className="size-3.5" aria-hidden="true" />
+                </a>
+              </div>
+            </ObjectSurface>
+          }
+        />
+      </div>
+    </section>
   );
 }
 
@@ -496,29 +630,26 @@ function Metric({
     <div
       className={cn(
         "min-w-0 flex-1 px-4 py-3 first:pl-0 last:pr-0",
-        // 手机（< sm）：次要指标改成「左 标签+注脚 / 右 数值」的一行（iOS 设置列表式），三行合计比纵向堆叠矮近 40%，
-        // 首屏就能看到日支出图；主指标仍是整宽大数字。≥ sm 沿用原来的 2×2 格，桌面不变。
-        !primary && "max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:items-center max-sm:gap-x-3 max-sm:py-2.5",
+        !primary && "max-sm:flex max-sm:flex-col max-sm:gap-0.5 max-sm:px-2.5 max-sm:py-2.5",
         className,
       )}
     >
-      <div className={cn("flex items-center gap-1.5 text-sm text-muted-foreground", !primary && "max-sm:col-start-1 max-sm:row-start-1")}>
-        <Icon className="size-3.5 shrink-0" strokeWidth={1.6} aria-hidden />
+      <div className={cn("flex items-center gap-1.5 text-sm text-muted-foreground", !primary && "max-sm:text-xs")}>
+        <Icon className={cn("size-3.5 shrink-0", !primary && "max-sm:hidden")} strokeWidth={1.6} aria-hidden />
         <span className="truncate">{label}</span>
         {attention && <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true" />}
       </div>
       <div
         className={cn(
           "num mt-1 truncate font-semibold tracking-tight transition-opacity duration-150",
-          primary ? "text-[30px] leading-9" : "text-xl leading-7",
-          !primary && "max-sm:col-start-2 max-sm:row-span-2 max-sm:row-start-1 max-sm:mt-0 max-sm:text-right max-sm:whitespace-nowrap",
+          primary ? "text-3xl leading-9" : "text-xl leading-7 max-sm:mt-0.5 max-sm:text-base max-sm:leading-6",
           state === "error" && "text-muted-foreground",
         )}
       >
         {displayValue}
       </div>
       {conclusion ?? (
-        <div className={cn("mt-0.5 truncate text-xs text-muted-foreground", !primary && "max-sm:col-start-1 max-sm:row-start-2 max-sm:whitespace-normal")}>
+        <div className={cn("mt-0.5 truncate text-xs text-muted-foreground", !primary && "max-sm:hidden")}>
           {note}
         </div>
       )}
@@ -559,32 +690,34 @@ function KpiStrip({
   data,
   state,
   asOf,
-  missingRanges,
   coverage,
+  coverageSummary,
 }: {
   data: LedgerTodayPayload | null;
   state: TodayState;
   asOf?: string;
-  missingRanges: Coverage["missing_ranges"];
   coverage: Coverage;
+  coverageSummary: CoverageSummary;
 }) {
   const todayDate = asOf?.slice(0, 10) ?? "";
   const today = data?.daily.find((point) => point.business_date === todayDate);
-  const todayCovered = todayDate.length > 0 && isBusinessDateCovered(todayDate, coverage);
+  const manualOnly = coverageSummary.groups.length > 0 && coverageSummary.groups.every((g) => g.kind === "manual");
+  const todayCovered = (todayDate.length > 0 && isBusinessDateCovered(todayDate, coverage)) || manualOnly;
+  const hasCurrentMonthGap = coverageSummary.month.gaps > 0;
   const mtdUnknown = data?.mtd.total_minor == null;
-  const mtdDisplay = formatKpiAmount(data?.mtd.total_minor, state, missingRanges.length > 0, data?.mtd.currency);
+  const mtdDisplay = formatKpiAmount(data?.mtd.total_minor, state, hasCurrentMonthGap, data?.mtd.currency);
   const todayValue = state === "empty" || state === "error" ? "—" : formatDailyAmount(today, todayCovered);
   const todayNote =
-    today?.state === "no_record" && todayCovered
-      ? "来源已覆盖，今天为 0"
+    (today?.state === "no_record" || !today || today.amount_minor === 0) && todayCovered
+      ? "今日暂无消费"
       : !todayCovered && todayDate
-        ? "今天来源未覆盖，非 0"
-        : "业务日支出";
+        ? "今日来源待同步"
+        : "今日支出";
   const { masked } = usePrivacy();
   const readable = state !== "empty" && state !== "error";
   const pace = paceVerdict(data?.comparison, {
     available: readable && !mtdUnknown,
-    hasCoverageGap: missingRanges.length > 0,
+    hasCoverageGap: hasCurrentMonthGap,
     currency: data?.mtd.currency,
     hideAmounts: masked,
   });
@@ -592,46 +725,46 @@ function KpiStrip({
 
   return (
     <div
-      className="border-b border-border"
+      className="border-b border-border max-sm:rounded-2xl max-sm:border max-sm:bg-card max-sm:px-4 max-sm:pt-3 max-sm:pb-1"
       data-testid="today-kpi-strip"
       aria-describedby={state !== "complete" ? "today-coverage-summary" : undefined}
     >
-      <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-y-0">
+      <div className="grid grid-cols-3 sm:grid-cols-2">
         <Metric
           primary
-          label="本月已确认支出"
+          label="本月支出"
           value={readable ? <AnimatedAmount split="kpi" minor={data?.mtd.total_minor} currency={data?.mtd.currency} /> : "—"}
-          note={mtdDisplay.note ?? "暂无已确认支出"}
+          note={mtdDisplay.note ?? "暂无本月支出"}
           conclusion={readable && !mtdUnknown ? <PaceLine verdict={pace} /> : undefined}
           icon={Wallet}
           state={state}
-          className="px-0 sm:border-b sm:border-border sm:pr-5"
+          className="col-span-3 border-b border-border px-0 max-sm:pt-1 max-sm:pb-3 sm:col-span-1 sm:pr-5"
         />
         <Metric
           sensitive
-          label="今日已确认"
+          label="今日支出"
           value={todayValue}
           note={todayNote}
           icon={Clock3}
           state={state}
-          className="px-0 sm:border-b sm:border-l sm:border-border sm:pl-5"
+          className="px-0 max-sm:border-r max-sm:border-border/70 max-sm:pl-0 sm:border-b sm:border-l sm:border-border sm:pl-5"
         />
         <Metric
-          label="待确认"
+          label="待核对"
           value={pending.value}
           note={pending.note}
           attention={pending.waiting}
           icon={ListChecks}
           state={state}
-          className="px-0 sm:pr-5"
+          className="px-0 max-sm:border-r max-sm:border-border/70 sm:pr-5"
         />
         <Metric
-          label="已确认笔数"
+          label="已入账"
           value={state === "empty" || state === "error" ? "—" : `${data?.confirmed_count ?? 0} 笔`}
-          note="来源已确认的账目"
+          note="本月已确认"
           icon={Check}
           state={state}
-          className="px-0 sm:border-l sm:border-border sm:pl-5"
+          className="px-0 max-sm:pr-0 sm:border-l sm:border-border sm:pl-5"
         />
       </div>
     </div>
@@ -656,25 +789,26 @@ function DailySpendPanel({
   points,
   today,
   state,
-  coverage,
+  coverageSummary,
   onSelectDate,
 }: {
   points: DailyPoint[];
   today: string;
   state: TodayState;
-  coverage: Coverage;
+  coverageSummary: CoverageSummary;
   onSelectDate: (date: string, point?: DailyPoint) => void;
 }) {
   const [lineMode, setLineMode] = useState<"daily" | "cumulative">("daily");
   const [focusIdx, setFocusIdx] = useState(0);
 
+  // 仅统计真正滞后的外部导入/同步源，绝不因逐日手工记账给整月打上滞后斜纹
   const earliestLagEnd = useMemo(() => {
-    const ends = coverage.sources
-      .map((s) => s.coverage_end)
+    const ends = coverageSummary.lagging
+      .map((g) => g.until)
       .filter((d): d is string => Boolean(d) && today.length > 0 && d! < today)
       .sort();
     return ends[0] ?? null;
-  }, [coverage.sources, today]);
+  }, [coverageSummary.lagging, today]);
 
   const sparsePoints = useMemo<SparsePoint[]>(
     () =>
@@ -797,7 +931,7 @@ function DailySpendPanel({
               aria-pressed={lineMode === opt.id}
               onClick={() => setLineMode(opt.id)}
               className={cn(
-                "min-h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
+                "min-h-6 rounded-sm px-2 text-2xs font-medium transition-colors",
                 lineMode === opt.id ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -805,7 +939,7 @@ function DailySpendPanel({
             </button>
           ))}
         </div>
-        <span className="text-[11px] text-muted-foreground">点按或 ←→ + Enter 查看当日流水</span>
+        <span className="text-2xs text-muted-foreground">点按或 ←→ + Enter 查看当日流水</span>
       </div>
       <div className="w-full min-w-0">
         <NativeAreaLineChart
@@ -844,113 +978,6 @@ function DailySpendPanel({
   );
 }
 
-/** 拆解覆盖环矛盾（Audit Issue #1）：圆环只表达业务日覆盖比例，来源计数简明一行；具体缺口原因由顶部摘要承担，不重复刷屏。 */
-function CoverageRing({
-  coverage,
-  state,
-  asOf,
-  missingRanges,
-  reducedMotion,
-}: {
-  coverage: Coverage;
-  state: TodayState;
-  asOf?: string;
-  missingRanges: Coverage["missing_ranges"];
-  reducedMotion: boolean;
-}) {
-  const missingDays = missingRanges.reduce((total, range) => {
-    const from = Date.parse(`${range.from}T00:00:00Z`);
-    const to = Date.parse(`${range.to}T00:00:00Z`);
-    return total + (Number.isFinite(from) && Number.isFinite(to) ? Math.floor((to - from) / 86400000) + 1 : 0);
-  }, 0);
-  const totalDays = coverage.covered_days + missingDays;
-  const available = coverage.sources.length > 0 && totalDays > 0;
-  const value = available ? coverage.covered_days / totalDays : null;
-  const asOfDate = asOf?.slice(0, 10) ?? "";
-  const laggingCount = coverage.sources.filter(
-    (s) => s.coverage_end != null && asOfDate.length > 0 && s.coverage_end < asOfDate,
-  ).length;
-  const okSourceCount = coverage.sources.length - laggingCount;
-
-  const hasDayGap = missingDays > 0;
-  // 颜色表达「是否需要留意」，数字只表达业务日覆盖比例：日缺口或来源滞后都转琥珀，与右栏标题「存在缺口 / 来源滞后」同一口径
-  const attention = hasDayGap || laggingCount > 0;
-  const radius = 29;
-  const circumference = 2 * Math.PI * radius;
-  const dash = circumference * (value ?? 0);
-
-  return (
-    <section className="py-3.5" data-testid="today-rings">
-      <div className="mb-2.5 flex items-center justify-between gap-2">
-        <h2 className="text-base font-semibold">来源覆盖</h2>
-        <a
-          href="#/settings"
-          className="inline-flex min-h-8 items-center gap-0.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10 max-md:px-2.5"
-        >
-          明细
-          <ChevronRight className="size-3.5" aria-hidden />
-        </a>
-      </div>
-      <div className="flex items-center gap-3.5">
-        <div
-          className="relative size-[70px] shrink-0"
-          role="img"
-          aria-label={`业务日覆盖：${state === "error" ? "读取失败" : value == null ? "暂无数据" : `${Math.round(value * 100)}%${laggingCount > 0 ? `，${laggingCount} 个来源滞后` : ""}`}`}
-        >
-          <svg viewBox="0 0 72 72" className="size-full -rotate-90" aria-hidden="true">
-            <circle
-              cx="36"
-              cy="36"
-              r={radius}
-              fill="none"
-              stroke="var(--border)"
-              strokeWidth="6"
-              strokeDasharray={hasDayGap ? "4 4" : undefined}
-            />
-            {state !== "empty" && state !== "error" && value != null && (
-              <circle
-                cx="36"
-                cy="36"
-                r={radius}
-                fill="none"
-                stroke={attention ? "var(--state-warning)" : "var(--series-accent)"}
-                strokeWidth="6"
-                strokeLinecap="round"
-                strokeDasharray={`${dash} ${circumference - dash}`}
-                className={cn(!reducedMotion && "transition-[stroke-dasharray] duration-200")}
-              />
-            )}
-          </svg>
-          <span
-            className={cn(
-              "num absolute inset-0 grid place-items-center text-sm font-semibold",
-              state === "error" && "text-negative",
-              (state === "empty" || value == null) && "text-muted-foreground",
-            )}
-          >
-            {state === "error" ? "!" : value == null ? "—" : `${Math.round(value * 100)}%`}
-          </span>
-        </div>
-        <div className="min-w-0 flex-1 text-sm">
-          {state === "empty" ? (
-            <p className="text-xs text-muted-foreground">尚未接入数据来源</p>
-          ) : state === "error" ? (
-            <p className="text-xs text-negative">来源状态读取失败</p>
-          ) : (
-            <div className="flex flex-col gap-0.5">
-              <p className="num font-medium">{coverage.covered_days} 个业务日已覆盖</p>
-              <p className="num text-xs text-muted-foreground">
-                来源：{okSourceCount}/{coverage.sources.length} 正常
-                {laggingCount > 0 ? <span className="text-warning"> · {laggingCount} 滞后</span> : ""}
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
-    </section>
-  );
-}
-
 /** 跨年的待处理项写全日期：截至 2026-11 时「12-01」会被读成下个月，必须带年份才不误导。 */
 function railDate(date: string, asOfDate: string): string {
   return asOfDate.length >= 4 && date.slice(0, 4) !== asOfDate.slice(0, 4) ? date.slice(0, 10) : mmdd(date);
@@ -961,12 +988,14 @@ function PendingQueuePanel({
   statusFor,
   state,
   asOf,
+  selectedEntryId = null,
   onSelect,
 }: {
   pending: ReviewPayload | null;
   statusFor: (id: string) => string | undefined;
   state: TodayState;
   asOf?: string;
+  selectedEntryId?: string | null;
   onSelect: (row: EntryRow) => void;
 }) {
   const empty = pending == null || pending.cleared || pending.items.length === 0;
@@ -1000,8 +1029,8 @@ function PendingQueuePanel({
         <p className="py-2 text-xs text-muted-foreground">导入账单后，需核对的记录会出现在这里。</p>
       ) : empty ? (
         <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
-          <Check className="size-4" aria-hidden />
-          今日无待处理事项
+          <Check className="size-4 text-positive" aria-hidden />
+          全部已核对
         </div>
       ) : (
         <>
@@ -1018,18 +1047,25 @@ function PendingQueuePanel({
               </p>
             )}
           <div className="divide-y divide-border">
-          {pending.items.slice(0, 5).map((item) => (
+          {pending.items.slice(0, 5).map((item) => {
+            const isSelected = selectedEntryId === item.entry_id;
+            return (
             <button
               type="button"
               key={item.entry_id}
               data-testid="today-entry-row"
               data-ghost-key={item.entry_id}
+              data-selected={isSelected ? "true" : undefined}
+              aria-current={isSelected ? "true" : undefined}
               onClick={() => onSelect(item)}
-              className="today-entry-row ys-receipt flex min-h-11 w-full items-center gap-2.5 px-1.5 py-1.5 text-left"
+              className={cn(
+                "today-entry-row ys-receipt flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-all",
+                isSelected && "ys-selected-row",
+              )}
             >
               <BrandIcon merchant={item.merchant_name} categoryId={item.category_id} size="sm" />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm">{item.merchant_name ?? "未知商户"}</p>
+                <p className={cn("truncate text-sm", isSelected && "font-semibold text-primary")}>{item.merchant_name ?? "未知商户"}</p>
                 <p className="num text-xs text-muted-foreground">{railDate(item.business_date, asOfDate)}</p>
               </div>
               {/* 与「最近账目」同序：状态在前、金额贴右缘，两列金额共用一条右对齐线 */}
@@ -1042,7 +1078,8 @@ function PendingQueuePanel({
                 className="min-w-20 text-sm tabular-nums"
               />
             </button>
-          ))}
+          );
+          })}
           </div>
         </>
       )}
@@ -1054,19 +1091,18 @@ function PendingQueuePanel({
 function RecentEntries({
   rows,
   state,
+  selectedEntryId = null,
   onSelect,
 }: {
   rows: EntryRow[];
   state: TodayState;
+  selectedEntryId?: string | null;
   onSelect: (row: EntryRow) => void;
 }) {
   return (
     <section id="today-recent" className="scroll-mt-28 pt-4 max-md:scroll-mt-24" data-testid="today-recent">
       <div className="mb-2.5 flex items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-semibold">最近账目</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">最多 8 笔 · 点按查看详情</p>
-        </div>
+        <h2 className="text-base font-semibold">最近账目</h2>
         <a
           href="#/ledger"
           data-testid="today-recent-all"
@@ -1087,17 +1123,24 @@ function RecentEntries({
         />
       ) : (
         <div className="divide-y divide-border">
-          {rows.slice(0, 8).map((row) => (
+          {rows.slice(0, 8).map((row) => {
+            const isSelected = selectedEntryId === row.entry_id;
+            return (
             <button
               type="button"
               key={row.entry_id}
               data-testid="today-entry-row"
+              data-selected={isSelected ? "true" : undefined}
+              aria-current={isSelected ? "true" : undefined}
               onClick={() => onSelect(row)}
-              className="today-entry-row flex min-h-11 w-full items-center gap-2.5 px-1.5 py-2 text-left"
+              className={cn(
+                "today-entry-row flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-all",
+                isSelected && "ys-selected-row",
+              )}
             >
               <BrandIcon merchant={row.merchant_name} categoryId={row.category_id} size="sm" />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{row.merchant_name ?? "未知商户"}</p>
+                <p className={cn("truncate text-sm font-medium", isSelected && "text-primary font-semibold")}>{row.merchant_name ?? "未知商户"}</p>
                 <p className="num truncate text-xs text-muted-foreground">
                   {row.category_name} · {mmdd(row.business_date)} {timeHM(row.occurred_at)}
                 </p>
@@ -1116,7 +1159,8 @@ function RecentEntries({
                 className="min-w-20 text-sm font-medium tabular-nums"
               />
             </button>
-          ))}
+          );
+          })}
         </div>
       )}
     </section>
@@ -1209,7 +1253,6 @@ export default function TodayPage() {
   const state = stateFrom(screen, today.error);
   const isCurrencyMixed = isTodayCurrencyMixed(screen, today.error);
   const asOf = screen?.as_of;
-  const missingRanges = screen?.coverage.missing_ranges ?? [];
   const error = screen?.error?.message ?? today.error?.message ?? null;
   const coverage = screen?.coverage ?? { covered_days: 0, missing_ranges: [], sources: [] };
 
@@ -1239,7 +1282,6 @@ export default function TodayPage() {
       alive = false;
     };
   }, [isCurrencyMixed, version, fxReloadTick]);
-  const reducedMotion = usePrefersReducedMotion();
   const day = detail?.date;
   const readKey = (input: unknown) => JSON.stringify([info?.dataset, version, asOf, fxReloadTick, input]);
   const dayPage = useLedgerRead(day ? readKey(day) : null,
@@ -1285,13 +1327,17 @@ export default function TodayPage() {
     pendingCount: data?.pending.count ?? 0,
   });
   const todayYmd = asOf?.slice(0, 10) ?? "";
-  const hasFullGap = (data?.daily ?? []).some((p) => p.state === "unavailable");
-  const hasPartialLag = coverage.sources.some((s) => s.coverage_end != null && todayYmd.length > 0 && s.coverage_end < todayYmd);
+  const coverageSummary = useMemo(
+    () => summarizeCoverage({ coverage, asOf, daily: data?.daily }),
+    [coverage, asOf, data?.daily],
+  );
+  const hasFullGap = coverageSummary.month.gaps > 0;
+  const hasPartialLag = coverageSummary.lagging.length > 0;
   const dailySubtitle = hasFullGap
-    ? "本月已确认按日分布 · 全来源缺口用斜线标示，不补 0 · 点击具体日期查流水"
+    ? "按日统计 · 斜线表示未覆盖日，点按查明细"
     : hasPartialLag
-      ? "本月已确认按日分布 · 部分来源滞后日用弱琥珀标示（其余来源已覆盖）· 点击具体日期查流水"
-      : "本月已确认按日分布 · 点击具体日期查流水";
+      ? "按日统计 · 琥珀斜线表示部分来源待同步"
+      : "按日统计 · 点按柱条查看当日明细";
 
   const observedDailyPoints = useMemo(
     () => (data?.daily ?? []).filter((p) => p.state === "observed" && p.amount_minor != null),
@@ -1353,25 +1399,30 @@ export default function TodayPage() {
   };
 
   const pendingCount = mergedData?.pending.count ?? 0;
-  const briefNotes = [
-    pendingCount > 0 && pendingCount + " 笔待确认账目等待核对（不计入统计）",
-    valuations.data && valuations.data + " 项资产估值已过期，建议盘点更新",
-    ...(screen?.warnings ?? []),
-  ].filter(Boolean).slice(0, 2);
-
-  const todayAnchors = useMemo<readonly PageAnchorItem[]>(
-    () =>
-      !today.loading && !onboarding.visible
-        ? [
-            { id: "today-overview", label: "今日总览", icon: Wallet },
-            { id: "today-trend", label: "消费趋势", icon: TrendingUp },
-            { id: "today-todo", label: "分类与待办", icon: ListChecks },
-            { id: "today-recent", label: "最近流水", icon: Clock3 },
-          ]
-        : [],
-    [today.loading, onboarding.visible],
-  );
-  usePageAnchors(todayAnchors, "today");
+  const noticeTitle =
+    pendingCount > 0
+      ? `有 ${pendingCount} 笔账目待核对`
+      : valuations.data
+        ? `${valuations.data} 项资产估值待更新`
+        : coverageSummary.headline;
+  const noticePoints = useMemo(() => {
+    const out: string[] = [];
+    if (pendingCount > 0 && valuations.data) out.push(`${valuations.data} 项估值待更新`);
+    if (coverageSummary.lagging.length > 0) {
+      for (const g of coverageSummary.lagging.slice(0, 2)) {
+        out.push(g.until ? `${g.name}至 ${mmdd(g.until)}` : `${g.name}待同步`);
+      }
+    } else if (coverageSummary.month.gaps > 0) {
+      for (const span of coverageSummary.currentGaps.slice(0, 2)) {
+        out.push(`${spanLabel(span)} 未覆盖`);
+      }
+    }
+    return out;
+  }, [pendingCount, valuations.data, coverageSummary]);
+  const hasActionableNotice =
+    pendingCount > 0 || Boolean(valuations.data) || coverageSummary.lagging.length > 0 || coverageSummary.month.gaps > 0;
+  const showTopNotice = !onboarding.visible && state !== "error" && state !== "empty" && hasActionableNotice;
+  const noticeTone = pendingCount > 0 || coverageSummary.lagging.length > 0 || coverageSummary.month.gaps > 0 ? "warning" : "info";
 
   if (today.loading && !today.data) {
     return (
@@ -1395,22 +1446,32 @@ export default function TodayPage() {
         sessionStorage.setItem("yunshu.openBudget", "1");
         location.hash = "/categories";
       }} />}
-      {!onboarding.visible && state !== "error" && state !== "empty" && briefNotes.length > 0 && (
-        <div
-          data-testid="today-personal-brief-strip"
-          className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/25 px-3.5 py-2 text-xs text-muted-foreground"
-        >
-          <span className="min-w-0 flex-1 leading-relaxed">{briefNotes.join(" · ")}</span>
-          {pendingCount > 0 && (
-            <a
-              href="#/ledger"
-              className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              去待确认核对
-              <ChevronRight className="size-3" aria-hidden="true" />
-            </a>
-          )}
-        </div>
+      {showTopNotice && (
+        <Notice
+          tone={noticeTone}
+          title={noticeTitle}
+          points={noticePoints}
+          testId="today-personal-brief-strip"
+          action={
+            pendingCount > 0 ? (
+              <a
+                href="#/ledger"
+                className="inline-flex min-h-7 shrink-0 items-center gap-0.5 rounded-sm px-1.5 text-xs font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                去核对
+                <ChevronRight className="size-3" aria-hidden="true" />
+              </a>
+            ) : (
+              <a
+                href="#/settings?section=accounts"
+                className="inline-flex min-h-7 shrink-0 items-center gap-0.5 rounded-sm px-1.5 text-xs font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                看来源
+                <ChevronRight className="size-3" aria-hidden="true" />
+              </a>
+            )
+          }
+        />
       )}
       {createFeedback && (
         <div
@@ -1470,7 +1531,7 @@ export default function TodayPage() {
       <div className="today-split grid min-w-0 grid-cols-1 min-[900px]:grid-cols-[64fr_36fr] min-[1680px]:grid-cols-[68fr_32fr]">
         <div className="today-main min-w-0">
           <div id="today-overview" className="scroll-mt-28 max-md:scroll-mt-24">
-            <KpiStrip data={mergedData} state={state} asOf={asOf} missingRanges={missingRanges} coverage={coverage} />
+            <KpiStrip data={mergedData} state={state} asOf={asOf} coverage={coverage} coverageSummary={coverageSummary} />
           </div>
           <section
             id="today-trend"
@@ -1488,7 +1549,7 @@ export default function TodayPage() {
               points={data?.daily ?? []}
               today={todayYmd}
               state={state}
-              coverage={coverage}
+              coverageSummary={coverageSummary}
               onSelectDate={openDayDetail}
             />
           </section>
@@ -1497,13 +1558,18 @@ export default function TodayPage() {
             horizonDays={cashflowHorizon}
             onChangeHorizon={setCashflowHorizon}
           />
-          <RecentEntries rows={recentRows} state={state} onSelect={openEntryDetail} />
+          <RecentEntries rows={recentRows} state={state} selectedEntryId={inspectTarget?.entry_id ?? null} onSelect={openEntryDetail} />
         </div>
         {/* 分栏内边距与竖向发丝线由 .today-main / .today-side（style.css，非 layer）统一给出，此处不再叠同名工具类 */}
         <aside id="today-todo" className="today-side !gap-0 min-w-0 scroll-mt-28 divide-y divide-border max-md:scroll-mt-24">
-          <RightRailSummary state={state} coverage={coverage} asOf={asOf} />
-          <CoverageRing coverage={coverage} state={state} asOf={asOf} missingRanges={missingRanges} reducedMotion={reducedMotion} />
-          <PendingQueuePanel key={info?.dataset} pending={mergedData?.pending ?? null} statusFor={receiptStatus} state={state} asOf={asOf} onSelect={openEntryDetail} />
+          <TodayLedgerCalendarCard
+            state={state}
+            summary={coverageSummary}
+            points={data?.daily ?? []}
+            today={todayYmd}
+            onSelectDate={openDayDetail}
+          />
+          <PendingQueuePanel key={info?.dataset} pending={mergedData?.pending ?? null} statusFor={receiptStatus} state={state} asOf={asOf} selectedEntryId={inspectTarget?.entry_id ?? null} onSelect={openEntryDetail} />
         </aside>
       </div>
       {history.error && <Button variant="outline" onClick={history.reload}>读取账本失败 · 重试</Button>}
@@ -1555,6 +1621,7 @@ export default function TodayPage() {
       <ChartDetailSheet
         open={detail != null}
         onClose={() => setDetail(null)}
+        headerLeading={<YunshuIcon icon={CalendarDays} tone="accent" size="lg" decorative />}
         title={detail?.title ?? ""}
         subtitle={dayPage.data && detail ? (dayRows.length ? dayRows.length + " 笔记录 · " : "") + (detail.isGapDay ? "部分来源未覆盖" : "来源覆盖完整") : undefined}
         evidence={detail?.evidence}

@@ -5,17 +5,20 @@ import {
   Code2,
   Copy,
   Database,
+  Globe,
+  Laptop,
   ShieldCheck,
   Terminal,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { SpatialCard, SpatialSegmentedControl } from "@/components/yunshu/spatial";
+import { Panel, SubNav, type SubNavOption } from "@/components/yunshu/kit";
 import { cn } from "@/lib/utils";
 
 export type AgentWorkflowId = "claude" | "codex" | "feishu-deepseek" | "cli-sqlite";
 export type AgentTemplatePlatform = "macos" | "linux" | "windows";
+export type AgentTransportMode = "local" | "remote";
 
 export const DEFAULT_AGENT_DB_PATH_MACOS = "~/Library/Application Support/Yunshu/yunshu.db";
 export const DEFAULT_MCP_BINARY_PATH_MACOS = "/usr/local/bin/yunshu-mcp";
@@ -67,6 +70,7 @@ export interface AgentWorkflowTemplatesOptions {
   platform?: AgentTemplatePlatform;
   dbPath?: string;
   mcpBinaryPath?: string;
+  hubUrl?: string;
 }
 
 const platformPaths = {
@@ -210,14 +214,149 @@ export function buildAgentWorkflowTemplates(
   ];
 }
 
+export function buildRemoteWorkflowTemplates(
+  opts: AgentWorkflowTemplatesOptions = {},
+): readonly AgentWorkflowTemplate[] {
+  const platform = opts.platform ?? "macos";
+  const defaults = platformPaths[platform];
+  const isWindows = platform === "windows";
+  const cli = isWindows ? "yunshu-cli.exe" : "yunshu";
+  const origin =
+    (opts.hubUrl || "").trim().replace(/\/+$/, "") || "https://your-yunshu-hub:8787";
+  const mcpUrl = `${origin}/v1/mcp`;
+  const key = "<填写云枢签发的 ys_mcp_... 密钥>";
+
+  const claudeRemoteJson = JSON.stringify(
+    {
+      mcpServers: {
+        yunshu: {
+          type: "http",
+          url: mcpUrl,
+          headers: {
+            Authorization: `Bearer ${key}`,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  const codexRemoteSnippet = [
+    "# 远程 Streamable HTTP MCP 注册（无需本机 SQLite）",
+    isWindows
+      ? `$env:YUNSHU_AGENT_KEY = "${key}"`
+      : `export YUNSHU_AGENT_KEY="${key}"`,
+    `codex mcp add yunshu --url ${JSON.stringify(mcpUrl)} --bearer-token-env-var YUNSHU_AGENT_KEY`,
+    "",
+    isWindows ? "# %USERPROFILE%\\.codex\\config.toml" : "# ~/.codex/config.toml",
+    "[mcp_servers.yunshu]",
+    `url = ${JSON.stringify(mcpUrl)}`,
+    'bearer_token_env_var = "YUNSHU_AGENT_KEY"',
+  ].join("\n");
+
+  const dshRemoteSnippet = [
+    `# 飞书 + DeepSeek (dsh) 远程接入 · ${defaults.label}`,
+    "# 方式一：已信任设备免密登录远程中枢（不落盘主密码）",
+    `${cli} login --hub ${JSON.stringify(origin)}`,
+    `${cli} ledger add --hub ${JSON.stringify(origin)} --amount 38.50 --merchant "星巴克" --dry-run`,
+    "",
+    "# 方式二：使用 yst_ 收件令牌直接推送待确认草稿",
+    `curl -sS -X POST ${JSON.stringify(`${origin}/v1/ingress/capture`)} \\`,
+    '  -H "Authorization: Bearer <填写 yst_... 收件令牌>" \\',
+    '  -H "Content-Type: application/json" \\',
+    '  -d \'{"idempotency_key":"dsh-001","source":"feishu","text":"星巴克 38.50"}\'',
+  ].join("\n");
+
+  const cliRemoteSnippet = [
+    "# 远程 CLI 登录与多 Hub 上下文切换（零本地 SQLite）",
+    `${cli} login --hub ${JSON.stringify(origin)}`,
+    `${cli} whoami --json`,
+    `${cli} today --hub ${JSON.stringify(origin)}`,
+    "",
+    "# 启动远端值守 Worker 节点（认领异步财务巡检任务）",
+    `${cli} agent worker --hub ${JSON.stringify(origin)}`,
+  ].join("\n");
+
+  return [
+    {
+      id: "claude",
+      platform,
+      tabLabel: "Claude MCP",
+      title: "Claude Desktop / Cursor / Claude Code (Streamable HTTP)",
+      subtitle: `通过远程 Streamable HTTP 端点 ${mcpUrl} 接入，C 级操作自动进入纸质审批笺叠。`,
+      badge: "Streamable HTTP",
+      icon: Bot,
+      languageLabel: "JSON",
+      snippet: claudeRemoteJson,
+      highlights: [
+        "零正缓存动态鉴权，Kill Switch 立即生效",
+        "支持远端 R/D 执行与 C 级异步落印审批",
+      ],
+    },
+    {
+      id: "codex",
+      platform,
+      tabLabel: "Codex CLI",
+      title: "Codex CLI (Streamable HTTP /v1/mcp)",
+      subtitle: "通过 HTTPS + Bearer Token 直连远程云枢中枢，无需同步本地账本文件。",
+      badge: "Remote MCP",
+      icon: Code2,
+      languageLabel: isWindows ? "PowerShell / TOML" : "Shell / TOML",
+      snippet: codexRemoteSnippet,
+      highlights: [
+        "令牌仅经环境变量注入，不写入明文配置文件",
+        "自动受安全哨兵网段与每日配额保护",
+      ],
+    },
+    {
+      id: "feishu-deepseek",
+      platform,
+      tabLabel: "飞书 + DeepSeek",
+      title: "飞书 + DeepSeek (DSH 远程接入)",
+      subtitle: "通过远程 CLI 或 yst_ 多源收件入口提交待确认草稿并实时推送 SSE。",
+      badge: "Remote Ingress",
+      icon: Workflow,
+      languageLabel: isWindows ? "PowerShell" : "Shell / cURL",
+      snippet: dshRemoteSnippet,
+      highlights: [
+        "默认写入待审草稿并携带 source_channel 溯源",
+        "支持 idempotency_key 幂等防重",
+      ],
+    },
+    {
+      id: "cli-sqlite",
+      platform,
+      tabLabel: "远程 CLI",
+      title: "远程 yunshu CLI 与值守 Worker",
+      subtitle: "无头终端通过 6 位印码登录中枢，零本地数据库执行查询或认领值守日程。",
+      badge: "Remote CLI",
+      icon: Database,
+      languageLabel: isWindows ? "PowerShell" : "Shell",
+      snippet: cliRemoteSnippet,
+      highlights: [
+        "凭据托管于系统钥匙串，支持多 Hub 上下文切换",
+        "C 级命令传 --wait 实时等待已信任设备落印",
+      ],
+    },
+  ];
+}
+
 export interface AgentWorkflowTemplatesCardProps {
   dbPath?: string;
   mcpBinaryPath?: string;
+  hubUrl?: string;
+  defaultTransport?: AgentTransportMode;
   defaultWorkflow?: AgentWorkflowId;
   defaultPlatform?: AgentTemplatePlatform;
   onCopy?: (template: AgentWorkflowTemplate) => void;
   className?: string;
 }
+
+const TRANSPORT_OPTIONS: readonly SubNavOption<AgentTransportMode>[] = [
+  { value: "local", label: "本机 Stdio", icon: Laptop, testId: "agent-workflow-transport-local" },
+  { value: "remote", label: "远程 Streamable HTTP", icon: Globe, testId: "agent-workflow-transport-remote" },
+] as const;
 
 const PLATFORM_OPTIONS: readonly { id: AgentTemplatePlatform; label: string }[] = [
   { id: "macos", label: "macOS" },
@@ -228,11 +367,14 @@ const PLATFORM_OPTIONS: readonly { id: AgentTemplatePlatform; label: string }[] 
 export function AgentWorkflowTemplatesCard({
   dbPath,
   mcpBinaryPath,
+  hubUrl,
+  defaultTransport = "local",
   defaultWorkflow = "claude",
   defaultPlatform,
   onCopy,
   className,
 }: AgentWorkflowTemplatesCardProps) {
+  const [transport, setTransport] = useState<AgentTransportMode>(defaultTransport);
   const [platform, setPlatform] = useState<AgentTemplatePlatform>(
     () => defaultPlatform ?? detectAgentTemplatePlatform(),
   );
@@ -241,8 +383,11 @@ export function AgentWorkflowTemplatesCard({
   const timerRef = useRef<number | null>(null);
 
   const templates = useMemo(
-    () => buildAgentWorkflowTemplates({ platform, dbPath, mcpBinaryPath }),
-    [platform, dbPath, mcpBinaryPath],
+    () =>
+      transport === "remote"
+        ? buildRemoteWorkflowTemplates({ platform, hubUrl })
+        : buildAgentWorkflowTemplates({ platform, dbPath, mcpBinaryPath }),
+    [transport, platform, dbPath, mcpBinaryPath, hubUrl],
   );
   const active = templates.find((t) => t.id === activeId) ?? templates[0]!;
 
@@ -279,9 +424,10 @@ export function AgentWorkflowTemplatesCard({
   const isCopied = copiedId === active.id;
 
   return (
-    <SpatialCard
+    <Panel
       padding="default"
       data-testid="agent-workflow-templates-card"
+      data-transport={transport}
       className={cn("flex min-w-0 flex-col gap-4", className)}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -295,52 +441,65 @@ export function AgentWorkflowTemplatesCard({
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-foreground">连接与命令示例</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              选择操作系统与客户端，复制配置并填写本机路径和密钥。
+              切换本机 Stdio 或远程 Streamable HTTP（/v1/mcp），一键复制客户端配置。
             </p>
           </div>
         </div>
 
-        <div className="flex max-w-full flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label="切换配置模板操作系统"
-            data-testid="agent-workflow-platform-toggle"
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-border-hairline bg-muted/60 p-0.5"
-          >
-            {PLATFORM_OPTIONS.map((opt) => {
-              const selected = platform === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-pressed={selected}
-                  data-active={selected ? "true" : "false"}
-                  data-testid={`agent-workflow-platform-${opt.id}`}
-                  onClick={() => handleSelectPlatform(opt.id)}
-                  className={cn(
-                    "min-h-7 cursor-pointer rounded-md px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                    selected
-                      ? "bg-card text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
+        <SubNav
+          ariaLabel="切换本机与远程接入协议"
+          size="sm"
+          testId="agent-workflow-transport-toggle"
+          value={transport}
+          onChange={(next) => {
+            setTransport(next);
+            setCopiedId(null);
+          }}
+          options={TRANSPORT_OPTIONS}
+        />
+      </div>
 
-          <SpatialSegmentedControl
-            ariaLabel="选择 Agent 接入模板"
-            data-testid="agent-workflow-tabs"
-            value={activeId}
-            onChange={setActiveId}
-            options={templates.map((t) => ({
-              value: t.id,
-              label: t.tabLabel,
-              icon: t.icon,
-            }))}
-          />
+      <div className="flex max-w-full flex-wrap items-center justify-between gap-2">
+        <SubNav
+          ariaLabel="选择 Agent 接入模板"
+          size="sm"
+          testId="agent-workflow-tabs"
+          value={activeId}
+          onChange={setActiveId}
+          options={templates.map((t) => ({
+            value: t.id,
+            label: t.tabLabel,
+            icon: t.icon,
+          }))}
+        />
+
+        <div
+          role="group"
+          aria-label="切换配置模板操作系统"
+          data-testid="agent-workflow-platform-toggle"
+          className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-border-hairline bg-muted/60 p-0.5"
+        >
+          {PLATFORM_OPTIONS.map((opt) => {
+            const selected = platform === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={selected}
+                data-active={selected ? "true" : "false"}
+                data-testid={`agent-workflow-platform-${opt.id}`}
+                onClick={() => handleSelectPlatform(opt.id)}
+                className={cn(
+                  "min-h-7 cursor-pointer rounded-md px-2.5 text-2xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  selected
+                    ? "bg-card text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -362,7 +521,7 @@ export function AgentWorkflowTemplatesCard({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-semibold text-foreground">{active.title}</h3>
-                <span className="rounded-full border border-border-hairline bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                <span className="rounded-full border border-border-hairline bg-card px-2 py-0.5 text-2xs font-medium text-muted-foreground">
                   {active.badge}
                 </span>
               </div>
@@ -393,7 +552,7 @@ export function AgentWorkflowTemplatesCard({
         </div>
 
         <div className="min-w-0 overflow-hidden rounded-xl border border-border-hairline bg-card">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline bg-muted/35 px-3 py-1.5 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline bg-muted/35 px-3 py-1.5 text-2xs text-muted-foreground">
             <span className="font-mono font-medium">{active.languageLabel}</span>
             <span>
               {platformPaths[platform].label}
@@ -407,7 +566,7 @@ export function AgentWorkflowTemplatesCard({
           </pre>
         </div>
 
-        <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-muted-foreground">
+        <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-2xs text-muted-foreground">
           {active.highlights.map((item) => (
             <li key={item} className="inline-flex items-center gap-1.5">
               <ShieldCheck className="size-3.5 shrink-0 text-positive" strokeWidth={1.8} aria-hidden="true" />
@@ -416,6 +575,6 @@ export function AgentWorkflowTemplatesCard({
           ))}
         </ul>
       </div>
-    </SpatialCard>
+    </Panel>
   );
 }

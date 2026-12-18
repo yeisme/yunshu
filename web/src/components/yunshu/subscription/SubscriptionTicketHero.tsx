@@ -1,6 +1,7 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Maximize2 } from "lucide-react";
 import { AnimatedAmount } from "@/components/yunshu/motion";
+import { AmbientGlow, type AmbientGlowHandle } from "@/components/yunshu/objects/AmbientGlow";
 import { resolveBrandCardTheme, type BrandCardTheme } from "@/lib/brand-cards";
 import type { CoverageResult, DeckTicket, MonthSplit } from "@/lib/derive/subscription-deck";
 import type { Subscription } from "@/lib/derive/subscriptions";
@@ -102,7 +103,7 @@ export function SameDayTicketChips({
               style={{ backgroundColor: itemTheme?.surfaceColor ?? "var(--primary)" }}
             />
             <span className="max-w-36 truncate">{item.merchant_name}</span>
-            <span className="num shrink-0 text-[11px] text-muted-foreground">
+            <span className="num shrink-0 text-2xs text-muted-foreground">
               {sameDayChipAmount(item, masked)}
             </span>
           </button>
@@ -203,10 +204,8 @@ export function SubscriptionTicketHero({
   onEdit?: (id: string) => void;
   onPause?: (id: string) => void;
 }) {
-  const glowStopRef = useRef<SVGStopElement>(null);
-  const glowMidStopRef = useRef<SVGStopElement>(null);
+  const glowRef = useRef<AmbientGlowHandle>(null);
   const fullscreenTriggerRef = useRef<HTMLButtonElement>(null);
-  const glowId = useId();
   const [key, setKey] = useState<string | null>(null);
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const selected = Math.max(
@@ -236,13 +235,10 @@ export function SubscriptionTicketHero({
 
   useLayoutEffect(() => {
     const unsubscribe = channel.subscribe(({ index }) => {
-      if (!themes.length || !glowStopRef.current) return;
+      if (!themes.length) return;
       const pos = clamp(Math.round(index), 0, themes.length - 1);
       const t = themes[pos];
-      if (t) {
-        glowStopRef.current.setAttribute("stop-color", t.surfaceColor);
-        glowMidStopRef.current?.setAttribute("stop-color", t.surfaceColor);
-      }
+      if (t) glowRef.current?.setColor(t.surfaceColor);
     });
     if (channel.get().settled) {
       channel.index(selected, true);
@@ -265,32 +261,7 @@ export function SubscriptionTicketHero({
       data-testid="subs-ticket-hero"
     >
       {/* 克制柔光径向环境晕：让高饱和品牌色卡成为视觉主角，取代厚重深蓝纯色幕布 */}
-      <svg
-        aria-hidden="true"
-        data-testid="subs-ambient-glow"
-        viewBox="0 0 800 480"
-        preserveAspectRatio="none"
-        className="pointer-events-none absolute inset-0 -z-10 size-full"
-      >
-        <defs>
-          <radialGradient id={glowId} cx="50%" cy="36%" r="58%">
-            <stop
-              ref={glowStopRef}
-              offset="0%"
-              stopColor={activeTheme?.surfaceColor ?? "var(--primary)"}
-              stopOpacity={0.14}
-            />
-            <stop
-              ref={glowMidStopRef}
-              offset="52%"
-              stopColor={activeTheme?.surfaceColor ?? "var(--primary)"}
-              stopOpacity={0.04}
-            />
-            <stop offset="100%" stopColor="var(--card)" stopOpacity={0} />
-          </radialGradient>
-        </defs>
-        <rect x={0} y={0} width={800} height={480} fill={`url(#${glowId})`} />
-      </svg>
+      <AmbientGlow ref={glowRef} color={activeTheme?.surfaceColor} testId="subs-ambient-glow" />
 
       <h2 className="sr-only">订阅票根 · 未来 30 天预计扣费</h2>
       {ticket ? (
@@ -306,7 +277,7 @@ export function SubscriptionTicketHero({
               {sameDayTickets.length > 1 && sameDaySummary && (
                 <span
                   data-testid="subs-same-day-summary"
-                  className="num inline-flex min-h-7 max-w-full items-center rounded-full border border-primary/25 bg-primary/10 px-2.5 text-[11px] font-medium text-primary"
+                  className="num inline-flex min-h-7 max-w-full items-center rounded-full border border-primary/25 bg-primary/10 px-2.5 text-2xs font-medium text-primary"
                 >
                   {sameDaySummary}
                 </span>
@@ -314,7 +285,7 @@ export function SubscriptionTicketHero({
               {tickets.length > 1 && (
                 <span
                   data-testid="subs-deck-counter"
-                  className="num inline-flex min-h-7 items-center rounded-full border border-border-hairline bg-muted/45 px-2.5 text-[11px] font-medium text-muted-foreground"
+                  className="num inline-flex min-h-7 items-center rounded-full border border-border-hairline bg-muted/45 px-2.5 text-2xs font-medium text-muted-foreground"
                 >
                   {selected + 1} / {tickets.length}
                 </span>
@@ -402,7 +373,7 @@ export function SubscriptionTicketHero({
           {allMonthSettled && (
             <span
               data-testid="subs-month-settled-pill"
-              className="inline-flex items-center rounded-full border border-positive/25 bg-positive-bg px-2 py-0.5 text-[11px] font-medium text-positive"
+              className="inline-flex items-center rounded-full border border-positive/25 bg-positive-bg px-2 py-0.5 text-2xs font-medium text-positive"
             >
               本月待扣已结清
             </span>

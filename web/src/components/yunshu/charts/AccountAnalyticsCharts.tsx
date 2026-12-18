@@ -219,7 +219,7 @@ export function AccountAnalyticsCharts({
               <Badge
                 variant="outline"
                 data-testid="account-analytics-unsettled-total"
-                className="num h-5 gap-1 border-warning/40 bg-warning-bg px-1.5 text-[11px] font-normal text-warning"
+                className="num h-5 gap-1 border-warning/40 bg-warning-bg px-1.5 text-2xs font-normal text-warning"
               >
                 <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
                 {analytics.totalUnsettledForeignCount} 笔外币待结算
@@ -283,7 +283,7 @@ export function AccountAnalyticsCharts({
                           {accountTypeLabel(acct.account_type)}
                         </span>
                         {acct.currency !== "CNY" && (
-                          <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px] font-normal">
+                          <Badge variant="outline" className="h-5 px-1.5 font-mono text-2xs font-normal">
                             {acct.currency}
                           </Badge>
                         )}
@@ -291,7 +291,7 @@ export function AccountAnalyticsCharts({
                           <Badge
                             variant="outline"
                             data-testid={`account-unsettled-badge-${acct.account_id}`}
-                            className="num h-5 gap-1 border-warning/40 bg-warning-bg px-1.5 text-[11px] font-normal text-warning"
+                            className="num h-5 gap-1 border-warning/40 bg-warning-bg px-1.5 text-2xs font-normal text-warning"
                           >
                             <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
                             {acct.unsettledForeignCount} 笔外币未结算
@@ -305,7 +305,7 @@ export function AccountAnalyticsCharts({
                             {money(acct.settledCnyMinor, "CNY")}
                           </span>
                           <span className="num text-xs text-muted-foreground">{shareText}</span>
-                          <span className="num hidden text-[11px] text-muted-foreground sm:inline">
+                          <span className="num hidden text-2xs text-muted-foreground sm:inline">
                             · {acct.entryCount} 笔
                           </span>
                         </div>
@@ -359,7 +359,7 @@ export function AccountAnalyticsCharts({
                 data-testid="account-trend-active-readout"
                 className="flex flex-col items-end rounded-md border border-border bg-background/80 px-2.5 py-1 text-right"
               >
-                <span className="num text-[11px] text-muted-foreground">{activeMonthPoint.month}</span>
+                <span className="num text-2xs text-muted-foreground">{activeMonthPoint.month}</span>
                 <span className="num text-xs font-semibold text-foreground">
                   {money(activeMonthTotalMinor, "CNY")}
                 </span>
@@ -438,7 +438,7 @@ export function AccountAnalyticsCharts({
           <div className="flex items-stretch gap-2">
             {/* Y 轴整数分刻度 */}
             <div
-              className="num flex w-12 shrink-0 flex-col justify-between pb-6 text-right text-[11px] text-muted-foreground"
+              className="num flex w-12 shrink-0 flex-col justify-between pb-6 text-right text-2xs text-muted-foreground"
               aria-hidden="true"
             >
               <span>{formatChartMoneyAxis(yAxis.maxMinor)}</span>
@@ -604,7 +604,7 @@ export function AccountAnalyticsCharts({
                       </div>
                       <span
                         className={cn(
-                          "num mt-1 h-5 text-[11px] leading-5 whitespace-nowrap",
+                          "num mt-1 h-5 text-2xs leading-5 whitespace-nowrap",
                           isActive ? "font-semibold text-foreground" : "text-muted-foreground",
                         )}
                       >

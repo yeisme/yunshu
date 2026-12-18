@@ -417,7 +417,7 @@ export function EntrySettlementDialog({
                     <label htmlFor={cnyId} className="text-xs font-medium text-foreground">
                       实付人民币（元）<span className="text-negative" aria-hidden="true"> *</span>
                     </label>
-                    <span className="num text-[11px] text-muted-foreground" data-testid="settlement-dialog-implied-rate">
+                    <span className="num text-2xs text-muted-foreground" data-testid="settlement-dialog-implied-rate">
                       {impliedRateLabel
                         ? `隐含汇率：1 ${entryCurrency} ≈ ${impliedRateLabel} CNY`
                         : "填写后自动反推有效汇率"}
@@ -541,7 +541,7 @@ export function EntrySettlementDialog({
                           )}
                         </span>
                       </span>
-                      <span className="num text-[11px] text-muted-foreground">
+                      <span className="num text-2xs text-muted-foreground">
                         {dateRateResult.snapshot.rate_ref}
                       </span>
                     </div>

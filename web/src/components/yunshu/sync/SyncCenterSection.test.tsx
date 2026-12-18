@@ -2,15 +2,19 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
+  ActiveSessionsPasskeysPanel,
   coerceWidgetSnapshot,
   custodyLabel,
   detectClientDeviceDefaults,
   parseQuickAddDeepLink,
   platformBadgeLabel,
+  registerPasskey,
   resolveInitialSyncTab,
   svgToDataUri,
 } from "@/components/yunshu/sync/SyncCenterSection";
+import { encodeBase64Url } from "@/lib/remote-auth";
 import {
   entityTypeLabel,
   extractObjectRecord,
@@ -102,6 +106,7 @@ describe("SyncCenterSection helpers", () => {
       separate_e2ee: false,
       listen_addr: ":8787",
       urls: [],
+      url_candidates: [],
       device_count: 1,
       head_seq: 1,
       envelope_count: 1,
@@ -223,6 +228,7 @@ describe("SyncStatusPill compact label formatter", () => {
           separate_e2ee: false,
           listen_addr: ":8787",
           urls: [],
+          url_candidates: [],
           device_count: 2,
           head_seq: 10,
           envelope_count: 10,
@@ -265,5 +271,103 @@ describe("Sync UI static security & design contracts", () => {
     expect(centerSrc.includes("启动宿主机")).toBe(true);
     expect(centerSrc.includes("扫码配对")).toBe(true);
     expect(centerSrc.includes("配对并同步")).toBe(true);
+  });
+
+  test("ActiveSessionsPasskeysPanel renders sessions, revoke-others CTA, passkeys, and completes registerPasskey ceremony", async () => {
+    const html = renderToStaticMarkup(
+      <ActiveSessionsPasskeysPanel
+        disableAutoLoad
+        passkeySupportedOverride={true}
+        initialSessions={[
+          {
+            session_id: "ses_cur",
+            device_id: "dev_1",
+            device_name: "MacBook Pro · 当前",
+            platform: "darwin",
+            auth_method: "passkey",
+            network_zone: "lan",
+            client_ip: "192.168.1.20",
+            created_at: "2026-12-17T08:00:00Z",
+            current: true,
+          },
+          {
+            session_id: "ses_other",
+            device_id: "dev_2",
+            device_name: "iPad Safari",
+            platform: "ios-pwa",
+            auth_method: "device_approve",
+            network_zone: "tailscale",
+            client_ip: "100.64.0.9",
+            created_at: "2026-12-16T08:00:00Z",
+            current: false,
+          },
+        ]}
+        initialPasskeys={[
+          {
+            credential_id: "cred_touch_1",
+            label: "MacBook Touch ID",
+            transports: ["internal"],
+            created_at: "2026-12-10T08:00:00Z",
+          },
+        ]}
+      />,
+    );
+    expect(html.includes('data-testid="sync-sessions-passkeys-panel"')).toBe(true);
+    expect(html.includes("MacBook Pro · 当前")).toBe(true);
+    expect(html.includes("当前会话")).toBe(true);
+    expect(html.includes("iPad Safari")).toBe(true);
+    expect(html.includes("设备批准")).toBe(true);
+    expect(html.includes('data-testid="sync-revoke-other-sessions-btn"')).toBe(true);
+    expect(html.includes("MacBook Touch ID")).toBe(true);
+    expect(html.includes('data-testid="sync-register-passkey-btn"')).toBe(true);
+
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/v1/auth/passkey/register/begin")) {
+        return new Response(
+          JSON.stringify({
+            challenge_id: "reg_chg_1",
+            publicKey: {
+              challenge: encodeBase64Url(new Uint8Array([1, 2, 3, 4])),
+              rp: { name: "云枢", id: "hub.example.com" },
+              user: { id: encodeBase64Url(new Uint8Array([5, 6])), name: "owner", displayName: "Owner" },
+              pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/v1/auth/passkey/register/finish")) {
+        return new Response(
+          JSON.stringify({
+            credential_id: "cred_new_1",
+            label: "iPhone Face ID",
+            algorithm: "ES256",
+            created_at: "2026-12-17T10:00:00Z",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+
+    const fakeAttestation = {
+      id: "cred_new_1",
+      rawId: new Uint8Array([9, 9]).buffer,
+      type: "public-key",
+      response: {
+        attestationObject: new Uint8Array([1, 2]).buffer,
+        clientDataJSON: new Uint8Array([3, 4]).buffer,
+        getTransports: () => ["internal"],
+      },
+    } as unknown as PublicKeyCredential;
+
+    const created = await registerPasskey(
+      { baseUrl: "https://hub.example.com", fetchImpl },
+      "iPhone Face ID",
+      { create: async () => fakeAttestation },
+    );
+    expect(created.credential_id).toBe("cred_new_1");
+    expect(created.label).toBe("iPhone Face ID");
   });
 });

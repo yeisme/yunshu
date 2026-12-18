@@ -254,7 +254,7 @@ export function PersistedRulesWorkbench({
                 · {enabledCount}/{rules.length} 条启用
               </span>
             </h3>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-2xs text-muted-foreground">
               按启用状态、优先级与匹配特异度依次生效；应用到待确认/未归类前可先试跑预览。
             </p>
           </div>
@@ -362,13 +362,13 @@ export function PersistedRulesWorkbench({
                         <span className="truncate text-sm font-medium text-foreground">
                           {catName}
                         </span>
-                        <Badge variant="outline" className="h-5 px-1.5 text-[11px] font-normal">
+                        <Badge variant="outline" className="h-5 px-1.5 text-2xs font-normal">
                           {matcherTypeLabel(r.matcher_type)}
                         </Badge>
                         <Badge
                           variant="outline"
                           className={cn(
-                            "h-5 px-1.5 text-[11px] font-normal",
+                            "h-5 px-1.5 text-2xs font-normal",
                             r.enabled
                               ? "border-positive/35 bg-positive-bg text-positive"
                               : "bg-muted text-muted-foreground",

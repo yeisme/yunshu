@@ -52,13 +52,13 @@ func TestSpecCLICommandTreeMatchesCode(t *testing.T) {
 			specGroups = append(specGroups, g)
 		}
 	}
-	specGroups = append(specGroups, "account", "invest", "tags")
+	specGroups = append(specGroups, "account", "invest", "tags", "login", "logout", "whoami", "context", "agent")
 	sort.Strings(specGroups)
 	codeGroups := commandGroups(rootUsage)
 	if strings.Join(specGroups, ",") != strings.Join(codeGroups, ",") {
 		t.Fatalf("spec/code CLI command groups differ: spec=%v code=%v", specGroups, codeGroups)
 	}
-	for _, required := range []string{"auth", "backup", "balance", "goals", "shock", "attachments", "archive", "profile", "budget", "annual", "ledger", "account", "invest", "tags", "sync"} {
+	for _, required := range []string{"auth", "backup", "balance", "goals", "shock", "attachments", "archive", "profile", "budget", "annual", "ledger", "account", "invest", "tags", "sync", "login", "logout", "whoami", "context", "agent"} {
 		found := false
 		for _, group := range codeGroups {
 			if group == required {

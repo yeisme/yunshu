@@ -14,6 +14,13 @@ cd "$(dirname "$0")"
 export PATH="/opt/homebrew/bin:$HOME/.bun/bin:$PATH"
 export CGO_ENABLED=0
 
+APP_VERSION=$(node -e 'const s=require("fs").readFileSync("mygo.config.ts","utf8"); console.log((s.match(/version:\s*"([^"]+)"/)||[])[1]||"1.0.0")')
+CONTRACT_HASH=$(node ../tools/update/contract-hash.mjs)
+BUILD_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "dev")
+BUILD_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+UPDATER_LDFLAGS="-X yunshu/internal/updater.EngineVersion=${APP_VERSION} -X yunshu/internal/updater.BuiltInWebVersion=${APP_VERSION} -X yunshu/internal/updater.RPCContractHash=${CONTRACT_HASH} -X yunshu/internal/updater.BuildCommit=${BUILD_COMMIT} -X yunshu/internal/updater.BuildDate=${BUILD_DATE}"
+export MYGO_LDFLAGS="${MYGO_LDFLAGS:+${MYGO_LDFLAGS} }${UPDATER_LDFLAGS}"
+
 if [[ "$(uname -s)" == "Darwin" ]]; then
   export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 elif command -v locale >/dev/null 2>&1 && locale -a 2>/dev/null | grep -qi '^en_US\.utf-\?8$'; then
@@ -84,8 +91,8 @@ if ! command -v makensis >/dev/null 2>&1; then
 fi
 
 echo "构建 windows/${ARCH}（CGO_ENABLED=${CGO_ENABLED}，LANG=${LANG}）"
-GOOS=windows GOARCH="$ARCH" go -C ../cmd/yunshu build -trimpath -o "$stage/yunshu-cli.exe" .
-GOOS=windows GOARCH="$ARCH" go -C ../cmd/yunshu-mcp build -trimpath -o "$stage/yunshu-mcp.exe" .
+GOOS=windows GOARCH="$ARCH" go -C ../cmd/yunshu build -trimpath -ldflags "-s -w ${UPDATER_LDFLAGS}" -o "$stage/yunshu-cli.exe" .
+GOOS=windows GOARCH="$ARCH" go -C ../cmd/yunshu-mcp build -trimpath -ldflags "-s -w ${UPDATER_LDFLAGS}" -o "$stage/yunshu-mcp.exe" .
 
 # mygo 成功后会替换整个目标目录，再把 CLI/MCP 与离线字体开源许可证放到桌面程序旁。
 if [[ -x "node_modules/.bin/mygo" ]]; then

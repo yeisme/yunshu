@@ -332,7 +332,7 @@ function LoanAmortizationPanel() {
               <span className="num text-xl leading-tight font-semibold tracking-tight whitespace-nowrap text-foreground">
                 {firstPaymentMinor != null ? money(firstPaymentMinor, "CNY") : "—"}
               </span>
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-2xs text-muted-foreground">
                 {method === "equal_installment" ? "等额本息 · 逐月固定" : "等额本金 · 逐月递减"}
               </span>
             </div>
@@ -341,7 +341,7 @@ function LoanAmortizationPanel() {
               <span className="num text-xl leading-tight font-semibold tracking-tight whitespace-nowrap text-foreground">
                 {result ? money(result.total_interest_minor, "CNY") : "—"}
               </span>
-              <span className="num text-[11px] text-muted-foreground">
+              <span className="num text-2xs text-muted-foreground">
                 {result ? `共 ${result.actual_months} 期还清` : "输入本金后自动试算"}
               </span>
             </div>
@@ -357,12 +357,12 @@ function LoanAmortizationPanel() {
                 {result ? money(result.interest_saved_minor, "CNY") : "—"}
               </span>
               {savedMonths > 0 ? (
-                <span className="num inline-flex items-center gap-1 text-[11px] font-medium text-positive">
+                <span className="num inline-flex items-center gap-1 text-2xs font-medium text-positive">
                   <CalendarClock className="size-3 shrink-0" aria-hidden="true" />
                   缩短 {savedMonths} 期
                 </span>
               ) : (
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-2xs text-muted-foreground">
                   {prepayActive ? "月供已按策略重算" : "未启用提前还款"}
                 </span>
               )}
@@ -388,14 +388,14 @@ function LoanAmortizationPanel() {
                           <span className="num min-w-0 truncate font-medium text-foreground">
                             第 {r.month_index} 期
                             {r.due_date ? (
-                              <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">{r.due_date}</span>
+                              <span className="ml-1.5 text-2xs font-normal text-muted-foreground">{r.due_date}</span>
                             ) : null}
                           </span>
                           <span className="num shrink-0 text-sm font-semibold text-foreground">
                             {money(r.payment_minor, "CNY")}
                           </span>
                         </div>
-                        <div className="grid grid-cols-3 gap-2 text-[11px] text-muted-foreground">
+                        <div className="grid grid-cols-3 gap-2 text-2xs text-muted-foreground">
                           <div className="flex min-w-0 flex-col">
                             <span>本金</span>
                             <span className="num truncate font-medium text-foreground">
@@ -422,7 +422,7 @@ function LoanAmortizationPanel() {
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
                       <thead>
-                        <tr className="border-b border-border-hairline text-[11px] text-muted-foreground">
+                        <tr className="border-b border-border-hairline text-2xs text-muted-foreground">
                           <th className="py-2 pr-3 font-medium whitespace-nowrap">期数 / 日期</th>
                           <th className="py-2 pr-3 text-right font-medium whitespace-nowrap">当期月供</th>
                           <th className="py-2 pr-3 text-right font-medium whitespace-nowrap">偿还本金</th>
@@ -436,7 +436,7 @@ function LoanAmortizationPanel() {
                             <td className="num py-2.5 pr-3 whitespace-nowrap text-foreground">
                               <span className="font-medium">第 {r.month_index} 期</span>
                               {r.due_date ? (
-                                <span className="ml-1.5 text-[11px] text-muted-foreground">{r.due_date}</span>
+                                <span className="ml-1.5 text-2xs text-muted-foreground">{r.due_date}</span>
                               ) : null}
                             </td>
                             <td className="num py-2.5 pr-3 text-right font-semibold whitespace-nowrap text-foreground">
@@ -553,9 +553,11 @@ export default function RecurringHubPage() {
       )}
 
       <Suspense fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
-        {tab === "subs" && <SubsPage />}
-        {tab === "loans" && <LoanAmortizationPanel />}
-        {tab === "goals" && <GoalsPage />}
+        <div key={tab}>
+          {tab === "subs" && <SubsPage />}
+          {tab === "loans" && <LoanAmortizationPanel />}
+          {tab === "goals" && <GoalsPage />}
+        </div>
       </Suspense>
     </div>
   );

@@ -6,9 +6,15 @@ import (
 
 // SSE event type names emitted by /v1/sync/events and /api/events.
 const (
-	EventSyncHead         = "sync_head"
-	EventDeviceRevoked    = "device_revoked"
-	EventWorkspaceChanged = "workspace_changed"
+	EventSyncHead             = "sync_head"
+	EventDeviceRevoked        = "device_revoked"
+	EventWorkspaceChanged     = "workspace_changed"
+	EventDeviceLoginRequested = "device_login_requested"
+	EventApprovalRequested    = "approval_requested"
+	EventApprovalDecided      = "approval_decided"
+	EventAgentHeartbeat       = "agent_heartbeat"
+	EventRoutineRunUpdated    = "routine_run_updated"
+	EventSecurityAlert        = "security_alert"
 )
 
 // Event represents a real-time notification pushed over SSE.

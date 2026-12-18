@@ -224,7 +224,7 @@ export function CashFlowSankeyChart({
       <ChartUnitBar
         unit={unit}
         right={
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-2xs text-muted-foreground">
             {model.mode === "income_to_expense"
               ? `已确认流向 · 收入 ${money(model.totalIncomeMinor)} / 支出 ${money(model.totalExpenseMinor)}`
               : "本区间无已确认收入记录，仅展示「账户 → 支出分类」"}

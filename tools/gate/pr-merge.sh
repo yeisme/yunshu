@@ -90,7 +90,7 @@ function fullGate(cwd) {
     }
   }
   if (result.status !== 0 || report?.ok !== true || failed.length > 0
-      || !['go', 'fe', 'audits'].every((name) => sections.some((section) => section.name === name && section.ok === true))) {
+      || !['go', 'fe', 'contracts', 'audits'].every((name) => sections.some((section) => section.name === name && section.ok === true))) {
     const only = failed.find((section) => section.name !== 'audits')?.name ?? failed[0]?.name;
     const command = only === 'audits' ? './tools/gate/run.sh --only fe,audits' : `./tools/gate/run.sh${only ? ` --only ${only}` : ''}`;
     throw new Error(`本次完整门禁未通过${failed.length ? `（${failed.map((section) => section.name).join(', ')}）` : ''}。请运行 ${command} 查看详情，修复并提交后重试。`);

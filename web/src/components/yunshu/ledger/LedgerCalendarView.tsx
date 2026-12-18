@@ -247,7 +247,7 @@ export function LedgerCalendarView({
           )}
 
           {calendar.pendingCount > 0 && (
-            <span className="num rounded-full border border-warning/35 bg-warning-bg px-2 py-0.5 text-[11px] font-medium text-warning">
+            <span className="num rounded-full border border-warning/35 bg-warning-bg px-2 py-0.5 text-2xs font-medium text-warning">
               待确认 {calendar.pendingCount} 笔
             </span>
           )}
@@ -255,7 +255,7 @@ export function LedgerCalendarView({
 
         <div className="flex flex-wrap items-center gap-2.5">
           {/* 5 档可读热力图例 */}
-          <div className="hidden items-center gap-1 text-[11px] text-muted-foreground sm:flex" aria-hidden="true">
+          <div className="hidden items-center gap-1 text-2xs text-muted-foreground sm:flex" aria-hidden="true">
             <span>静</span>
             <span className="size-2.5 rounded-[3px] border border-border-hairline bg-muted/25" />
             {([1, 2, 3, 4] as const).map((lvl) => (
@@ -305,15 +305,15 @@ export function LedgerCalendarView({
         className="grid grid-cols-2 divide-y divide-border-hairline rounded-xl border border-border-hairline bg-muted/20 sm:grid-cols-4 sm:divide-x sm:divide-y-0"
       >
         <div className="flex flex-col gap-0.5 px-3 py-2.5">
-          <span className="text-[11px] text-muted-foreground">本月支出</span>
+          <span className="text-2xs text-muted-foreground">本月支出</span>
           <span className="num text-sm font-semibold text-foreground">{formatMinorValue(calendar.expenseMinor)}</span>
         </div>
         <div className="flex flex-col gap-0.5 px-3 py-2.5">
-          <span className="text-[11px] text-muted-foreground">本月收入</span>
+          <span className="text-2xs text-muted-foreground">本月收入</span>
           <span className="num text-sm font-semibold text-positive">{formatMinorValue(calendar.incomeMinor)}</span>
         </div>
         <div className="flex flex-col gap-0.5 px-3 py-2.5">
-          <span className="text-[11px] text-muted-foreground">月度净流</span>
+          <span className="text-2xs text-muted-foreground">月度净流</span>
           <span
             className={cn(
               "num text-sm font-semibold",
@@ -325,10 +325,10 @@ export function LedgerCalendarView({
           </span>
         </div>
         <div className="flex flex-col gap-0.5 px-3 py-2.5">
-          <span className="text-[11px] text-muted-foreground">零消费冷静日</span>
+          <span className="text-2xs text-muted-foreground">零消费冷静日</span>
           <span className="num text-sm font-semibold text-foreground">
             {calendar.zeroSpendDays} 天
-            <span className="ml-1 text-[11px] font-normal text-muted-foreground">
+            <span className="ml-1 text-2xs font-normal text-muted-foreground">
               / {calendar.activeDays} 天记账
             </span>
           </span>
@@ -348,7 +348,7 @@ export function LedgerCalendarView({
               key={wd}
               role="columnheader"
               className={cn(
-                "py-1 text-[11px] font-medium",
+                "py-1 text-2xs font-medium",
                 idx >= 5 ? "text-muted-foreground/80" : "text-muted-foreground",
               )}
             >
@@ -421,7 +421,7 @@ export function LedgerCalendarView({
                   </span>
                   <div className="flex items-center gap-1">
                     {isToday && (
-                      <span className="rounded bg-primary/14 px-1 py-0.5 text-[11px] leading-none font-semibold text-primary">
+                      <span className="rounded bg-primary/14 px-1 py-0.5 text-2xs leading-none font-semibold text-primary">
                         今
                       </span>
                     )}
@@ -438,7 +438,7 @@ export function LedgerCalendarView({
                   {compactAmount ? (
                     <span
                       className={cn(
-                        "num truncate text-[11px] leading-tight font-medium",
+                        "num truncate text-2xs leading-tight font-medium",
                         metric === "income" || (metric === "net" && cell.netMinor > 0)
                           ? "text-positive"
                           : "text-foreground",
@@ -450,13 +450,13 @@ export function LedgerCalendarView({
                   ) : (
                     <span
                       aria-hidden="true"
-                      className="text-[11px] leading-tight text-muted-foreground/45"
+                      className="text-2xs leading-tight text-muted-foreground/45"
                     >
                       ·
                     </span>
                   )}
                   {cell.summary.count > 0 && (
-                    <span className="num hidden truncate text-[11px] leading-none text-muted-foreground sm:inline">
+                    <span className="num hidden truncate text-2xs leading-none text-muted-foreground sm:inline">
                       {cell.summary.count} 笔
                     </span>
                   )}
@@ -468,7 +468,7 @@ export function LedgerCalendarView({
       </div>
 
       {/* 底部选中日 / 冷静节律说明条 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-2.5 text-[11px] text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-2.5 text-2xs text-muted-foreground">
         {selectedDate ? (
           <span className="num text-foreground" data-testid="ledger-calendar-selected-info">
             已选中 <strong>{selectedDate}</strong>：

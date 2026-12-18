@@ -6,7 +6,6 @@ import {
 import { BalanceSheet, Ledger, Store, type AssetValuation, type Source } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
 import { EMPTY_LEDGER_ROWS, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
-import { usePageAnchors } from "@/lib/page-anchors";
 import { useTheme, type FontFamilyChoice } from "@/lib/theme";
 import { deriveRules, ledgerFreshness, liabilityLinks, valuationFreshness, type FreshnessRow } from "@/lib/derive/settings";
 import { backupAgeLabel, formatBackupTime, newestBackup } from "@/lib/backup";
@@ -16,9 +15,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 import { AccountsSection } from "@/components/yunshu/account";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { BackupSection } from "@/components/yunshu/settings/BackupSection";
 import { AboutLicenseCard } from "@/components/yunshu/settings/AboutLicenseCard";
+import { UpdateCenterCard } from "@/components/yunshu/settings/UpdateCenterCard";
 import { DiagnosticsSection } from "@/components/yunshu/settings/DiagnosticsSection";
 import { ExportSection } from "@/components/yunshu/settings/ExportSection";
 import { FontSettingsCard } from "@/components/yunshu/settings/FontSettingsCard";
@@ -53,7 +54,7 @@ const SETTINGS_CATEGORIES: readonly SettingsCategorySpec[] = [
   { id: "sync", testIdSuffix: "sync", label: "多端同步", hint: "连接同步服务、开启电脑宿主机与管理手机桌面组件", icon: Smartphone, squircleClass: "bg-primary/14 text-primary" },
   { id: "keymap", testIdSuffix: "keymap", label: "布局与快捷键", hint: "宽屏工作区、检视器停靠与自定义快捷键", icon: Keyboard, squircleClass: "bg-[color-mix(in_oklab,var(--chart-2)_14%,transparent)] text-[var(--chart-2)]" },
   { id: "accounts", testIdSuffix: "accounts", label: "账户与汇率", hint: "资金账户、汇率快照与账单数据源健康度", icon: Wallet, squircleClass: "bg-positive/14 text-positive" },
-  { id: "data", testIdSuffix: "data", label: "数据与备份", hint: "SQLite 快照备份与账本导出", icon: Archive, squircleClass: "bg-warning-bg text-warning" },
+  { id: "data", testIdSuffix: "data", label: "数据与更新", hint: "SQLite 快照备份、账本导出与应用更新", icon: Archive, squircleClass: "bg-warning-bg text-warning" },
   { id: "advanced", testIdSuffix: "advanced", label: "规则与口径", hint: "归类规则、核算口径六条、确认历史与诊断", icon: SlidersHorizontal, squircleClass: "bg-muted text-foreground" },
 ];
 
@@ -130,6 +131,7 @@ function resolveInitialSettingsCategory(): SettingsCategory {
   const qIdx = window.location.hash.indexOf("?");
   if (qIdx >= 0) {
     const section = new URLSearchParams(window.location.hash.slice(qIdx + 1)).get("section");
+    if (section === "updates") return "data";
     if (
       section === "profiles" ||
       section === "sync" ||
@@ -145,7 +147,7 @@ function resolveInitialSettingsCategory(): SettingsCategory {
     const target = sessionStorage.getItem("yunshu.settingsScrollTarget");
     if (target === "profiles" || target === "settings-panel-profiles") return "profiles";
     if (target === "sync" || target === "settings-panel-sync") return "sync";
-    if (target === "settings-backup" || target === "settings-export") return "data";
+    if (target === "settings-backup" || target === "settings-export" || target === "settings-updates") return "data";
     if (target === "settings-sources" || target === "settings-accounts" || target === "accounts") return "accounts";
     if (target === "settings-rules" || target === "settings-diagnostics-anchor" || target === "settings-policy-anchor") {
       return "advanced";
@@ -236,8 +238,6 @@ function SettingsContent({
   );
   const sheet = useGo(() => BalanceSheet.snapshot(), [version]);
   const backups = useGo(() => Store.listBackups(), [info?.dataset, version]);
-
-  usePageAnchors([], `settings-${activeCategory}`);
 
   const lastBackupText = useMemo(() => {
     if (backups.error) return "读取失败";
@@ -504,14 +504,14 @@ function SettingsContent({
                   onClick={() => switchCategory(cat.id)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
                   className={cn(
-                    "group flex min-h-10 shrink-0 cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] whitespace-nowrap transition-colors lg:w-full",
+                    "group flex min-h-10 shrink-0 cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] whitespace-nowrap transition-all lg:w-full",
                     FOCUS_RING,
                     active
-                      ? "bg-primary/12 font-semibold text-foreground ring-1 ring-primary/25"
+                      ? "ys-selected-row font-semibold text-foreground"
                       : "border border-border-hairline bg-card font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground lg:border-transparent lg:bg-transparent",
                   )}
                 >
-                  <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg", cat.squircleClass)} aria-hidden="true">
+                  <span className={cn("ys-icon-plate flex size-7 shrink-0 items-center justify-center", cat.squircleClass)} aria-hidden="true">
                     <Icon className="size-3.5" strokeWidth={1.85} />
                   </span>
                   <span className="min-w-0 flex-1 truncate">{cat.label}</span>
@@ -715,6 +715,7 @@ function SettingsContent({
                   )}
                 </div>
               </SpatialCard>
+              <UpdateCenterCard />
               <AboutLicenseCard />
             </div>
           )}
@@ -807,6 +808,7 @@ function SettingsContent({
       <ChartDetailSheet
         open={drill != null}
         onClose={() => setDrill(null)}
+        headerLeading={<YunshuIcon icon={Database} tone="info" size="lg" decorative />}
         title={drill?.title ?? ""}
         subtitle={drill?.subtitle}
         evidence={drill?.evidence}

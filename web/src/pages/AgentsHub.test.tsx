@@ -19,7 +19,10 @@ import AgentsHubPage, {
   CONNECT_SNIPPETS,
   OPEN_CREATE_AGENT_KEY_EVENT,
   buildFallbackUsageStats,
+  buildUnifiedDeckItems,
   fetchAgentUsageStats,
+  normalizeAgentsTab,
+  parseAgentsTabFromHash,
   type AgentUsageStats,
 } from "./AgentsHub";
 
@@ -426,7 +429,46 @@ describe("AgentsHub standalone v2.2 flagship module", () => {
     expect(html.includes('data-slot="card"')).toBe(false);
   });
 
-  test("AgentsHubPage renders segmented tabs with required test IDs and mounts keys/connect tabs without h1", () => {
+  test("AgentsHubPage renders UI-SYSTEM-V3 §7 skeleton with Notice, AgentKeyDeck Hero, 4 SubNav tabs, and hash compatibility without h1", () => {
+    expect(parseAgentsTabFromHash("#/agents")).toBe("keys");
+    expect(parseAgentsTabFromHash("#/agents?tab=overview")).toBe("keys");
+    expect(parseAgentsTabFromHash("#/agents?tab=keys")).toBe("keys");
+    expect(parseAgentsTabFromHash("#/agents?tab=approvals")).toBe("approvals");
+    expect(parseAgentsTabFromHash("#/agents?tab=routines")).toBe("routines");
+    expect(parseAgentsTabFromHash("#/agents?tab=connect")).toBe("connect");
+    expect(normalizeAgentsTab("overview")).toBe("keys");
+
+    const unified = buildUnifiedDeckItems({
+      keys: makeSampleKeys(),
+      ingressTokens: [
+        {
+          token_id: "atk_1",
+          label: "iOS 快捷指令",
+          scopes: ["capture:pending"],
+          force_masked: true,
+          status: "active",
+          created_at: "2026-12-01T00:00:00Z",
+        },
+      ],
+      guestPasses: [
+        {
+          pass_id: "gsp_1",
+          label: "报税会计只读",
+          profile_id: "default",
+          account_ids: ["acc_1"],
+          max_uses: 10,
+          used_count: 2,
+          status: "active",
+          created_at: "2026-12-01T00:00:00Z",
+          expires_at: "2026-12-20T00:00:00Z",
+        },
+      ],
+      accountNames: { acc_1: "招行储蓄" },
+    });
+    expect(unified.length).toBe(5);
+    expect(unified.some((item) => item.kind === "ingress")).toBe(true);
+    expect(unified.some((item) => item.kind === "guest_pass")).toBe(true);
+
     const overviewHtml = renderToStaticMarkup(
       <ThemeProvider>
         <WorkspaceProvider>
@@ -436,8 +478,13 @@ describe("AgentsHub standalone v2.2 flagship module", () => {
     );
     expect(overviewHtml.includes("<h1")).toBe(false);
     expect(overviewHtml.includes('data-testid="agents-hub-page"')).toBe(true);
-    expect(overviewHtml.includes('data-testid="agents-tab-overview"')).toBe(true);
+    expect(overviewHtml.includes('data-testid="agents-hub-status-notice"')).toBe(true);
+    expect(overviewHtml.includes('data-testid="agents-hub-hero"')).toBe(true);
+    expect(overviewHtml.includes('data-testid="agent-key-deck"')).toBe(true);
+    expect(overviewHtml.includes('data-testid="agents-hero-numeric-strip"')).toBe(true);
     expect(overviewHtml.includes('data-testid="agents-tab-keys"')).toBe(true);
+    expect(overviewHtml.includes('data-testid="agents-tab-approvals"')).toBe(true);
+    expect(overviewHtml.includes('data-testid="agents-tab-routines"')).toBe(true);
     expect(overviewHtml.includes('data-testid="agents-tab-connect"')).toBe(true);
     expect(overviewHtml.includes('data-testid="agents-open-inbox-btn"')).toBe(true);
     expect(overviewHtml.includes('data-testid="agents-quick-create-key-btn"')).toBe(false);
@@ -452,6 +499,24 @@ describe("AgentsHub standalone v2.2 flagship module", () => {
     expect(keysHtml.includes('data-testid="agents-keys-panel"')).toBe(true);
     expect(keysHtml.includes('data-testid="agent-access-section"')).toBe(true);
 
+    const approvalsHtml = renderToStaticMarkup(
+      <ThemeProvider>
+        <WorkspaceProvider>
+          <AgentsHubPage initialTab="approvals" />
+        </WorkspaceProvider>
+      </ThemeProvider>,
+    );
+    expect(approvalsHtml.includes('data-testid="agents-approvals-panel"')).toBe(true);
+
+    const routinesHtml = renderToStaticMarkup(
+      <ThemeProvider>
+        <WorkspaceProvider>
+          <AgentsHubPage initialTab="routines" />
+        </WorkspaceProvider>
+      </ThemeProvider>,
+    );
+    expect(routinesHtml.includes('data-testid="agent-routines-section"')).toBe(true);
+
     const connectHtml = renderToStaticMarkup(
       <ThemeProvider>
         <WorkspaceProvider>
@@ -459,6 +524,7 @@ describe("AgentsHub standalone v2.2 flagship module", () => {
         </WorkspaceProvider>
       </ThemeProvider>,
     );
+    expect(connectHtml.includes('data-testid="security-sentinel-section"')).toBe(true);
     expect(connectHtml.includes('data-testid="agents-connect-panel"')).toBe(true);
   });
 });

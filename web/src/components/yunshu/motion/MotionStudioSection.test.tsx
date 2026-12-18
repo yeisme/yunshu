@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ThemeProvider } from "@/lib/theme";
 import { MotionStudioSection } from "./MotionStudioSection";
 
-test("MotionStudioSection renders header, badge, and toggle cleanly", () => {
+test("MotionStudioSection renders the 动效预览 header and toggle, collapsed by default", () => {
   const html = renderToStaticMarkup(
     <ThemeProvider>
       <MotionStudioSection />
@@ -11,6 +11,13 @@ test("MotionStudioSection renders header, badge, and toggle cleanly", () => {
   );
   expect(html.includes('data-testid="motion-studio-section"')).toBe(true);
   expect(html.includes('data-testid="motion-studio-toggle"')).toBe(true);
-  expect(html.includes("56 项动效原语")).toBe(true);
+  expect(html.includes("动效预览")).toBe(true);
+  expect(html.includes("展开交互预览")).toBe(true);
+  // 默认折叠：分类标签与演示面板在展开前不挂载。
+  expect(html.includes('data-testid="motion-studio-tabs"')).toBe(false);
+  // 已下线的「实验室 / 56 项」文案与装饰性星标图标不得回流。
+  expect(html.includes("实验室")).toBe(false);
+  expect(html.includes("56 项")).toBe(false);
+  expect(html.includes("lucide-sparkles")).toBe(false);
   expect(html.includes("-gradient(")).toBe(false);
 });

@@ -69,6 +69,7 @@ const SUB_VIEWS = [
   ["recurring", "goals", '[data-testid="recurring-segment-goals"]'],
   ["planning", "manage", '[data-testid="categories-tab-manage"]'],
   ["planning", "rules", '[data-testid="categories-tab-rules"]'],
+  ["settings", "profiles", '[data-testid="settings-tab-profiles"]'],
   ["settings", "sync", '[data-testid="settings-tab-sync"]'],
   ["settings", "data", '[data-testid="settings-tab-data"]'],
   ["settings", "advanced", '[data-testid="settings-tab-advanced"]'],
@@ -973,6 +974,8 @@ try {
 
   const OVERLAYS = [
     { name: "今日明细抽屉", route: "today", trigger: ".today-entry-row", overlay: '[data-slot="sheet-content"]', shot: "m390-14-today-detail", esc: true },
+    { name: "快速记一笔抽屉", route: "settings", trigger: '[data-testid="mobile-topbar-quick-capture"]', overlay: '[data-testid="mobile-quick-entry-sheet"]', shot: "m390-14b-quick-entry", esc: true },
+    { name: "订阅全屏卡组", route: "recurring", trigger: '[data-testid="subs-fullscreen-trigger"]', overlay: '[data-testid="subs-fullscreen-deck"]', shot: "m390-14c-subs-fullscreen", esc: true, verifyFlip: true },
     ...(HAS_VENTURES
       ? [{ name: "事业详情抽屉", route: "ventures", trigger: '[data-testid^="venture-card-"]', overlay: '[data-slot="sheet-content"]', shot: "m390-15-venture-detail", esc: true }]
       : []),
@@ -985,6 +988,7 @@ try {
   if (interact && !onlyRoute) {
     for (const o of OVERLAYS) overlaySlotMap.set(o.name, allocInteraction());
   }
+  const goalsSwipeSlot = interact && !onlyRoute ? allocInteraction() : -1;
   const landscapeTodaySlot = interact && !onlyRoute ? allocInteraction() : -1;
   const landscapeLedgerSlot = interact && !onlyRoute ? allocInteraction() : -1;
 
@@ -1078,11 +1082,26 @@ try {
       return '[data-audit-trigger="1"]';
     })()`);
     let info = { found: false };
+    let flipped = true;
     let closed = false;
     if (sel && (await tap(t, sel))) {
       await waitOverlayOpen(t, o.overlay);
       info = await t.evaluate(overlayExpr(o.overlay));
       await shoot(t, o.shot);
+      if (o.verifyFlip && info.found) {
+        flipped = false;
+        const flipTapped = await tap(t, '[data-testid="subs-fullscreen-flip-btn"]');
+        if (flipTapped) {
+          flipped = await waitFor(
+            t,
+            `document.querySelector('[data-testid="subs-fullscreen-flip-btn"]')?.getAttribute("aria-pressed") === "true"`,
+            2000,
+            30,
+          );
+          await waitFrames(t, 2);
+          await shoot(t, `${o.shot}-back`);
+        }
+      }
       if (o.esc) {
         await pressEscape(t, o.overlay);
         closed = await t.evaluate(`!document.querySelector(${JSON.stringify(o.overlay)})`);
@@ -1090,9 +1109,19 @@ try {
     }
     interactionSlots[slot] = {
       name: o.name,
-      ok: info.found && info.inViewport && info.scrollable && info.oob.count === 0 && info.oob.hidden === 0 && info.squeeze.length === 0 && info.inputs.length === 0 && info.tapSmall.length === 0 && (!o.esc || closed),
+      ok:
+        info.found &&
+        info.inViewport &&
+        info.scrollable &&
+        info.oob.count === 0 &&
+        info.oob.hidden === 0 &&
+        info.squeeze.length === 0 &&
+        info.inputs.length === 0 &&
+        info.tapSmall.length === 0 &&
+        (!o.verifyFlip || flipped) &&
+        (!o.esc || closed),
       detail: info.found
-        ? `box=${info.box.join(",")} 在视口内=${info.inViewport} 可滚=${info.scrollable} oob=${info.oob.count} offX=${info.oob.hidden} 挤压=${info.squeeze.length} tap<24=${info.tapSmall.length}${o.esc ? ` Esc收起=${closed}` : ""}`
+        ? `box=${info.box.join(",")} 在视口内=${info.inViewport} 可滚=${info.scrollable} oob=${info.oob.count} offX=${info.oob.hidden} 挤压=${info.squeeze.length} tap<24=${info.tapSmall.length}${o.verifyFlip ? ` 3D翻面=${flipped}` : ""}${o.esc ? ` Esc收起=${closed}` : ""}`
         : sel
           ? "点击后未出现浮层"
           : "找不到入口",
@@ -1193,6 +1222,7 @@ try {
     const moreOrder = nextOrder();
     const searchOrder = nextOrder();
     const demoOverlays = OVERLAYS.filter((o) => !o.isolated).map((o) => ({ o, order: nextOrder() }));
+    const goalsSwipeOrder = nextOrder();
     workerTasks.push(async () => {
       const t = await openTarget({ ...PHONE, mobile: true });
       try {
@@ -1300,6 +1330,54 @@ try {
         // 2e Demo overlays
         for (const { o, order } of demoOverlays) {
           await runOverlayCheckOnTarget(t, o, overlaySlotMap.get(o.name), order);
+        }
+        // 2f 目标愿景舞台触控横滑切卡
+        {
+          const errStart = t.errors.length;
+          await gotoRoute(t, "recurring");
+          const tabOk = await tap(t, '[data-testid="recurring-segment-goals"]');
+          let stageFound = false;
+          let before = "";
+          let after = "";
+          if (tabOk) {
+            stageFound = await waitFor(t, `document.querySelector('[data-testid="goals-floating-stage"]')`, 4000, 30);
+          }
+          if (stageFound) {
+            await waitFrames(t, 2);
+            before = await t.evaluate(`document.querySelector('[data-testid="goals-stage-counter"]')?.textContent?.trim() || ""`);
+            const box = await t.evaluate(`(() => {
+              const el = document.querySelector('[data-mobile-scroll="goals-floating-stage"]');
+              if (!el) return null;
+              el.scrollIntoView({ block: "center", inline: "nearest" });
+              const r = el.getBoundingClientRect();
+              return { x: r.left + r.width * 0.78, endX: r.left + r.width * 0.18, y: r.top + r.height * 0.32 };
+            })()`);
+            if (box) {
+              await waitFrames(t, 1);
+              await t.cmd("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x, y: box.y, id: 1 }] }, 4000);
+              for (const frac of [0.25, 0.5, 0.75, 1]) {
+                const curX = box.x + (box.endX - box.x) * frac;
+                await t.cmd("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: curX, y: box.y, id: 1 }] }, 4000);
+                await sleep(16);
+              }
+              await t.cmd("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, 4000);
+              await waitFor(
+                t,
+                `document.querySelector('[data-testid="goals-stage-counter"]')?.textContent?.trim() !== ${JSON.stringify(before)}`,
+                2000,
+                30,
+              );
+              await waitFrames(t, 2);
+              after = await t.evaluate(`document.querySelector('[data-testid="goals-stage-counter"]')?.textContent?.trim() || ""`);
+            }
+          }
+          interactionSlots[goalsSwipeSlot] = {
+            name: "目标舞台横滑",
+            ok: stageFound && before.startsWith("1 /") && after.startsWith("2 /"),
+            detail: stageFound ? `${before} → ${after || before}` : "未找到目标愿景舞台",
+            sample: [],
+          };
+          collectErrors(goalsSwipeOrder, t.errors.slice(errStart), "goals-swipe");
         }
       } finally {
         await t.close();

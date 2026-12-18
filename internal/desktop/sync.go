@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"net/http"
 	"path/filepath"
 	"strings"
 
@@ -280,6 +281,19 @@ func (s *Service) SyncOverrideConflict(ctx context.Context, req syncclient.Overr
 	}
 	_, _ = s.WidgetsRefreshSnapshot(ctx)
 	return nil
+}
+
+// SyncUpdateProxyCredentials returns paired Sync Hub base URL, a fresh bearer token,
+// and pinned/proxied HTTP client when the active profile is paired with a hub.
+func (s *Service) SyncUpdateProxyCredentials(ctx context.Context) (string, string, *http.Client, bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	client, err := s.getSyncClient()
+	if err != nil || client == nil {
+		return "", "", nil, false
+	}
+	return client.UpdateProxyCredentials(ctx)
 }
 
 func mapSyncClientErr(err error) error {

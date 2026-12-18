@@ -1,10 +1,11 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { Camera, Layers, TrendingDown, TrendingUp } from "lucide-react";
+import { Camera, Landmark, Layers, TrendingDown, TrendingUp } from "lucide-react";
 import type { AttachmentItem, NetWorthPoint } from "@/mygo";
 import { money } from "@/lib/format";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { EvidenceGallery, listEntityEvidence } from "@/components/yunshu/evidence";
 import {
   applyNetWorthBasis,
@@ -272,6 +273,7 @@ export function NetWorthChart({
     <ChartDetailSheet
       open={checkinInspectPoint != null}
       onClose={() => setCheckinInspectPoint(null)}
+      headerLeading={<YunshuIcon icon={Landmark} tone="positive" size="lg" decorative />}
       title={`净值盘点快照 · ${checkinInspectPoint?.d ?? ""}`}
       subtitle="估值快照构成与关联盘点凭据"
       evidence={
@@ -564,7 +566,7 @@ export function NetWorthChart({
       </div>
 
       {windowMode !== "ALL" && maxOffset > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border border-border/70 bg-muted/15 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-border/70 bg-muted/15 px-2.5 py-1.5 text-2xs text-muted-foreground">
           <span className="num">
             滑窗：{firstVis?.d ?? "—"} → {lastVis?.d ?? "—"}
           </span>
@@ -589,7 +591,7 @@ export function NetWorthChart({
         unit={unit}
         right={
           flaggedRows.length > 0 ? (
-            <span className="inline-flex items-center gap-1.5 text-[11px] text-warning">
+            <span className="inline-flex items-center gap-1.5 text-2xs text-warning">
               <GapLegendSwatch />
               琥珀虚线 = 月末估值有缺项（不补 0）
             </span>

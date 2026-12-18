@@ -135,7 +135,7 @@ export function SpatialAccountsGrid({
                               {acct.name}
                             </span>
                             {acct.last4 && (
-                              <span className="num shrink-0 font-mono text-[11px] text-muted-foreground">
+                              <span className="num shrink-0 font-mono text-2xs text-muted-foreground">
                                 ···· {acct.last4}
                               </span>
                             )}
@@ -150,7 +150,7 @@ export function SpatialAccountsGrid({
                           </div>
                         </div>
                       </div>
-                      <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-mono text-[11px]">
+                      <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-mono text-2xs">
                         {cur}
                       </Badge>
                     </div>
@@ -158,13 +158,13 @@ export function SpatialAccountsGrid({
                     {/* 核心余额焦点 */}
                     <div className="flex flex-col gap-1.5">
                       <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-[11px] font-medium text-muted-foreground">
+                        <span className="text-2xs font-medium text-muted-foreground">
                           {isCard ? "当前应还 / 账面" : "实时余额"}
                         </span>
                         {isCard && acct.days_until_due != null && (
                           <span
                             className={cn(
-                              "num text-[11px] font-medium",
+                              "num text-2xs font-medium",
                               acct.days_until_due <= 5 ? "text-warning" : "text-muted-foreground",
                             )}
                           >
@@ -207,7 +207,7 @@ export function SpatialAccountsGrid({
                               style={{ width: `${Math.max(4, Math.round(utilRatio * 100))}%` }}
                             />
                           </div>
-                          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                          <div className="flex items-center justify-between text-2xs text-muted-foreground">
                             <span className="num">
                               已用 {masked ? PRIVACY_MASK_TEXT : money(usedMinor, cur, { whole: true })}
                             </span>

@@ -5,7 +5,7 @@ import {
   stepSpring, advanceSpring, isSpringAtRest, rubberBand,
   clampWithRubber, projectRelease, nearestDetent, magneticPull, estimateVelocity, fanPose,
   fanCssTransform, fanStagePose3D, fanStageCssTransform3D, fanReach, computeFanScale, indexToDay, dayToIndex, easeOutQuart, lerpMinor,
-  EXTENDED_SPRINGS, computeStaggerDelay, computeMagneticPull2D, computeTilt3D, computeDockScale, easeOutExpo, easeInOutCubic, easeOutBack, clamp01,
+  EXTENDED_SPRINGS, computeStaggerDelay, computeTilt3D, easeOutExpo, easeInOutCubic, easeOutBack, clamp01,
 } from "./physics";
 
 test("Appendix B springs converge at the same rate across frame rates and cap stalled frames", () => {
@@ -110,7 +110,7 @@ test("every money frame rounds to safe integer cents, including opposite limits"
   expect(lerpMinor(0, 11, 0.5)).toBe(6);
 });
 
-test("extended springs, easing curves, stagger delays, magnetic pull, 3D tilt, and dock scale", () => {
+test("extended springs, easing curves, stagger delays, and 3D tilt", () => {
   expect(Object.keys(EXTENDED_SPRINGS).length >= 10).toBe(true);
   expect(clamp01(-0.5)).toBe(0);
   expect(clamp01(1.5)).toBe(1);
@@ -126,15 +126,6 @@ test("extended springs, easing curves, stagger delays, magnetic pull, 3D tilt, a
   expect(computeStaggerDelay(10, 11, { stepMs: 100, maxMs: 300 })).toBe(300);
   expect(computeStaggerDelay(4, 9, { stepMs: 50, pattern: "radial", columns: 3 })).toBe(0);
 
-  expect(computeMagneticPull2D(100, 0, 64, 0.5).active).toBe(false);
-  const pull = computeMagneticPull2D(16, 0, 64, 0.5);
-  expect(pull.active).toBe(true);
-  expect(pull.x > 0).toBe(true);
-
   const tilt = computeTilt3D(1, -1, 10);
   expect(tilt).toEqual({ rotateX: 10, rotateY: 10, glareX: 100, glareY: 0 });
-
-  expect(computeDockScale(0, 1.5, 100)).toBe(1.5);
-  expect(computeDockScale(100, 1.5, 100)).toBe(1);
-  expect(Math.abs(computeDockScale(50, 1.5, 100) - 1.25) < 1e-4).toBe(true);
 });

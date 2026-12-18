@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { BudgetProgress, Goal } from "@/mygo";
-import type { Subscription } from "@/lib/derive/subscriptions";
+import type { ForecastDay, Subscription } from "@/lib/derive/subscriptions";
 import { WorkspaceProvider } from "@/lib/go";
-import { PageAnchorBar, PageAnchorProvider } from "@/lib/page-anchors";
 import { ThemeProvider } from "@/lib/theme";
 import { GOALS_TAB_STORAGE_KEY, navigateToPlanningTimeline } from "@/lib/timeline-events";
 import { clearLocalTaskStore } from "@/lib/timeline-tasks.test-support";
@@ -19,8 +20,10 @@ import {
   SvgStackedRatioBar,
 } from "./InteractiveSvgPrimitives";
 import { DeadlineTimeline, RequiredVsPace } from "./GoalCharts";
+import { ForecastBars, hasForecastBarChart } from "./ForecastBars";
 import { LifecycleGantt } from "./LifecycleGantt";
 import { NetWorthChart } from "./NetWorthChart";
+import { ChartSparseSummary } from "./shared";
 import { SubscriptionCalendarView } from "./SubscriptionCalendarView";
 
 function renderWithTheme(node: ReactNode): string {
@@ -443,7 +446,7 @@ describe("InteractiveSvgPrimitives edge-case probes", () => {
 });
 
 describe("Cross-module extreme & empty boundary probes", () => {
-  test("GoalsPage mounts timeline tab cleanly even while goals are loading and clears PageAnchorBar", () => {
+  test("GoalsPage mounts timeline tab cleanly even while goals are loading", () => {
     clearLocalTaskStore("demo");
     const store = new Map<string, string>();
     const prevSession = globalThis.sessionStorage;
@@ -463,10 +466,7 @@ describe("Cross-module extreme & empty boundary probes", () => {
 
       const html = renderToStaticMarkup(
         <WorkspaceProvider>
-          <PageAnchorProvider>
-            <PageAnchorBar />
-            <GoalsPage />
-          </PageAnchorProvider>
+          <GoalsPage />
         </WorkspaceProvider>,
       );
 
@@ -474,7 +474,6 @@ describe("Cross-module extreme & empty boundary probes", () => {
       expect(html.includes('aria-selected="true"')).toBe(true);
       expect(html.includes('data-testid="goals-panel-timeline"')).toBe(true);
       expect(html.includes('data-planning-timeline="true"')).toBe(true);
-      expect(html.includes('data-testid="page-anchor-bar"')).toBe(false);
     } finally {
       (globalThis as Record<string, unknown>).sessionStorage = prevSession;
       (globalThis as Record<string, unknown>).location = prevLocation;
@@ -601,5 +600,147 @@ describe("Cross-module extreme & empty boundary probes", () => {
     expect(html.includes('data-timeline-dashboard="true"')).toBe(true);
     expect(html.includes('data-slot="card"')).toBe(false);
     expect(html.includes("0/0 项待办已完成")).toBe(true);
+  });
+
+  test("ChartSparseSummary renders flat hairline rows with zero curved border-l accent stripes", () => {
+    const html = renderToStaticMarkup(
+      <ChartSparseSummary
+        ariaLabel="稀疏订阅摘要"
+        items={[
+          {
+            key: "sub_1",
+            title: "Cloudflare",
+            label: "周期未知 · 1 笔扣费",
+            valueText: "金额不定",
+            payload: {
+              chartId: "lifecycle-gantt",
+              title: "Cloudflare",
+              time: "2026-12",
+              value: "—",
+              source: "账本",
+              status: "unavailable",
+              statusLabel: "周期未知",
+              raw: { id: "sub_1" },
+            },
+          },
+        ]}
+        onSelect={() => {}}
+      />,
+    );
+    expect(html.includes("divide-y")).toBe(true);
+    expect(html.includes("border-l-2")).toBe(false);
+    expect(html.includes("border-l-4")).toBe(false);
+    expect(html.includes("Cloudflare")).toBe(true);
+    expect(html.includes("<figcaption")).toBe(false);
+  });
+
+  test("LifecycleGantt & ForecastBars omit developer threshold excuses and gate chart legend", () => {
+    const unknownSub = makeSub({
+      subscription_id: "sub_unknown",
+      merchant_name: "某云服务",
+      billing_period: "unknown",
+      price_minor: null,
+      next_renewal_at: null,
+      next_amount_minor: null,
+      charges: [],
+      forecasts: [],
+    });
+    const sparseGantt = renderWithTheme(
+      <LifecycleGantt
+        subs={[unknownSub]}
+        from="2026-07-01"
+        to="2027-02-28"
+        asOf="2026-12-18"
+        selected={null}
+        onSelect={() => {}}
+        chargeLabel="实际扣费"
+      />,
+    );
+    expect(sparseGantt.includes("少于 3 个")).toBe(false);
+    expect(sparseGantt.includes("收紧为紧凑摘要视图")).toBe(false);
+    expect(sparseGantt.includes("border-l-2")).toBe(false);
+    expect(sparseGantt.includes("某云服务")).toBe(true);
+    expect(sparseGantt.includes("暂无已确认周期的订阅")).toBe(true);
+
+    const makeDay = (date: string, overrides: Partial<ForecastDay> = {}): ForecastDay => ({
+      date,
+      prev_date: date,
+      renewal: 0,
+      trial_convert: 0,
+      after_cancel: 0,
+      manual: 0,
+      variable: [],
+      prev_actual: 0,
+      items: [],
+      prev_items: [],
+      ...overrides,
+    });
+
+    const emptyDaysWithPrev = [
+      makeDay("2026-12-19", {
+        prev_actual: 12800,
+        prev_items: [{ name: "云服务", amount_minor: 12800 }],
+      }),
+    ];
+    expect(hasForecastBarChart(emptyDaysWithPrev)).toBe(false);
+    const emptyForecastHtml = renderWithTheme(<ForecastBars days={emptyDaysWithPrev} />);
+    expect(emptyForecastHtml.includes("未来 30 天暂无预计扣费")).toBe(true);
+    expect(emptyForecastHtml.includes("往期 30 天实付")).toBe(true);
+    expect(emptyForecastHtml.includes("少于 3 个点")).toBe(false);
+    expect(emptyForecastHtml.includes("暂不绘制 30 天柱图")).toBe(false);
+    expect(emptyForecastHtml.includes("aggregation §11")).toBe(false);
+
+    const twoDays = [
+      makeDay("2026-12-20", {
+        renewal: 6800,
+        items: [
+          { name: "服务A", kind: "renewal", amount_minor: 1000, price_up: false },
+          { name: "服务B", kind: "renewal", amount_minor: 1000, price_up: false },
+          { name: "服务C", kind: "renewal", amount_minor: 1000, price_up: false },
+          { name: "服务D", kind: "renewal", amount_minor: 3800, price_up: false },
+        ],
+      }),
+      makeDay("2026-12-25", {
+        renewal: 2800,
+        items: [{ name: "服务E", kind: "renewal", amount_minor: 2800, price_up: false }],
+      }),
+    ];
+    expect(hasForecastBarChart(twoDays)).toBe(false);
+    const sparseForecastHtml = renderWithTheme(<ForecastBars days={twoDays} />);
+    expect(sparseForecastHtml.includes("等 4 项")).toBe(true);
+    expect(sparseForecastHtml.includes("暂不绘制 30 天柱图")).toBe(false);
+    expect(sparseForecastHtml.includes("border-l-2")).toBe(false);
+
+    const threeDays = [
+      ...twoDays,
+      makeDay("2026-12-28", {
+        renewal: 1900,
+        items: [{ name: "服务F", kind: "renewal", amount_minor: 1900, price_up: false }],
+      }),
+    ];
+    expect(hasForecastBarChart(threeDays)).toBe(true);
+    const fullForecastHtml = renderWithTheme(<ForecastBars days={threeDays} />);
+    assertSafeSvgMarkup(fullForecastHtml);
+    expect(fullForecastHtml.includes("<svg")).toBe(true);
+  });
+
+  test("Subs & chart sources satisfy de-AI copy and border restraint contracts", () => {
+    const subsSrc = readFileSync(fileURLToPath(new URL("../../../pages/Subs.tsx", import.meta.url)), "utf8");
+    const sharedSrc = readFileSync(fileURLToPath(new URL("./shared.tsx", import.meta.url)), "utf8");
+    const ganttSrc = readFileSync(fileURLToPath(new URL("./LifecycleGantt.tsx", import.meta.url)), "utf8");
+    const forecastSrc = readFileSync(fileURLToPath(new URL("./ForecastBars.tsx", import.meta.url)), "utf8");
+
+    for (const src of [subsSrc, sharedSrc, ganttSrc, forecastSrc]) {
+      expect(/border-l-[24]\b/.test(src)).toBe(false);
+    }
+    expect(subsSrc.includes("点击周期色段或状态标签")).toBe(false);
+    expect(subsSrc.includes("开始日取第一笔扣费")).toBe(false);
+    expect(subsSrc.includes("套餐未知（不猜）")).toBe(false);
+    expect(subsSrc.includes('.join("、")')).toBe(false);
+    expect(subsSrc.includes('.join("；")')).toBe(false);
+    expect(ganttSrc.includes("收紧为紧凑摘要视图")).toBe(false);
+    expect(forecastSrc.includes("暂不绘制 30 天柱图")).toBe(false);
+    expect(forecastSrc.includes("aggregation §11")).toBe(false);
+    expect(forecastSrc.includes('.join("、")')).toBe(false);
   });
 });
