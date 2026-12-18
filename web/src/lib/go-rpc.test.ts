@@ -2,10 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { isCallError } from "mygo-runtime";
 import {
   createHttpRpcRuntime,
+  getRpcBaseUrl,
+  getRpcCandidateUrls,
   installHttpRpcRuntime,
   isHttpRpcRuntime,
   isNativeMyGo,
   resetPreviewStore,
+  setRpcBaseUrl,
+  setRpcCandidateUrls,
 } from "./go-rpc";
 
 describe("Real Browser HTTP RPC transport (go-rpc)", () => {
@@ -171,5 +175,61 @@ describe("Real Browser HTTP RPC transport (go-rpc)", () => {
     expect(token === null).toBe(true);
     expect(caught?.status).toBe(401);
     expect(caught?.code).toBe("YUNSHU_AUTH_INVALID");
+  });
+
+  test("fails over to next candidate hub URL on network failure and promotes healthy origin while keeping single-flight 401 refresh", async () => {
+    const prevBase = getRpcBaseUrl();
+    const prevCandidates = getRpcCandidateUrls();
+    let token: string | null = "expired_tok";
+    let refreshCalls = 0;
+    const visited: string[] = [];
+
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      visited.push(url);
+      if (url.startsWith("https://lan.local:8787")) {
+        throw new TypeError("Failed to fetch");
+      }
+      if (url === "https://ts.net:8787/v1/vault/refresh") {
+        refreshCalls += 1;
+        await new Promise((r) => setTimeout(r, 10));
+        return new Response(JSON.stringify({ access_token: "fresh_failover_tok" }), { status: 200 });
+      }
+      const headers = new Headers(init?.headers);
+      if (headers.get("Authorization") === "Bearer expired_tok") {
+        return new Response(JSON.stringify({ code: "YUNSHU_AUTH_INVALID", error: "expired" }), { status: 401 });
+      }
+      return new Response(JSON.stringify({ result: { hub: "tailscale" } }), { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      setRpcBaseUrl("");
+      setRpcCandidateUrls(["https://lan.local:8787/", "https://ts.net:8787/", "https://ts.net:8787"]);
+      expect(getRpcCandidateUrls()).toEqual(["https://lan.local:8787", "https://ts.net:8787"]);
+
+      const rt = createHttpRpcRuntime({
+        fetchImpl,
+        getAccessToken: () => token,
+        setAccessToken: (next) => {
+          token = next;
+        },
+      });
+
+      const [r1, r2] = await Promise.all([rt.call("Ledger.Today"), rt.call("Workspace.Info")]);
+      expect(r1).toEqual({ hub: "tailscale" });
+      expect(r2).toEqual({ hub: "tailscale" });
+      expect(refreshCalls).toBe(1);
+      expect(getRpcBaseUrl()).toBe("https://ts.net:8787");
+      expect(visited.some((u) => u.startsWith("https://lan.local:8787"))).toBe(true);
+      expect(visited.some((u) => u === "https://ts.net:8787/v1/vault/refresh")).toBe(true);
+
+      // Next call goes directly to promoted origin without hitting dead LAN URL again
+      const beforeCount = visited.length;
+      await rt.call("Ledger.Today");
+      expect(visited.slice(beforeCount)).toEqual(["https://ts.net:8787/api/rpc/Ledger/Today"]);
+    } finally {
+      setRpcCandidateUrls(prevCandidates);
+      setRpcBaseUrl(prevBase);
+    }
   });
 });

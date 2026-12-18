@@ -5,33 +5,63 @@ import (
 	"fmt"
 )
 
-// Machine-readable error codes defined by CONTRACT.md §2.
+// Machine-readable error codes defined by CONTRACT.md §2 and spec/remote-auth-agent-v3.md.
 const (
-	CodeInvalidArgument = "YUNSHU_INVALID_ARGUMENT"
-	CodeAuthInvalid     = "YUNSHU_AUTH_INVALID"
-	CodeAuthLocked      = "YUNSHU_AUTH_LOCKED"
-	CodeDeviceRevoked   = "YUNSHU_DEVICE_REVOKED"
-	CodeNotFound        = "YUNSHU_NOT_FOUND"
-	CodeConflict        = "YUNSHU_CONFLICT"
-	CodePayloadTooLarge = "YUNSHU_PAYLOAD_TOO_LARGE"
-	CodeWebDisabled     = "YUNSHU_WEB_DISABLED"
-	CodeInternal        = "YUNSHU_INTERNAL"
+	CodeInvalidArgument     = "YUNSHU_INVALID_ARGUMENT"
+	CodeAuthInvalid         = "YUNSHU_AUTH_INVALID"
+	CodeAuthLocked          = "YUNSHU_AUTH_LOCKED"
+	CodeDeviceRevoked       = "YUNSHU_DEVICE_REVOKED"
+	CodeScopeDenied         = "YUNSHU_SCOPE_DENIED"
+	CodeRateLimited         = "YUNSHU_RATE_LIMITED"
+	CodeStorageUnavailable  = "YUNSHU_STORAGE_UNAVAILABLE"
+	CodeApprovalPending     = "YUNSHU_APPROVAL_PENDING"
+	CodeApprovalRejected    = "YUNSHU_APPROVAL_REJECTED"
+	CodeQuotaExceeded       = "YUNSHU_QUOTA_EXCEEDED"
+	CodeNetworkPolicyDenied = "YUNSHU_NETWORK_POLICY_DENIED"
+	CodePasskeyRequired     = "YUNSHU_PASSKEY_REQUIRED"
+	CodeGuestExpired        = "YUNSHU_GUEST_EXPIRED"
+	CodeHostLedgerRequired  = "YUNSHU_HOST_LEDGER_REQUIRED"
+	CodeNotFound            = "YUNSHU_NOT_FOUND"
+	CodeConflict            = "YUNSHU_CONFLICT"
+	CodePayloadTooLarge     = "YUNSHU_PAYLOAD_TOO_LARGE"
+	CodeWebDisabled         = "YUNSHU_WEB_DISABLED"
+	CodeInternal            = "YUNSHU_INTERNAL"
 )
 
 // Sentinel errors for callers and HTTP status mapping.
 var (
-	ErrInvalidArgument    = errors.New(CodeInvalidArgument)
-	ErrAuthInvalid        = errors.New(CodeAuthInvalid)
-	ErrAuthLocked         = errors.New(CodeAuthLocked)
-	ErrDeviceRevoked      = errors.New(CodeDeviceRevoked)
-	ErrCSRFRequired       = errors.New("YUNSHU_CSRF_REQUIRED")
-	ErrNotFound           = errors.New(CodeNotFound)
-	ErrConflict           = errors.New(CodeConflict)
-	ErrPayloadTooLarge    = errors.New(CodePayloadTooLarge)
-	ErrWebDisabled        = errors.New(CodeWebDisabled)
-	ErrVaultNotInit       = errors.New("vault is not initialized")
-	ErrClockRequired      = errors.New("clock function is required")
-	ErrUnsupportedVersion = errors.New("unsupported pairing URI version")
+	ErrInvalidArgument     = errors.New(CodeInvalidArgument)
+	ErrAuthInvalid         = errors.New(CodeAuthInvalid)
+	ErrAuthLocked          = errors.New(CodeAuthLocked)
+	ErrDeviceRevoked       = errors.New(CodeDeviceRevoked)
+	ErrCSRFRequired        = errors.New("YUNSHU_CSRF_REQUIRED")
+	ErrScopeDenied         = errors.New(CodeScopeDenied)
+	ErrRateLimited         = errors.New(CodeRateLimited)
+	ErrStorageUnavailable  = errors.New(CodeStorageUnavailable)
+	ErrApprovalPending     = errors.New(CodeApprovalPending)
+	ErrApprovalRejected    = errors.New(CodeApprovalRejected)
+	ErrQuotaExceeded       = errors.New(CodeQuotaExceeded)
+	ErrNetworkPolicyDenied = errors.New(CodeNetworkPolicyDenied)
+	ErrPasskeyRequired     = errors.New(CodePasskeyRequired)
+	ErrGuestExpired        = errors.New(CodeGuestExpired)
+	ErrHostLedgerRequired  = errors.New(CodeHostLedgerRequired)
+	ErrNotFound            = errors.New(CodeNotFound)
+	ErrConflict            = errors.New(CodeConflict)
+	ErrPayloadTooLarge     = errors.New(CodePayloadTooLarge)
+	ErrWebDisabled         = errors.New(CodeWebDisabled)
+	ErrVaultNotInit        = errors.New("vault is not initialized")
+	ErrClockRequired       = errors.New("clock function is required")
+	ErrUnsupportedVersion  = errors.New("unsupported pairing URI version")
+)
+
+// Canonical credential prefixes for Unified Principal isolation.
+const (
+	SessionAccessTokenPrefix  = "ys_acc_"
+	SessionRefreshTokenPrefix = "ys_ref_"
+	AgentMCPKeyPrefix         = "ys_mcp_"
+	AgentCLIKeyPrefix         = "ys_cli_"
+	AgentAnyKeyPrefix         = "ys_agt_"
+	GuestPassPrefix           = "ysg_"
 )
 
 const (
@@ -92,14 +122,30 @@ type PairingPayload struct {
 	IssuedAt   string   `json:"issued_at"`
 }
 
-// PairingInfo bundles the pairing payload, encoded URI, rendered QR variants, and optional LAN approval code.
+// PairingInfo bundles the pairing payload, encoded URI, rendered QR variants,
+// ranked URL candidates, and optional LAN approval code.
 type PairingInfo struct {
-	Payload           PairingPayload `json:"payload"`
-	URI               string         `json:"uri"`
-	QRSVG             string         `json:"qr_svg"`
-	QRASCII           string         `json:"qr_ascii"`
-	PairCode          string         `json:"pair_code,omitempty"`
-	PairCodeExpiresAt string         `json:"pair_code_expires_at,omitempty"`
+	Payload           PairingPayload    `json:"payload"`
+	URI               string            `json:"uri"`
+	QRSVG             string            `json:"qr_svg"`
+	QRASCII           string            `json:"qr_ascii"`
+	URLCandidates     []HubURLCandidate `json:"url_candidates"`
+	PairCode          string            `json:"pair_code,omitempty"`
+	PairCodeExpiresAt string            `json:"pair_code_expires_at,omitempty"`
+}
+
+// HubURLCandidate is one ranked hub connection address. It is host-side
+// metadata only: PairingPayload keeps its frozen field set, so candidate
+// ranking reaches clients exclusively through the order of `urls`.
+type HubURLCandidate struct {
+	URL            string   `json:"url"`
+	Kind           string   `json:"kind"`            // HostKind
+	Interface      string   `json:"interface"`       // may be empty (public_url, loopback)
+	Rank           int      `json:"rank"`            // lower is better
+	InPairingURI   bool     `json:"in_pairing_uri"`  // false for virtual interfaces
+	RecommendedFor []string `json:"recommended_for"` // "native", "pwa"
+	SecureContext  bool     `json:"secure_context"`  // https and host is not a bare IP
+	Note           string   `json:"note"`            // e.g. "疑似运营商 CGNAT"
 }
 
 // HealthResponse is returned by GET /v1/healthz.
@@ -287,31 +333,59 @@ type HostConfig struct {
 
 // HostStatus summarizes the live state of a managed sync hub host.
 type HostStatus struct {
-	Running         bool     `json:"running"`
-	HubID           string   `json:"hub_id"`
-	HubName         string   `json:"hub_name"`
-	Initialized     bool     `json:"initialized"`
-	WebEnabled      bool     `json:"web_enabled"`
-	SeparateE2EE    bool     `json:"separate_e2ee"`
-	ListenAddr      string   `json:"listen_addr"`
-	BoundAddr       string   `json:"bound_addr,omitempty"`
-	URLs            []string `json:"urls"`
-	CertFP          string   `json:"cert_fp,omitempty"`
-	DeviceCount     int      `json:"device_count"`
-	HeadSeq         int64    `json:"head_seq"`
-	EnvelopeCount   int64    `json:"envelope_count"`
-	BlobCount       int64    `json:"blob_count"`
-	HasWrappedKey   bool     `json:"has_wrapped_key"`
-	Capabilities    []string `json:"capabilities"`
-	PairingRequired bool     `json:"pairing_required"`
+	Running         bool              `json:"running"`
+	HubID           string            `json:"hub_id"`
+	HubName         string            `json:"hub_name"`
+	Initialized     bool              `json:"initialized"`
+	WebEnabled      bool              `json:"web_enabled"`
+	SeparateE2EE    bool              `json:"separate_e2ee"`
+	ListenAddr      string            `json:"listen_addr"`
+	BoundAddr       string            `json:"bound_addr,omitempty"`
+	URLs            []string          `json:"urls"`
+	URLCandidates   []HubURLCandidate `json:"url_candidates"`
+	CertFP          string            `json:"cert_fp,omitempty"`
+	DeviceCount     int               `json:"device_count"`
+	HeadSeq         int64             `json:"head_seq"`
+	EnvelopeCount   int64             `json:"envelope_count"`
+	BlobCount       int64             `json:"blob_count"`
+	HasWrappedKey   bool              `json:"has_wrapped_key"`
+	Capabilities    []string          `json:"capabilities"`
+	PairingRequired bool              `json:"pairing_required"`
 }
 
-// Principal identifies an authenticated device and session for an incoming HTTP request.
+// PrincipalKind identifies the security class of an authenticated caller.
+type PrincipalKind string
+
+const (
+	PrincipalDeviceSession PrincipalKind = "device_session"
+	PrincipalAgentKey      PrincipalKind = "agent_key"
+	PrincipalIngressToken  PrincipalKind = "ingress_token"
+	PrincipalGuestPass     PrincipalKind = "guest_pass"
+)
+
+// NetworkZone classifies the origin network tier of a client IP.
+const (
+	NetworkZoneLoopback  = "loopback"
+	NetworkZoneLAN       = "lan"
+	NetworkZoneTailscale = "tailscale"
+	NetworkZonePublic    = "public"
+)
+
+// Principal identifies an authenticated caller across all synchub surfaces.
+// For device_session principals, DeviceID mirrors SubjectID for backward
+// compatibility with existing sync and RPC gateway callers.
 type Principal struct {
-	HubID     string
-	DeviceID  string
-	SessionID string
-	ViaCookie bool
+	Kind        PrincipalKind `json:"kind"`
+	HubID       string        `json:"hub_id"`
+	SubjectID   string        `json:"subject_id"` // device_id / key_id / token_id / pass_id
+	DeviceID    string        `json:"device_id,omitempty"`
+	SessionID   string        `json:"session_id,omitempty"`
+	ActorLabel  string        `json:"actor_label,omitempty"`
+	Scopes      []string      `json:"scopes,omitempty"`
+	ViaCookie   bool          `json:"via_cookie,omitempty"`
+	PasskeyUsed bool          `json:"passkey_used,omitempty"`
+	NetworkZone string        `json:"network_zone,omitempty"` // loopback | lan | tailscale | public
+	ClientIP    string        `json:"client_ip,omitempty"`
 }
 
 // ErrorResponse is the standard JSON error envelope.

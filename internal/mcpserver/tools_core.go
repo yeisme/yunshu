@@ -1,4 +1,4 @@
-package main
+package mcpserver
 
 import (
 	"bytes"
@@ -28,46 +28,46 @@ import (
 )
 
 const (
-	toolLedgerQuery                 = "yunshu.ledger.query"
-	toolLedgerDraft                 = "yunshu.ledger.draft"
-	toolLedgerConfirm               = "yunshu.ledger.confirm"
-	toolLedgerReverse               = "yunshu.ledger.reverse"
-	toolSubscriptionsList           = "yunshu.subscriptions.list"
-	toolSubscriptionsDraftChange    = "yunshu.subscriptions.draft_change"
-	toolSubscriptionsConfirmChange  = "yunshu.subscriptions.confirm_change"
-	toolAnomaliesList               = "yunshu.anomalies.list"
-	toolAnomaliesTriageDraft        = "yunshu.anomalies.triage_draft"
-	toolAnomaliesConfirmTriage      = "yunshu.anomalies.confirm_triage"
-	toolAmortizationPreview         = "yunshu.amortization.preview"
-	toolAmortizationDraftApply      = "yunshu.amortization.draft_apply"
-	toolAmortizationConfirmApply    = "yunshu.amortization.confirm_apply"
-	toolInvestmentsPositions        = "yunshu.investments.positions"
-	toolInvestmentsReconcileDraft   = "yunshu.investments.reconcile_draft"
-	toolInvestmentsConfirmReconcile = "yunshu.investments.confirm_reconcile"
-	toolReportsGenerate             = "yunshu.reports.generate"
-	toolAuditQuery                  = "yunshu.audit.query"
-	toolBackupList                  = "yunshu.backup.list"
-	toolBackupVerify                = "yunshu.backup.verify"
-	toolBackupCreate                = "yunshu.backup.create"
-	toolQuickCaptureDraft           = "yunshu.quick_capture.draft"
-	toolFXList                      = "yunshu.fx.list"
-	toolFXDraftSnapshot             = "yunshu.fx.draft_snapshot"
-	toolFXConfirmSnapshot           = "yunshu.fx.confirm_snapshot"
-	toolAttachmentsList             = "yunshu.attachments.list"
-	toolAttachEvidenceURL           = "attach_evidence_url"
-	toolArchiveCandidates           = "yunshu.archive.candidates"
-	toolArchiveExport               = "yunshu.archive.export"
+	ToolLedgerQuery                 = "yunshu.ledger.query"
+	ToolLedgerDraft                 = "yunshu.ledger.draft"
+	ToolLedgerConfirm               = "yunshu.ledger.confirm"
+	ToolLedgerReverse               = "yunshu.ledger.reverse"
+	ToolSubscriptionsList           = "yunshu.subscriptions.list"
+	ToolSubscriptionsDraftChange    = "yunshu.subscriptions.draft_change"
+	ToolSubscriptionsConfirmChange  = "yunshu.subscriptions.confirm_change"
+	ToolAnomaliesList               = "yunshu.anomalies.list"
+	ToolAnomaliesTriageDraft        = "yunshu.anomalies.triage_draft"
+	ToolAnomaliesConfirmTriage      = "yunshu.anomalies.confirm_triage"
+	ToolAmortizationPreview         = "yunshu.amortization.preview"
+	ToolAmortizationDraftApply      = "yunshu.amortization.draft_apply"
+	ToolAmortizationConfirmApply    = "yunshu.amortization.confirm_apply"
+	ToolInvestmentsPositions        = "yunshu.investments.positions"
+	ToolInvestmentsReconcileDraft   = "yunshu.investments.reconcile_draft"
+	ToolInvestmentsConfirmReconcile = "yunshu.investments.confirm_reconcile"
+	ToolReportsGenerate             = "yunshu.reports.generate"
+	ToolAuditQuery                  = "yunshu.audit.query"
+	ToolBackupList                  = "yunshu.backup.list"
+	ToolBackupVerify                = "yunshu.backup.verify"
+	ToolBackupCreate                = "yunshu.backup.create"
+	ToolQuickCaptureDraft           = "yunshu.quick_capture.draft"
+	ToolFXList                      = "yunshu.fx.list"
+	ToolFXDraftSnapshot             = "yunshu.fx.draft_snapshot"
+	ToolFXConfirmSnapshot           = "yunshu.fx.confirm_snapshot"
+	ToolAttachmentsList             = "yunshu.attachments.list"
+	ToolAttachEvidenceURL           = "attach_evidence_url"
+	ToolArchiveCandidates           = "yunshu.archive.candidates"
+	ToolArchiveExport               = "yunshu.archive.export"
 
 	v06DraftKindFX = "fx_snapshot"
 )
 
 // --- Embedded UntrustedText projections & DTOs ---
 
-type mcpLineage struct {
+type MCPLineage struct {
 	app.LineageSummary
 	RawLabel *UntrustedText `json:"raw_label"`
 }
-type mcpLedgerEntry struct {
+type MCPLedgerEntry struct {
 	EntryID        string         `json:"entry_id"`
 	OccurredAt     string         `json:"occurred_at"`
 	BusinessDate   string         `json:"business_date"`
@@ -87,9 +87,9 @@ type mcpLedgerEntry struct {
 	VoidReason     *UntrustedText `json:"void_reason"`
 	SourceRefs     []string       `json:"source_refs"`
 	Revision       int            `json:"revision"`
-	Lineage        *mcpLineage    `json:"lineage,omitempty"`
+	Lineage        *MCPLineage    `json:"lineage,omitempty"`
 }
-type mcpSubscription struct {
+type MCPSubscription struct {
 	SubscriptionID  string         `json:"subscription_id"`
 	AccountID       *string        `json:"account_id"`
 	SourceID        string         `json:"source_id"`
@@ -103,7 +103,7 @@ type mcpSubscription struct {
 	SourceRefs      []string       `json:"source_refs"`
 	Revision        int            `json:"revision"`
 }
-type mcpAnomaly struct {
+type MCPAnomaly struct {
 	AnomalyID    string   `json:"anomaly_id"`
 	CaseID       string   `json:"case_id"`
 	Kind         string   `json:"kind"`
@@ -114,12 +114,12 @@ type mcpAnomaly struct {
 	DetectedAt   string   `json:"detected_at"`
 	Revision     int      `json:"revision"`
 }
-type mcpFXSnapshot struct {
+type MCPFXSnapshot struct {
 	model.FXRateSnapshot
 	RateRef              UntrustedText `json:"rate_ref"`
 	RateTimestampEpochMS int64         `json:"rate_timestamp_epoch_ms"`
 }
-type mcpAttachmentItem struct {
+type MCPAttachmentItem struct {
 	store.AttachmentItem
 	Caption      UntrustedText `json:"caption"`
 	OrigFilename UntrustedText `json:"orig_filename"`
@@ -133,72 +133,72 @@ type (
 		ExpectedRevision  int    `json:"expected_revision"`
 		Reason            string `json:"reason,omitempty"`
 	}
-	ledgerQueryData       = pagedList[mcpLedgerEntry]
-	subscriptionsListData = pagedList[mcpSubscription]
-	anomaliesListData     = pagedList[mcpAnomaly]
-	backupListData        = pagedList[backup.Manifest]
-	fxListData            = plainList[mcpFXSnapshot]
-	attachmentsListData   = plainList[mcpAttachmentItem]
-	draftValidation       struct {
+	LedgerQueryData       = PagedList[MCPLedgerEntry]
+	SubscriptionsListData = PagedList[MCPSubscription]
+	AnomaliesListData     = PagedList[MCPAnomaly]
+	BackupListData        = PagedList[backup.Manifest]
+	FXListData            = PlainList[MCPFXSnapshot]
+	AttachmentsListData   = PlainList[MCPAttachmentItem]
+	DraftValidation       struct {
 		Valid       bool     `json:"valid"`
 		NeedsReview bool     `json:"needs_review"`
 		Confidence  *float64 `json:"confidence,omitempty"`
 		Checks      []string `json:"checks"`
 	}
 )
-type ledgerDraftData struct {
+type LedgerDraftData struct {
 	DraftID              string                       `json:"draft_id"`
-	Entry                mcpLedgerEntry               `json:"entry"`
-	Validation           draftValidation              `json:"validation"`
-	RequiredConfirmation draftConfirmationRequirement `json:"required_confirmation"`
-	Receipt              draftReceipt                 `json:"receipt"`
+	Entry                MCPLedgerEntry               `json:"entry"`
+	Validation           DraftValidation              `json:"validation"`
+	RequiredConfirmation DraftConfirmationRequirement `json:"required_confirmation"`
+	Receipt              DraftReceipt                 `json:"receipt"`
 }
-type ledgerConfirmData struct {
+type LedgerConfirmData struct {
 	EntryID  string         `json:"entry_id"`
 	Status   string         `json:"status"`
 	Revision int            `json:"revision"`
-	Entry    mcpLedgerEntry `json:"entry"`
-	Receipt  confirmReceipt `json:"receipt"`
+	Entry    MCPLedgerEntry `json:"entry"`
+	Receipt  ConfirmReceipt `json:"receipt"`
 }
-type ledgerReverseData struct {
+type LedgerReverseData struct {
 	ReversalDraftID      string                       `json:"reversal_draft_id"`
 	ReversalEntryID      string                       `json:"reversal_entry_id"`
 	OriginalEntryID      string                       `json:"original_entry_id"`
-	OriginalEntry        mcpLedgerEntry               `json:"original_entry"`
-	ReversalEntry        mcpLedgerEntry               `json:"reversal_entry"`
-	RequiredConfirmation draftConfirmationRequirement `json:"required_confirmation"`
-	Receipt              confirmReceipt               `json:"receipt"`
+	OriginalEntry        MCPLedgerEntry               `json:"original_entry"`
+	ReversalEntry        MCPLedgerEntry               `json:"reversal_entry"`
+	RequiredConfirmation DraftConfirmationRequirement `json:"required_confirmation"`
+	Receipt              ConfirmReceipt               `json:"receipt"`
 }
-type subscriptionsDraftChangeData struct {
+type SubscriptionsDraftChangeData struct {
 	ChangeDraftID        string                       `json:"change_draft_id"`
 	SubscriptionID       string                       `json:"subscription_id"`
-	Before               mcpSubscription              `json:"before"`
-	After                mcpSubscription              `json:"after"`
+	Before               MCPSubscription              `json:"before"`
+	After                MCPSubscription              `json:"after"`
 	Impact               app.SubscriptionChangeImpact `json:"impact"`
-	RequiredConfirmation draftConfirmationRequirement `json:"required_confirmation"`
-	Receipt              draftReceipt                 `json:"receipt"`
+	RequiredConfirmation DraftConfirmationRequirement `json:"required_confirmation"`
+	Receipt              DraftReceipt                 `json:"receipt"`
 }
-type mcpSubscriptionLifecycleEvent struct {
+type MCPSubscriptionLifecycleEvent struct {
 	EventID        string          `json:"event_id"`
 	SubscriptionID string          `json:"subscription_id"`
 	ChangeDraftID  string          `json:"change_draft_id"`
 	Operation      string          `json:"operation"`
 	EffectiveAt    string          `json:"effective_at"`
 	Reason         UntrustedText   `json:"reason"`
-	Before         mcpSubscription `json:"before"`
-	After          mcpSubscription `json:"after"`
+	Before         MCPSubscription `json:"before"`
+	After          MCPSubscription `json:"after"`
 	RevisionBefore int             `json:"revision_before"`
 	RevisionAfter  int             `json:"revision_after"`
 	AuditID        string          `json:"audit_id"`
 	OccurredAt     string          `json:"occurred_at"`
 }
-type subscriptionsConfirmChangeData struct {
+type SubscriptionsConfirmChangeData struct {
 	SubscriptionID string                        `json:"subscription_id"`
-	LifecycleEvent mcpSubscriptionLifecycleEvent `json:"lifecycle_event"`
+	LifecycleEvent MCPSubscriptionLifecycleEvent `json:"lifecycle_event"`
 	Revision       int                           `json:"revision"`
-	Receipt        confirmReceipt                `json:"receipt"`
+	Receipt        ConfirmReceipt                `json:"receipt"`
 }
-type anomaliesTriageDraftData struct {
+type AnomaliesTriageDraftData struct {
 	TriageDraftID        string                       `json:"triage_draft_id"`
 	AnomalyID            string                       `json:"anomaly_id"`
 	ProposedDisposition  string                       `json:"proposed_disposition"`
@@ -206,19 +206,19 @@ type anomaliesTriageDraftData struct {
 	Links                []string                     `json:"links"`
 	Note                 *UntrustedText               `json:"note"`
 	Evidence             []string                     `json:"evidence"`
-	RequiredConfirmation draftConfirmationRequirement `json:"required_confirmation"`
-	Receipt              draftReceipt                 `json:"receipt"`
+	RequiredConfirmation DraftConfirmationRequirement `json:"required_confirmation"`
+	Receipt              DraftReceipt                 `json:"receipt"`
 }
-type anomaliesConfirmTriageData struct {
+type AnomaliesConfirmTriageData struct {
 	AnomalyID      string         `json:"anomaly_id"`
 	TriageRecordID string         `json:"triage_record_id"`
 	Disposition    string         `json:"disposition"`
 	Status         string         `json:"status"`
 	Revision       int            `json:"revision"`
-	Anomaly        mcpAnomaly     `json:"anomaly"`
-	AuditReceipt   confirmReceipt `json:"audit_receipt"`
+	Anomaly        MCPAnomaly     `json:"anomaly"`
+	AuditReceipt   ConfirmReceipt `json:"audit_receipt"`
 }
-type amortizationSliceArg struct {
+type AmortizationSliceArg struct {
 	Index          int    `json:"index,omitempty"`
 	PeriodStart    string `json:"period_start"`
 	PeriodEnd      string `json:"period_end"`
@@ -227,7 +227,7 @@ type amortizationSliceArg struct {
 	Currency       string `json:"currency,omitempty"`
 	Status         string `json:"status,omitempty"`
 }
-type amortizationPreviewData struct {
+type AmortizationPreviewData struct {
 	PreviewHash       string                  `json:"preview_hash"`
 	SourceEntryID     string                  `json:"source_entry_id"`
 	SourceRevision    int                     `json:"source_revision"`
@@ -239,49 +239,49 @@ type amortizationPreviewData struct {
 	RoundingMode      string                  `json:"rounding_mode"`
 	SourceRefs        []string                `json:"source_refs"`
 }
-type amortizationDraftApplyData struct {
+type AmortizationDraftApplyData struct {
 	DraftID              string                       `json:"draft_id"`
 	SourceEntryID        string                       `json:"source_entry_id"`
 	PreviewHash          string                       `json:"preview_hash"`
 	RoundingRemainder    int64                        `json:"rounding_remainder"`
 	CreatedSlices        []app.AmortizationSlice      `json:"created_slices"`
-	RequiredConfirmation draftConfirmationRequirement `json:"required_confirmation"`
-	Receipt              draftReceipt                 `json:"receipt"`
+	RequiredConfirmation DraftConfirmationRequirement `json:"required_confirmation"`
+	Receipt              DraftReceipt                 `json:"receipt"`
 }
-type amortizationConfirmApplyData struct {
+type AmortizationConfirmApplyData struct {
 	DraftID        string                  `json:"draft_id"`
 	SourceEntryID  string                  `json:"source_entry_id"`
 	SourceRevision int                     `json:"source_revision"`
 	PreviewHash    string                  `json:"preview_hash"`
 	Method         string                  `json:"method"`
 	AppliedSlices  []app.AmortizationSlice `json:"applied_slices"`
-	Receipt        confirmReceipt          `json:"receipt"`
+	Receipt        ConfirmReceipt          `json:"receipt"`
 }
-type observedPositionArg struct {
+type ObservedPositionArg struct {
 	AssetID          string `json:"asset_id,omitempty"`
 	Symbol           string `json:"symbol"`
 	QuantityDecimal  string `json:"quantity_decimal"`
 	MarketValueMinor *int64 `json:"market_value_minor,omitempty"`
 	Currency         string `json:"currency"`
 }
-type investmentsPositionsData struct {
+type InvestmentsPositionsData struct {
 	Positions             []app.InvestmentPosition `json:"positions"`
 	ValuationTime         *string                  `json:"valuation_time"`
 	PriceSources          []string                 `json:"price_sources"`
 	StaleAfter            string                   `json:"stale_after"`
 	TradeExecutionAllowed bool                     `json:"trade_execution_allowed"`
 }
-type investmentsReconcileDraftData struct {
+type InvestmentsReconcileDraftData struct {
 	DraftID               string                        `json:"draft_id"`
 	AccountID             string                        `json:"account_id"`
 	StatementRef          UntrustedText                 `json:"statement_ref"`
 	Differences           []app.InvestmentReconcileDiff `json:"differences"`
 	Evidence              []string                      `json:"evidence"`
 	TradeExecutionAllowed bool                          `json:"trade_execution_allowed"`
-	RequiredConfirmation  draftConfirmationRequirement  `json:"required_confirmation"`
-	Receipt               draftReceipt                  `json:"receipt"`
+	RequiredConfirmation  DraftConfirmationRequirement  `json:"required_confirmation"`
+	Receipt               DraftReceipt                  `json:"receipt"`
 }
-type investmentsConfirmReconcileData struct {
+type InvestmentsConfirmReconcileData struct {
 	DraftID               string                        `json:"draft_id"`
 	AccountID             string                        `json:"account_id"`
 	StatementRef          UntrustedText                 `json:"statement_ref"`
@@ -289,15 +289,15 @@ type investmentsConfirmReconcileData struct {
 	UpdatedAssetIDs       []string                      `json:"updated_asset_ids"`
 	ValuationIDs          []string                      `json:"valuation_ids"`
 	TradeExecutionAllowed bool                          `json:"trade_execution_allowed"`
-	Receipt               confirmReceipt                `json:"receipt"`
+	Receipt               ConfirmReceipt                `json:"receipt"`
 }
-type mcpReportMerchantTotal struct {
+type MCPReportMerchantTotal struct {
 	Merchant    UntrustedText `json:"merchant"`
 	AmountMinor int64         `json:"amount_minor"`
 	Currency    string        `json:"currency"`
 	EntryCount  int           `json:"entry_count"`
 }
-type mcpReportJSONContent struct {
+type MCPReportJSONContent struct {
 	Report                   string                    `json:"report"`
 	Period                   string                    `json:"period"`
 	Currency                 string                    `json:"currency,omitempty"`
@@ -309,9 +309,9 @@ type mcpReportJSONContent struct {
 	MtdExpenseMinor          *int64                    `json:"mtd_expense_minor,omitempty"`
 	MtdConfirmedCount        int                       `json:"mtd_confirmed_count,omitempty"`
 	Categories               []app.ReportCategoryTotal `json:"categories,omitempty"`
-	TopMerchants             []mcpReportMerchantTotal  `json:"top_merchants,omitempty"`
-	Entries                  []mcpLedgerEntry          `json:"entries,omitempty"`
-	Subscriptions            []mcpSubscription         `json:"subscriptions,omitempty"`
+	TopMerchants             []MCPReportMerchantTotal  `json:"top_merchants,omitempty"`
+	Entries                  []MCPLedgerEntry          `json:"entries,omitempty"`
+	Subscriptions            []MCPSubscription         `json:"subscriptions,omitempty"`
 	ActiveSubTotalMinor      *int64                    `json:"active_subscription_known_total_minor,omitempty"`
 	UnknownPriceSubCnt       int                       `json:"unknown_price_subscription_count,omitempty"`
 	Anomalies                []model.EventCase         `json:"anomalies,omitempty"`
@@ -319,7 +319,7 @@ type mcpReportJSONContent struct {
 	SecurityAssets           []model.Asset             `json:"security_assets,omitempty"`
 	SecurityMarketTotalMinor *int64                    `json:"security_market_value_minor,omitempty"`
 }
-type reportsGenerateData struct {
+type ReportsGenerateData struct {
 	ReportID    string         `json:"report_id"`
 	Report      string         `json:"report"`
 	Period      string         `json:"period"`
@@ -330,7 +330,7 @@ type reportsGenerateData struct {
 	Warnings    []string       `json:"warnings"`
 	Content     any            `json:"content"`
 }
-type auditQueryData struct {
+type AuditQueryData struct {
 	Events     []app.AuditEntry `json:"events"`
 	Total      int              `json:"total"`
 	NextCursor *string          `json:"next_cursor"`
@@ -339,35 +339,35 @@ type backupCreateResult struct {
 	Fingerprint string          `json:"-"`
 	Manifest    backup.Manifest `json:"manifest"`
 }
-type backupVerifyData struct {
+type BackupVerifyData struct {
 	BackupID         string `json:"backup_id"`
 	Verified         bool   `json:"verified"`
 	PlaintextChecked bool   `json:"plaintext_checked"`
 }
-type backupCreateData struct {
+type BackupCreateData struct {
 	Manifest backup.Manifest `json:"manifest"`
 	Receipt  struct {
 		IdempotencyKey string `json:"idempotency_key"`
 		AuditID        string `json:"audit_id"`
 	} `json:"receipt"`
 }
-type mcpQuickCaptureToken struct {
+type MCPQuickCaptureToken struct {
 	Kind  string        `json:"kind"`
 	Text  UntrustedText `json:"text"`
 	Start int           `json:"start"`
 	End   int           `json:"end"`
 }
-type quickCaptureDraftData struct {
+type QuickCaptureDraftData struct {
 	DraftID              string                       `json:"draft_id"`
 	Status               string                       `json:"status"`
 	Input                UntrustedText                `json:"input"`
-	Tokens               []mcpQuickCaptureToken       `json:"tokens"`
-	Entry                mcpLedgerEntry               `json:"entry"`
+	Tokens               []MCPQuickCaptureToken       `json:"tokens"`
+	Entry                MCPLedgerEntry               `json:"entry"`
 	Warnings             []string                     `json:"warnings"`
-	RequiredConfirmation draftConfirmationRequirement `json:"required_confirmation"`
-	Receipt              draftReceipt                 `json:"receipt"`
+	RequiredConfirmation DraftConfirmationRequirement `json:"required_confirmation"`
+	Receipt              DraftReceipt                 `json:"receipt"`
 }
-type fxDraftSnapshotData struct {
+type FXDraftSnapshotData struct {
 	FXDraftID            string                       `json:"fx_draft_id"`
 	Status               string                       `json:"status"`
 	BaseCurrency         string                       `json:"base_currency"`
@@ -378,16 +378,16 @@ type fxDraftSnapshotData struct {
 	RateTimestamp        string                       `json:"rate_timestamp"`
 	StaleAfterSeconds    int64                        `json:"stale_after_seconds"`
 	RoundingMode         string                       `json:"rounding_mode"`
-	RequiredConfirmation draftConfirmationRequirement `json:"required_confirmation"`
-	Receipt              draftReceipt                 `json:"receipt"`
+	RequiredConfirmation DraftConfirmationRequirement `json:"required_confirmation"`
+	Receipt              DraftReceipt                 `json:"receipt"`
 }
-type fxConfirmSnapshotData struct {
+type FXConfirmSnapshotData struct {
 	FXDraftID  string         `json:"fx_draft_id"`
 	SnapshotID string         `json:"snapshot_id"`
-	Snapshot   mcpFXSnapshot  `json:"snapshot"`
-	Receipt    confirmReceipt `json:"receipt"`
+	Snapshot   MCPFXSnapshot  `json:"snapshot"`
+	Receipt    ConfirmReceipt `json:"receipt"`
 }
-type archiveCandidatesCounts struct {
+type ArchiveCandidatesCounts struct {
 	RemovedAttachmentLinks int `json:"removed_attachment_links"`
 	VoidedEntries          int `json:"voided_entries"`
 	ArchivedAssets         int `json:"archived_assets"`
@@ -396,18 +396,18 @@ type archiveCandidatesCounts struct {
 	SettledReimbursements  int `json:"settled_reimbursements"`
 	TerminalGoals          int `json:"terminal_goals"`
 }
-type archiveCandidatesData struct {
+type ArchiveCandidatesData struct {
 	ArchiveDir  string                  `json:"archive_dir"`
 	Bundles     []store.ArchiveRecord   `json:"bundles"`
-	Candidates  archiveCandidatesCounts `json:"candidates"`
+	Candidates  ArchiveCandidatesCounts `json:"candidates"`
 	BundleCount int                     `json:"bundle_count"`
 }
-type archiveExportReceipt struct {
+type ArchiveExportReceipt struct {
 	IdempotencyKey   string `json:"idempotency_key"`
 	IdempotentReplay bool   `json:"idempotent_replay"`
 	AuditID          string `json:"audit_id"`
 }
-type archiveExportData struct {
+type ArchiveExportData struct {
 	ArchiveFile     string               `json:"archive_file"`
 	ArchivePath     string               `json:"archive_path"`
 	CreatedAt       string               `json:"created_at"`
@@ -419,14 +419,14 @@ type archiveExportData struct {
 	AttachmentCount int                  `json:"attachment_count"`
 	RowCounts       map[string]int64     `json:"row_counts"`
 	AuditHeadHash   string               `json:"audit_head_hash,omitempty"`
-	Receipt         archiveExportReceipt `json:"receipt"`
+	Receipt         ArchiveExportReceipt `json:"receipt"`
 }
 type archiveExportResult struct {
 	Fingerprint string            `json:"-"`
-	Data        archiveExportData `json:"data"`
+	Data        ArchiveExportData `json:"data"`
 }
 
-func projectLedgerEntry(snap app.EntrySnapshot, lin *app.LineageSummary, allowSensitive bool) mcpLedgerEntry {
+func projectLedgerEntry(snap app.EntrySnapshot, lin *app.LineageSummary, allowSensitive bool) MCPLedgerEntry {
 	var note *UntrustedText
 	redacted := false
 	if snap.Note != nil {
@@ -440,7 +440,7 @@ func projectLedgerEntry(snap app.EntrySnapshot, lin *app.LineageSummary, allowSe
 	if refs == nil {
 		refs = []string{}
 	}
-	out := mcpLedgerEntry{
+	out := MCPLedgerEntry{
 		EntryID: snap.EntryID, OccurredAt: snap.OccurredAt, BusinessDate: snap.BusinessDate, AmountMinor: snap.AmountMinor,
 		Currency: snap.Currency, Direction: snap.Direction, Status: snap.Status, AccountID: snap.AccountID, CategoryID: snap.CategoryID,
 		Merchant: markUntrustedPtr("merchant", snap.MerchantName), Note: note, NoteRedacted: redacted, PendingReason: snap.PendingReason,
@@ -448,37 +448,37 @@ func projectLedgerEntry(snap app.EntrySnapshot, lin *app.LineageSummary, allowSe
 		SourceRefs: refs, Revision: snap.Revision,
 	}
 	if lin != nil {
-		out.Lineage = &mcpLineage{*lin, markUntrustedPtr("raw_label", lin.RawLabel)}
+		out.Lineage = &MCPLineage{*lin, markUntrustedPtr("raw_label", lin.RawLabel)}
 	}
 	return out
 }
 
-func projectSubscription(sub model.Subscription) mcpSubscription {
+func projectSubscription(sub model.Subscription) MCPSubscription {
 	refs := []string{}
 	if sub.SourceID != "" {
 		refs = append(refs, sub.SourceID)
 	}
-	return mcpSubscription{sub.SubscriptionID, sub.AccountID, sub.SourceID, markUntrusted("merchant", sub.MerchantName), markUntrustedPtr("plan_name", sub.PlanName), sub.PriceMinor, sub.Currency, sub.BillingPeriod, sub.NextRenewalAt, sub.LifecycleStatus, refs, sub.Revision}
+	return MCPSubscription{sub.SubscriptionID, sub.AccountID, sub.SourceID, markUntrusted("merchant", sub.MerchantName), markUntrustedPtr("plan_name", sub.PlanName), sub.PriceMinor, sub.Currency, sub.BillingPeriod, sub.NextRenewalAt, sub.LifecycleStatus, refs, sub.Revision}
 }
 
-func projectSubscriptionSnapshot(s app.SubscriptionSnapshot) mcpSubscription {
+func projectSubscriptionSnapshot(s app.SubscriptionSnapshot) MCPSubscription {
 	return projectSubscription(model.Subscription{SubscriptionID: s.SubscriptionID, AccountID: s.AccountID, SourceID: s.SourceID, MerchantName: s.MerchantName, PlanName: s.PlanName, PriceMinor: s.PriceMinor, Currency: s.Currency, BillingPeriod: s.BillingPeriod, NextRenewalAt: s.NextRenewalAt, LifecycleStatus: s.LifecycleStatus, Revision: s.Revision})
 }
 
-func projectAnomaly(c model.EventCase) mcpAnomaly {
+func projectAnomaly(c model.EventCase) MCPAnomaly {
 	refs := c.ResourceRefs
 	if refs == nil {
 		refs = []string{}
 	}
-	return mcpAnomaly{c.CaseID, c.CaseID, c.Kind, c.Severity, c.Status, refs, c.DedupeKey, c.DetectedAt, c.Revision}
+	return MCPAnomaly{c.CaseID, c.CaseID, c.Kind, c.Severity, c.Status, refs, c.DedupeKey, c.DetectedAt, c.Revision}
 }
 
-func projectFXSnapshot(snap model.FXRateSnapshot) mcpFXSnapshot {
-	return mcpFXSnapshot{snap, markUntrusted("rate_ref", snap.RateRef), snap.RateTimestampEpochMS}
+func projectFXSnapshot(snap model.FXRateSnapshot) MCPFXSnapshot {
+	return MCPFXSnapshot{snap, markUntrusted("rate_ref", snap.RateRef), snap.RateTimestampEpochMS}
 }
 
-func projectStoreAttachment(it store.AttachmentItem) mcpAttachmentItem {
-	return mcpAttachmentItem{it, markUntrusted("attachment_caption", it.Caption), markUntrusted("attachment_filename", it.OrigFilename)}
+func projectStoreAttachment(it store.AttachmentItem) MCPAttachmentItem {
+	return MCPAttachmentItem{it, markUntrusted("attachment_caption", it.Caption), markUntrusted("attachment_filename", it.OrigFilename)}
 }
 
 func convertRawSlices(raws []json.RawMessage) ([]app.AmortizationSlice, error) {
@@ -490,7 +490,7 @@ func convertRawSlices(raws []json.RawMessage) ([]app.AmortizationSlice, error) {
 		if err := validateStrictInt64Keys(raw, "amount_minor", "remainder_minor"); err != nil {
 			return nil, err
 		}
-		var cs amortizationSliceArg
+		var cs AmortizationSliceArg
 		if err := decodeStrictArgs(raw, &cs); err != nil {
 			return nil, err
 		}
@@ -515,7 +515,7 @@ func coreTools() []registeredTool {
 	return []registeredTool{
 		// --- Ledger ---
 		regTool(toolSpec{
-			name: toolLedgerQuery, ann: readAnnotations("Query Ledger Entries"), scope: "ledger.query", formula: ledger.Formula,
+			name: ToolLedgerQuery, ann: readAnnotations("Query Ledger Entries"), scope: "ledger.query", formula: ledger.Formula,
 			desc:   "Query ledger entries with date/account/category/status/keyword filters and cursor pagination. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"from": sStr(), "to": sStr(), "account_ids": sArr(sStr()), "category_ids": sArr(sStr()), "status": sEnum("all", "pending", "draft", "confirmed", "excluded", "voided"), "keyword": sStr(), "cursor": sStr(), "page_size": sInt(1, 100), "include_lineage": sBool()}),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -537,7 +537,7 @@ func coreTools() []registeredTool {
 			if err != nil {
 				return toolResult{}, err
 			}
-			items, refs := make([]mcpLedgerEntry, 0, len(res.Items)), make([]string, 0, len(res.Items))
+			items, refs := make([]MCPLedgerEntry, 0, len(res.Items)), make([]string, 0, len(res.Items))
 			for _, it := range res.Items {
 				items = append(items, projectLedgerEntry(it.EntrySnapshot, it.Lineage, s.policy.AllowSensitive))
 				refs = append(refs, it.EntryID)
@@ -553,11 +553,11 @@ func coreTools() []registeredTool {
 			if res.Total > 0 && len(res.Coverage.MissingRanges) > 0 {
 				state, warns = model.StatePartial, append(warns, fmt.Sprintf("来源覆盖有缺口：%s 至 %s", res.Coverage.MissingRanges[0].From, res.Coverage.MissingRanges[0].To))
 			}
-			return toolResult{data: ledgerQueryData{items, res.Total, res.NextCursor}, state: state, asOf: res.AsOf, cov: &res.Coverage, scope: fmt.Sprintf("ledger.query; status=%s; from=%s; to=%s; sensitive=%s", stLbl, emptyDash(a.From), emptyDash(a.To), sensLbl), refs: refs, warnings: warns}, nil
+			return toolResult{data: LedgerQueryData{items, res.Total, res.NextCursor}, state: state, asOf: res.AsOf, cov: &res.Coverage, scope: fmt.Sprintf("ledger.query; status=%s; from=%s; to=%s; sensitive=%s", stLbl, emptyDash(a.From), emptyDash(a.To), sensLbl), refs: refs, warnings: warns}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolLedgerDraft, ann: writeDIdem("Create Ledger Draft"), scope: "ledger.draft; permission=D; status=pending", formula: "draft-v1", strictIntKeys: []string{"amount_minor"},
+			name: ToolLedgerDraft, ann: writeDIdem("Create Ledger Draft"), scope: "ledger.draft; permission=D; status=pending", formula: "draft-v1", strictIntKeys: []string{"amount_minor"},
 			desc:   "Create a pending ledger entry draft with idempotency key and hash-chained audit trail. Never writes confirmed entries. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"idempotency_key": idemProp, "occurred_at": M{"type": "string", "format": "date-time"}, "currency": curPat, "amount_minor": sIntMin(1), "direction": sEnum("expense", "income", "refund", "transfer"), "account_id": sStr(), "category_id": sStr(), "merchant": sStrLen(0, 512), "note": sStrLen(0, 4096), "source_ref": sStrLen(0, 512), "confidence": sNum(0, 1)}, "idempotency_key", "occurred_at", "currency", "amount_minor", "direction"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -608,17 +608,17 @@ func coreTools() []registeredTool {
 			if res.IdempotentReplay {
 				warns = append(warns, "idempotent_replay=true：复用既有草稿，未重复落库")
 			}
-			data := ledgerDraftData{
+			data := LedgerDraftData{
 				DraftID: res.EntryID, Entry: projectLedgerEntry(res.Entry, nil, true),
-				Validation:           draftValidation{true, needsReview, a.Confidence, []string{"idempotency_key_validated", "occurred_at_rfc3339_offset", "amount_minor_positive_int64", "currency_iso4217", "direction_valid", "status_enforced_pending"}},
+				Validation:           DraftValidation{true, needsReview, a.Confidence, []string{"idempotency_key_validated", "occurred_at_rfc3339_offset", "amount_minor_positive_int64", "currency_iso4217", "direction_valid", "status_enforced_pending"}},
 				RequiredConfirmation: makeConfirmReq(app.BuildConfirmationEntryInfo(app.ActionConfirmLedger, res.EntryID, res.Revision), res.Revision),
-				Receipt:              draftReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, a.IdempotencyKey, res.IdempotentReplay, res.AfterHash, res.EventHash, res.OccurredAt},
+				Receipt:              DraftReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, a.IdempotencyKey, res.IdempotentReplay, res.AfterHash, res.EventHash, res.OccurredAt},
 			}
 			return toolResult{data: data, refs: []string{res.EntryID, res.AuditID, res.ChangeID}, warnings: warns}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolLedgerConfirm, ann: writeCAnnotations("Confirm Ledger Draft", false), scope: "ledger.confirm; permission=C", formula: "confirm-v1",
+			name: ToolLedgerConfirm, ann: writeCAnnotations("Confirm Ledger Draft", false), scope: "ledger.confirm; permission=C", formula: "confirm-v1",
 			desc:   "Confirm a pending ledger draft into confirmed state. Requires single-use confirmation_token and matching expected_revision. [permission_level=C; human_confirmation=true]",
 			schema: confirmSchema("draft_id", true),
 		}, func(ctx context.Context, s *Server, a confirmDraftArgs, _ time.Time) (toolResult, error) {
@@ -633,13 +633,13 @@ func coreTools() []registeredTool {
 				return toolResult{}, err
 			}
 			return toolResult{
-				data: ledgerConfirmData{res.EntryID, res.Status, res.Revision, projectLedgerEntry(res.Entry, nil, s.policy.AllowSensitive), confirmReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, res.TokenID, res.ConfirmedBy, res.BeforeHash, res.AfterHash, res.PrevEventHash, res.EventHash, res.OccurredAt}},
+				data: LedgerConfirmData{res.EntryID, res.Status, res.Revision, projectLedgerEntry(res.Entry, nil, s.policy.AllowSensitive), ConfirmReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, res.TokenID, res.ConfirmedBy, res.BeforeHash, res.AfterHash, res.PrevEventHash, res.EventHash, res.OccurredAt}},
 				refs: []string{res.EntryID, res.AuditID, res.ChangeID, res.TokenID},
 			}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolLedgerReverse, ann: writeCAnnotations("Reverse Confirmed Ledger Entry", true), scope: "ledger.reverse; permission=C; history_preserved=true", formula: "reverse-v1",
+			name: ToolLedgerReverse, ann: writeCAnnotations("Reverse Confirmed Ledger Entry", true), scope: "ledger.reverse; permission=C; history_preserved=true", formula: "reverse-v1",
 			desc:   "Reverse a confirmed ledger entry by creating a compensating reversal entry while preserving history. [permission_level=C; human_confirmation=true]",
 			schema: objectSchema(M{"entry_id": sStrLen(1, 0), "idempotency_key": idemProp, "reason": sStrLen(1, 1024), "expected_revision": sIntMin(1), "confirmation_token": tokProp}, "entry_id", "idempotency_key", "reason", "expected_revision", "confirmation_token"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -660,11 +660,11 @@ func coreTools() []registeredTool {
 				return toolResult{}, err
 			}
 			return toolResult{
-				data: ledgerReverseData{
+				data: LedgerReverseData{
 					res.ReversalEntryID, res.ReversalEntryID, res.OriginalEntryID,
 					projectLedgerEntry(res.OriginalEntry, nil, s.policy.AllowSensitive), projectLedgerEntry(res.ReversalEntry, nil, s.policy.AllowSensitive),
-					draftConfirmationRequirement{false, "C", res.OriginalEntry.Revision, "ui://ledger/entry/" + res.OriginalEntryID, "", "已通过一次性人工确认令牌完成反向冲销，原记录完整保留"},
-					confirmReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, res.TokenID, res.ConfirmedBy, res.BeforeHash, res.AfterHash, res.PrevEventHash, res.EventHash, res.OccurredAt},
+					DraftConfirmationRequirement{false, "C", res.OriginalEntry.Revision, "ui://ledger/entry/" + res.OriginalEntryID, "", "已通过一次性人工确认令牌完成反向冲销，原记录完整保留"},
+					ConfirmReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, res.TokenID, res.ConfirmedBy, res.BeforeHash, res.AfterHash, res.PrevEventHash, res.EventHash, res.OccurredAt},
 				},
 				refs: []string{res.OriginalEntryID, res.ReversalEntryID, res.AuditID, res.TokenID},
 			}, nil
@@ -672,7 +672,7 @@ func coreTools() []registeredTool {
 
 		// --- Subscriptions ---
 		regTool(toolSpec{
-			name: toolSubscriptionsList, ann: readAnnotations("List Subscriptions"), scope: "subscriptions.list", formula: "subs-v1",
+			name: ToolSubscriptionsList, ann: readAnnotations("List Subscriptions"), scope: "subscriptions.list", formula: "subs-v1",
 			desc:   "List persisted subscriptions with status, renewal deadline, merchant filter, and cursor pagination. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"status": sEnum("all", "trial", "active", "cancelled_pending_end", "suspected_stopped", "ended"), "renews_before": sStr(), "merchant": sStr(), "cursor": sStr(), "page_size": sInt(1, 100)}),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -686,7 +686,7 @@ func coreTools() []registeredTool {
 			if err != nil {
 				return toolResult{}, err
 			}
-			items, refs, unknownCnt := make([]mcpSubscription, 0, len(res.Items)), make([]string, 0, len(res.Items)), 0
+			items, refs, unknownCnt := make([]MCPSubscription, 0, len(res.Items)), make([]string, 0, len(res.Items)), 0
 			for _, sub := range res.Items {
 				if !s.policy.ResourceScope.AllowsSubscription(sub.SubscriptionID) || (sub.AccountID != nil && !s.policy.ResourceScope.AllowsAccount(*sub.AccountID)) {
 					continue
@@ -708,11 +708,11 @@ func coreTools() []registeredTool {
 			if total > 0 && unknownCnt > 0 {
 				warns = append(warns, fmt.Sprintf("有 %d 条订阅价格未知（price_minor=null，不代表 0）", unknownCnt))
 			}
-			return toolResult{data: subscriptionsListData{items, total, res.NextCursor}, state: stateOrEmpty(total), asOf: res.AsOf, cov: &res.Coverage, scope: fmt.Sprintf("subscriptions.list; status=%s; renews_before=%s", stLbl, emptyDash(a.RenewsBefore)), refs: refs, warnings: warns}, nil
+			return toolResult{data: SubscriptionsListData{items, total, res.NextCursor}, state: stateOrEmpty(total), asOf: res.AsOf, cov: &res.Coverage, scope: fmt.Sprintf("subscriptions.list; status=%s; renews_before=%s", stLbl, emptyDash(a.RenewsBefore)), refs: refs, warnings: warns}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolSubscriptionsDraftChange, ann: writeDIdem("Draft Subscription Change"), scope: "subscriptions.draft_change; permission=D; staged=true", formula: "subs-v1", strictIntKeys: []string{"price_minor"},
+			name: ToolSubscriptionsDraftChange, ann: writeDIdem("Draft Subscription Change"), scope: "subscriptions.draft_change; permission=D; staged=true", formula: "subs-v1", strictIntKeys: []string{"price_minor"},
 			desc:   "Create a D-level staged change draft for a subscription. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"subscription_id": sStrLen(1, 0), "operation": sEnum("pause", "cancel", "change_plan", "record_price"), "effective_at": sStr(), "reason": sStrLen(1, 1024), "idempotency_key": idemProp, "plan_name": sStrLen(0, 256), "price_minor": sIntMin(0), "billing_period": sEnum("weekly", "monthly", "quarterly", "half_yearly", "yearly", "irregular", "unknown"), "pending_end": sBool()}, "subscription_id", "operation", "effective_at", "reason", "idempotency_key"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -738,13 +738,13 @@ func coreTools() []registeredTool {
 				warns = append(warns, "idempotent_replay=true：复用既有订阅变更草稿")
 			}
 			return toolResult{
-				data: subscriptionsDraftChangeData{res.ChangeDraftID, res.SubscriptionID, projectSubscriptionSnapshot(res.Before), projectSubscriptionSnapshot(res.After), res.Impact, makeConfirmReq(app.BuildConfirmationEntryInfo(app.ActionConfirmSubscriptionChange, res.ChangeDraftID, res.ExpectedRevision), res.ExpectedRevision), draftReceipt{AuditID: res.AuditID, IdempotencyKey: a.IdempotencyKey, IdempotentReplay: res.IdempotentReplay, AfterHash: res.AfterHash, EventHash: res.EventHash, OccurredAt: res.OccurredAt}},
+				data: SubscriptionsDraftChangeData{res.ChangeDraftID, res.SubscriptionID, projectSubscriptionSnapshot(res.Before), projectSubscriptionSnapshot(res.After), res.Impact, makeConfirmReq(app.BuildConfirmationEntryInfo(app.ActionConfirmSubscriptionChange, res.ChangeDraftID, res.ExpectedRevision), res.ExpectedRevision), DraftReceipt{AuditID: res.AuditID, IdempotencyKey: a.IdempotencyKey, IdempotentReplay: res.IdempotentReplay, AfterHash: res.AfterHash, EventHash: res.EventHash, OccurredAt: res.OccurredAt}},
 				refs: []string{res.SubscriptionID, res.ChangeDraftID, res.AuditID}, warnings: warns,
 			}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolSubscriptionsConfirmChange, ann: writeCAnnotations("Confirm Subscription Change", true), scope: "subscriptions.confirm_change; permission=C; history_preserved=true", formula: "subs-v1",
+			name: ToolSubscriptionsConfirmChange, ann: writeCAnnotations("Confirm Subscription Change", true), scope: "subscriptions.confirm_change; permission=C; history_preserved=true", formula: "subs-v1",
 			desc:   "Confirm and apply a staged subscription change draft. Requires single-use confirmation_token and expected_revision. [permission_level=C; human_confirmation=true]",
 			schema: confirmSchema("change_draft_id", false),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -768,14 +768,14 @@ func coreTools() []registeredTool {
 			}
 			ev := res.LifecycleEvent
 			return toolResult{
-				data: subscriptionsConfirmChangeData{res.SubscriptionID, mcpSubscriptionLifecycleEvent{ev.EventID, ev.SubscriptionID, ev.ChangeDraftID, ev.Operation, ev.EffectiveAt, markUntrusted("reason", ev.Reason), projectSubscriptionSnapshot(ev.Before), projectSubscriptionSnapshot(ev.After), ev.RevisionBefore, ev.RevisionAfter, ev.AuditID, ev.OccurredAt}, res.Revision, confirmReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, res.TokenID, res.ConfirmedBy, res.BeforeHash, res.AfterHash, res.PrevEventHash, res.EventHash, res.OccurredAt}},
+				data: SubscriptionsConfirmChangeData{res.SubscriptionID, MCPSubscriptionLifecycleEvent{ev.EventID, ev.SubscriptionID, ev.ChangeDraftID, ev.Operation, ev.EffectiveAt, markUntrusted("reason", ev.Reason), projectSubscriptionSnapshot(ev.Before), projectSubscriptionSnapshot(ev.After), ev.RevisionBefore, ev.RevisionAfter, ev.AuditID, ev.OccurredAt}, res.Revision, ConfirmReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, res.TokenID, res.ConfirmedBy, res.BeforeHash, res.AfterHash, res.PrevEventHash, res.EventHash, res.OccurredAt}},
 				refs: []string{res.SubscriptionID, ev.EventID, res.AuditID, res.TokenID},
 			}, nil
 		}),
 
 		// --- Anomalies ---
 		regTool(toolSpec{
-			name: toolAnomaliesList, ann: readAnnotations("List Anomalies"), scope: "anomalies.list", formula: "review-v1",
+			name: ToolAnomaliesList, ann: readAnnotations("List Anomalies"), scope: "anomalies.list", formula: "review-v1",
 			desc:   "List anomaly event cases with status, severity, kind, since filters and cursor pagination. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"status": sEnum("all", "detected", "open", "resolved", "ignored", "observing", "archived"), "severity": sEnum("all", "urgent", "attention", "notice"), "kind": sStr(), "since": sStr(), "cursor": sStr(), "page_size": sInt(1, 100)}),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -790,7 +790,7 @@ func coreTools() []registeredTool {
 			if err != nil {
 				return toolResult{}, err
 			}
-			items, refs := make([]mcpAnomaly, 0, len(res.Items)), make([]string, 0, len(res.Items))
+			items, refs := make([]MCPAnomaly, 0, len(res.Items)), make([]string, 0, len(res.Items))
 			for _, c := range res.Items {
 				if s.policy.ResourceScope.AllowsAnomaly(c.CaseID) {
 					items, refs = append(items, projectAnomaly(c)), append(refs, c.CaseID)
@@ -800,11 +800,11 @@ func coreTools() []registeredTool {
 			if len(s.policy.ResourceScope.AnomalyIDs) > 0 {
 				total = len(items)
 			}
-			return toolResult{data: anomaliesListData{items, total, res.NextCursor}, state: stateOrEmpty(total), asOf: res.AsOf, cov: &res.Coverage, scope: fmt.Sprintf("anomalies.list; status=%s; severity=%s; kind=%s", emptyDash(a.Status), emptyDash(a.Severity), emptyDash(a.Kind)), refs: refs}, nil
+			return toolResult{data: AnomaliesListData{items, total, res.NextCursor}, state: stateOrEmpty(total), asOf: res.AsOf, cov: &res.Coverage, scope: fmt.Sprintf("anomalies.list; status=%s; severity=%s; kind=%s", emptyDash(a.Status), emptyDash(a.Severity), emptyDash(a.Kind)), refs: refs}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolAnomaliesTriageDraft, ann: writeDIdem("Create Anomaly Triage Draft"), scope: "anomalies.triage_draft; permission=D; staged=true", formula: "review-v1",
+			name: ToolAnomaliesTriageDraft, ann: writeDIdem("Create Anomaly Triage Draft"), scope: "anomalies.triage_draft; permission=D; staged=true", formula: "review-v1",
 			desc:   "Create a D-level staged triage draft for an anomaly case. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"anomaly_id": sStrLen(1, 0), "disposition": sEnum("ignore", "link", "split", "request_review"), "links": sArr(sStr()), "note": sStrLen(0, 4096), "idempotency_key": idemProp}, "anomaly_id", "disposition", "idempotency_key"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -831,13 +831,13 @@ func coreTools() []registeredTool {
 				warns = append(warns, "idempotent_replay=true：复用既有异常分诊草稿")
 			}
 			return toolResult{
-				data: anomaliesTriageDraftData{res.TriageDraftID, res.AnomalyID, res.ProposedDisposition, res.TargetStatus, res.Links, noteUT, res.Evidence, makeConfirmReq(app.BuildConfirmationEntryInfo(app.ActionConfirmAnomalyTriage, res.TriageDraftID, res.ExpectedRevision), res.ExpectedRevision), draftReceipt{AuditID: res.AuditID, IdempotencyKey: a.IdempotencyKey, IdempotentReplay: res.IdempotentReplay, AfterHash: res.AfterHash, EventHash: res.EventHash, OccurredAt: res.OccurredAt}},
+				data: AnomaliesTriageDraftData{res.TriageDraftID, res.AnomalyID, res.ProposedDisposition, res.TargetStatus, res.Links, noteUT, res.Evidence, makeConfirmReq(app.BuildConfirmationEntryInfo(app.ActionConfirmAnomalyTriage, res.TriageDraftID, res.ExpectedRevision), res.ExpectedRevision), DraftReceipt{AuditID: res.AuditID, IdempotencyKey: a.IdempotencyKey, IdempotentReplay: res.IdempotentReplay, AfterHash: res.AfterHash, EventHash: res.EventHash, OccurredAt: res.OccurredAt}},
 				refs: []string{res.AnomalyID, res.TriageDraftID, res.AuditID}, warnings: warns,
 			}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolAnomaliesConfirmTriage, ann: writeCAnnotations("Confirm Anomaly Triage", false), scope: "anomalies.confirm_triage; permission=C; history_preserved=true", formula: "review-v1",
+			name: ToolAnomaliesConfirmTriage, ann: writeCAnnotations("Confirm Anomaly Triage", false), scope: "anomalies.confirm_triage; permission=C; history_preserved=true", formula: "review-v1",
 			desc:   "Confirm and apply a staged anomaly triage draft. Requires single-use confirmation_token and expected_revision. [permission_level=C; human_confirmation=true]",
 			schema: confirmSchema("triage_draft_id", false),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -858,14 +858,14 @@ func coreTools() []registeredTool {
 				return toolResult{}, err
 			}
 			return toolResult{
-				data: anomaliesConfirmTriageData{res.AnomalyID, res.TriageRecordID, res.Disposition, res.Status, res.Revision, projectAnomaly(res.Anomaly), confirmReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, res.TokenID, res.ConfirmedBy, res.BeforeHash, res.AfterHash, res.PrevEventHash, res.EventHash, res.OccurredAt}},
+				data: AnomaliesConfirmTriageData{res.AnomalyID, res.TriageRecordID, res.Disposition, res.Status, res.Revision, projectAnomaly(res.Anomaly), ConfirmReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, res.TokenID, res.ConfirmedBy, res.BeforeHash, res.AfterHash, res.PrevEventHash, res.EventHash, res.OccurredAt}},
 				refs: []string{res.AnomalyID, res.TriageRecordID, res.AuditID, res.TokenID},
 			}, nil
 		}),
 
 		// --- Amortization ---
 		regTool(toolSpec{
-			name: toolAmortizationPreview, ann: readAnnotations("Preview Amortization Schedule"), scope: "amortization.preview", formula: "amort-v1",
+			name: ToolAmortizationPreview, ann: readAnnotations("Preview Amortization Schedule"), scope: "amortization.preview", formula: "amort-v1",
 			desc:   "Generate a read-only integer-exact amortization schedule for a confirmed entry. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"source_entry_id": sStrLen(1, 0), "method": sEnum("straight_line", "custom"), "start_date": sStr(), "end_date": sStr(), "currency": curPat, "custom_weights": sArr(sIntMin(1)), "custom_slices": sArr(sliceItem)}, "source_entry_id", "method", "start_date", "end_date"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -896,11 +896,11 @@ func coreTools() []registeredTool {
 			if err != nil {
 				return toolResult{}, err
 			}
-			return toolResult{data: amortizationPreviewData{res.PreviewHash, res.SourceEntryID, res.SourceRevision, res.Method, res.Currency, res.TotalAmountMinor, res.Schedule, res.RoundingRemainder, res.RoundingMode, res.SourceRefs}, asOf: res.AsOf, scope: fmt.Sprintf("amortization.preview; entry=%s; method=%s; currency=%s; read_only", res.SourceEntryID, res.Method, res.Currency), refs: res.SourceRefs}, nil
+			return toolResult{data: AmortizationPreviewData{res.PreviewHash, res.SourceEntryID, res.SourceRevision, res.Method, res.Currency, res.TotalAmountMinor, res.Schedule, res.RoundingRemainder, res.RoundingMode, res.SourceRefs}, asOf: res.AsOf, scope: fmt.Sprintf("amortization.preview; entry=%s; method=%s; currency=%s; read_only", res.SourceEntryID, res.Method, res.Currency), refs: res.SourceRefs}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolAmortizationDraftApply, ann: writeDIdem("Create Amortization Apply Draft"), scope: "amortization.draft_apply; permission=D; status=preview", formula: "amort-v1",
+			name: ToolAmortizationDraftApply, ann: writeDIdem("Create Amortization Apply Draft"), scope: "amortization.draft_apply; permission=D; status=preview", formula: "amort-v1",
 			desc:   "Persist a D-level staged amortization schedule draft verified against preview_hash. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"preview_hash": sStrLen(1, 0), "source_entry_id": sStrLen(1, 0), "method": sEnum("straight_line", "custom"), "idempotency_key": idemProp, "schedule": sArr(sliceItem, 1)}, "preview_hash", "source_entry_id", "schedule", "idempotency_key"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -929,13 +929,13 @@ func coreTools() []registeredTool {
 				refs = append(refs, sl.SliceID)
 			}
 			return toolResult{
-				data: amortizationDraftApplyData{res.DraftID, res.SourceEntryID, res.PreviewHash, res.RoundingRemainder, res.CreatedSlices, draftConfirmationRequirement{true, "C", res.SourceRevision, "ui://amortization/draft/" + res.DraftID, fmt.Sprintf("yunshu amortization apply %s --confirm <token>", res.PreviewHash), "摊销切片已保存为 preview 草稿，不改变现金制已确认账目；需人工确认后生效"}, draftReceipt{AuditID: res.AuditID, IdempotencyKey: a.IdempotencyKey, IdempotentReplay: res.IdempotentReplay, AfterHash: res.AfterHash, EventHash: res.EventHash, OccurredAt: res.OccurredAt}},
+				data: AmortizationDraftApplyData{res.DraftID, res.SourceEntryID, res.PreviewHash, res.RoundingRemainder, res.CreatedSlices, DraftConfirmationRequirement{true, "C", res.SourceRevision, "ui://amortization/draft/" + res.DraftID, fmt.Sprintf("yunshu amortization apply %s --confirm <token>", res.PreviewHash), "摊销切片已保存为 preview 草稿，不改变现金制已确认账目；需人工确认后生效"}, DraftReceipt{AuditID: res.AuditID, IdempotencyKey: a.IdempotencyKey, IdempotentReplay: res.IdempotentReplay, AfterHash: res.AfterHash, EventHash: res.EventHash, OccurredAt: res.OccurredAt}},
 				refs: refs, warnings: warns,
 			}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolAmortizationConfirmApply, ann: writeCAnnotations("Confirm Amortization Apply", false), scope: "amortization.confirm_apply; permission=C", formula: "amort-v1", strictIntKeys: []string{"expected_revision"},
+			name: ToolAmortizationConfirmApply, ann: writeCAnnotations("Confirm Amortization Apply", false), scope: "amortization.confirm_apply; permission=C", formula: "amort-v1", strictIntKeys: []string{"expected_revision"},
 			desc:   "Confirm and apply a staged amortization schedule draft. Requires single-use confirmation_token and expected_revision. [permission_level=C; human_confirmation=true]",
 			schema: confirmSchema("draft_id", true),
 		}, func(ctx context.Context, s *Server, a confirmDraftArgs, _ time.Time) (toolResult, error) {
@@ -957,12 +957,12 @@ func coreTools() []registeredTool {
 			for _, sl := range res.AppliedSlices {
 				refs = append(refs, sl.SliceID)
 			}
-			return toolResult{data: amortizationConfirmApplyData{res.DraftID, res.SourceEntryID, res.SourceRevision, res.PreviewHash, res.Method, res.AppliedSlices, confirmReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, res.TokenID, res.ConfirmedBy, res.BeforeHash, res.AfterHash, res.PrevEventHash, res.EventHash, res.OccurredAt}}, refs: refs}, nil
+			return toolResult{data: AmortizationConfirmApplyData{res.DraftID, res.SourceEntryID, res.SourceRevision, res.PreviewHash, res.Method, res.AppliedSlices, ConfirmReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, res.TokenID, res.ConfirmedBy, res.BeforeHash, res.AfterHash, res.PrevEventHash, res.EventHash, res.OccurredAt}}, refs: refs}, nil
 		}),
 
 		// --- Investments ---
 		regTool(toolSpec{
-			name: toolInvestmentsPositions, ann: readAnnotations("Query Investment Positions (Read-Only)"), scope: "investments.positions", formula: "balance-v1",
+			name: ToolInvestmentsPositions, ann: readAnnotations("Query Investment Positions (Read-Only)"), scope: "investments.positions", formula: "balance-v1",
 			desc:   "Read-only query of security positions with valuation timestamps and staleness flags. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"as_of": sStr(), "account_ids": sArr(sStr()), "symbol": sStr(), "include_lots": sBool()}),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -989,11 +989,11 @@ func coreTools() []registeredTool {
 			} else if res.StaleCount > 0 {
 				state, warns = model.StatePartial, append(warns, fmt.Sprintf("有 %d 项持仓估值已过期或缺失（market_value_minor=null 或 stale=true，不伪装实时价）", res.StaleCount))
 			}
-			return toolResult{data: investmentsPositionsData{res.Positions, res.ValuationTime, res.PriceSources, res.StaleAfter, false}, state: state, asOf: res.AsOf, cov: &res.Coverage, scope: fmt.Sprintf("investments.positions; read_only=true; symbol=%s", emptyDash(a.Symbol)), refs: refs, warnings: warns}, nil
+			return toolResult{data: InvestmentsPositionsData{res.Positions, res.ValuationTime, res.PriceSources, res.StaleAfter, false}, state: state, asOf: res.AsOf, cov: &res.Coverage, scope: fmt.Sprintf("investments.positions; read_only=true; symbol=%s", emptyDash(a.Symbol)), refs: refs, warnings: warns}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolInvestmentsReconcileDraft, ann: writeDIdem("Create Investment Reconcile Diff Draft"), scope: "investments.reconcile_draft; permission=D; diff_only=true; no_trade_execution=true", formula: "balance-v1",
+			name: ToolInvestmentsReconcileDraft, ann: writeDIdem("Create Investment Reconcile Diff Draft"), scope: "investments.reconcile_draft; permission=D; diff_only=true; no_trade_execution=true", formula: "balance-v1",
 			desc:   "Generate a D-level reconciliation diff draft comparing statement positions against stored holdings. NEVER executes trades. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"account_id": sStrLen(1, 0), "statement_ref": sStrLen(1, 512), "idempotency_key": idemProp, "observed_positions": sArr(sNestedObj(M{"asset_id": sStr(), "symbol": sStrLen(1, 64), "quantity_decimal": sStrLen(1, 0), "market_value_minor": sIntMin(0), "currency": curPat}, "symbol", "quantity_decimal", "currency"), 1)}, "account_id", "statement_ref", "observed_positions", "idempotency_key"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -1010,7 +1010,7 @@ func coreTools() []registeredTool {
 				if err := validateStrictInt64Keys(raw, "market_value_minor"); err != nil {
 					return toolResult{}, err
 				}
-				var op observedPositionArg
+				var op ObservedPositionArg
 				if err := decodeStrictArgs(raw, &op); err != nil {
 					return toolResult{}, err
 				}
@@ -1025,13 +1025,13 @@ func coreTools() []registeredTool {
 				warns = append(warns, "idempotent_replay=true：复用既有投资对账差异草稿")
 			}
 			return toolResult{
-				data: investmentsReconcileDraftData{res.DraftID, res.AccountID, markUntrusted("statement_ref", res.StatementRef), res.Differences, res.Evidence, false, draftConfirmationRequirement{true, "C", 1, "ui://investments/reconcile/" + res.DraftID, fmt.Sprintf("yunshu investment reconcile %s --dry-run", res.StatementRef), "仅生成投资持仓差异草稿，不修改资产且不执行任何证券买卖或转账"}, draftReceipt{AuditID: res.AuditID, IdempotencyKey: a.IdempotencyKey, IdempotentReplay: res.IdempotentReplay, AfterHash: res.AfterHash, EventHash: res.EventHash, OccurredAt: res.OccurredAt}},
+				data: InvestmentsReconcileDraftData{res.DraftID, res.AccountID, markUntrusted("statement_ref", res.StatementRef), res.Differences, res.Evidence, false, DraftConfirmationRequirement{true, "C", 1, "ui://investments/reconcile/" + res.DraftID, fmt.Sprintf("yunshu investment reconcile %s --dry-run", res.StatementRef), "仅生成投资持仓差异草稿，不修改资产且不执行任何证券买卖或转账"}, DraftReceipt{AuditID: res.AuditID, IdempotencyKey: a.IdempotencyKey, IdempotentReplay: res.IdempotentReplay, AfterHash: res.AfterHash, EventHash: res.EventHash, OccurredAt: res.OccurredAt}},
 				refs: []string{res.AccountID, res.DraftID, res.AuditID}, warnings: warns,
 			}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolInvestmentsConfirmReconcile, ann: writeCAnnotations("Confirm Investment Reconcile", false), scope: "investments.confirm_reconcile; permission=C; no_trade_execution=true", formula: "balance-v1", strictIntKeys: []string{"expected_revision"},
+			name: ToolInvestmentsConfirmReconcile, ann: writeCAnnotations("Confirm Investment Reconcile", false), scope: "investments.confirm_reconcile; permission=C; no_trade_execution=true", formula: "balance-v1", strictIntKeys: []string{"expected_revision"},
 			desc:   "Confirm and apply a staged investment reconciliation diff draft. Requires single-use confirmation_token and expected_revision. [permission_level=C; human_confirmation=true]",
 			schema: confirmSchema("draft_id", true),
 		}, func(ctx context.Context, s *Server, a confirmDraftArgs, _ time.Time) (toolResult, error) {
@@ -1048,12 +1048,12 @@ func coreTools() []registeredTool {
 				return toolResult{}, err
 			}
 			refs := append(append([]string{res.AccountID, res.DraftID, res.AuditID, res.TokenID}, res.UpdatedAssetIDs...), res.ValuationIDs...)
-			return toolResult{data: investmentsConfirmReconcileData{res.DraftID, res.AccountID, markUntrusted("statement_ref", res.StatementRef), res.Differences, res.UpdatedAssetIDs, res.ValuationIDs, false, confirmReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, res.TokenID, res.ConfirmedBy, res.BeforeHash, res.AfterHash, res.PrevEventHash, res.EventHash, res.OccurredAt}}, refs: refs}, nil
+			return toolResult{data: InvestmentsConfirmReconcileData{res.DraftID, res.AccountID, markUntrusted("statement_ref", res.StatementRef), res.Differences, res.UpdatedAssetIDs, res.ValuationIDs, false, ConfirmReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, res.TokenID, res.ConfirmedBy, res.BeforeHash, res.AfterHash, res.PrevEventHash, res.EventHash, res.OccurredAt}}, refs: refs}, nil
 		}),
 
 		// --- Reports & Audit ---
 		regTool(toolSpec{
-			name: toolReportsGenerate, ann: readAnnotations("Generate Financial Report"), scope: "reports.generate", formula: ledger.Formula,
+			name: ToolReportsGenerate, ann: readAnnotations("Generate Financial Report"), scope: "reports.generate", formula: ledger.Formula,
 			desc:   "Generate a read-only financial report (daily_check, monthly_review, subscription, anomaly, investment). [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"report": sEnum("daily_check", "monthly_review", "subscription", "anomaly", "investment"), "period": sStr(), "format": sEnum("json", "markdown", "csv"), "include_sensitive": sBool()}, "report"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -1082,11 +1082,11 @@ func coreTools() []registeredTool {
 			if warns == nil {
 				warns = []string{}
 			}
-			return toolResult{data: reportsGenerateData{snap.ReportID, snap.Report, snap.Period, snap.Format, snap.Status, fmt.Sprintf("inline://reports/%s.%s", snap.ReportID, ext), snap.Coverage, warns, content}, state: snap.Status, asOf: snap.AsOf, scope: snap.DataScope, formula: snap.Formula, cov: &snap.Coverage, refs: snap.Refs, warnings: warns}, nil
+			return toolResult{data: ReportsGenerateData{snap.ReportID, snap.Report, snap.Period, snap.Format, snap.Status, fmt.Sprintf("inline://reports/%s.%s", snap.ReportID, ext), snap.Coverage, warns, content}, state: snap.Status, asOf: snap.AsOf, scope: snap.DataScope, formula: snap.Formula, cov: &snap.Coverage, refs: snap.Refs, warnings: warns}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolAuditQuery, ann: readAnnotations("Query Audit Events"), scope: "audit.query", formula: "audit-v1", ownerOnly: true,
+			name: ToolAuditQuery, ann: readAnnotations("Query Audit Events"), scope: "audit.query", formula: "audit-v1", ownerOnly: true,
 			desc:   "Query immutable hash-chained audit events (owner-only). [permission_level=R; human_confirmation=false; owner_only=true]",
 			schema: objectSchema(M{"actor": sStr(), "action": sStr(), "from": sStr(), "to": sStr(), "resource_id": sStr(), "cursor": sStr(), "page_size": sInt(1, 100)}),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -1106,12 +1106,12 @@ func coreTools() []registeredTool {
 			for _, ev := range res.Events {
 				refs = append(refs, ev.AuditID)
 			}
-			return toolResult{data: auditQueryData{res.Events, res.Total, res.NextCursor}, state: stateOrEmpty(res.Total), asOf: res.AsOf, scope: fmt.Sprintf("audit.query; order=newest_first; actor=%s; action=%s; resource=%s", emptyDash(a.Actor), emptyDash(a.Action), emptyDash(a.ResourceID)), refs: refs}, nil
+			return toolResult{data: AuditQueryData{res.Events, res.Total, res.NextCursor}, state: stateOrEmpty(res.Total), asOf: res.AsOf, scope: fmt.Sprintf("audit.query; order=newest_first; actor=%s; action=%s; resource=%s", emptyDash(a.Actor), emptyDash(a.Action), emptyDash(a.ResourceID)), refs: refs}, nil
 		}),
 
 		// --- Backup (list / verify / create; restore stays CLI-only) ---
 		regTool(toolSpec{
-			name: toolBackupList, ann: readAnnotations("List Backups"), scope: "backup.list", formula: "backup-v1",
+			name: ToolBackupList, ann: readAnnotations("List Backups"), scope: "backup.list", formula: "backup-v1",
 			desc:   "List encrypted backup manifests from the configured object directory. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"object_dir": sStrLen(1, 0), "cursor": sStr(), "page_size": sInt(1, 100)}),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -1142,11 +1142,11 @@ func coreTools() []registeredTool {
 				v := strconv.Itoa(end)
 				next = &v
 			}
-			return toolResult{data: backupListData{items[offset:end], len(items), next}}, nil
+			return toolResult{data: BackupListData{items[offset:end], len(items), next}}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolBackupVerify, ann: readAnnotations("Verify Backup"), scope: "backup.verify", formula: "backup-v1",
+			name: ToolBackupVerify, ann: readAnnotations("Verify Backup"), scope: "backup.verify", formula: "backup-v1",
 			desc:   "Verify backup ciphertext and optional plaintext checksum. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"backup_id": sStrLen(1, 0), "object_dir": sStrLen(1, 0), "mnemonic": sStr()}, "backup_id"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -1164,11 +1164,11 @@ func coreTools() []registeredTool {
 			if err := m.Verify(ctx, a.BackupID, a.Mnemonic); err != nil {
 				return toolResult{}, app.NewError(app.CodeStorageUnavailable, true, err.Error())
 			}
-			return toolResult{data: backupVerifyData{a.BackupID, true, strings.TrimSpace(a.Mnemonic) != ""}, refs: []string{a.BackupID}}, nil
+			return toolResult{data: BackupVerifyData{a.BackupID, true, strings.TrimSpace(a.Mnemonic) != ""}, refs: []string{a.BackupID}}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolBackupCreate, ann: writeDIdem("Create Backup"), scope: "backup.create", formula: "backup-v1",
+			name: ToolBackupCreate, ann: writeDIdem("Create Backup"), scope: "backup.create", formula: "backup-v1",
 			desc:   "Create an encrypted full or incremental backup from the local SQLite snapshot. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"idempotency_key": idemProp, "object_dir": sStrLen(1, 0), "mnemonic": sStrLen(1, 0), "kind": sEnum(backup.KindFull, backup.KindIncremental), "base_id": sStr(), "schema_version": sIntMin(0), "chunk_size": sInt(1024, 64<<20)}, "idempotency_key", "mnemonic"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -1190,17 +1190,17 @@ func coreTools() []registeredTool {
 			}
 			fpRaw, _ := json.Marshal([]any{dir, a.Mnemonic, a.Kind, a.BaseID, a.SchemaVersion, a.ChunkSize})
 			fp := fmt.Sprintf("%x", sha256.Sum256(fpRaw))
-			s.backupMu.Lock()
-			if prior, ok := s.backupIdempotency[key]; ok {
-				s.backupMu.Unlock()
+			s.idem.mu.Lock()
+			if prior, ok := s.idem.backup[key]; ok {
+				s.idem.mu.Unlock()
 				if prior.Fingerprint != fp {
 					return toolResult{}, app.NewError(app.CodeIdempotencyConflict, false, "idempotency_key 已绑定不同备份请求")
 				}
-				d := backupCreateData{Manifest: prior.Manifest}
+				d := BackupCreateData{Manifest: prior.Manifest}
 				d.Receipt.IdempotencyKey, d.Receipt.AuditID = key, "idem_"+prior.Manifest.BackupID
 				return toolResult{data: d, refs: []string{prior.Manifest.BackupID}, warnings: []string{"idempotent replay"}}, nil
 			}
-			s.backupMu.Unlock()
+			s.idem.mu.Unlock()
 			if s.store == nil {
 				return toolResult{}, app.NewError(app.CodeStorageUnavailable, true, "备份工具未绑定本地存储")
 			}
@@ -1221,17 +1221,17 @@ func coreTools() []registeredTool {
 			if err != nil {
 				return toolResult{}, app.NewError(app.CodeStorageUnavailable, true, err.Error())
 			}
-			s.backupMu.Lock()
-			s.backupIdempotency[key] = backupCreateResult{fp, created}
-			s.backupMu.Unlock()
-			d := backupCreateData{Manifest: created}
+			s.idem.mu.Lock()
+			s.idem.backup[key] = backupCreateResult{fp, created}
+			s.idem.mu.Unlock()
+			d := BackupCreateData{Manifest: created}
 			d.Receipt.IdempotencyKey, d.Receipt.AuditID = key, "audit_"+model.NewRequestID()
 			return toolResult{data: d, refs: []string{created.BackupID, d.Receipt.AuditID}}, nil
 		}),
 
 		// --- Quick capture draft ---
 		regTool(toolSpec{
-			name: toolQuickCaptureDraft, ann: writeDIdem("Create Quick-Capture Pending Draft"), scope: "quick_capture.draft; permission=D; status=pending", formula: "quick-capture-v1",
+			name: ToolQuickCaptureDraft, ann: writeDIdem("Create Quick-Capture Pending Draft"), scope: "quick_capture.draft; permission=D; status=pending", formula: "quick-capture-v1",
 			desc:   "Parse natural-language quick capture text and create a pending ledger draft. Never auto-confirms. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"text": sStrLen(1, 1000), "idempotency_key": idemProp, "as_of": sStr(), "account_id": sStr()}, "text", "idempotency_key"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -1273,23 +1273,23 @@ func coreTools() []registeredTool {
 			if err != nil {
 				return toolResult{}, err
 			}
-			toks := make([]mcpQuickCaptureToken, 0, len(parsed.Tokens))
+			toks := make([]MCPQuickCaptureToken, 0, len(parsed.Tokens))
 			for _, tok := range parsed.Tokens {
-				toks = append(toks, mcpQuickCaptureToken{tok.Kind, markUntrusted("quick_capture_token", tok.Text), tok.Start, tok.End})
+				toks = append(toks, MCPQuickCaptureToken{tok.Kind, markUntrusted("quick_capture_token", tok.Text), tok.Start, tok.End})
 			}
 			warns := append([]string{}, parsed.Warnings...)
 			if res.IdempotentReplay {
 				warns = append(warns, "idempotent_replay=true：复用既有快记草稿，未重复落库")
 			}
 			return toolResult{
-				data: quickCaptureDraftData{res.EntryID, res.Entry.Status, markUntrusted("quick_capture_input", parsed.Input), toks, projectLedgerEntry(res.Entry, nil, true), warns, makeConfirmReq(app.BuildConfirmationEntryInfo(app.ActionConfirmLedger, res.EntryID, res.Revision), res.Revision), draftReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, a.IdempotencyKey, res.IdempotentReplay, res.AfterHash, res.EventHash, res.OccurredAt}},
+				data: QuickCaptureDraftData{res.EntryID, res.Entry.Status, markUntrusted("quick_capture_input", parsed.Input), toks, projectLedgerEntry(res.Entry, nil, true), warns, makeConfirmReq(app.BuildConfirmationEntryInfo(app.ActionConfirmLedger, res.EntryID, res.Revision), res.Revision), DraftReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, a.IdempotencyKey, res.IdempotentReplay, res.AfterHash, res.EventHash, res.OccurredAt}},
 				refs: []string{res.EntryID, res.AuditID, res.ChangeID}, warnings: warns,
 			}, nil
 		}),
 
 		// --- FX ---
 		regTool(toolSpec{
-			name: toolFXList, ann: readAnnotations("List FX Snapshots (Read-Only)"), scope: "fx.list", formula: "fx-v1",
+			name: ToolFXList, ann: readAnnotations("List FX Snapshots (Read-Only)"), scope: "fx.list", formula: "fx-v1",
 			desc:   "Read-only list of immutable FX rate snapshots. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"base_currency": curPat, "quote_currency": curPat}),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -1300,15 +1300,15 @@ func coreTools() []registeredTool {
 			if err != nil {
 				return toolResult{}, err
 			}
-			items, refs := make([]mcpFXSnapshot, 0, len(snaps)), make([]string, 0, len(snaps))
+			items, refs := make([]MCPFXSnapshot, 0, len(snaps)), make([]string, 0, len(snaps))
 			for _, sn := range snaps {
 				items, refs = append(items, projectFXSnapshot(sn)), append(refs, sn.SnapshotID)
 			}
-			return toolResult{data: fxListData{items, len(items)}, state: stateOrEmpty(len(items)), refs: refs}, nil
+			return toolResult{data: FXListData{items, len(items)}, state: stateOrEmpty(len(items)), refs: refs}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolFXDraftSnapshot, ann: writeDIdem("Draft Immutable FX Snapshot"), scope: "fx.draft_snapshot; permission=D; status=pending", formula: "fx-draft-v1", strictIntKeys: []string{"rate_num", "rate_den", "stale_after_seconds"},
+			name: ToolFXDraftSnapshot, ann: writeDIdem("Draft Immutable FX Snapshot"), scope: "fx.draft_snapshot; permission=D; status=pending", formula: "fx-draft-v1", strictIntKeys: []string{"rate_num", "rate_den", "stale_after_seconds"},
 			desc:   "Create an immutable D-level FX rate snapshot draft with strict integer rational rate_num/rate_den. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"base_currency": curPat, "quote_currency": curPat, "rate_num": sIntMin(1), "rate_den": sIntMin(1), "rate_ref": sStrLen(1, 256), "rate_timestamp": M{"type": "string", "format": "date-time"}, "stale_after_seconds": sIntMin(1), "idempotency_key": idemProp, "reason": sStrLen(0, 512)}, "base_currency", "quote_currency", "rate_num", "rate_den", "rate_ref", "rate_timestamp", "stale_after_seconds", "idempotency_key"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -1337,7 +1337,7 @@ func coreTools() []registeredTool {
 			payload := M{"base_currency": base, "quote_currency": quote, "rate_num": *a.RateNum, "rate_den": *a.RateDen, "rate_ref": rateRef, "rate_timestamp": rateTS, "stale_after_seconds": *a.StaleAfterSeconds, "reason": strings.TrimSpace(a.Reason)}
 			inputHash := app.HashSnapshot(M{"kind": v06DraftKindFX, "actor_id": s.policy.ActorID, "payload": payload})
 			nowStr := asOf.In(model.Shanghai).Format(time.RFC3339Nano)
-			var data fxDraftSnapshotData
+			var data FXDraftSnapshotData
 			err := s.store.WithTx(ctx, func(tx *sql.Tx) error {
 				if err := app.EnsureV06WorkflowDraftsTx(ctx, tx); err != nil {
 					return err
@@ -1360,7 +1360,7 @@ func coreTools() []registeredTool {
 				if err != nil {
 					return err
 				}
-				data = fxDraftSnapshotData{draftID, "pending", base, quote, *a.RateNum, *a.RateDen, markUntrusted("rate_ref", rateRef), rateTS, *a.StaleAfterSeconds, "half_away_from_zero", draftConfirmationRequirement{true, "C", 1, "ui://fx/drafts/" + draftID, fmt.Sprintf("yunshu fx record --base %s --quote %s --rate-num %d --rate-den %d --rate-ref %q --rate-timestamp %s --stale-after %d --yes", base, quote, *a.RateNum, *a.RateDen, rateRef, rateTS, *a.StaleAfterSeconds), "汇率快照草稿禁止原地修改或自动生效，须人工确认后追加不可变汇率快照"}, draftReceipt{AuditID: aud.AuditID, IdempotencyKey: a.IdempotencyKey, AfterHash: aud.AfterHash, EventHash: aud.EventHash, OccurredAt: nowStr}}
+				data = FXDraftSnapshotData{draftID, "pending", base, quote, *a.RateNum, *a.RateDen, markUntrusted("rate_ref", rateRef), rateTS, *a.StaleAfterSeconds, "half_away_from_zero", DraftConfirmationRequirement{true, "C", 1, "ui://fx/drafts/" + draftID, fmt.Sprintf("yunshu fx record --base %s --quote %s --rate-num %d --rate-den %d --rate-ref %q --rate-timestamp %s --stale-after %d --yes", base, quote, *a.RateNum, *a.RateDen, rateRef, rateTS, *a.StaleAfterSeconds), "汇率快照草稿禁止原地修改或自动生效，须人工确认后追加不可变汇率快照"}, DraftReceipt{AuditID: aud.AuditID, IdempotencyKey: a.IdempotencyKey, AfterHash: aud.AfterHash, EventHash: aud.EventHash, OccurredAt: nowStr}}
 				pb, _ := json.Marshal(payload)
 				rb, _ := json.Marshal(data)
 				_, err = tx.ExecContext(ctx, `INSERT INTO v06_workflow_drafts(draft_id, kind, target_id, base_revision, state, idempotency_key, input_hash, payload_json, result_json, audit_id, created_at, updated_at) VALUES (?, ?, ?, 1, 'pending', ?, ?, ?, ?, ?, ?, ?)`, draftID, v06DraftKindFX, base+"/"+quote, a.IdempotencyKey, inputHash, string(pb), string(rb), aud.AuditID, nowStr, nowStr)
@@ -1377,7 +1377,7 @@ func coreTools() []registeredTool {
 		}),
 
 		regTool(toolSpec{
-			name: toolFXConfirmSnapshot, ann: writeCAnnotations("Confirm FX Rate Snapshot", false), scope: "fx.confirm_snapshot; permission=C", formula: "fx-confirm-v1", strictIntKeys: []string{"expected_revision"},
+			name: ToolFXConfirmSnapshot, ann: writeCAnnotations("Confirm FX Rate Snapshot", false), scope: "fx.confirm_snapshot; permission=C", formula: "fx-confirm-v1", strictIntKeys: []string{"expected_revision"},
 			desc:   "Confirm and persist an immutable FX rate snapshot from a staged draft. Requires single-use confirmation_token and expected_revision. [permission_level=C; human_confirmation=true]",
 			schema: confirmSchema("fx_draft_id", true),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -1393,12 +1393,12 @@ func coreTools() []registeredTool {
 			if err != nil {
 				return toolResult{}, err
 			}
-			return toolResult{data: fxConfirmSnapshotData{res.FXDraftID, res.SnapshotID, projectFXSnapshot(res.Snapshot), confirmReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, res.TokenID, res.ConfirmedBy, res.BeforeHash, res.AfterHash, res.PrevEventHash, res.EventHash, res.OccurredAt}}, refs: []string{res.SnapshotID, res.FXDraftID, res.AuditID, res.TokenID}}, nil
+			return toolResult{data: FXConfirmSnapshotData{res.FXDraftID, res.SnapshotID, projectFXSnapshot(res.Snapshot), ConfirmReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, res.TokenID, res.ConfirmedBy, res.BeforeHash, res.AfterHash, res.PrevEventHash, res.EventHash, res.OccurredAt}}, refs: []string{res.SnapshotID, res.FXDraftID, res.AuditID, res.TokenID}}, nil
 		}),
 
 		// --- Attachments & Remote Evidence URL ---
 		regTool(toolSpec{
-			name: toolAttachmentsList, ann: readAnnotations("List Entity Attachments (Read-Only)"), scope: "attachments.list", formula: "attachments-v1",
+			name: ToolAttachmentsList, ann: readAnnotations("List Entity Attachments (Read-Only)"), scope: "attachments.list", formula: "attachments-v1",
 			desc:   "Read-only list of attachment metadata linked to an entity (never exposes raw bytes). Includes remote URL evidence metadata. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"entity_type": sEnum("entry", "goal", "asset", "liability", "valuation", "account"), "entity_id": sStrLen(1, 0)}, "entity_type", "entity_id"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -1408,7 +1408,7 @@ func coreTools() []registeredTool {
 			if err := s.checkAttachmentEntityScope(ctx, a.EntityType, a.EntityID); err != nil {
 				return toolResult{}, err
 			}
-			var out []mcpAttachmentItem
+			var out []MCPAttachmentItem
 			var refs []string
 			if s.store != nil {
 				items, err := s.store.ListAttachments(ctx, a.EntityType, a.EntityID)
@@ -1429,13 +1429,13 @@ func coreTools() []registeredTool {
 				}
 			}
 			if out == nil {
-				out = []mcpAttachmentItem{}
+				out = []MCPAttachmentItem{}
 			}
-			return toolResult{data: attachmentsListData{out, len(out)}, state: stateOrEmpty(len(out)), refs: refs}, nil
+			return toolResult{data: AttachmentsListData{out, len(out)}, state: stateOrEmpty(len(out)), refs: refs}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolAttachEvidenceURL, ann: writeDAnnotations("Attach Remote Evidence URL", true), scope: "attachments.attach_url; permission=D", formula: "attachments-v2",
+			name: ToolAttachEvidenceURL, ann: writeDAnnotations("Attach Remote Evidence URL", true), scope: "attachments.attach_url; permission=D", formula: "attachments-v2",
 			desc:   "Attach remote http/https evidence URL to an entity in hybrid mode: archive (SSRF-safe download into local vault with EXIF strip & SHA-256 dedupe) or link (lightweight remote_link reference). [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"entity_type": sEnum("entry", "goal", "asset", "liability", "valuation", "account"), "entity_id": sStrLen(1, 0), "url": sStrLen(1, 2048), "mode": sEnum(store.RemoteAttachModeArchive, store.RemoteAttachModeLink), "role": sStrLen(1, 64), "provider": sStrLen(0, 64), "caption": sStrLen(0, 1024)}, "entity_id", "url"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -1475,7 +1475,7 @@ func coreTools() []registeredTool {
 
 		// --- Archive ---
 		regTool(toolSpec{
-			name: toolArchiveCandidates, ann: readAnnotations("Inspect Archive Candidates (Read-Only)"), scope: "archive.candidates", formula: "archive-v1",
+			name: ToolArchiveCandidates, ann: readAnnotations("Inspect Archive Candidates (Read-Only)"), scope: "archive.candidates", formula: "archive-v1",
 			desc:   "Read-only inspection of existing .ysarchive.zip bundles and archivable candidate counts. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"archive_dir": sStrLen(1, 0)}),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -1495,7 +1495,7 @@ func coreTools() []registeredTool {
 			if bundles == nil {
 				bundles = []store.ArchiveRecord{}
 			}
-			var counts archiveCandidatesCounts
+			var counts ArchiveCandidatesCounts
 			err = s.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 				for _, q := range []struct {
 					tbl, sql string
@@ -1528,11 +1528,11 @@ func coreTools() []registeredTool {
 			for _, b := range bundles {
 				refs = append(refs, b.ArchiveFile)
 			}
-			return toolResult{data: archiveCandidatesData{targetDir, bundles, counts, len(bundles)}, refs: refs}, nil
+			return toolResult{data: ArchiveCandidatesData{targetDir, bundles, counts, len(bundles)}, refs: refs}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolArchiveExport, ann: writeDIdem("Export Archive Bundle"), scope: "archive.export; permission=D", formula: "archive-v1",
+			name: ToolArchiveExport, ann: writeDIdem("Export Archive Bundle"), scope: "archive.export; permission=D", formula: "archive-v1",
 			desc:   "Export a self-contained .ysarchive.zip bundle with idempotency_key. Archive restore remains strictly CLI-only. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"idempotency_key": idemProp, "dest_dir": sStrLen(1, 0)}, "idempotency_key"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -1551,9 +1551,9 @@ func coreTools() []registeredTool {
 				return toolResult{}, err
 			}
 			fp := fmt.Sprintf("%x", sha256.Sum256([]byte(targetDir)))
-			s.backupMu.Lock()
-			if prior, ok := s.archiveIdempotency[key]; ok {
-				s.backupMu.Unlock()
+			s.idem.mu.Lock()
+			if prior, ok := s.idem.archive[key]; ok {
+				s.idem.mu.Unlock()
 				if prior.Fingerprint != fp {
 					return toolResult{}, app.NewError(app.CodeIdempotencyConflict, false, "idempotency_key 已绑定不同归档导出目录")
 				}
@@ -1561,7 +1561,7 @@ func coreTools() []registeredTool {
 				replay.Receipt.IdempotentReplay = true
 				return toolResult{data: replay, refs: []string{replay.ArchiveFile, replay.Receipt.AuditID}, warnings: []string{"idempotent replay"}}, nil
 			}
-			s.backupMu.Unlock()
+			s.idem.mu.Unlock()
 			m, err := s.store.ExportArchiveBundle(ctx, targetDir)
 			if err != nil {
 				return toolResult{}, app.NewError(app.CodeStorageUnavailable, true, err.Error())
@@ -1581,10 +1581,10 @@ func coreTools() []registeredTool {
 				rc = map[string]int64{}
 			}
 			auditID := "audit_" + model.NewRequestID()
-			data := archiveExportData{filepath.Base(m.Path), m.Path, m.CreatedAt.In(model.Shanghai).Format(time.RFC3339), n, hex.EncodeToString(h.Sum(nil)), m.Bytes, m.SHA256, m.SchemaVersion, len(m.AttachmentHashes), rc, m.AuditHeadHash, archiveExportReceipt{key, false, auditID}}
-			s.backupMu.Lock()
-			s.archiveIdempotency[key] = archiveExportResult{fp, data}
-			s.backupMu.Unlock()
+			data := ArchiveExportData{filepath.Base(m.Path), m.Path, m.CreatedAt.In(model.Shanghai).Format(time.RFC3339), n, hex.EncodeToString(h.Sum(nil)), m.Bytes, m.SHA256, m.SchemaVersion, len(m.AttachmentHashes), rc, m.AuditHeadHash, ArchiveExportReceipt{key, false, auditID}}
+			s.idem.mu.Lock()
+			s.idem.archive[key] = archiveExportResult{fp, data}
+			s.idem.mu.Unlock()
 			return toolResult{data: data, refs: []string{data.ArchiveFile, auditID}}, nil
 		}),
 	}
@@ -1683,10 +1683,10 @@ func resolveSafeMCPArchiveDir(s *Server, requested string) (string, error) {
 	return absDir, nil
 }
 
-func buildJSONReportContent(snap app.ReportSnapshot, includeSensitive bool) mcpReportJSONContent {
-	c := mcpReportJSONContent{Report: snap.Report, Period: snap.Period, Currency: snap.Currency, ConfirmedExpenseMinor: snap.ConfirmedExpense, ConfirmedIncomeMinor: snap.ConfirmedIncome, ConfirmedCount: snap.ConfirmedCount, PendingCount: snap.PendingCount, PendingAmountMinor: snap.PendingAmount, MtdExpenseMinor: snap.MtdExpense, MtdConfirmedCount: snap.MtdConfirmedCount, Categories: snap.Categories, ActiveSubTotalMinor: snap.ActiveSubTotal, UnknownPriceSubCnt: snap.UnknownPriceSubCnt, Anomalies: snap.Anomalies, PendingReviewCount: snap.PendingReviewCount, SecurityAssets: snap.SecurityAssets, SecurityMarketTotalMinor: snap.SecurityMarketTotal}
+func buildJSONReportContent(snap app.ReportSnapshot, includeSensitive bool) MCPReportJSONContent {
+	c := MCPReportJSONContent{Report: snap.Report, Period: snap.Period, Currency: snap.Currency, ConfirmedExpenseMinor: snap.ConfirmedExpense, ConfirmedIncomeMinor: snap.ConfirmedIncome, ConfirmedCount: snap.ConfirmedCount, PendingCount: snap.PendingCount, PendingAmountMinor: snap.PendingAmount, MtdExpenseMinor: snap.MtdExpense, MtdConfirmedCount: snap.MtdConfirmedCount, Categories: snap.Categories, ActiveSubTotalMinor: snap.ActiveSubTotal, UnknownPriceSubCnt: snap.UnknownPriceSubCnt, Anomalies: snap.Anomalies, PendingReviewCount: snap.PendingReviewCount, SecurityAssets: snap.SecurityAssets, SecurityMarketTotalMinor: snap.SecurityMarketTotal}
 	for _, m := range snap.TopMerchants {
-		c.TopMerchants = append(c.TopMerchants, mcpReportMerchantTotal{markUntrusted("merchant", m.MerchantName), m.AmountMinor, m.Currency, m.EntryCount})
+		c.TopMerchants = append(c.TopMerchants, MCPReportMerchantTotal{markUntrusted("merchant", m.MerchantName), m.AmountMinor, m.Currency, m.EntryCount})
 	}
 	for _, e := range snap.Entries {
 		c.Entries = append(c.Entries, projectLedgerEntry(e, nil, includeSensitive))

@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"yunshu/internal/app"
 	"yunshu/internal/desktop"
 	"yunshu/internal/importsvc"
 	"yunshu/internal/model"
@@ -101,7 +102,7 @@ func printUsage(w io.Writer) {
 
 Usage:
   yunshud init    [--data-dir DIR] [--password-file FILE] [--listen :8787] [--public-url URL] [--hub-name NAME] [--enable-web] [--tls-self-signed]
-  yunshud serve   [--data-dir DIR] [--listen :8787] [--public-url URL] [--hub-name NAME] [--enable-web] [--ledger-db PATH] [--web-dist DIR] [--tls-cert FILE --tls-key FILE] [--tls-self-signed] [--print-qr]
+  yunshud serve   [--data-dir DIR] [--listen :8787] [--public-url URL] [--hub-name NAME] [--enable-web] [--ledger-db PATH] [--web-dist DIR] [--allowed-origins CSV] [--allow-legacy-plaintext-login] [--tls-cert FILE --tls-key FILE] [--tls-self-signed] [--print-qr]
   yunshud qr      [--data-dir DIR] [--public-url URL] [--listen :8787]
   yunshud devices list|revoke [--data-dir DIR] [--json] [<device_id>]
   yunshud passwd  [--data-dir DIR] [--password-file FILE]
@@ -126,6 +127,16 @@ func envBool(getenv func(string) string, key string, def bool) bool {
 		return def
 	}
 	return b
+}
+
+func parseCSVList(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func defaultDataDir(getenv func(string) string) string {
@@ -236,6 +247,8 @@ func cmdServe(ctx context.Context, args []string, cfg runConfig) int {
 	enableWeb := fs.Bool("enable-web", envBool(cfg.getenv, "YUNSHU_ENABLE_WEB", false), "enable authenticated Web/PWA gateway (default false)")
 	ledgerDB := fs.String("ledger-db", envOrDefault(cfg.getenv, "YUNSHU_LEDGER_DB", ""), "optional SQLite ledger DB path for Web gateway & Shortcuts quick-capture")
 	webDist := fs.String("web-dist", envOrDefault(cfg.getenv, "YUNSHU_WEB_DIST", "./web/dist"), "static web/dist directory when --enable-web=true")
+	allowedOriginsRaw := fs.String("allowed-origins", envOrDefault(cfg.getenv, "YUNSHU_ALLOWED_ORIGINS", ""), "optional comma-separated list of explicit CORS allowed origins")
+	allowLegacyPlaintext := fs.Bool("allow-legacy-plaintext-login", envBool(cfg.getenv, "YUNSHU_ALLOW_LEGACY_PLAINTEXT_LOGIN", false), "allow legacy plaintext password pairing on /v1/vault/pair (default false)")
 	tlsCert := fs.String("tls-cert", "", "TLS certificate PEM file")
 	tlsKey := fs.String("tls-key", "", "TLS private key PEM file")
 	tlsSelfSigned := fs.Bool("tls-self-signed", envBool(cfg.getenv, "YUNSHU_TLS_SELF_SIGNED", false), "generate/use self-signed TLS certificate")
@@ -245,6 +258,7 @@ func cmdServe(ctx context.Context, args []string, cfg runConfig) int {
 		return 2
 	}
 
+	allowedOrigins := parseCSVList(*allowedOriginsRaw)
 	hostCfg := synchub.HostConfig{
 		DataDir:       *dataDir,
 		ListenAddr:    *listen,
@@ -255,17 +269,23 @@ func cmdServe(ctx context.Context, args []string, cfg runConfig) int {
 		TLSCertPath:   *tlsCert,
 		TLSKeyPath:    *tlsKey,
 	}
-	mgrOpts := []synchub.ManagerOption{synchub.WithManagerStoreOptions(cfg.storeOpts...)}
-	if *updateCacheMaxMB > 0 {
-		mgrOpts = append(mgrOpts, synchub.WithManagerHandlerOptions(synchub.HandlerOptions{
-			UpdateProxy: synchub.NewUpdateProxy(synchub.UpdateProxyConfig{
-				CacheDir:      filepath.Join(*dataDir, "update-cache"),
-				MaxCacheBytes: (*updateCacheMaxMB) << 20,
-				Clock:         cfg.clock,
-			}),
-		}))
+	handlerOpts := synchub.HandlerOptions{
+		AllowLegacyPlaintextLogin: *allowLegacyPlaintext,
+		AllowedOrigins:            allowedOrigins,
 	}
-	mgr, err := synchub.NewManager(hostCfg, cfg.clock, mgrOpts...)
+	if *updateCacheMaxMB > 0 {
+		handlerOpts.UpdateProxy = synchub.NewUpdateProxy(synchub.UpdateProxyConfig{
+			CacheDir:      filepath.Join(*dataDir, "update-cache"),
+			MaxCacheBytes: (*updateCacheMaxMB) << 20,
+			Clock:         cfg.clock,
+		})
+	}
+	mgr, err := synchub.NewManager(
+		hostCfg,
+		cfg.clock,
+		synchub.WithManagerStoreOptions(cfg.storeOpts...),
+		synchub.WithManagerHandlerOptions(handlerOpts),
+	)
 	if err == nil && *updateCacheMaxMB <= 0 {
 		mgr.HubHandler().SetUpdateProxy(nil)
 	}
@@ -324,14 +344,38 @@ func cmdServe(ctx context.Context, args []string, cfg runConfig) int {
 			return 1
 		}
 		mgr.AttachShortcutsQuickCapture(qcFn)
+		if rerr := mgr.AttachRemoteHost(synchub.RemoteHostConfig{
+			LedgerProvider: func(ctx context.Context) (*app.App, *store.Store, error) {
+				curSt, serr := ledgerProv.Store()
+				if serr != nil || curSt == nil {
+					return nil, nil, serr
+				}
+				a := app.New(curSt, app.WithClock(cfg.clock), app.WithConfig(app.Config{
+					DefaultCurrency:   "CNY",
+					DefaultEntrypoint: "ui",
+					DefaultActorType:  "user",
+					DefaultActorID:    "yunshud-owner",
+				}))
+				return a, curSt, nil
+			},
+			AgentVaultDir:  ledgerProv.AgentVaultDir(),
+			DBPath:         ledgerProv.DefaultDBPath(),
+			ProxyDir:       *dataDir,
+			AllowedOrigins: allowedOrigins,
+		}); rerr != nil {
+			_ = mgr.Stop(context.Background())
+			fmt.Fprintf(cfg.stderr, "error wiring remote host router: %v\n", rerr)
+			return 1
+		}
 
 		if *enableWeb {
 			gw, gerr := rpcgateway.New(ledgerProv, rpcgateway.GatewayOptions{
-				DistDir:     *webDist,
-				RequireAuth: true,
-				AuthFunc:    mgr.HubHandler().AuthenticateRequest,
-				AllowReset:  false,
-				Events:      mgr.Broker(),
+				DistDir:        *webDist,
+				RequireAuth:    true,
+				AuthFunc:       mgr.HubHandler().AuthenticateRequest,
+				AllowReset:     false,
+				AllowedOrigins: allowedOrigins,
+				Events:         mgr.Broker(),
 			})
 			if gerr != nil {
 				_ = mgr.Stop(context.Background())

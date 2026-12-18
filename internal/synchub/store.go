@@ -197,12 +197,238 @@ CREATE TABLE IF NOT EXISTS sessions (
 	refresh_token_hash TEXT NOT NULL UNIQUE,
 	refresh_expires_at TEXT NOT NULL,
 	status TEXT NOT NULL CHECK (status IN ('active', 'revoked')),
+	auth_method TEXT NOT NULL DEFAULT 'proof',
+	network_zone TEXT NOT NULL DEFAULT 'public',
+	client_ip TEXT NOT NULL DEFAULT '',
+	user_agent TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
 	last_used_at TEXT NOT NULL,
 	revoked_at TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_sessions_device_status ON sessions(device_id, status);
+
+CREATE TABLE IF NOT EXISTS automation_tokens (
+	token_id TEXT PRIMARY KEY CHECK (token_id GLOB 'atk_?*'),
+	label TEXT NOT NULL CHECK (length(trim(label)) BETWEEN 1 AND 64),
+	token_hash TEXT NOT NULL UNIQUE,
+	scopes_json TEXT NOT NULL CHECK (json_valid(scopes_json)),
+	force_masked INTEGER NOT NULL DEFAULT 0 CHECK (force_masked IN (0,1)),
+	created_by_device_id TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL CHECK (status IN ('active','revoked')),
+	created_at TEXT NOT NULL,
+	expires_at TEXT NOT NULL DEFAULT '',
+	last_used_at TEXT NOT NULL DEFAULT '',
+	last_ip TEXT NOT NULL DEFAULT '',
+	revoked_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_automation_tokens_status ON automation_tokens(status, created_at);
+
+CREATE TABLE IF NOT EXISTS login_challenges (
+	challenge_id TEXT PRIMARY KEY,
+	nonce TEXT NOT NULL UNIQUE,
+	client_ip TEXT NOT NULL DEFAULT '',
+	network_zone TEXT NOT NULL DEFAULT 'public',
+	expires_at TEXT NOT NULL,
+	consumed_at TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_login_challenges_expires ON login_challenges(expires_at);
+
+CREATE TABLE IF NOT EXISTS device_login_requests (
+	request_id TEXT PRIMARY KEY,
+	user_code TEXT NOT NULL,
+	poll_secret_hash TEXT NOT NULL UNIQUE,
+	device_name TEXT NOT NULL,
+	platform TEXT NOT NULL,
+	client_device_id TEXT NOT NULL DEFAULT '',
+	requested_scope TEXT NOT NULL DEFAULT 'full',
+	client_ip TEXT NOT NULL DEFAULT '',
+	network_zone TEXT NOT NULL DEFAULT 'public',
+	user_agent TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'expired', 'consumed')),
+	decided_by_device_id TEXT NOT NULL DEFAULT '',
+	decided_by_session_id TEXT NOT NULL DEFAULT '',
+	decided_at TEXT NOT NULL DEFAULT '',
+	issued_session_id TEXT NOT NULL DEFAULT '',
+	issued_payload_json TEXT NOT NULL DEFAULT '',
+	expires_at TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_device_login_status_expires ON device_login_requests(status, expires_at);
+
+CREATE TABLE IF NOT EXISTS webauthn_credentials (
+	credential_id TEXT PRIMARY KEY,
+	device_id TEXT NOT NULL DEFAULT '',
+	label TEXT NOT NULL,
+	rp_id TEXT NOT NULL,
+	public_key_cose BLOB NOT NULL,
+	cose_alg INTEGER NOT NULL,
+	sign_count INTEGER NOT NULL DEFAULT 0,
+	aaguid TEXT NOT NULL DEFAULT '',
+	transports_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(transports_json)),
+	backup_eligible INTEGER NOT NULL DEFAULT 0 CHECK (backup_eligible IN (0, 1)),
+	backup_state INTEGER NOT NULL DEFAULT 0 CHECK (backup_state IN (0, 1)),
+	status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked')),
+	created_at TEXT NOT NULL,
+	last_used_at TEXT NOT NULL DEFAULT '',
+	revoked_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_webauthn_creds_status ON webauthn_credentials(status, created_at);
+
+CREATE TABLE IF NOT EXISTS webauthn_challenges (
+	challenge_id TEXT PRIMARY KEY,
+	challenge TEXT NOT NULL UNIQUE,
+	kind TEXT NOT NULL CHECK (kind IN ('register', 'login', 'step_up')),
+	rp_id TEXT NOT NULL,
+	origin TEXT NOT NULL DEFAULT '',
+	device_id TEXT NOT NULL DEFAULT '',
+	session_id TEXT NOT NULL DEFAULT '',
+	client_ip TEXT NOT NULL DEFAULT '',
+	expires_at TEXT NOT NULL,
+	consumed_at TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_webauthn_challenges_expires ON webauthn_challenges(expires_at);
+
+CREATE TABLE IF NOT EXISTS remote_approval_requests (
+	approval_id TEXT PRIMARY KEY,
+	agent_key_id TEXT NOT NULL,
+	agent_name TEXT NOT NULL DEFAULT '',
+	channel TEXT NOT NULL DEFAULT 'mcp',
+	action TEXT NOT NULL,
+	target_id TEXT NOT NULL DEFAULT '',
+	expected_revision INTEGER NOT NULL DEFAULT 0,
+	arguments_json TEXT NOT NULL CHECK (json_valid(arguments_json)),
+	summary_json TEXT NOT NULL CHECK (json_valid(summary_json)),
+	summary_hash TEXT NOT NULL,
+	state TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'rejected', 'expired', 'executed', 'failed')),
+	decided_by_device_id TEXT NOT NULL DEFAULT '',
+	decided_by_session_id TEXT NOT NULL DEFAULT '',
+	decision_reason TEXT NOT NULL DEFAULT '',
+	passkey_verified INTEGER NOT NULL DEFAULT 0 CHECK (passkey_verified IN (0, 1)),
+	decided_at TEXT NOT NULL DEFAULT '',
+	audit_id TEXT NOT NULL DEFAULT '',
+	receipt_json TEXT NOT NULL DEFAULT '',
+	error_message TEXT NOT NULL DEFAULT '',
+	client_ip TEXT NOT NULL DEFAULT '',
+	network_zone TEXT NOT NULL DEFAULT 'public',
+	expires_at TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_remote_approvals_state_created ON remote_approval_requests(state, created_at);
+CREATE INDEX IF NOT EXISTS idx_remote_approvals_agent ON remote_approval_requests(agent_key_id, created_at);
+
+CREATE TABLE IF NOT EXISTS agent_nodes (
+	node_id TEXT PRIMARY KEY,
+	agent_key_id TEXT NOT NULL,
+	agent_name TEXT NOT NULL DEFAULT '',
+	hostname TEXT NOT NULL DEFAULT '',
+	platform TEXT NOT NULL DEFAULT '',
+	version TEXT NOT NULL DEFAULT '',
+	capabilities_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(capabilities_json)),
+	status TEXT NOT NULL DEFAULT 'online' CHECK (status IN ('online', 'busy', 'offline')),
+	current_run_id TEXT NOT NULL DEFAULT '',
+	client_ip TEXT NOT NULL DEFAULT '',
+	network_zone TEXT NOT NULL DEFAULT 'public',
+	last_heartbeat_at TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_nodes_key ON agent_nodes(agent_key_id, last_heartbeat_at);
+
+CREATE TABLE IF NOT EXISTS agent_routines (
+	routine_id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	template_kind TEXT NOT NULL DEFAULT 'custom',
+	executor_kind TEXT NOT NULL CHECK (executor_kind IN ('builtin', 'remote_agent')),
+	target_agent_key_id TEXT NOT NULL DEFAULT '',
+	trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('cron', 'event', 'manual')),
+	cron_expr TEXT NOT NULL DEFAULT '',
+	event_name TEXT NOT NULL DEFAULT '',
+	config_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(config_json)),
+	enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+	last_run_at TEXT NOT NULL DEFAULT '',
+	next_run_at TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_routines_enabled_next ON agent_routines(enabled, next_run_at);
+
+CREATE TABLE IF NOT EXISTS agent_routine_runs (
+	run_id TEXT PRIMARY KEY,
+	routine_id TEXT NOT NULL REFERENCES agent_routines(routine_id) ON DELETE CASCADE,
+	trigger_source TEXT NOT NULL DEFAULT 'manual',
+	executor_kind TEXT NOT NULL CHECK (executor_kind IN ('builtin', 'remote_agent')),
+	claimed_by_node_id TEXT NOT NULL DEFAULT '',
+	claimed_by_key_id TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')),
+	summary_text TEXT NOT NULL DEFAULT '',
+	result_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(result_json)),
+	audit_id TEXT NOT NULL DEFAULT '',
+	error_message TEXT NOT NULL DEFAULT '',
+	started_at TEXT NOT NULL DEFAULT '',
+	finished_at TEXT NOT NULL DEFAULT '',
+	duration_ms INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_routine_runs_routine ON agent_routine_runs(routine_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_agent_routine_runs_status ON agent_routine_runs(status, created_at);
+
+CREATE TABLE IF NOT EXISTS guest_passes (
+	pass_id TEXT PRIMARY KEY,
+	label TEXT NOT NULL,
+	token_hash TEXT NOT NULL UNIQUE,
+	profile_id TEXT NOT NULL DEFAULT 'default',
+	account_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(account_ids_json)),
+	redact_merchants INTEGER NOT NULL DEFAULT 1 CHECK (redact_merchants IN (0, 1)),
+	redact_notes INTEGER NOT NULL DEFAULT 1 CHECK (redact_notes IN (0, 1)),
+	redact_card_digits INTEGER NOT NULL DEFAULT 1 CHECK (redact_card_digits IN (0, 1)),
+	max_uses INTEGER NOT NULL DEFAULT 0 CHECK (max_uses >= 0),
+	use_count INTEGER NOT NULL DEFAULT 0 CHECK (use_count >= 0),
+	allowed_zones_json TEXT NOT NULL DEFAULT '["loopback","lan","tailscale","public"]' CHECK (json_valid(allowed_zones_json)),
+	created_by_device_id TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked', 'expired')),
+	expires_at TEXT NOT NULL,
+	last_used_at TEXT NOT NULL DEFAULT '',
+	last_ip TEXT NOT NULL DEFAULT '',
+	revoked_at TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_guest_passes_status_expires ON guest_passes(status, expires_at);
+
+CREATE TABLE IF NOT EXISTS security_policies (
+	policy_id TEXT PRIMARY KEY,
+	subject_kind TEXT NOT NULL CHECK (subject_kind IN ('global', 'device_session', 'agent_key', 'ingress_token', 'guest_pass')),
+	subject_id TEXT NOT NULL DEFAULT '',
+	allowed_zones_json TEXT NOT NULL DEFAULT '["loopback","lan","tailscale","public"]' CHECK (json_valid(allowed_zones_json)),
+	daily_quota INTEGER NOT NULL DEFAULT 0 CHECK (daily_quota >= 0),
+	rpm_limit INTEGER NOT NULL DEFAULT 0 CHECK (rpm_limit >= 0),
+	auto_trip_failures INTEGER NOT NULL DEFAULT 0 CHECK (auto_trip_failures >= 0),
+	require_passkey_for_c_level INTEGER NOT NULL DEFAULT 0 CHECK (require_passkey_for_c_level IN (0, 1)),
+	require_passkey_for_freeze INTEGER NOT NULL DEFAULT 0 CHECK (require_passkey_for_freeze IN (0, 1)),
+	tripped_at TEXT NOT NULL DEFAULT '',
+	tripped_reason TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL,
+	UNIQUE(subject_kind, subject_id)
+);
+
+CREATE TABLE IF NOT EXISTS security_events (
+	event_id TEXT PRIMARY KEY,
+	event_type TEXT NOT NULL,
+	severity TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'critical')),
+	principal_kind TEXT NOT NULL DEFAULT '',
+	subject_id TEXT NOT NULL DEFAULT '',
+	actor_label TEXT NOT NULL DEFAULT '',
+	client_ip TEXT NOT NULL DEFAULT '',
+	network_zone TEXT NOT NULL DEFAULT 'public',
+	detail_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(detail_json)),
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_security_events_created ON security_events(created_at);
+CREATE INDEX IF NOT EXISTS idx_security_events_subject ON security_events(subject_id, created_at);
 
 CREATE TABLE IF NOT EXISTS sync_envelopes (
 	seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -231,8 +457,54 @@ CREATE TABLE IF NOT EXISTS sync_blobs (
 	PRIMARY KEY (profile_id, sha256)
 );
 `
-	_, err := s.db.ExecContext(ctx, ddl)
-	return err
+	if _, err := s.db.ExecContext(ctx, ddl); err != nil {
+		return err
+	}
+	return s.ensureSessionMetadataColumns(ctx)
+}
+
+func (s *HubStore) ensureSessionMetadataColumns(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `PRAGMA table_info(sessions)`)
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		existing[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	additions := []struct {
+		name string
+		stmt string
+	}{
+		{"auth_method", `ALTER TABLE sessions ADD COLUMN auth_method TEXT NOT NULL DEFAULT 'proof'`},
+		{"network_zone", `ALTER TABLE sessions ADD COLUMN network_zone TEXT NOT NULL DEFAULT 'public'`},
+		{"client_ip", `ALTER TABLE sessions ADD COLUMN client_ip TEXT NOT NULL DEFAULT ''`},
+		{"user_agent", `ALTER TABLE sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT ''`},
+	}
+	for _, col := range additions {
+		if existing[col.name] {
+			continue
+		}
+		if _, err := s.db.ExecContext(ctx, col.stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // InitVault initializes (or updates if overwrite=true) the single personal vault metadata row.
@@ -570,10 +842,11 @@ func (s *HubStore) RegisterDeviceAndSession(ctx context.Context, deviceName, pla
 		}
 	}
 
+	zone := ClassifyNetworkZone(clientIP)
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO sessions (session_id, device_id, access_token_hash, access_expires_at, refresh_token_hash, refresh_expires_at, status, created_at, last_used_at, revoked_at)
-		VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, '')`,
-		sessionID, deviceID, HashToken(accessToken), accessExp, HashToken(refreshToken), refreshExp, nowStr, nowStr,
+		INSERT INTO sessions (session_id, device_id, access_token_hash, access_expires_at, refresh_token_hash, refresh_expires_at, status, auth_method, network_zone, client_ip, user_agent, created_at, last_used_at, revoked_at)
+		VALUES (?, ?, ?, ?, ?, ?, 'active', 'proof', ?, ?, '', ?, ?, '')`,
+		sessionID, deviceID, HashToken(accessToken), accessExp, HashToken(refreshToken), refreshExp, zone, clientIP, nowStr, nowStr,
 	); err != nil {
 		return PairResponse{}, err
 	}
@@ -611,13 +884,15 @@ func (s *HubStore) AuthenticateAccessToken(ctx context.Context, rawToken, client
 	now := s.nowShanghai()
 	nowStr := now.Format(time.RFC3339)
 
-	var hubID, deviceID, sessionID, sesStatus, devStatus, expStr string
+	var hubID, deviceID, deviceName, sessionID, sesStatus, devStatus, expStr, authMethod, storedIP, storedZone string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT v.hub_id, s.device_id, s.session_id, s.status, d.status, s.access_expires_at
+		SELECT v.hub_id, s.device_id, d.device_name, s.session_id, s.status, d.status, s.access_expires_at, s.auth_method, s.client_ip, s.network_zone
 		FROM sessions s
 		JOIN devices d ON d.device_id = s.device_id
 		JOIN vault_meta v ON v.id = 1
-		WHERE s.access_token_hash = ?`, hash).Scan(&hubID, &deviceID, &sessionID, &sesStatus, &devStatus, &expStr)
+		WHERE s.access_token_hash = ?`, hash).Scan(
+		&hubID, &deviceID, &deviceName, &sessionID, &sesStatus, &devStatus, &expStr, &authMethod, &storedIP, &storedZone,
+	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrAuthInvalid
 	}
@@ -631,17 +906,33 @@ func (s *HubStore) AuthenticateAccessToken(ctx context.Context, rawToken, client
 	if err != nil || !now.Before(expTime) {
 		return nil, ErrAuthInvalid
 	}
+	effectiveIP := strings.TrimSpace(clientIP)
+	if effectiveIP == "" {
+		effectiveIP = storedIP
+	}
+	zone := ClassifyNetworkZone(effectiveIP)
+	if effectiveIP == "" && storedZone != "" {
+		zone = storedZone
+	}
 	if clientIP != "" {
 		_, _ = s.db.ExecContext(ctx, `UPDATE devices SET last_seen_at = ?, last_ip = ? WHERE device_id = ?`, nowStr, clientIP, deviceID)
+		_, _ = s.db.ExecContext(ctx, `UPDATE sessions SET last_used_at = ?, client_ip = ?, network_zone = ? WHERE session_id = ?`, nowStr, clientIP, zone, sessionID)
 	} else {
 		_, _ = s.db.ExecContext(ctx, `UPDATE devices SET last_seen_at = ? WHERE device_id = ?`, nowStr, deviceID)
+		_, _ = s.db.ExecContext(ctx, `UPDATE sessions SET last_used_at = ? WHERE session_id = ?`, nowStr, sessionID)
 	}
-	_, _ = s.db.ExecContext(ctx, `UPDATE sessions SET last_used_at = ? WHERE session_id = ?`, nowStr, sessionID)
 
 	return &Principal{
-		HubID:     hubID,
-		DeviceID:  deviceID,
-		SessionID: sessionID,
+		Kind:        PrincipalDeviceSession,
+		HubID:       hubID,
+		SubjectID:   deviceID,
+		DeviceID:    deviceID,
+		SessionID:   sessionID,
+		ActorLabel:  deviceName,
+		Scopes:      sessionScopes(),
+		PasskeyUsed: authMethod == "passkey",
+		NetworkZone: zone,
+		ClientIP:    effectiveIP,
 	}, nil
 }
 
@@ -698,21 +989,31 @@ func (s *HubStore) RotateRefreshSession(ctx context.Context, rawRefresh, clientI
 	accessExp := now.Add(s.accessTTL).Format(time.RFC3339)
 	refreshExp := now.Add(s.refreshTTL).Format(time.RFC3339)
 
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE sessions
-		SET access_token_hash = ?, access_expires_at = ?,
-		    refresh_token_hash = ?, refresh_expires_at = ?,
-		    last_used_at = ?
-		WHERE session_id = ?`,
-		HashToken(newAccess), accessExp, HashToken(newRefresh), refreshExp, nowStr, sessionID,
-	); err != nil {
-		return PairResponse{}, err
-	}
 	if clientIP != "" {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE sessions
+			SET access_token_hash = ?, access_expires_at = ?,
+			    refresh_token_hash = ?, refresh_expires_at = ?,
+			    client_ip = ?, network_zone = ?, last_used_at = ?
+			WHERE session_id = ?`,
+			HashToken(newAccess), accessExp, HashToken(newRefresh), refreshExp, clientIP, ClassifyNetworkZone(clientIP), nowStr, sessionID,
+		); err != nil {
+			return PairResponse{}, err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE devices SET last_seen_at = ?, last_ip = ? WHERE device_id = ?`, nowStr, clientIP, deviceID); err != nil {
 			return PairResponse{}, err
 		}
 	} else {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE sessions
+			SET access_token_hash = ?, access_expires_at = ?,
+			    refresh_token_hash = ?, refresh_expires_at = ?,
+			    last_used_at = ?
+			WHERE session_id = ?`,
+			HashToken(newAccess), accessExp, HashToken(newRefresh), refreshExp, nowStr, sessionID,
+		); err != nil {
+			return PairResponse{}, err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE devices SET last_seen_at = ? WHERE device_id = ?`, nowStr, deviceID); err != nil {
 			return PairResponse{}, err
 		}
@@ -793,6 +1094,12 @@ func (s *HubStore) RevokeDevice(ctx context.Context, deviceID string) error {
 		UPDATE sessions
 		SET status = 'revoked', revoked_at = CASE WHEN revoked_at = '' THEN ? ELSE revoked_at END
 		WHERE device_id = ? AND status = 'active'`, nowStr, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE automation_tokens
+		SET status = 'revoked', revoked_at = CASE WHEN revoked_at = '' THEN ? ELSE revoked_at END
+		WHERE created_by_device_id = ? AND status = 'active'`, nowStr, id); err != nil {
 		return err
 	}
 	return tx.Commit()

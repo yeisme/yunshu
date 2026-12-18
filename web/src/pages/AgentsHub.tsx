@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
-  Bot,
+  CalendarClock,
   Clock,
   Cpu,
   Database,
+  FileCheck2,
   Inbox,
   KeyRound,
-  Plug,
   Plus,
   RefreshCw,
   ShieldAlert,
@@ -15,8 +15,10 @@ import {
   ShieldOff,
 } from "lucide-react";
 import {
+  Accounts,
   AgentAuth,
   Audit,
+  type AccountSnapshot,
   type AgentActivityItem,
   type AgentDailyUsage,
   type AgentKeySummary,
@@ -30,20 +32,68 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NativeBarChart, type BarDatum } from "@/components/yunshu/charts/NativeSvgCharts";
-import { AgentInboxDrawer } from "@/components/yunshu/agent/AgentInboxDrawer";
+import {
+  AgentInboxDrawer,
+  AgentInboxList,
+} from "@/components/yunshu/agent/AgentInboxDrawer";
 import { AgentWorkspacePanel } from "@/components/yunshu/agent/AgentWorkspacePanel";
+import {
+  AgentKeyDeck,
+  type AgentDeckCardItem,
+  type AgentDeckCardStatus,
+  type AgentDeckCredentialKind,
+  type AgentPermissionScope,
+  type NetworkZoneKind,
+} from "@/components/yunshu/agent/AgentKeyDeck";
+import { AgentRoutinesSection } from "@/components/yunshu/agent/AgentRoutinesSection";
 import {
   AgentWorkflowTemplatesCard,
   buildAgentWorkflowTemplates,
+  buildRemoteWorkflowTemplates,
 } from "@/components/yunshu/agent/AgentWorkflowTemplatesCard";
+import {
+  GuestPassDialog,
+  type CreateGuestPassInput,
+  type IssuedGuestPassResult,
+} from "@/components/yunshu/agent/GuestPassDialog";
+import { SecuritySentinelSection } from "@/components/yunshu/agent/SecuritySentinelSection";
 import { formatUserError } from "@/components/yunshu/EmptyState";
+import { Notice, Panel, SubNav, type NoticeTone } from "@/components/yunshu/kit";
 import {
   AgentAccessSection,
   channelBadgeLabel,
   formatAuditActionLabel,
 } from "@/components/yunshu/settings/AgentAccessSection";
-import { SpatialCard, SpatialSegmentedControl } from "@/components/yunshu/spatial";
 import { useWorkspace } from "@/lib/go";
+import {
+  EVENT_AGENT_HEARTBEAT,
+  EVENT_APPROVAL_UPDATED,
+  EVENT_SECURITY_ALERT,
+  getRpcAccessToken,
+  getRpcBaseUrl,
+  type ApprovalUpdatedEventPayload,
+} from "@/lib/go-rpc";
+import {
+  beginPasskeyStepUp,
+  createGuestPass,
+  decideApproval,
+  getPasskeyAssertion,
+  getSecurityStatus,
+  listAgentNodes,
+  listApprovals,
+  listGuestPasses,
+  listIngressTokens,
+  listSecurityPolicies,
+  revokeGuestPass,
+  revokeIngressToken,
+  type AgentNode,
+  type GuestPass,
+  type IngressToken,
+  type PasskeyAssertionPayload,
+  type RemoteApprovalRequest,
+  type SecurityPolicy,
+  type SecurityStatusResponse,
+} from "@/lib/remote-auth";
 import { useTopbarSubnav, type TopbarSubnavItem } from "@/lib/topbar-slot";
 import { cn } from "@/lib/utils";
 
@@ -66,7 +116,15 @@ function useIsDesktopLg(): boolean {
   return isDesktop;
 }
 
-export type AgentsHubTab = "workspace" | "overview" | "keys" | "connect";
+export type CanonicalAgentsTab = "workspace" | "keys" | "approvals" | "routines" | "connect";
+export type AgentsHubTab = CanonicalAgentsTab | "overview";
+
+export function normalizeAgentsTab(raw?: AgentsHubTab | string | null): CanonicalAgentsTab {
+  if (raw === "workspace" || raw === "approvals" || raw === "routines" || raw === "connect" || raw === "keys") {
+    return raw;
+  }
+  return "keys";
+}
 
 export const OPEN_CREATE_AGENT_KEY_EVENT = "yunshu:open-create-agent-key";
 
@@ -77,6 +135,7 @@ export interface AgentUsageLoadResult {
   source: "native" | "fallback";
   readOnly: boolean;
   vaultInitialized: boolean;
+  vaultKeys?: readonly AgentKeySummary[];
 }
 
 type AgentAuthDeps = Pick<typeof AgentAuth, "getUsageStats" | "status" | "listPendingConfirmations"> & {
@@ -96,14 +155,157 @@ export interface FetchAgentUsageDeps {
   now?: Date;
 }
 
-function parseAgentsTabFromHash(): AgentsHubTab {
-  if (typeof window === "undefined") return "workspace";
-  const hash = window.location.hash || "";
-  if (hash.includes("tab=overview")) return "overview";
-  if (hash.includes("tab=keys")) return "keys";
-  if (hash.includes("tab=connect")) return "connect";
+export function parseAgentsTabFromHash(rawHash?: string): CanonicalAgentsTab {
+  const hash = rawHash ?? (typeof window !== "undefined" ? window.location.hash || "" : "");
   if (hash.includes("tab=workspace")) return "workspace";
-  return "workspace";
+  if (hash.includes("tab=approvals")) return "approvals";
+  if (hash.includes("tab=routines")) return "routines";
+  if (hash.includes("tab=connect")) return "connect";
+  if (hash.includes("tab=keys") || hash.includes("tab=overview")) return "keys";
+  return "keys";
+}
+
+function toDeckKind(channel: string): AgentDeckCredentialKind {
+  const ch = channel.trim().toLowerCase();
+  if (ch === "cli") return "cli";
+  if (ch === "both") return "both";
+  return "mcp";
+}
+
+function toDeckStatus(status: string, enabled?: boolean, tripped?: boolean): AgentDeckCardStatus {
+  if (tripped) return "tripped";
+  const st = status.trim().toLowerCase();
+  if (st === "revoked") return "revoked";
+  if (st === "expired" || st === "exhausted") return "expired";
+  if (st === "paused" || enabled === false) return "paused";
+  return "active";
+}
+
+function toDeckScopes(scopes?: readonly string[]): AgentPermissionScope[] {
+  const out: AgentPermissionScope[] = [];
+  for (const s of scopes ?? []) {
+    if (s === "R" || s === "D" || s === "C") out.push(s);
+  }
+  return out.length > 0 ? out : ["R"];
+}
+
+function toNetworkZones(zones?: readonly string[]): NetworkZoneKind[] {
+  const out: NetworkZoneKind[] = [];
+  for (const z of zones ?? []) {
+    if (z === "loopback" || z === "lan" || z === "tailscale" || z === "public") {
+      out.push(z);
+    }
+  }
+  return out;
+}
+
+function formatStampArc(iso?: string): string | null {
+  if (!iso) return null;
+  const dt = new Date(iso);
+  if (!Number.isFinite(dt.getTime())) return null;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(dt.getMonth() + 1)}.${pad(dt.getDate())}`;
+}
+
+/**
+ * 将本地/远端 Agent Keys、收件令牌（yst_）与限时访客通行证（ysg_）收敛为统一的 V3 珐琅钥匙卡组数据模型。
+ */
+export function buildUnifiedDeckItems(params: {
+  keys?: readonly AgentKeySummary[];
+  ingressTokens?: readonly IngressToken[];
+  guestPasses?: readonly GuestPass[];
+  nodes?: readonly AgentNode[];
+  policies?: readonly SecurityPolicy[];
+  recentActivity?: readonly AgentActivityItem[];
+  accountNames?: Readonly<Record<string, string>>;
+  readOnly?: boolean;
+}): AgentDeckCardItem[] {
+  const policyBySubject = new Map<string, SecurityPolicy>();
+  for (const pol of params.policies ?? []) {
+    policyBySubject.set(pol.subject_id, pol);
+  }
+  const onlineKeyIds = new Set<string>();
+  for (const node of params.nodes ?? []) {
+    if (node.status === "online" || node.status === "busy") {
+      onlineKeyIds.add(node.agent_key_id);
+    }
+  }
+  const resolveAccounts = (ids?: readonly string[]) =>
+    (ids ?? []).map((id) => params.accountNames?.[id] || id);
+
+  const items: AgentDeckCardItem[] = [];
+
+  for (const key of params.keys ?? []) {
+    const pol = policyBySubject.get(key.key_id);
+    items.push({
+      id: `key:${key.key_id}`,
+      name: key.name,
+      kind: toDeckKind(key.channel),
+      keyPrefix: key.key_prefix,
+      status: toDeckStatus(key.status, key.enabled, pol?.tripped),
+      scopes: toDeckScopes(key.scopes),
+      online: onlineKeyIds.has(key.key_id),
+      lastSeenAt: key.last_used_at ?? null,
+      quotaUsed: pol?.daily_used ?? key.use_count,
+      quotaLimit: pol && pol.daily_quota > 0 ? pol.daily_quota : null,
+      expiresAt: key.expires_at ?? null,
+      allowedTools: key.allowed_tools,
+      allowedCommands: key.allowed_commands,
+      allowedAccounts: resolveAccounts(key.account_ids),
+      allowedZones: pol?.allowed_zones ? toNetworkZones(pol.allowed_zones) : ["loopback"],
+      recentAudit: (params.recentActivity ?? []).slice(0, 3).map((ev) => ({
+        action: ev.action,
+        summary: ev.summary || ev.action,
+        occurredAt: ev.created_at,
+      })),
+      stampedAt: formatStampArc(key.revoked_at || key.expires_at),
+      readOnly: params.readOnly,
+    });
+  }
+
+  for (const tok of params.ingressTokens ?? []) {
+    const scopes: AgentPermissionScope[] = tok.scopes.includes("capture:confirm")
+      ? ["D", "C"]
+      : tok.scopes.includes("capture:pending")
+        ? ["D"]
+        : ["R"];
+    items.push({
+      id: `ingress:${tok.token_id}`,
+      name: tok.label,
+      kind: "ingress",
+      keyPrefix: `yst_…${tok.token_id.slice(-4)}`,
+      status: toDeckStatus(tok.status),
+      scopes,
+      online: tok.status === "active" && Boolean(tok.last_used_at),
+      lastSeenAt: tok.last_used_at ?? null,
+      expiresAt: tok.expires_at ?? null,
+      allowedZones: tok.allowed_zones ? toNetworkZones(tok.allowed_zones) : ["lan", "tailscale"],
+      stampedAt: formatStampArc(tok.revoked_at || tok.expires_at),
+      readOnly: params.readOnly,
+    });
+  }
+
+  for (const pass of params.guestPasses ?? []) {
+    items.push({
+      id: `guest:${pass.pass_id}`,
+      name: pass.label,
+      kind: "guest_pass",
+      keyPrefix: `ysg_…${pass.pass_id.slice(-4)}`,
+      status: toDeckStatus(pass.status),
+      scopes: ["R"],
+      online: pass.status === "active" && Boolean(pass.last_used_at),
+      lastSeenAt: pass.last_used_at ?? null,
+      expiresAt: pass.expires_at,
+      usesUsed: pass.used_count ?? pass.use_count ?? 0,
+      maxUses: pass.max_uses > 0 ? pass.max_uses : null,
+      allowedAccounts: resolveAccounts(pass.account_ids),
+      allowedZones: pass.allowed_zones ? toNetworkZones(pass.allowed_zones) : ["lan", "tailscale"],
+      stampedAt: formatStampArc(pass.revoked_at || pass.expires_at),
+      readOnly: params.readOnly,
+    });
+  }
+
+  return items;
 }
 
 function formatShanghaiYmd(date: Date): string {
@@ -344,6 +546,7 @@ export async function fetchAgentUsageStats(
           source: "native",
           readOnly: Boolean(vault?.read_only),
           vaultInitialized: Boolean(vault?.vault_initialized),
+          vaultKeys: vault?.keys ?? [],
         };
       }
     } catch {
@@ -393,6 +596,7 @@ export async function fetchAgentUsageStats(
     source: "fallback",
     readOnly: Boolean(vault?.read_only),
     vaultInitialized: Boolean(vault?.vault_initialized),
+    vaultKeys: extraKeys ?? vault?.keys ?? [],
   };
 }
 
@@ -483,7 +687,7 @@ export function AgentsOverviewPanel({
 
       {/* 4 个核心 KPI 卡 */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="agents-kpi-grid">
-        <SpatialCard padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-keys">
+        <Panel padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-keys">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-muted-foreground">活跃连接密钥</span>
             <span className="ys-icon-plate flex size-7 items-center justify-center bg-primary/10 text-primary">
@@ -499,9 +703,9 @@ export function AgentsOverviewPanel({
           <p className="num text-2xs text-muted-foreground">
             暂停 {stats.paused_keys} · 吊销 {stats.revoked_keys}
           </p>
-        </SpatialCard>
+        </Panel>
 
-        <SpatialCard padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-writes">
+        <Panel padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-writes">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-muted-foreground">近 7 日 Agent 写入</span>
             <span className="ys-icon-plate flex size-7 items-center justify-center bg-muted text-foreground">
@@ -517,9 +721,9 @@ export function AgentsOverviewPanel({
           <p className="num text-2xs text-muted-foreground">
             近 7 日累计调用 {stats.total_calls_7d} 次
           </p>
-        </SpatialCard>
+        </Panel>
 
-        <SpatialCard padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-pending">
+        <Panel padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-pending">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-muted-foreground">待人类审阅队列</span>
             <span
@@ -558,9 +762,9 @@ export function AgentsOverviewPanel({
           <p className="text-2xs text-muted-foreground">
             Agent 提交的敏感变更需人工核对。
           </p>
-        </SpatialCard>
+        </Panel>
 
-        <SpatialCard padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-killswitch">
+        <Panel padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-killswitch">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-muted-foreground">全局安全熔断状态</span>
             <span
@@ -592,11 +796,11 @@ export function AgentsOverviewPanel({
             MCP 鉴权{stats.require_mcp_key ? "强制" : "默认"} · CLI 鉴权
             {stats.require_cli_key ? "强制" : "可选"}
           </p>
-        </SpatialCard>
+        </Panel>
       </div>
 
       {/* 14 日 Agent 写入趋势柱状图 */}
-      <SpatialCard className="flex flex-col gap-3" data-testid="agents-14d-chart-card">
+      <Panel className="flex flex-col gap-3" data-testid="agents-14d-chart-card">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-foreground">近 14 日 Agent 写入与调用趋势</h2>
@@ -654,11 +858,11 @@ export function AgentsOverviewPanel({
           ariaLabel="近 14 日 Agent 写入与调用趋势"
           emptyLabel="近 14 日暂无 Agent 写入记录"
         />
-      </SpatialCard>
+      </Panel>
 
       {/* 下半部：按密钥活动表 + 最近写入审计轨迹 */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-        <SpatialCard className="flex min-w-0 flex-col gap-3" data-testid="agents-by-key-table">
+        <Panel className="flex min-w-0 flex-col gap-3" data-testid="agents-by-key-table">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <KeyRound className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
@@ -755,9 +959,9 @@ export function AgentsOverviewPanel({
               </div>
             </>
           )}
-        </SpatialCard>
+        </Panel>
 
-        <SpatialCard className="flex min-w-0 flex-col gap-3" data-testid="agents-recent-activity">
+        <Panel className="flex min-w-0 flex-col gap-3" data-testid="agents-recent-activity">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Clock className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
@@ -802,7 +1006,7 @@ export function AgentsOverviewPanel({
               ))}
             </ul>
           )}
-        </SpatialCard>
+        </Panel>
       </div>
     </div>
   );
@@ -834,19 +1038,22 @@ export function AgentsConnectPanel({
   onOpenInbox,
   onGoKeys,
   pendingCount = 0,
+  hubUrl,
 }: {
   onAnnounce?: (msg: string) => void;
   onOpenInbox?: () => void;
   onGoKeys?: () => void;
   pendingCount?: number;
+  hubUrl?: string;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="agents-connect-panel">
       <AgentWorkflowTemplatesCard
+        hubUrl={hubUrl}
         onCopy={(tpl) => onAnnounce?.(`已复制 ${tpl.tabLabel} 接入模板`)}
       />
 
-      <SpatialCard
+      <Panel
         padding="default"
         className="flex min-w-0 flex-col gap-3.5"
         data-testid="agents-connect-security-ref"
@@ -914,20 +1121,23 @@ export function AgentsConnectPanel({
             );
           })}
         </div>
-      </SpatialCard>
+      </Panel>
     </div>
   );
 }
 
 /**
- * 独立「Agent 与连接」旗舰控制中心（#/agents）：
- * - 运行监控（overview）：4 KPI 卡 + 14 日写入柱图 + 密钥活跃表 + 近期审计 + 一键打开待审收件箱
- * - 密钥与权限（keys）：挂载 AgentAccessSection，并监听 yunshu:open-create-agent-key 快捷签发
- * - 快速接入（connect）：MCP / CLI / dsh+DeepSeek+飞书模板 / SQLite 安全 Schema 一键复制
+ * UI-SYSTEM-V3 §7「Agent 与连接」器物台控制中心（#/agents）：
+ * 1. 顶部 Notice（实时汇总在线远端 Agent、待落印审批笺、哨兵/Kill Switch 态势）
+ * 2. 主角器物 Hero：AgentKeyDeck（横幅珐琅钥匙卡组，统一 Agent Key / 收件令牌 / 访客通行证）+ 7 日精简数字带
+ * 3. SubNav 四段切换（≥ lg 顶栏插槽同步）：钥匙与通行证 (keys) / 审批笺叠 (approvals) / 值守与收件 (routines) / 安全哨兵与接入 (connect)
+ * 4. 完整兼容历史 hash（tab=overview|keys|connect 及 approvals|routines）与既有 data-testid
  */
 export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTab }) {
   const { info, version } = useWorkspace();
-  const [tab, setTab] = useState<AgentsHubTab>(() => initialTab ?? parseAgentsTabFromHash());
+  const [tab, setTab] = useState<CanonicalAgentsTab>(() =>
+    initialTab ? normalizeAgentsTab(initialTab) : parseAgentsTabFromHash(),
+  );
   const isDesktopLg = useIsDesktopLg();
   const [topbarSlotMounted, setTopbarSlotMounted] = useState(false);
   const [createKeyTriggerSeq, setCreateKeyTriggerSeq] = useState(0);
@@ -936,25 +1146,83 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
   const [loadError, setLoadError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [inboxOpen, setInboxOpen] = useState(false);
+  const [guestDialogOpen, setGuestDialogOpen] = useState(false);
   const [pendingItems, setPendingItems] = useState<PendingConfirmationItem[]>([]);
+  const [remoteApprovals, setRemoteApprovals] = useState<RemoteApprovalRequest[]>([]);
   const [pendingLoading, setPendingLoading] = useState(false);
   const [pendingError, setPendingError] = useState<string | null>(null);
 
+  // V3 统一远程中枢态（优雅降级：无中枢时静默保持空态，不阻断本机能力）
+  const [accounts, setAccounts] = useState<AccountSnapshot[]>([]);
+  const [remoteNodes, setRemoteNodes] = useState<AgentNode[]>([]);
+  const [ingressTokens, setIngressTokens] = useState<IngressToken[]>([]);
+  const [guestPasses, setGuestPasses] = useState<GuestPass[]>([]);
+  const [securityStatus, setSecurityStatus] = useState<SecurityStatusResponse | null>(null);
+  const [securityPolicies, setSecurityPolicies] = useState<SecurityPolicy[]>([]);
+  const [busyDeckCardId, setBusyDeckCardId] = useState<string | null>(null);
+
   const keysContainerRef = useRef<HTMLDivElement | null>(null);
   const pendingCreateTriggerRef = useRef(false);
+
+  const remoteClientOpts = useCallback(
+    () => ({
+      baseUrl: getRpcBaseUrl(),
+      accessToken: getRpcAccessToken(),
+    }),
+    [],
+  );
 
   const loadPending = useCallback(async () => {
     setPendingLoading(true);
     setPendingError(null);
     try {
-      const items = (await AgentAuth.listPendingConfirmations()) ?? [];
-      setPendingItems(items);
+      const [localRes, remoteRes] = await Promise.allSettled([
+        AgentAuth.listPendingConfirmations(),
+        listApprovals(remoteClientOpts(), { state: "pending", limit: 50 }),
+      ]);
+      const nextLocal = localRes.status === "fulfilled" ? (localRes.value ?? []) : [];
+      const nextRemote =
+        remoteRes.status === "fulfilled" ? (remoteRes.value.approvals ?? []) : [];
+      setPendingItems(nextLocal);
+      setRemoteApprovals(nextRemote);
+      if (localRes.status === "rejected" && remoteRes.status === "rejected") {
+        setPendingError(formatUserError(localRes.reason, "读取待确认请求").inlineText);
+      }
+      const total =
+        nextLocal.filter((i) => i.state === "pending").length +
+        nextRemote.filter((r) => r.state === "pending").length;
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent<ApprovalUpdatedEventPayload>(EVENT_APPROVAL_UPDATED, {
+            detail: { kind: "decided", pending_count: total },
+          }),
+        );
+      }
     } catch (err) {
       setPendingError(formatUserError(err, "读取待确认请求").inlineText);
     } finally {
       setPendingLoading(false);
     }
-  }, []);
+  }, [remoteClientOpts]);
+
+  const loadRemoteHubState = useCallback(async () => {
+    const opts = remoteClientOpts();
+    const [nodesRes, ingressRes, guestsRes, secStatusRes, secPolRes, accRes] =
+      await Promise.allSettled([
+        listAgentNodes(opts),
+        listIngressTokens(opts),
+        listGuestPasses(opts),
+        getSecurityStatus(opts),
+        listSecurityPolicies(opts),
+        Accounts.listAccounts({ limit: 200 }),
+      ]);
+    if (nodesRes.status === "fulfilled") setRemoteNodes(nodesRes.value.nodes ?? []);
+    if (ingressRes.status === "fulfilled") setIngressTokens(ingressRes.value.tokens ?? []);
+    if (guestsRes.status === "fulfilled") setGuestPasses(guestsRes.value.passes ?? []);
+    if (secStatusRes.status === "fulfilled") setSecurityStatus(secStatusRes.value);
+    if (secPolRes.status === "fulfilled") setSecurityPolicies(secPolRes.value.policies ?? []);
+    if (accRes.status === "fulfilled") setAccounts(accRes.value.items ?? []);
+  }, [remoteClientOpts]);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -974,7 +1242,30 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
   useEffect(() => {
     void loadOverview();
     void loadPending();
-  }, [loadOverview, loadPending, version]);
+    void loadRemoteHubState();
+  }, [loadOverview, loadPending, loadRemoteHubState, version]);
+
+  // 实时 SSE 事件监听：审批更新、节点心跳、安全哨兵告警自动刷新页面状态
+  useEffect(() => {
+    const onApprovalEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<ApprovalUpdatedEventPayload | undefined>).detail;
+      // 忽略本组件自己回写的 pending_count 同步事件，避免递归刷新
+      if (detail && typeof detail.pending_count === "number") return;
+      void loadPending();
+      void loadOverview();
+    };
+    const onHubLive = () => {
+      void loadRemoteHubState();
+    };
+    window.addEventListener(EVENT_APPROVAL_UPDATED, onApprovalEvent);
+    window.addEventListener(EVENT_AGENT_HEARTBEAT, onHubLive);
+    window.addEventListener(EVENT_SECURITY_ALERT, onHubLive);
+    return () => {
+      window.removeEventListener(EVENT_APPROVAL_UPDATED, onApprovalEvent);
+      window.removeEventListener(EVENT_AGENT_HEARTBEAT, onHubLive);
+      window.removeEventListener(EVENT_SECURITY_ALERT, onHubLive);
+    };
+  }, [loadPending, loadOverview, loadRemoteHubState]);
 
   useEffect(() => {
     const syncHash = () => {
@@ -991,36 +1282,36 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
   }, [tab]);
 
   const handleTabChange = useCallback((next: AgentsHubTab) => {
-    setTab(next);
+    const canonical = normalizeAgentsTab(next);
+    setTab(canonical);
     if (typeof window !== "undefined") {
-      const desired = next === "workspace" ? "#/agents" : `#/agents?tab=${next}`;
+      const desired = canonical === "keys" ? "#/agents" : `#/agents?tab=${canonical}`;
       if (window.location.hash !== desired && window.location.hash.startsWith("#/agents")) {
         window.history.replaceState(null, "", desired);
       }
     }
   }, []);
 
-  const pendingBadgeCount =
-    usage?.stats.pending_review_count ??
-    pendingItems.filter((item) => item.state === "pending").length;
+  const localPendingCount = pendingItems.filter((item) => item.state === "pending").length;
+  const remotePendingCount = remoteApprovals.filter((req) => req.state === "pending").length;
+  const pendingBadgeCount = Math.max(
+    localPendingCount + remotePendingCount,
+    usage?.stats.pending_review_count ?? 0,
+  );
 
   const subnavItems = useMemo<readonly TopbarSubnavItem[]>(
     () => [
+      { id: "keys", label: "钥匙与通行证", icon: KeyRound, testId: "agents-tab-keys" },
+      { id: "workspace", label: "智能工作台", icon: Cpu, testId: "agents-tab-workspace" },
       {
-        id: "workspace",
-        label: "智能工作台",
-        icon: Cpu,
-        testId: "agents-tab-workspace",
-      },
-      {
-        id: "overview",
-        label: "运行监控",
-        icon: Bot,
+        id: "approvals",
+        label: "审批笺叠",
+        icon: FileCheck2,
         badge: pendingBadgeCount > 0 ? pendingBadgeCount : undefined,
-        testId: "agents-tab-overview",
+        testId: "agents-tab-approvals",
       },
-      { id: "keys", label: "密钥与权限", icon: KeyRound, testId: "agents-tab-keys" },
-      { id: "connect", label: "快速接入", icon: Plug, testId: "agents-tab-connect" },
+      { id: "routines", label: "值守与收件", icon: CalendarClock, testId: "agents-tab-routines" },
+      { id: "connect", label: "安全哨兵与接入", icon: ShieldCheck, testId: "agents-tab-connect" },
     ],
     [pendingBadgeCount],
   );
@@ -1049,7 +1340,6 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
     };
   }, [isDesktopLg, tab]);
 
-  // 触发 AgentAccessSection 内的「签发新 Key」按钮（供自定义事件 yunshu:open-create-agent-key 调用）
   const tryClickCreateKeyButton = useCallback((): boolean => {
     const root = keysContainerRef.current ?? document;
     const btn = root.querySelector<HTMLButtonElement>('[data-testid="agent-issue-key-btn"]');
@@ -1108,6 +1398,211 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
     window.dispatchEvent(new CustomEvent(OPEN_CREATE_AGENT_KEY_EVENT));
   }, []);
 
+  const accountNames = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const acc of accounts) map[acc.account_id] = acc.name;
+    return map;
+  }, [accounts]);
+
+  const subjectLabels = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const k of usage?.vaultKeys ?? []) map[k.key_id] = k.name;
+    return map;
+  }, [usage?.vaultKeys]);
+
+  const deckItems = useMemo(
+    () =>
+      buildUnifiedDeckItems({
+        keys: usage?.vaultKeys,
+        ingressTokens,
+        guestPasses,
+        nodes: remoteNodes,
+        policies: securityPolicies,
+        recentActivity: usage?.stats.recent_activity,
+        accountNames,
+        readOnly: usage?.readOnly,
+      }),
+    [
+      usage?.vaultKeys,
+      usage?.stats.recent_activity,
+      usage?.readOnly,
+      ingressTokens,
+      guestPasses,
+      remoteNodes,
+      securityPolicies,
+      accountNames,
+    ],
+  );
+
+  const onlineAgentsCount = useMemo(() => {
+    const fromNodes = remoteNodes.filter((n) => n.status === "online" || n.status === "busy").length;
+    return Math.max(fromNodes, securityStatus?.online_agents ?? 0);
+  }, [remoteNodes, securityStatus?.online_agents]);
+
+  const killSwitchActive = Boolean(usage?.stats.kill_switch || securityStatus?.kill_switch);
+  const trippedCount = securityStatus?.tripped_keys ?? 0;
+
+  const topNotice = useMemo<{ tone: NoticeTone; title: string; points: string[] }>(() => {
+    const points = [
+      `在线远端 Agent ${onlineAgentsCount}`,
+      `待落印审批 ${pendingBadgeCount}`,
+      `活跃密钥 ${usage?.stats.active_keys ?? 0}`,
+    ];
+    if (killSwitchActive) {
+      return {
+        tone: "negative",
+        title: "安全熔断总闸已激活，所有外部 Agent 与远程调用已被拦截",
+        points,
+      };
+    }
+    if (pendingBadgeCount > 0) {
+      return {
+        tone: "warning",
+        title: `有 ${pendingBadgeCount} 份待落印审批笺等待核对，确认前不会落账`,
+        points,
+      };
+    }
+    if (trippedCount > 0) {
+      return {
+        tone: "warning",
+        title: `安全哨兵已自动熔断 ${trippedCount} 把异常密钥，请在安全哨兵区核查`,
+        points,
+      };
+    }
+    return {
+      tone: "positive",
+      title: "Agent 器物台运行正常，权限与审计边界受控",
+      points,
+    };
+  }, [killSwitchActive, onlineAgentsCount, pendingBadgeCount, trippedCount, usage?.stats.active_keys]);
+
+  const handleCopyDeckConfig = useCallback(
+    async (item: AgentDeckCardItem) => {
+      const hubOrigin = getRpcBaseUrl() || undefined;
+      const remoteTemplates = buildRemoteWorkflowTemplates({ hubUrl: hubOrigin });
+      const text =
+        item.kind === "cli"
+          ? remoteTemplates[3]!.snippet
+          : item.kind === "ingress"
+            ? remoteTemplates[2]!.snippet
+            : remoteTemplates[0]!.snippet;
+      try {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          setAnnouncement(`已复制「${item.name}」的远程接入配置模板`);
+        }
+      } catch {
+        // ignore clipboard failure
+      }
+    },
+    [],
+  );
+
+  const handleRevokeDeckItem = useCallback(
+    async (item: AgentDeckCardItem) => {
+      if (item.id.startsWith("ingress:")) {
+        const tokenId = item.id.slice("ingress:".length);
+        setBusyDeckCardId(item.id);
+        try {
+          await revokeIngressToken(remoteClientOpts(), tokenId);
+          setAnnouncement(`已吊销收件令牌「${item.name}」`);
+          await loadRemoteHubState();
+        } finally {
+          setBusyDeckCardId(null);
+        }
+        return;
+      }
+      if (item.id.startsWith("guest:")) {
+        const passId = item.id.slice("guest:".length);
+        setBusyDeckCardId(item.id);
+        try {
+          await revokeGuestPass(remoteClientOpts(), passId);
+          setAnnouncement(`已吊销访客通行证「${item.name}」`);
+          await loadRemoteHubState();
+        } finally {
+          setBusyDeckCardId(null);
+        }
+        return;
+      }
+      handleTabChange("keys");
+      keysContainerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    },
+    [remoteClientOpts, loadRemoteHubState, handleTabChange],
+  );
+
+  const handleIssueGuestPass = useCallback(
+    async (input: CreateGuestPassInput): Promise<IssuedGuestPassResult> => {
+      const created = await createGuestPass(remoteClientOpts(), {
+        label: input.label,
+        expires_at: input.expires_at,
+        max_uses: input.max_uses ?? 0,
+        account_ids: input.account_ids,
+        redact_merchants: input.redaction.redact_merchants,
+        redact_notes: input.redaction.redact_notes,
+        redact_card_digits: input.redaction.redact_card_digits,
+      });
+      setAnnouncement(`已签发访客通行证「${created.label}」`);
+      void loadRemoteHubState();
+      return {
+        pass_id: created.pass_id,
+        label: created.label,
+        token: created.token,
+        share_url: created.share_url,
+        expires_at: created.expires_at,
+        max_uses: created.max_uses > 0 ? created.max_uses : null,
+        account_ids: created.account_ids ?? input.account_ids,
+        redaction: input.redaction,
+      };
+    },
+    [remoteClientOpts, loadRemoteHubState],
+  );
+
+  const handlePasskeyStepUp = useCallback(async (): Promise<PasskeyAssertionPayload> => {
+    const begin = await beginPasskeyStepUp(remoteClientOpts());
+    return getPasskeyAssertion(begin.publicKey);
+  }, [remoteClientOpts]);
+
+  const handleApproveRemote = useCallback(
+    async (
+      req: RemoteApprovalRequest,
+      opts: { reason?: string; passkeyAssertion?: PasskeyAssertionPayload },
+    ) => {
+      await decideApproval(remoteClientOpts(), {
+        approval_id: req.approval_id,
+        decision: "approve",
+        reason: opts.reason,
+        summary_hash: req.summary_hash,
+        passkey_assertion: opts.passkeyAssertion,
+      });
+      setAnnouncement(`已落印批准「${req.action}」`);
+      await Promise.all([loadPending(), loadOverview()]);
+    },
+    [remoteClientOpts, loadPending, loadOverview],
+  );
+
+  const handleRejectRemote = useCallback(
+    async (req: RemoteApprovalRequest, opts: { reason?: string }) => {
+      await decideApproval(remoteClientOpts(), {
+        approval_id: req.approval_id,
+        decision: "reject",
+        reason: opts.reason,
+        summary_hash: req.summary_hash,
+      });
+      setAnnouncement(`已驳回远程审批「${req.action}」`);
+      await Promise.all([loadPending(), loadOverview()]);
+    },
+    [remoteClientOpts, loadPending, loadOverview],
+  );
+
+  const handleRejectLocal = useCallback(
+    async (tokenId: string, reason: string) => {
+      await AgentAuth.rejectPendingConfirmation(tokenId, reason);
+      setAnnouncement("已驳回 Agent 待审请求并记录审计");
+      await Promise.all([loadPending(), loadOverview()]);
+    },
+    [loadPending, loadOverview],
+  );
+
   const showInlineSegment = !isDesktopLg || !topbarSlotMounted;
 
   return (
@@ -1116,7 +1611,82 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
         {announcement}
       </div>
 
-      {/* 窄屏或独立挂载时呈现内联分段切换与待审触发；桌面端由 56px 顶栏单行插槽 + 各分页内上下文承接，避免空白占位行 */}
+      {/* ① V3 §7 顶部实时汇总 Notice */}
+      <Notice
+        tone={topNotice.tone}
+        title={topNotice.title}
+        points={topNotice.points}
+        testId="agents-hub-status-notice"
+        action={
+          pendingBadgeCount > 0 ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => handleTabChange("approvals")}
+            >
+              前往落印
+            </Button>
+          ) : undefined
+        }
+      />
+
+      {/* ② V3 §7 主角器物 Hero：横幅珐琅钥匙卡组 + 7 日精简数字带 */}
+      <Panel padding="default" data-testid="agents-hub-hero" className="flex flex-col gap-4">
+        <AgentKeyDeck
+          items={deckItems}
+          busyCardId={busyDeckCardId}
+          onCreateKey={triggerCreateKeyEvent}
+          onCreateGuestPass={() => setGuestDialogOpen(true)}
+          onCopyConfig={(item) => void handleCopyDeckConfig(item)}
+          onToggleEnabled={() => {
+            handleTabChange("keys");
+            keysContainerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }}
+          onRotate={() => {
+            handleTabChange("keys");
+            keysContainerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }}
+          onRevoke={(item) => void handleRevokeDeckItem(item)}
+        />
+
+        <div
+          className="grid grid-cols-2 divide-x divide-border-hairline border-t border-border-hairline pt-3 sm:grid-cols-4"
+          data-testid="agents-hero-numeric-strip"
+        >
+          <div className="flex flex-col gap-0.5 px-2 first:pl-0 max-sm:pb-2.5">
+            <span className="text-2xs text-muted-foreground">活跃钥匙卡</span>
+            <span className="num text-xl font-semibold text-foreground">
+              {usage?.stats.active_keys ?? 0}
+            </span>
+          </div>
+          <div className="flex flex-col gap-0.5 px-3 max-sm:pb-2.5">
+            <span className="text-2xs text-muted-foreground">近 7 日调用</span>
+            <span className="num text-xl font-semibold text-foreground">
+              {usage?.stats.total_calls_7d ?? 0}
+            </span>
+          </div>
+          <div className="flex flex-col gap-0.5 px-3 max-sm:border-t max-sm:border-border-hairline max-sm:border-l-0 max-sm:pt-2.5 max-sm:pl-0">
+            <span className="text-2xs text-muted-foreground">近 7 日写入</span>
+            <span className="num text-xl font-semibold text-foreground">
+              {usage?.stats.entries_written_7d ?? 0}
+            </span>
+          </div>
+          <div className="flex flex-col gap-0.5 px-3 max-sm:border-t max-sm:border-border-hairline max-sm:pt-2.5">
+            <span className="text-2xs text-muted-foreground">待落印审批</span>
+            <span
+              className={cn(
+                "num text-xl font-semibold",
+                pendingBadgeCount > 0 ? "text-warning" : "text-foreground",
+              )}
+            >
+              {pendingBadgeCount}
+            </span>
+          </div>
+        </div>
+      </Panel>
+
+      {/* ③ V3 §7 二级切换 SubNav（窄屏或独立挂载时内联展示，桌面端同步至 56px 顶栏插槽） */}
       {showInlineSegment && (
         <div
           data-testid="agents-inline-subnav-row"
@@ -1125,17 +1695,18 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
             !isDesktopLg && "lg:hidden",
           )}
         >
-          <SpatialSegmentedControl
+          <SubNav
             ariaLabel="Agent 与连接模块切换"
-            data-testid="agents-tab"
+            testId="agents-tab"
             value={tab}
             onChange={handleTabChange}
-            options={[
-              { value: "workspace", label: "智能工作台", icon: Cpu },
-              { value: "overview", label: "运行监控", icon: Bot },
-              { value: "keys", label: "密钥与权限", icon: KeyRound },
-              { value: "connect", label: "快速接入", icon: Plug },
-            ]}
+            options={subnavItems.map((item) => ({
+              value: item.id as CanonicalAgentsTab,
+              label: item.label,
+              icon: item.icon,
+              badge: item.badge,
+              testId: item.testId,
+            }))}
           />
 
           <Button
@@ -1165,68 +1736,130 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
         />
       )}
 
-      {tab === "overview" && (
-        <>
+      {/* Tab 1：钥匙与通行证（密钥保险箱 + 14 日运行监控） */}
+      {tab === "keys" && (
+        <div ref={keysContainerRef} className="flex flex-col gap-4" data-testid="agents-keys-panel">
+          <Panel padding="default">
+            <AgentAccessSection onAnnounce={setAnnouncement} />
+          </Panel>
           {loading && !usage ? (
             <div className="flex flex-col gap-4" aria-busy="true">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <Skeleton className="h-28 w-full rounded-2xl" />
-                <Skeleton className="h-28 w-full rounded-2xl" />
-                <Skeleton className="h-28 w-full rounded-2xl" />
-                <Skeleton className="h-28 w-full rounded-2xl" />
-              </div>
-              <Skeleton className="h-64 w-full rounded-2xl" />
+              <Skeleton className="h-56 w-full rounded-lg" />
             </div>
           ) : loadError && !usage ? (
-            <SpatialCard className="flex flex-wrap items-center justify-between gap-3">
-              <p role="alert" className="text-sm text-negative">
-                {loadError}
-              </p>
-              <Button type="button" size="sm" variant="outline" onClick={() => void loadOverview()}>
-                重试
-              </Button>
-            </SpatialCard>
+            <Notice
+              tone="negative"
+              role="alert"
+              title={loadError}
+              action={
+                <Button type="button" size="xs" variant="outline" onClick={() => void loadOverview()}>
+                  重试
+                </Button>
+              }
+            />
           ) : usage ? (
             <AgentsOverviewPanel
               stats={usage.stats}
               source={usage.source}
               loading={loading}
               onOpenInbox={openInbox}
-              onGoKeys={() => handleTabChange("keys")}
+              onGoKeys={() => keysContainerRef.current?.scrollIntoView({ behavior: "smooth" })}
               onTriggerCreateKey={triggerCreateKeyEvent}
               onRefresh={() => {
                 void loadOverview();
                 void loadPending();
+                void loadRemoteHubState();
               }}
             />
           ) : null}
-        </>
-      )}
-
-      {tab === "keys" && (
-        <div ref={keysContainerRef} data-testid="agents-keys-panel">
-          <SpatialCard padding="default">
-            <AgentAccessSection onAnnounce={setAnnouncement} />
-          </SpatialCard>
         </div>
       )}
 
-      {tab === "connect" && (
-        <AgentsConnectPanel
+      {/* Tab 2：纸质审批笺叠（远程 C 级落印审批 + 本机确认队列） */}
+      {tab === "approvals" && (
+        <Panel padding="default" data-testid="agents-approvals-panel" className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">纸质审批笺叠</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                外部 MCP / CLI 提交的 C 级操作须经主人核对差异并落印批准，绝不自签确认令牌。
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={pendingLoading}
+              aria-busy={pendingLoading || undefined}
+              onClick={() => void loadPending()}
+            >
+              <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              刷新笺叠
+            </Button>
+          </div>
+          <AgentInboxList
+            items={pendingItems}
+            remoteItems={remoteApprovals}
+            loading={pendingLoading}
+            error={pendingError}
+            readOnly={usage?.readOnly}
+            requirePasskey={Boolean(securityStatus?.require_passkey_for_c_level)}
+            onApprove={async (tokenId, reason) => {
+              const receipt = await AgentAuth.approvePendingConfirmation(tokenId, reason);
+              setAnnouncement(`已批准并落印：${receipt.summary}`);
+              await Promise.all([loadPending(), loadOverview()]);
+              return receipt;
+            }}
+            onReject={handleRejectLocal}
+            onApproveRemote={handleApproveRemote}
+            onRejectRemote={handleRejectRemote}
+            onRequestPasskeyStepUp={handlePasskeyStepUp}
+          />
+        </Panel>
+      )}
+
+      {/* Tab 3：值守与收件（远端 Agent 节点 + 4 套财务值守模板 + yst_ 多源收件入口） */}
+      {tab === "routines" && (
+        <AgentRoutinesSection
+          readOnly={usage?.readOnly}
           onAnnounce={setAnnouncement}
-          onOpenInbox={openInbox}
-          onGoKeys={() => handleTabChange("keys")}
-          pendingCount={pendingBadgeCount}
+          onTokensChanged={() => void loadRemoteHubState()}
         />
       )}
 
+      {/* Tab 4：安全哨兵与接入（Sentinel 配额/网段/紧急总闸 + Stdio / Streamable HTTP 模板） */}
+      {tab === "connect" && (
+        <div className="flex flex-col gap-4">
+          <SecuritySentinelSection
+            readOnly={usage?.readOnly}
+            subjectLabels={subjectLabels}
+            onRequestPasskeyStepUp={handlePasskeyStepUp}
+            onFrozen={() => {
+              void loadOverview();
+              void loadRemoteHubState();
+            }}
+            onAnnounce={setAnnouncement}
+          />
+          <AgentsConnectPanel
+            hubUrl={getRpcBaseUrl() || undefined}
+            onAnnounce={setAnnouncement}
+            onOpenInbox={() => handleTabChange("approvals")}
+            onGoKeys={() => handleTabChange("keys")}
+            pendingCount={pendingBadgeCount}
+          />
+        </div>
+      )}
+
+      {/* ④ 浮层：纸质审批笺叠抽屉 + 限时访客通行证弹窗 */}
       <AgentInboxDrawer
         open={inboxOpen}
         onOpenChange={setInboxOpen}
         items={pendingItems}
+        remoteItems={remoteApprovals}
         loading={pendingLoading}
         error={pendingError}
         readOnly={usage?.readOnly}
+        requirePasskey={Boolean(securityStatus?.require_passkey_for_c_level)}
         onRefresh={() => void loadPending()}
         onApprove={async (tokenId, reason) => {
           const receipt = await AgentAuth.approvePendingConfirmation(tokenId, reason);
@@ -1234,10 +1867,22 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
           await Promise.all([loadPending(), loadOverview()]);
           return receipt;
         }}
-        onReject={async (tokenId, reason) => {
-          await AgentAuth.rejectPendingConfirmation(tokenId, reason);
-          setAnnouncement("已驳回 Agent 待审请求并记录审计");
-          await Promise.all([loadPending(), loadOverview()]);
+        onReject={handleRejectLocal}
+        onApproveRemote={handleApproveRemote}
+        onRejectRemote={handleRejectRemote}
+        onRequestPasskeyStepUp={handlePasskeyStepUp}
+      />
+
+      <GuestPassDialog
+        open={guestDialogOpen}
+        onOpenChange={setGuestDialogOpen}
+        accounts={accounts}
+        hubBaseUrl={getRpcBaseUrl() || undefined}
+        onIssue={handleIssueGuestPass}
+        onRevoke={async (passId) => {
+          await revokeGuestPass(remoteClientOpts(), passId);
+          setAnnouncement("已吊销访客通行证");
+          void loadRemoteHubState();
         }}
       />
     </div>

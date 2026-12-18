@@ -116,20 +116,32 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
 
   const usable = subs.filter((s) => s.charges.length >= 2 || s.forecasts.length > 0 || s.next_renewal_at);
   if (usable.length < 3) {
-    const summaryItems = subs.map((s) => ({
-      key: s.subscription_id,
-      label: cadenceText(s),
-      valueText: s.price_minor != null ? money(s.price_minor) : "金额不定",
-      note: `${s.merchant_name} · ${s.charges.length} 笔扣费`,
-      payload: buildPayload(s),
-    }));
+    const summaryItems = subs.map((s) => {
+      const priceText =
+        s.price_minor != null
+          ? money(s.price_minor, s.currency)
+          : s.variable
+            ? `${money(s.variable.min, s.currency, { whole: true })}–${money(s.variable.max, s.currency, { whole: true })}`
+            : "金额不定";
+      const meta = [cadenceText(s)];
+      if (s.charges.length > 0) meta.push(`${s.charges.length} 笔扣费`);
+      if (s.next_renewal_at) meta.push(`下次 ${mmdd(s.next_renewal_at)}`);
+      return {
+        key: s.subscription_id,
+        merchant: s.merchant_name,
+        title: s.merchant_name,
+        label: meta.join(" · "),
+        valueText: priceText,
+        payload: buildPayload(s),
+      };
+    });
     return (
       <div ref={wrapRef} data-sparse-tier="too_sparse">
         <ChartSparseSummary
           items={summaryItems}
-          ariaLabel="订阅周期稀疏摘要"
+          ariaLabel="订阅周期摘要"
           insideButton={insideButton}
-          summaryText={`只有 ${usable.length} 个可用周期订阅（少于 3 个），收紧为紧凑摘要视图，不拉伸为空甘特图。`}
+          summaryText={usable.length === 0 ? "暂无已确认周期的订阅，记满两次扣费后自动生成时间轴。" : undefined}
           onSelect={(idx, pl) => drill.triggerAt(idx, pl)}
         />
         {drill.sheetElement}
@@ -203,7 +215,7 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
       className="flex flex-col gap-3 [--label-w:9.5rem] sm:[--label-w:13rem]"
       onMouseLeave={() => setReadout(null)}
     >
-      <ChartUnitBar unit="时间（月） · 单期金额（元）" right={<span>{isMobile ? "点一行查看订阅明细" : "悬停节点看详情 · ↑↓ + Enter 查看订阅明细"}</span>} />
+      <ChartUnitBar unit="时间（月） · 单期金额（元）" right={<span>{isMobile ? "点一行查看明细" : "点击订阅查看扣费明细"}</span>} />
       <div className="grid grid-cols-[var(--label-w)_1fr] items-end gap-3 text-xs text-muted-foreground">
         <span className="pl-1">订阅 · 周期</span>
         <div className="relative h-5" aria-hidden="true">

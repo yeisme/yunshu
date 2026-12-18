@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -35,6 +34,15 @@ func WithManagerHandlerOptions(opts HandlerOptions) ManagerOption {
 	}
 }
 
+// WithManagerIfaceEnumerator injects the interface enumerator used for hub URL
+// candidate discovery. Tests use it to model Tailscale/LAN/virtual hosts;
+// production leaves it nil so DiscoverInterfaceAddrs is used.
+func WithManagerIfaceEnumerator(fn IfaceEnumerator) ManagerOption {
+	return func(m *Manager) {
+		m.ifaces = fn
+	}
+}
+
 // Manager owns the in-process lifecycle of the Sync Hub + optional RPC Gateway host.
 type Manager struct {
 	mu          sync.RWMutex
@@ -43,10 +51,12 @@ type Manager struct {
 	storeOpts   []StoreOption
 	handlerOpts HandlerOptions
 
-	store   *HubStore
-	broker  *EventBroker
-	handler *Handler
-	gateway http.Handler
+	store        *HubStore
+	broker       *EventBroker
+	handler      *Handler
+	remoteRouter *RemoteRouter
+	gateway      http.Handler
+	ifaces       IfaceEnumerator
 
 	server    *http.Server
 	listener  net.Listener
@@ -94,6 +104,14 @@ func NewManager(cfg HostConfig, clock func() time.Time, opts ...ManagerOption) (
 		return nil, err
 	}
 	m.handler = h
+	rr, err := NewRemoteRouter(st, m.broker, h, clock, RemoteHostConfig{
+		AgentVaultDir: filepath.Join(st.DataDir(), "agent-vault"),
+	})
+	if err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	m.remoteRouter = rr
 	return m, nil
 }
 
@@ -124,10 +142,54 @@ func (m *Manager) AttachShortcutsQuickCapture(fn ShortcutsQuickCaptureFunc) {
 	m.handler.SetShortcutsQuickCapture(fn)
 }
 
-// Handler returns the unified root HTTP handler routing /v1/* to synchub and /* to rpcgateway when web_enabled=true.
+// AttachQuickCaptureStructured attaches the structured quick-capture v2 handler.
+func (m *Manager) AttachQuickCaptureStructured(fn QuickCaptureStructuredFunc) {
+	m.handler.SetQuickCaptureStructured(fn)
+}
+
+// AttachRemoteHost mounts (or reconfigures) the unified M2.2 + M3.1 RemoteRouter
+// for /v1/mcp, /v1/cli/exec, /v1/approvals/*, /v1/agents/*, /v1/routines*,
+// /v1/ingress/*, /v1/security/*, /v1/guest-passes*, and /v1/guest/*.
+func (m *Manager) AttachRemoteHost(cfg RemoteHostConfig) error {
+	if strings.TrimSpace(cfg.AgentVaultDir) == "" && m.store != nil {
+		cfg.AgentVaultDir = filepath.Join(m.store.DataDir(), "agent-vault")
+	}
+	rr, err := NewRemoteRouter(m.store, m.broker, m.handler, m.clock, cfg)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	old := m.remoteRouter
+	m.remoteRouter = rr
+	running := m.running
+	m.mu.Unlock()
+	if old != nil {
+		old.Stop()
+	}
+	if running {
+		rr.Start(context.Background())
+	}
+	return nil
+}
+
+// RemoteRouter returns the mounted M2.2 + M3.1 RemoteRouter.
+func (m *Manager) RemoteRouter() *RemoteRouter {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.remoteRouter
+}
+
+// Handler returns the unified root HTTP handler routing /v1/* to RemoteRouter / synchub and /* to rpcgateway when web_enabled=true.
 func (m *Manager) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
+			m.mu.RLock()
+			rr := m.remoteRouter
+			m.mu.RUnlock()
+			if rr != nil && rr.HandlesPath(r.URL.Path) {
+				rr.ServeHTTP(w, r)
+				return
+			}
 			m.handler.ServeHTTP(w, r)
 			return
 		}
@@ -261,6 +323,10 @@ func (m *Manager) Start(ctx context.Context) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	if m.remoteRouter != nil {
+		m.remoteRouter.Start(ctx)
+	}
+
 	srv := m.server
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -272,10 +338,11 @@ func (m *Manager) Start(ctx context.Context) error {
 	return nil
 }
 
-// Stop gracefully shuts down the HTTP server, EventBroker, and SQLite store.
+// Stop gracefully shuts down the HTTP server, routine scheduler, EventBroker, and SQLite store.
 func (m *Manager) Stop(ctx context.Context) error {
 	m.mu.Lock()
 	srv := m.server
+	rr := m.remoteRouter
 	wasRunning := m.running
 	m.running = false
 	m.server = nil
@@ -283,6 +350,9 @@ func (m *Manager) Stop(ctx context.Context) error {
 	m.mu.Unlock()
 
 	var errs []error
+	if rr != nil {
+		rr.Stop()
+	}
 	// Close the EventBroker before srv.Shutdown so active SSE streams unblock immediately.
 	m.broker.Close()
 	if wasRunning && srv != nil {
@@ -312,12 +382,15 @@ func (m *Manager) BoundAddr() string {
 	return m.boundAddr
 }
 
-// URLs returns the ordered public/LAN connection URLs for the hub.
-func (m *Manager) URLs() []string {
+// URLCandidates returns every discovered hub connection URL with its
+// classification, rank, and pairing-URI eligibility, best first. Virtual
+// interface addresses stay visible with InPairingURI=false.
+func (m *Manager) URLCandidates() []HubURLCandidate {
 	m.mu.RLock()
 	cfg := m.cfg
 	bound := m.boundAddr
 	hasTLS := m.certFP != ""
+	ifaces := m.ifaces
 	m.mu.RUnlock()
 
 	scheme := "http"
@@ -338,38 +411,21 @@ func (m *Manager) URLs() []string {
 		}
 	}
 
-	seen := map[string]struct{}{}
-	var out []string
-	add := func(u string) {
-		u = strings.TrimRight(strings.TrimSpace(u), "/")
-		if u == "" {
-			return
-		}
-		if _, ok := seen[u]; ok {
-			return
-		}
-		seen[u] = struct{}{}
-		out = append(out, u)
-	}
+	return BuildHubURLCandidates(CandidateOptions{
+		Scheme:     scheme,
+		Port:       port,
+		PublicURL:  cfg.PublicURL,
+		BoundAddr:  bound,
+		ListenAddr: cfg.ListenAddr,
+		Ifaces:     ifaces,
+	})
+}
 
-	if cfg.PublicURL != "" {
-		add(cfg.PublicURL)
-	}
-	if bound != "" {
-		if host, _, err := net.SplitHostPort(bound); err == nil {
-			if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-				add(fmt.Sprintf("%s://%s", scheme, bound))
-				return out
-			}
-		}
-	}
-	for _, u := range DiscoverLANURLs(scheme, port) {
-		add(u)
-	}
-	if len(out) == 0 {
-		add(fmt.Sprintf("%s://127.0.0.1:%d", scheme, port))
-	}
-	return out
+// URLs returns the ordered public/LAN connection URLs for the hub. It mirrors
+// the `urls` array of the pairing payload: candidates with InPairingURI=true,
+// best rank first, capped at MaxPairingURLCandidates.
+func (m *Manager) URLs() []string {
+	return PairingURLs(m.URLCandidates())
 }
 
 // PairingInfo constructs public PairingPayload, yunshu-sync://v2 URI, SVG QR, and terminal ASCII QR.
@@ -392,11 +448,14 @@ func (m *Manager) PairingInfo(ctx context.Context) (PairingInfo, error) {
 		}
 	}
 
+	candidates := m.URLCandidates()
+	urls := PairingURLs(candidates)
+
 	payload := PairingPayload{
 		V:          2,
 		HubID:      meta.HubID,
 		HubName:    meta.HubName,
-		URLs:       m.URLs(),
+		URLs:       urls,
 		CertFP:     certFP,
 		WebEnabled: meta.WebEnabled,
 		IssuedAt:   m.clock().In(model.Shanghai).Format(time.RFC3339),
@@ -414,10 +473,11 @@ func (m *Manager) PairingInfo(ctx context.Context) (PairingInfo, error) {
 		return PairingInfo{}, err
 	}
 	info := PairingInfo{
-		Payload: payload,
-		URI:     uri,
-		QRSVG:   svg,
-		QRASCII: ascii,
+		Payload:       payload,
+		URI:           uri,
+		QRSVG:         svg,
+		QRASCII:       ascii,
+		URLCandidates: candidates,
 	}
 	if m.handler.Approval().Required() {
 		code, exp, cerr := m.handler.Approval().CurrentCode()
@@ -455,12 +515,26 @@ func (m *Manager) Status(ctx context.Context) (HostStatus, error) {
 	listenAddr := m.cfg.ListenAddr
 	boundAddr := m.boundAddr
 	certFP := m.certFP
+	rr := m.remoteRouter
 	m.mu.RUnlock()
 
 	caps := []string{"sync.v2", "blobs.v1", "sse.v1"}
 	if m.handler.onShortcutsQuickCapture != nil {
 		caps = append(caps, "shortcuts.v1")
 	}
+	if m.handler.quickCaptureStructured != nil {
+		caps = append(caps, "shortcuts.v2")
+	}
+	caps = append(caps, "automation_tokens.v1")
+	if rr != nil {
+		caps = append(caps, "security.v1", "agents.v1", "routines.v1", "guest_pass.v1")
+		if rr.HasLedger() {
+			caps = append(caps, "mcp.v1", "cli_exec.v1", "approvals.v1", "ingress.v1")
+		}
+	}
+
+	candidates := m.URLCandidates()
+	urls := PairingURLs(candidates)
 
 	meta, err := m.store.GetMeta(ctx)
 	if errors.Is(err, ErrVaultNotInit) {
@@ -469,7 +543,8 @@ func (m *Manager) Status(ctx context.Context) (HostStatus, error) {
 			Initialized:     false,
 			ListenAddr:      listenAddr,
 			BoundAddr:       boundAddr,
-			URLs:            m.URLs(),
+			URLs:            urls,
+			URLCandidates:   candidates,
 			CertFP:          certFP,
 			Capabilities:    caps,
 			PairingRequired: m.handler.Approval().Required(),
@@ -495,7 +570,8 @@ func (m *Manager) Status(ctx context.Context) (HostStatus, error) {
 		SeparateE2EE:    meta.SeparateE2EE,
 		ListenAddr:      listenAddr,
 		BoundAddr:       boundAddr,
-		URLs:            m.URLs(),
+		URLs:            urls,
+		URLCandidates:   candidates,
 		CertFP:          certFP,
 		DeviceCount:     activeCount,
 		HeadSeq:         state.HeadSeq,

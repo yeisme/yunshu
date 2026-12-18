@@ -47,6 +47,7 @@ func TestHandlerUpdatesProxyAuthWhitelistAndDiskLRU(t *testing.T) {
 
 	cacheDir := filepath.Join(t.TempDir(), "update-cache")
 	h, err := NewHandler(st, NewEventBroker(), clock, HandlerOptions{
+		AllowLegacyPlaintextLogin: true,
 		UpdateProxy: NewUpdateProxy(UpdateProxyConfig{
 			CacheDir:      cacheDir,
 			MaxCacheBytes: 1000, // Tight LRU cap to force eviction when 2x600B assets are cached

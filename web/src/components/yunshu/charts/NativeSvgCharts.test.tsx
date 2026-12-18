@@ -394,6 +394,7 @@ describe("Zero-Dependency Native SVG Chart Primitives", () => {
       const scrollBtnHtml = renderToStaticMarkup(<DesktopScrollTopButton />);
       expect(scrollBtnHtml.includes('data-testid="desktop-scroll-top-btn"')).toBe(true);
       expect(scrollBtnHtml.includes("回到顶部")).toBe(true);
+      expect(scrollBtnHtml.includes('data-occluded="false"')).toBe(true);
 
       const topbarEmptyHtml = renderToStaticMarkup(
         <TopbarSubnavProvider>

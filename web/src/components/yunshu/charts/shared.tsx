@@ -490,6 +490,8 @@ export function ChartEmptyState({
 
 export interface SparseSummaryItem<T = unknown> {
   key: string;
+  /** 可选主标题（如商户名）；提供时左侧突出标题与说明，右侧对齐数值 */
+  title?: string;
   label: string;
   valueText: string;
   note?: string;
@@ -508,70 +510,108 @@ export function ChartSparseSummary<T>({
   onSelect,
 }: {
   items: SparseSummaryItem<T>[];
-  summaryText: string;
+  summaryText?: string;
   ariaLabel: string;
   insideButton?: boolean;
   onSelect?: (index: number, payload: ChartDrilldownPayload<T>) => void;
 }) {
   return (
     <figure className="m-0 flex flex-col gap-2" aria-label={ariaLabel} data-sparse-tier="too_sparse">
-      <div className="grid gap-2 sm:grid-cols-2">
-        {items.map((item, idx) => {
-          const ItemIcon = item.icon;
-          const inner = (
-            <>
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  {item.categoryId != null ? (
-                    <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="xs" />
-                  ) : item.merchant ? (
-                    <BrandIcon merchant={item.merchant} size="xs" decorative />
-                  ) : ItemIcon ? (
-                    <span className="grid size-5 shrink-0 place-items-center rounded-[6px] border border-border/60 bg-muted/50 text-muted-foreground" aria-hidden="true">
-                      <ItemIcon className="size-3" strokeWidth={1.85} />
-                    </span>
-                  ) : null}
-                  <span className="num truncate text-sm font-semibold text-foreground">{item.valueText}</span>
+      {items.length > 0 && (
+        <div className="divide-y divide-border/70 border-y border-border/70">
+          {items.map((item, idx) => {
+            const ItemIcon = item.icon;
+            const leading =
+              item.categoryId != null ? (
+                <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="xs" />
+              ) : item.merchant ? (
+                <BrandIcon merchant={item.merchant} size="xs" decorative />
+              ) : ItemIcon ? (
+                <span className="grid size-5 shrink-0 place-items-center rounded-sm border border-border/60 bg-muted/50 text-muted-foreground" aria-hidden="true">
+                  <ItemIcon className="size-3" strokeWidth={1.85} />
                 </span>
-                <span className="num shrink-0 text-xs text-muted-foreground">{item.label}</span>
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full",
+                    onSelect && !insideButton ? "bg-[var(--series-accent)]" : "bg-[var(--series-1)]",
+                  )}
+                />
+              );
+
+            const inner = item.title ? (
+              <div className="flex w-full min-w-0 items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  {leading}
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="truncate text-sm font-medium text-foreground">{item.title}</span>
+                    {item.note ? (
+                      <span className="truncate text-xs text-muted-foreground">{item.note}</span>
+                    ) : item.label ? (
+                      <span className="num truncate text-xs text-muted-foreground">{item.label}</span>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-0.5">
+                  <span className="num text-sm font-medium text-foreground">{item.valueText}</span>
+                  {item.note && item.label ? (
+                    <span className="num text-xs text-muted-foreground">{item.label}</span>
+                  ) : null}
+                </div>
               </div>
-              {item.note ? <p className="mt-0.5 truncate text-xs text-muted-foreground">{item.note}</p> : null}
-            </>
-          );
-          if (onSelect && !insideButton) {
+            ) : (
+              <div className="flex w-full min-w-0 items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  {leading}
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="truncate text-sm font-medium text-foreground">
+                      {item.note || item.label}
+                    </span>
+                    {item.note && item.label ? (
+                      <span className="num truncate text-xs text-muted-foreground">{item.label}</span>
+                    ) : null}
+                  </div>
+                </div>
+                <span className="num shrink-0 text-sm font-semibold text-foreground">{item.valueText}</span>
+              </div>
+            );
+
+            if (onSelect && !insideButton) {
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => onSelect(idx, item.payload)}
+                  className="flex min-h-11 w-full cursor-pointer items-center px-2 py-2 text-left transition-colors hover:bg-muted/45 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+                >
+                  {inner}
+                </button>
+              );
+            }
             return (
-              <button
+              <div
                 key={item.key}
-                type="button"
-                onClick={() => onSelect(idx, item.payload)}
-                className="min-h-[44px] rounded-md border border-border/80 border-l-2 border-l-[var(--series-accent)] px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                onClick={
+                  onSelect
+                    ? (e) => {
+                        e.stopPropagation();
+                        onSelect(idx, item.payload);
+                      }
+                    : undefined
+                }
+                className={cn(
+                  "flex min-h-11 w-full items-center px-2 py-2",
+                  onSelect && "cursor-pointer transition-colors hover:bg-muted/45",
+                )}
               >
                 {inner}
-              </button>
+              </div>
             );
-          }
-          return (
-            <div
-              key={item.key}
-              onClick={
-                onSelect
-                  ? (e) => {
-                      e.stopPropagation();
-                      onSelect(idx, item.payload);
-                    }
-                  : undefined
-              }
-              className={cn(
-                "min-h-[44px] rounded-md border border-border/80 border-l-2 border-l-[var(--series-1)] px-3 py-2",
-                onSelect && "cursor-pointer hover:bg-muted/50",
-              )}
-            >
-              {inner}
-            </div>
-          );
-        })}
-      </div>
-      <figcaption className="text-xs text-muted-foreground">{summaryText}</figcaption>
+          })}
+        </div>
+      )}
+      {summaryText ? <figcaption className="text-xs text-muted-foreground">{summaryText}</figcaption> : null}
     </figure>
   );
 }

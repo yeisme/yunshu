@@ -1,4 +1,4 @@
-package main
+package mcpserver
 
 import (
 	"context"
@@ -17,135 +17,135 @@ import (
 )
 
 const (
-	toolCashflowForecast    = "yunshu.cashflow.forecast"
-	toolBalanceSnapshot     = "yunshu.balance.snapshot"
-	toolGoalsList           = "yunshu.goals.list"
-	toolGoalsSimulate       = "yunshu.goals.simulate"
-	toolGoalsCoordinate     = "yunshu.goals.coordinate"
-	toolShockPreview        = "yunshu.shock.preview"
-	toolBudgetList          = "yunshu.budget.list"
-	toolBudgetStatus        = "yunshu.budget.status"
-	toolBudgetSet           = "yunshu.budget.set"
-	toolBudgetCopy          = "yunshu.budget.copy"
-	toolAnnualReview        = "yunshu.annual.review"
-	toolRulesList           = "yunshu.rules.list"
-	toolRulesCreate         = "yunshu.rules.create"
-	toolTasksList           = "yunshu.tasks.list"
-	toolTasksCreate         = "yunshu.tasks.create"
-	toolTasksUpdate         = "yunshu.tasks.update"
-	toolTasksRelink         = "yunshu.tasks.relink"
-	toolTasksArchive        = "yunshu.tasks.archive"
-	toolTasksClearCompleted = "yunshu.tasks.clear_completed"
-	toolTasksSubtaskAdd     = "yunshu.tasks.subtask_add"
-	toolTasksSubtaskToggle  = "yunshu.tasks.subtask_toggle"
-	toolTasksSubtaskArchive = "yunshu.tasks.subtask_archive"
-	toolProxyStatus         = "yunshu.proxy.status"
-	toolProxySave           = "yunshu.proxy.save"
-	toolProxyDelete         = "yunshu.proxy.delete"
-	toolProxySettings       = "yunshu.proxy.settings"
-	toolProxyTest           = "yunshu.proxy.test"
+	ToolCashflowForecast    = "yunshu.cashflow.forecast"
+	ToolBalanceSnapshot     = "yunshu.balance.snapshot"
+	ToolGoalsList           = "yunshu.goals.list"
+	ToolGoalsSimulate       = "yunshu.goals.simulate"
+	ToolGoalsCoordinate     = "yunshu.goals.coordinate"
+	ToolShockPreview        = "yunshu.shock.preview"
+	ToolBudgetList          = "yunshu.budget.list"
+	ToolBudgetStatus        = "yunshu.budget.status"
+	ToolBudgetSet           = "yunshu.budget.set"
+	ToolBudgetCopy          = "yunshu.budget.copy"
+	ToolAnnualReview        = "yunshu.annual.review"
+	ToolRulesList           = "yunshu.rules.list"
+	ToolRulesCreate         = "yunshu.rules.create"
+	ToolTasksList           = "yunshu.tasks.list"
+	ToolTasksCreate         = "yunshu.tasks.create"
+	ToolTasksUpdate         = "yunshu.tasks.update"
+	ToolTasksRelink         = "yunshu.tasks.relink"
+	ToolTasksArchive        = "yunshu.tasks.archive"
+	ToolTasksClearCompleted = "yunshu.tasks.clear_completed"
+	ToolTasksSubtaskAdd     = "yunshu.tasks.subtask_add"
+	ToolTasksSubtaskToggle  = "yunshu.tasks.subtask_toggle"
+	ToolTasksSubtaskArchive = "yunshu.tasks.subtask_archive"
+	ToolProxyStatus         = "yunshu.proxy.status"
+	ToolProxySave           = "yunshu.proxy.save"
+	ToolProxyDelete         = "yunshu.proxy.delete"
+	ToolProxySettings       = "yunshu.proxy.settings"
+	ToolProxyTest           = "yunshu.proxy.test"
 )
 
 type (
-	mcpCashflowEvent struct {
+	MCPCashflowEvent struct {
 		planning.CashflowEvent
 		Label UntrustedText `json:"label"`
 	}
-	mcpCashflowForecastData struct {
+	MCPCashflowForecastData struct {
 		Currency             string                 `json:"currency"`
 		HorizonDays          int                    `json:"horizon_days"`
 		StartingBalanceMinor *int64                 `json:"starting_balance_minor"`
 		Days                 []planning.CashflowDay `json:"days"`
-		Events               []mcpCashflowEvent     `json:"events"`
+		Events               []MCPCashflowEvent     `json:"events"`
 		SafeToSpend          planning.SafeToSpend   `json:"safe_to_spend"`
 	}
-	mcpAssetValuation struct {
+	MCPAssetValuation struct {
 		planning.AssetValuation
 		Name         UntrustedText  `json:"name"`
 		Note         *UntrustedText `json:"note,omitempty"`
 		NoteRedacted bool           `json:"note_redacted"`
 	}
-	mcpLiability struct {
+	MCPLiability struct {
 		planning.Liability
 		Name         UntrustedText  `json:"name"`
 		Note         *UntrustedText `json:"note,omitempty"`
 		NoteRedacted bool           `json:"note_redacted"`
 	}
-	mcpBalanceSnapshotData struct {
+	MCPBalanceSnapshotData struct {
 		planning.BalanceSheetScreen
-		Assets      []mcpAssetValuation `json:"assets"`
-		Liabilities []mcpLiability      `json:"liabilities"`
+		Assets      []MCPAssetValuation `json:"assets"`
+		Liabilities []MCPLiability      `json:"liabilities"`
 	}
-	mcpGoalSnapshot struct {
+	MCPGoalSnapshot struct {
 		app.GoalSnapshot
 		Name              UntrustedText  `json:"name"`
 		FundsNeededReason *UntrustedText `json:"funds_needed_reason"`
 	}
-	goalsListData        = plainList[mcpGoalSnapshot]
-	mcpGoalsSimulateData struct {
+	GoalsListData        = PlainList[MCPGoalSnapshot]
+	MCPGoalsSimulateData struct {
 		planning.SimulateResult
 		GoalName *UntrustedText `json:"goal_name,omitempty"`
 	}
-	mcpCoordinateLoanImpactItem struct {
+	MCPCoordinateLoanImpactItem struct {
 		planning.CoordinateLoanImpactItem
 		Name     UntrustedText `json:"name"`
 		LoanName UntrustedText `json:"loan_name"`
 	}
-	mcpCoordinateLoanImpact struct {
+	MCPCoordinateLoanImpact struct {
 		planning.CoordinateLoanImpact
-		Loans []mcpCoordinateLoanImpactItem `json:"loans"`
+		Loans []MCPCoordinateLoanImpactItem `json:"loans"`
 	}
-	mcpGoalsCoordinateData struct {
+	MCPGoalsCoordinateData struct {
 		planning.CoordinateResult
-		LoanImpact mcpCoordinateLoanImpact  `json:"loan_impact"`
+		LoanImpact MCPCoordinateLoanImpact  `json:"loan_impact"`
 		GoalNames  map[string]UntrustedText `json:"goal_names,omitempty"`
 	}
-	budgetProgressData struct {
+	BudgetProgressData struct {
 		app.BudgetProgress
 		CategoryName UntrustedText `json:"category_name"`
 	}
-	budgetSetData struct {
+	BudgetSetData struct {
 		app.BudgetItem
 		IdempotencyKey   string `json:"idempotency_key"`
 		IdempotentReplay bool   `json:"idempotent_replay"`
 	}
-	budgetCopyData struct {
+	BudgetCopyData struct {
 		app.CopyMonthBudgetsResult
 		IdempotencyKey   string `json:"idempotency_key"`
 		IdempotentReplay bool   `json:"idempotent_replay"`
 	}
-	mcpClassificationRule struct {
+	MCPClassificationRule struct {
 		app.ClassificationRuleSnapshot
 		MatcherValue UntrustedText `json:"matcher_value"`
 		CategoryName UntrustedText `json:"category_name"`
 	}
-	rulesListData   = plainList[mcpClassificationRule]
-	rulesCreateData struct {
+	RulesListData   = PlainList[MCPClassificationRule]
+	RulesCreateData struct {
 		RuleID  string                `json:"rule_id"`
-		Rule    mcpClassificationRule `json:"rule"`
-		Receipt draftReceipt          `json:"receipt"`
+		Rule    MCPClassificationRule `json:"rule"`
+		Receipt DraftReceipt          `json:"receipt"`
 	}
-	mcpPlanningSubtask struct {
+	MCPPlanningSubtask struct {
 		app.PlanningSubtask
 		Title UntrustedText `json:"title"`
 	}
-	mcpPlanningTask struct {
+	MCPPlanningTask struct {
 		app.PlanningTask
 		Title    UntrustedText        `json:"title"`
 		Notes    UntrustedText        `json:"notes"`
-		Subtasks []mcpPlanningSubtask `json:"subtasks"`
+		Subtasks []MCPPlanningSubtask `json:"subtasks"`
 	}
-	tasksListData       = plainList[mcpPlanningTask]
-	mcpProxyProfileView struct {
+	TasksListData       = PlainList[MCPPlanningTask]
+	MCPProxyProfileView struct {
 		netproxy.ProxyProfileView
 		Name     UntrustedText `json:"name"`
 		Host     UntrustedText `json:"host"`
 		Username UntrustedText `json:"username"`
 	}
-	mcpProxyConfigView struct {
+	MCPProxyConfigView struct {
 		netproxy.ProxyConfigView
 		BypassHosts []UntrustedText       `json:"bypass_hosts"`
-		Profiles    []mcpProxyProfileView `json:"profiles"`
+		Profiles    []MCPProxyProfileView `json:"profiles"`
 	}
 	taskSubjArgs struct {
 		SubjectKind string `json:"subject_kind,omitempty"`
@@ -160,40 +160,40 @@ type (
 func projectBudgetStatus(report app.BudgetStatusReport) any {
 	data := struct {
 		app.BudgetStatusReport
-		Overall    *budgetProgressData  `json:"overall"`
-		Categories []budgetProgressData `json:"categories"`
-	}{BudgetStatusReport: report, Categories: make([]budgetProgressData, 0, len(report.Categories))}
+		Overall    *BudgetProgressData  `json:"overall"`
+		Categories []BudgetProgressData `json:"categories"`
+	}{BudgetStatusReport: report, Categories: make([]BudgetProgressData, 0, len(report.Categories))}
 	if report.Overall != nil {
-		p := budgetProgressData{*report.Overall, markUntrusted("category_name", report.Overall.CategoryName)}
+		p := BudgetProgressData{*report.Overall, markUntrusted("category_name", report.Overall.CategoryName)}
 		data.Overall = &p
 	}
 	for _, p := range report.Categories {
-		data.Categories = append(data.Categories, budgetProgressData{p, markUntrusted("category_name", p.CategoryName)})
+		data.Categories = append(data.Categories, BudgetProgressData{p, markUntrusted("category_name", p.CategoryName)})
 	}
 	return data
 }
 
-func projectClassificationRule(r app.ClassificationRuleSnapshot) mcpClassificationRule {
-	return mcpClassificationRule{r, markUntrusted("rule_matcher_value", r.MatcherValue), markUntrusted("category_name", r.CategoryName)}
+func projectClassificationRule(r app.ClassificationRuleSnapshot) MCPClassificationRule {
+	return MCPClassificationRule{r, markUntrusted("rule_matcher_value", r.MatcherValue), markUntrusted("category_name", r.CategoryName)}
 }
 
-func projectPlanningTask(t app.PlanningTask) mcpPlanningTask {
-	subs := make([]mcpPlanningSubtask, 0, len(t.Subtasks))
+func projectPlanningTask(t app.PlanningTask) MCPPlanningTask {
+	subs := make([]MCPPlanningSubtask, 0, len(t.Subtasks))
 	for _, s := range t.Subtasks {
-		subs = append(subs, mcpPlanningSubtask{s, markUntrusted("subtask_title", s.Title)})
+		subs = append(subs, MCPPlanningSubtask{s, markUntrusted("subtask_title", s.Title)})
 	}
-	return mcpPlanningTask{t, markUntrusted("task_title", t.Title), markUntrusted("task_notes", t.Notes), subs}
+	return MCPPlanningTask{t, markUntrusted("task_title", t.Title), markUntrusted("task_notes", t.Notes), subs}
 }
 
-func projectProxyConfigView(v netproxy.ProxyConfigView) mcpProxyConfigView {
-	bypass, profs := make([]UntrustedText, 0, len(v.BypassHosts)), make([]mcpProxyProfileView, 0, len(v.Profiles))
+func projectProxyConfigView(v netproxy.ProxyConfigView) MCPProxyConfigView {
+	bypass, profs := make([]UntrustedText, 0, len(v.BypassHosts)), make([]MCPProxyProfileView, 0, len(v.Profiles))
 	for _, h := range v.BypassHosts {
 		bypass = append(bypass, markUntrusted("bypass_hosts", h))
 	}
 	for _, p := range v.Profiles {
-		profs = append(profs, mcpProxyProfileView{p, markUntrusted("proxy_name", p.Name), markUntrusted("proxy_host", p.Host), markUntrusted("proxy_username", p.Username)})
+		profs = append(profs, MCPProxyProfileView{p, markUntrusted("proxy_name", p.Name), markUntrusted("proxy_host", p.Host), markUntrusted("proxy_username", p.Username)})
 	}
-	return mcpProxyConfigView{v, bypass, profs}
+	return MCPProxyConfigView{v, bypass, profs}
 }
 
 func (s *Server) openProxyStoreMCP() (*netproxy.Store, error) {
@@ -221,7 +221,7 @@ func planningAndOpsTools() []registeredTool {
 
 	return []registeredTool{
 		regTool(toolSpec{
-			name: toolCashflowForecast, ann: readAnnotations("Forecast Cashflow (Read-Only)"), scope: "cashflow.forecast", formula: planning.CashflowFormula, strictIntKeys: []string{"horizon_days"},
+			name: ToolCashflowForecast, ann: readAnnotations("Forecast Cashflow (Read-Only)"), scope: "cashflow.forecast", formula: planning.CashflowFormula, strictIntKeys: []string{"horizon_days"},
 			desc:   "Read-only 30/90-day deterministic cashflow forecast and Safe-to-Spend floor. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"as_of": sStr(), "horizon_days": M{"type": "integer", "enum": []int{30, 90}}, "account_ids": sArr(sStr()), "currency": curPat}),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -287,19 +287,19 @@ func planningAndOpsTools() []registeredTool {
 			if env.State == model.StateError && env.Error != nil {
 				return toolResult{}, app.NewError(env.Error.Code, env.Error.Retryable, env.Error.Message)
 			}
-			events := make([]mcpCashflowEvent, 0, len(env.Data.Events))
+			events := make([]MCPCashflowEvent, 0, len(env.Data.Events))
 			for _, ev := range env.Data.Events {
-				events = append(events, mcpCashflowEvent{ev, markUntrusted("cashflow_label", ev.Label)})
+				events = append(events, MCPCashflowEvent{ev, markUntrusted("cashflow_label", ev.Label)})
 			}
 			days := env.Data.Days
 			if days == nil {
 				days = []planning.CashflowDay{}
 			}
-			return toolResult{data: mcpCashflowForecastData{env.Data.Currency, env.Data.HorizonDays, env.Data.StartingBalanceMinor, days, events, env.Data.SafeToSpend}, state: env.State, asOf: targetAsOf, scope: env.DataScope, formula: env.Formula, cov: &env.Coverage, refs: env.Refs, warnings: env.Warnings}, nil
+			return toolResult{data: MCPCashflowForecastData{env.Data.Currency, env.Data.HorizonDays, env.Data.StartingBalanceMinor, days, events, env.Data.SafeToSpend}, state: env.State, asOf: targetAsOf, scope: env.DataScope, formula: env.Formula, cov: &env.Coverage, refs: env.Refs, warnings: env.Warnings}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolBalanceSnapshot, ann: readAnnotations("Balance Sheet Snapshot (Read-Only)"), scope: "balance.snapshot", formula: "balance-v1",
+			name: ToolBalanceSnapshot, ann: readAnnotations("Balance Sheet Snapshot (Read-Only)"), scope: "balance.snapshot", formula: "balance-v1",
 			desc:   "Read-only balance sheet snapshot returning assets, liabilities, net worth series, and health indicators. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"account_ids": sArr(sStr()), "include_sensitive": sBool()}),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -325,28 +325,28 @@ func planningAndOpsTools() []registeredTool {
 				}
 				return nil, true
 			}
-			assets, liabs, refs := make([]mcpAssetValuation, 0, len(snap.Assets)), make([]mcpLiability, 0, len(snap.Liabilities)), make([]string, 0, len(snap.Assets)+len(snap.Liabilities))
+			assets, liabs, refs := make([]MCPAssetValuation, 0, len(snap.Assets)), make([]MCPLiability, 0, len(snap.Liabilities)), make([]string, 0, len(snap.Assets)+len(snap.Liabilities))
 			for _, ast := range snap.Assets {
 				if len(acctFilter) == 0 || acctFilter[ast.AccountID] {
 					n, red := noteOf("asset_note", ast.Note)
-					assets, refs = append(assets, mcpAssetValuation{ast, markUntrusted("asset_name", ast.Name), n, red}), append(refs, ast.AssetID)
+					assets, refs = append(assets, MCPAssetValuation{ast, markUntrusted("asset_name", ast.Name), n, red}), append(refs, ast.AssetID)
 				}
 			}
 			for _, lia := range snap.Liabilities {
 				if len(acctFilter) == 0 || (lia.AccountID != nil && acctFilter[*lia.AccountID]) {
 					n, red := noteOf("liability_note", lia.Note)
-					liabs, refs = append(liabs, mcpLiability{lia, markUntrusted("liability_name", lia.Name), n, red}), append(refs, lia.LiabilityID)
+					liabs, refs = append(liabs, MCPLiability{lia, markUntrusted("liability_name", lia.Name), n, red}), append(refs, lia.LiabilityID)
 				}
 			}
 			state := stateOrEmpty(len(assets) + len(liabs))
 			if state == model.StateComplete && (len(snap.Meta.Warnings) > 0 || snap.Meta.CoverageState == model.StatePartial) {
 				state = model.StatePartial
 			}
-			return toolResult{data: mcpBalanceSnapshotData{snap, assets, liabs}, state: state, refs: refs, warnings: snap.Meta.Warnings}, nil
+			return toolResult{data: MCPBalanceSnapshotData{snap, assets, liabs}, state: state, refs: refs, warnings: snap.Meta.Warnings}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolGoalsList, ann: readAnnotations("List Financial Goals (Read-Only)"), scope: "goals.list", formula: "goals-v1", strictIntKeys: []string{"limit"},
+			name: ToolGoalsList, ann: readAnnotations("List Financial Goals (Read-Only)"), scope: "goals.list", formula: "goals-v1", strictIntKeys: []string{"limit"},
 			desc:   "Read-only query of persisted financial goals. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"status": sEnum("all", "draft", "active", "paused", "achieved", "converted", "overdue", "cancelled"), "limit": sInt(1, 100)}),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -357,15 +357,15 @@ func planningAndOpsTools() []registeredTool {
 			if err != nil {
 				return toolResult{}, err
 			}
-			items, refs := make([]mcpGoalSnapshot, 0, len(res.Items)), make([]string, 0, len(res.Items))
+			items, refs := make([]MCPGoalSnapshot, 0, len(res.Items)), make([]string, 0, len(res.Items))
 			for _, g := range res.Items {
-				items, refs = append(items, mcpGoalSnapshot{g, markUntrusted("goal_name", g.Name), markUntrustedPtr("goal_reason", g.FundsNeededReason)}), append(refs, g.GoalID)
+				items, refs = append(items, MCPGoalSnapshot{g, markUntrusted("goal_name", g.Name), markUntrustedPtr("goal_reason", g.FundsNeededReason)}), append(refs, g.GoalID)
 			}
-			return toolResult{data: goalsListData{items, res.Total}, state: stateOrEmpty(res.Total), refs: refs}, nil
+			return toolResult{data: GoalsListData{items, res.Total}, state: stateOrEmpty(res.Total), refs: refs}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolGoalsSimulate, ann: readAnnotations("Simulate Goal Savings"), scope: "goals.simulate", formula: "plan-v1", strictIntKeys: []string{"pace_minor"}, wholeLedger: true,
+			name: ToolGoalsSimulate, ann: readAnnotations("Simulate Goal Savings"), scope: "goals.simulate", formula: "plan-v1", strictIntKeys: []string{"pace_minor"}, wholeLedger: true,
 			desc:   "Read-only goal savings pace simulation via live planning service. Denied for account-scoped sessions. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"goal_id": sStrLen(1, 0), "pace_minor": sIntMin(0), "annual_rate": sNum(0, 3)}, "goal_id", "pace_minor"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -396,11 +396,11 @@ func planningAndOpsTools() []registeredTool {
 			if env.Data == nil {
 				return toolResult{}, app.NewError(app.CodeInvalidArgument, false, "无法模拟指定目标")
 			}
-			return toolResult{data: mcpGoalsSimulateData{*env.Data, goalName}, state: env.State, scope: env.DataScope, formula: env.Formula, cov: &env.Coverage, refs: env.Refs, warnings: env.Warnings}, nil
+			return toolResult{data: MCPGoalsSimulateData{*env.Data, goalName}, state: env.State, scope: env.DataScope, formula: env.Formula, cov: &env.Coverage, refs: env.Refs, warnings: env.Warnings}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolGoalsCoordinate, ann: readAnnotations("Coordinate Multiple Goals"), scope: "goals.coordinate", formula: "plan-coordinate-v1",
+			name: ToolGoalsCoordinate, ann: readAnnotations("Coordinate Multiple Goals"), scope: "goals.coordinate", formula: "plan-coordinate-v1",
 			strictIntKeys: []string{"income_minor", "outflow_minor", "debt_service_minor", "emergency_fund_minor"}, wholeLedger: true,
 			desc: "Read-only multi-goal cashflow coordination what-if simulation. Denied for account-scoped sessions. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{
@@ -476,15 +476,15 @@ func planningAndOpsTools() []registeredTool {
 			if env.Data == nil {
 				return toolResult{}, app.NewError(app.CodeInvalidArgument, false, "无法生成多目标统筹结果")
 			}
-			loans := make([]mcpCoordinateLoanImpactItem, 0, len(env.Data.LoanImpact.Loans))
+			loans := make([]MCPCoordinateLoanImpactItem, 0, len(env.Data.LoanImpact.Loans))
 			for _, l := range env.Data.LoanImpact.Loans {
-				loans = append(loans, mcpCoordinateLoanImpactItem{l, markUntrusted("goal_name", l.Name), markUntrusted("loan_name", l.LoanName)})
+				loans = append(loans, MCPCoordinateLoanImpactItem{l, markUntrusted("goal_name", l.Name), markUntrusted("loan_name", l.LoanName)})
 			}
-			return toolResult{data: mcpGoalsCoordinateData{*env.Data, mcpCoordinateLoanImpact{env.Data.LoanImpact, loans}, goalNames}, state: env.State, scope: env.DataScope, formula: env.Formula, cov: &env.Coverage, refs: env.Refs, warnings: env.Warnings}, nil
+			return toolResult{data: MCPGoalsCoordinateData{*env.Data, MCPCoordinateLoanImpact{env.Data.LoanImpact, loans}, goalNames}, state: env.State, scope: env.DataScope, formula: env.Formula, cov: &env.Coverage, refs: env.Refs, warnings: env.Warnings}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolShockPreview, ann: readAnnotations("Preview Shock Runway (Read-Only)"), scope: "shock.preview", formula: "plan-shock-v1",
+			name: ToolShockPreview, ann: readAnnotations("Preview Shock Runway (Read-Only)"), scope: "shock.preview", formula: "plan-shock-v1",
 			strictIntKeys: []string{"income_stop_months", "one_off_minor", "fixed_cost_pct"},
 			desc:          "Read-only shock runway stress test calling BuildLiveShockService. [permission_level=R; human_confirmation=false]",
 			schema:        objectSchema(M{"income_stop_months": sInt(0, 12), "one_off_minor": sIntMin(0), "fixed_cost_pct": sInt(0, 50), "cut_categories": sArr(sStr())}),
@@ -509,7 +509,7 @@ func planningAndOpsTools() []registeredTool {
 
 		// --- Budgets & Annual Review ---
 		regTool(toolSpec{
-			name: toolBudgetList, ann: readAnnotations("List Budgets"), scope: "budget.list", formula: "budget-v1", wholeLedger: true,
+			name: ToolBudgetList, ann: readAnnotations("List Budgets"), scope: "budget.list", formula: "budget-v1", wholeLedger: true,
 			desc:   "List recurring and month-specific budget limits in CNY minor units. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{}),
 		}, func(ctx context.Context, s *Server, _ struct{}, _ time.Time) (toolResult, error) {
@@ -518,7 +518,7 @@ func planningAndOpsTools() []registeredTool {
 		}),
 
 		regTool(toolSpec{
-			name: toolBudgetStatus, ann: readAnnotations("Monthly Budget Status"), scope: "budget.status", formula: "budget-v1", wholeLedger: true,
+			name: ToolBudgetStatus, ann: readAnnotations("Monthly Budget Status"), scope: "budget.status", formula: "budget-v1", wholeLedger: true,
 			desc:   "Read whole-ledger budget progress for a Shanghai calendar month. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"month": sPat("^[0-9]{4}-(0[1-9]|1[0-2])$", "Defaults to the current month in Asia/Shanghai.")}),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -537,7 +537,7 @@ func planningAndOpsTools() []registeredTool {
 		}),
 
 		regTool(toolSpec{
-			name: toolBudgetSet, ann: writeDAnnotations("Set Monthly Budget", false), scope: "budget.set", formula: "budget-v1", strictIntKeys: []string{"limit_minor", "warn_pct"}, wholeLedger: true,
+			name: ToolBudgetSet, ann: writeDAnnotations("Set Monthly Budget", false), scope: "budget.set", formula: "budget-v1", strictIntKeys: []string{"limit_minor", "warn_pct"}, wholeLedger: true,
 			desc:   "Create or update an overall or category monthly budget limit with idempotency_key. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"scope": sEnum("overall", "category"), "category_id": sStr(), "month": sPat("^(default|[0-9]{4}-(0[1-9]|1[0-2]))$"), "limit_minor": sIntMin(1), "warn_pct": sInt(1, 100), "idempotency_key": idemProp}, "scope", "limit_minor", "idempotency_key"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -558,8 +558,8 @@ func planningAndOpsTools() []registeredTool {
 			}
 			overrideIf(&warnPct, a.WarnPct)
 			req := app.BudgetUpsertRequest{Scope: strings.TrimSpace(a.Scope), CategoryID: strings.TrimSpace(a.CategoryID), Month: month, LimitMinor: *a.LimitMinor, WarnPct: warnPct}
-			ih := app.HashSnapshot(M{"action": toolBudgetSet, "actor": s.policy.ActorID, "req": req})
-			if prev, hit, err := lookupServerIdempotency[budgetSetData](ctx, s, toolBudgetSet, key, ih); err != nil {
+			ih := app.HashSnapshot(M{"action": ToolBudgetSet, "actor": s.policy.ActorID, "req": req})
+			if prev, hit, err := lookupServerIdempotency[BudgetSetData](ctx, s, ToolBudgetSet, key, ih); err != nil {
 				return toolResult{}, err
 			} else if hit {
 				prev.IdempotentReplay = true
@@ -569,15 +569,15 @@ func planningAndOpsTools() []registeredTool {
 			if err != nil {
 				return toolResult{}, err
 			}
-			data := budgetSetData{BudgetItem: saved, IdempotencyKey: key}
-			if err := saveServerIdempotency(ctx, s, toolBudgetSet, key, ih, data, now); err != nil {
+			data := BudgetSetData{BudgetItem: saved, IdempotencyKey: key}
+			if err := saveServerIdempotency(ctx, s, ToolBudgetSet, key, ih, data, now); err != nil {
 				return toolResult{}, app.MapError(err)
 			}
 			return toolResult{data: data, refs: []string{saved.BudgetID}}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolBudgetCopy, ann: writeDAnnotations("Copy Monthly Budgets", false), scope: "budget.copy", formula: "budget-v1", wholeLedger: true,
+			name: ToolBudgetCopy, ann: writeDAnnotations("Copy Monthly Budgets", false), scope: "budget.copy", formula: "budget-v1", wholeLedger: true,
 			desc:   "Copy enabled budgets from one YYYY-MM month to another with idempotency_key. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"from_month": monthPat, "to_month": monthPat, "overwrite": sBool(), "idempotency_key": idemProp}, "from_month", "to_month", "idempotency_key"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -591,7 +591,7 @@ func planningAndOpsTools() []registeredTool {
 				return toolResult{}, app.NewError(app.CodeInvalidArgument, false, "idempotency_key 必填且长度不能超过 200")
 			}
 			req := app.CopyMonthBudgetsRequest{FromMonth: strings.TrimSpace(a.FromMonth), ToMonth: strings.TrimSpace(a.ToMonth), Overwrite: a.Overwrite}
-			ih := app.HashSnapshot(M{"action": toolBudgetCopy, "actor": s.policy.ActorID, "req": req})
+			ih := app.HashSnapshot(M{"action": ToolBudgetCopy, "actor": s.policy.ActorID, "req": req})
 			budgetRefs := func(items []app.BudgetItem) []string {
 				refs := make([]string, 0, len(items))
 				for _, it := range items {
@@ -599,7 +599,7 @@ func planningAndOpsTools() []registeredTool {
 				}
 				return refs
 			}
-			if prev, hit, err := lookupServerIdempotency[budgetCopyData](ctx, s, toolBudgetCopy, key, ih); err != nil {
+			if prev, hit, err := lookupServerIdempotency[BudgetCopyData](ctx, s, ToolBudgetCopy, key, ih); err != nil {
 				return toolResult{}, err
 			} else if hit {
 				prev.IdempotentReplay = true
@@ -609,15 +609,15 @@ func planningAndOpsTools() []registeredTool {
 			if err != nil {
 				return toolResult{}, err
 			}
-			data := budgetCopyData{CopyMonthBudgetsResult: copied, IdempotencyKey: key}
-			if err := saveServerIdempotency(ctx, s, toolBudgetCopy, key, ih, data, now); err != nil {
+			data := BudgetCopyData{CopyMonthBudgetsResult: copied, IdempotencyKey: key}
+			if err := saveServerIdempotency(ctx, s, ToolBudgetCopy, key, ih, data, now); err != nil {
 				return toolResult{}, app.MapError(err)
 			}
 			return toolResult{data: data, refs: budgetRefs(copied.Items)}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolAnnualReview, ann: readAnnotations("Annual Financial Review"), scope: "annual.review", formula: "annual-review-v1", wholeLedger: true,
+			name: ToolAnnualReview, ann: readAnnotations("Annual Financial Review"), scope: "annual.review", formula: "annual-review-v1", wholeLedger: true,
 			desc:   "Read a calendar-year financial review. Merchant names are masked unless sensitive data is allowed. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"year": sInt(1, 9999)}),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -637,7 +637,7 @@ func planningAndOpsTools() []registeredTool {
 
 		// --- Rules ---
 		regTool(toolSpec{
-			name: toolRulesList, ann: readAnnotations("List Classification Rules"), scope: "rules.list", formula: "rules-v1", strictIntKeys: []string{"limit"}, wholeLedger: true,
+			name: ToolRulesList, ann: readAnnotations("List Classification Rules"), scope: "rules.list", formula: "rules-v1", strictIntKeys: []string{"limit"}, wholeLedger: true,
 			desc:   "List persisted classification rules ordered by priority. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"enabled_only": sBool(), "limit": sInt(1, 100)}),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -648,15 +648,15 @@ func planningAndOpsTools() []registeredTool {
 			if err != nil {
 				return toolResult{}, err
 			}
-			items, refs := make([]mcpClassificationRule, 0, len(res.Items)), make([]string, 0, len(res.Items))
+			items, refs := make([]MCPClassificationRule, 0, len(res.Items)), make([]string, 0, len(res.Items))
 			for _, r := range res.Items {
 				items, refs = append(items, projectClassificationRule(r)), append(refs, r.RuleID)
 			}
-			return toolResult{data: rulesListData{items, res.Total}, state: stateOrEmpty(res.Total), refs: refs}, nil
+			return toolResult{data: RulesListData{items, res.Total}, state: stateOrEmpty(res.Total), refs: refs}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolRulesCreate, ann: writeDAnnotations("Create Classification Rule", false), scope: "rules.create", formula: "rules-v1", strictIntKeys: []string{"priority"}, wholeLedger: true,
+			name: ToolRulesCreate, ann: writeDAnnotations("Create Classification Rule", false), scope: "rules.create", formula: "rules-v1", strictIntKeys: []string{"priority"}, wholeLedger: true,
 			desc:   "Create a new classification rule with idempotency_key, audit trail, and changelog. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"matcher_type": sEnum("merchant_exact", "merchant_contains", "source_exact"), "matcher_value": sStrLen(1, 256), "category_id": sStrLen(1, 0), "priority": sIntMin(0), "enabled": sBool(), "created_by": sEnum("user", "system"), "reason": sStrLen(0, 512), "idempotency_key": idemProp}, "matcher_type", "matcher_value", "category_id", "idempotency_key"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -678,14 +678,14 @@ func planningAndOpsTools() []registeredTool {
 				warns = append(warns, "idempotent_replay=true")
 			}
 			return toolResult{
-				data: rulesCreateData{res.RuleID, projectClassificationRule(res.Rule), draftReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, a.IdempotencyKey, res.IdempotentReplay, res.AfterHash, res.EventHash, res.OccurredAt}},
+				data: RulesCreateData{res.RuleID, projectClassificationRule(res.Rule), DraftReceipt{res.AuditID, res.ChangeID, res.ChangeSeq, a.IdempotencyKey, res.IdempotentReplay, res.AfterHash, res.EventHash, res.OccurredAt}},
 				refs: []string{res.RuleID, res.AuditID, res.ChangeID}, warnings: warns,
 			}, nil
 		}),
 
 		// --- Planning Tasks (9 tools) ---
 		regTool(toolSpec{
-			name: toolTasksList, ann: readAnnotations("List Planning Tasks"), scope: "tasks.list", formula: "tasks-v1",
+			name: ToolTasksList, ann: readAnnotations("List Planning Tasks"), scope: "tasks.list", formula: "tasks-v1",
 			desc:   "List planning tasks and nested subtasks. [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{"subject_kind": subjEnum, "subject_id": sStr(), "include_done": sBool(), "status": sEnum("active", "archived", "all")}),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -704,18 +704,18 @@ func planningAndOpsTools() []registeredTool {
 			if err != nil {
 				return toolResult{}, err
 			}
-			out, refs := make([]mcpPlanningTask, 0, len(items)), make([]string, 0, len(items))
+			out, refs := make([]MCPPlanningTask, 0, len(items)), make([]string, 0, len(items))
 			for _, it := range items {
 				if (st == "active" && it.Status != "active") || (st == "archived" && it.Status != "archived") || (!a.IncludeDone && it.Done) {
 					continue
 				}
 				out, refs = append(out, projectPlanningTask(it)), append(refs, it.TaskID)
 			}
-			return toolResult{data: tasksListData{out, len(out)}, state: stateOrEmpty(len(out)), refs: refs}, nil
+			return toolResult{data: TasksListData{out, len(out)}, state: stateOrEmpty(len(out)), refs: refs}, nil
 		}),
 
 		regTool(toolSpec{
-			name: toolTasksCreate, ann: writeDAnnotations("Create Planning Task", false), scope: "tasks.create", formula: "tasks-v1", strictIntKeys: []string{"target_amount_minor"},
+			name: ToolTasksCreate, ann: writeDAnnotations("Create Planning Task", false), scope: "tasks.create", formula: "tasks-v1", strictIntKeys: []string{"target_amount_minor"},
 			desc:   "Create a planning task linked to a subject or standalone milestone. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"title": sStrLen(1, 160), "subject_kind": subjEnum, "subject_id": sStr(), "notes": sStrLen(0, 4096), "due_date": sStr(), "priority": prioEnum, "starred": sBool(), "target_amount_minor": sIntMin(0)}, "title"),
 		}, func(ctx context.Context, s *Server, a app.PlanningTaskCreateRequest, _ time.Time) (toolResult, error) {
@@ -727,7 +727,7 @@ func planningAndOpsTools() []registeredTool {
 		}),
 
 		regTool(toolSpec{
-			name: toolTasksUpdate, ann: writeDAnnotations("Update Planning Task", false), scope: "tasks.update", formula: "tasks-v1", strictIntKeys: []string{"target_amount_minor"},
+			name: ToolTasksUpdate, ann: writeDAnnotations("Update Planning Task", false), scope: "tasks.update", formula: "tasks-v1", strictIntKeys: []string{"target_amount_minor"},
 			desc:   "Patch mutable fields of an active planning task. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"task_id": sStrLen(1, 0), "title": sStrLen(1, 160), "notes": sStrLen(0, 4096), "due_date": sStr(), "clear_due_date": sBool(), "priority": prioEnum, "starred": sBool(), "done": sBool(), "target_amount_minor": sIntMin(0), "clear_target": sBool(), "subject_kind": subjEnum, "subject_id": sStr()}, "task_id"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -742,7 +742,7 @@ func planningAndOpsTools() []registeredTool {
 		}),
 
 		regTool(toolSpec{
-			name: toolTasksRelink, ann: writeDAnnotations("Relink Planning Task", false), scope: "tasks.relink", formula: "tasks-v1",
+			name: ToolTasksRelink, ann: writeDAnnotations("Relink Planning Task", false), scope: "tasks.relink", formula: "tasks-v1",
 			desc:   "Relink an active planning task to a different subject_kind and subject_id. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"task_id": sStrLen(1, 0), "subject_kind": subjEnum, "subject_id": sStr()}, "task_id", "subject_kind"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -761,7 +761,7 @@ func planningAndOpsTools() []registeredTool {
 		}),
 
 		regTool(toolSpec{
-			name: toolTasksArchive, ann: writeDAnnotations("Archive Planning Task", false), scope: "tasks.archive", formula: "tasks-v1",
+			name: ToolTasksArchive, ann: writeDAnnotations("Archive Planning Task", false), scope: "tasks.archive", formula: "tasks-v1",
 			desc:   "Soft-archive a planning task. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"task_id": sStrLen(1, 0)}, "task_id"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -775,7 +775,7 @@ func planningAndOpsTools() []registeredTool {
 		}),
 
 		regTool(toolSpec{
-			name: toolTasksClearCompleted, ann: writeDAnnotations("Clear Completed Planning Tasks", false), scope: "tasks.clear_completed", formula: "tasks-v1",
+			name: ToolTasksClearCompleted, ann: writeDAnnotations("Clear Completed Planning Tasks", false), scope: "tasks.clear_completed", formula: "tasks-v1",
 			desc:   "Soft-archive all completed active tasks. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"subject_kind": subjEnum, "subject_id": sStr()}),
 		}, func(ctx context.Context, s *Server, a taskSubjArgs, _ time.Time) (toolResult, error) {
@@ -784,7 +784,7 @@ func planningAndOpsTools() []registeredTool {
 		}),
 
 		regTool(toolSpec{
-			name: toolTasksSubtaskAdd, ann: writeDAnnotations("Add Planning Subtask", false), scope: "tasks.subtask_add", formula: "tasks-v1",
+			name: ToolTasksSubtaskAdd, ann: writeDAnnotations("Add Planning Subtask", false), scope: "tasks.subtask_add", formula: "tasks-v1",
 			desc:   "Add an active subtask under a planning task. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"task_id": sStrLen(1, 0), "title": sStrLen(1, 160)}, "task_id", "title"),
 		}, func(ctx context.Context, s *Server, a struct {
@@ -800,7 +800,7 @@ func planningAndOpsTools() []registeredTool {
 		}),
 
 		regTool(toolSpec{
-			name: toolTasksSubtaskToggle, ann: writeDAnnotations("Toggle Planning Subtask", false), scope: "tasks.subtask_toggle", formula: "tasks-v1",
+			name: ToolTasksSubtaskToggle, ann: writeDAnnotations("Toggle Planning Subtask", false), scope: "tasks.subtask_toggle", formula: "tasks-v1",
 			desc:   "Toggle the done status of an active subtask. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"task_id": sStrLen(1, 0), "subtask_id": sStrLen(1, 0)}, "task_id", "subtask_id"),
 		}, func(ctx context.Context, s *Server, a subtaskRefArgs, _ time.Time) (toolResult, error) {
@@ -813,7 +813,7 @@ func planningAndOpsTools() []registeredTool {
 		}),
 
 		regTool(toolSpec{
-			name: toolTasksSubtaskArchive, ann: writeDAnnotations("Archive Planning Subtask", false), scope: "tasks.subtask_archive", formula: "tasks-v1",
+			name: ToolTasksSubtaskArchive, ann: writeDAnnotations("Archive Planning Subtask", false), scope: "tasks.subtask_archive", formula: "tasks-v1",
 			desc:   "Soft-archive a subtask under a planning task. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"task_id": sStrLen(1, 0), "subtask_id": sStrLen(1, 0)}, "task_id", "subtask_id"),
 		}, func(ctx context.Context, s *Server, a subtaskRefArgs, _ time.Time) (toolResult, error) {
@@ -826,7 +826,7 @@ func planningAndOpsTools() []registeredTool {
 
 		// --- Native Proxy (5 tools) ---
 		regTool(toolSpec{
-			name: toolProxyStatus, ann: readAnnotations("Get Sync Proxy Status"), scope: "proxy.status", formula: "proxy-v1", wholeLedger: true,
+			name: ToolProxyStatus, ann: readAnnotations("Get Sync Proxy Status"), scope: "proxy.status", formula: "proxy-v1", wholeLedger: true,
 			desc:   "Read machine-scoped native proxy configuration (passwords redacted). [permission_level=R; human_confirmation=false]",
 			schema: objectSchema(M{}),
 		}, func(_ context.Context, s *Server, _ struct{}, _ time.Time) (toolResult, error) {
@@ -842,7 +842,7 @@ func planningAndOpsTools() []registeredTool {
 		}),
 
 		regTool(toolSpec{
-			name: toolProxySave, ann: writeDAnnotations("Save Sync Proxy Profile", false), scope: "proxy.save", formula: "proxy-v1", strictIntKeys: []string{"port"}, wholeLedger: true,
+			name: ToolProxySave, ann: writeDAnnotations("Save Sync Proxy Profile", false), scope: "proxy.save", formula: "proxy-v1", strictIntKeys: []string{"port"}, wholeLedger: true,
 			desc:   "Create or update a machine-scoped proxy profile without returning plaintext passwords. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"id": sStr(), "name": sStrLen(1, 64), "type": proxyEnum, "host": sStr(), "port": sInt(0, 65535), "username": sStr(), "password": sStr(), "clear_password": sBool(), "activate": sBool()}, "name", "type"),
 		}, func(_ context.Context, s *Server, a struct {
@@ -871,7 +871,7 @@ func planningAndOpsTools() []registeredTool {
 		}),
 
 		regTool(toolSpec{
-			name: toolProxyDelete, ann: writeDAnnotations("Delete Sync Proxy Profile", false), scope: "proxy.delete", formula: "proxy-v1", wholeLedger: true,
+			name: ToolProxyDelete, ann: writeDAnnotations("Delete Sync Proxy Profile", false), scope: "proxy.delete", formula: "proxy-v1", wholeLedger: true,
 			desc:   "Delete a machine-scoped proxy profile by profile_id. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"profile_id": sStrLen(1, 0)}, "profile_id"),
 		}, func(_ context.Context, s *Server, a struct {
@@ -895,7 +895,7 @@ func planningAndOpsTools() []registeredTool {
 		}),
 
 		regTool(toolSpec{
-			name: toolProxySettings, ann: writeDAnnotations("Update Sync Proxy Settings", false), scope: "proxy.settings", formula: "proxy-v1", wholeLedger: true,
+			name: ToolProxySettings, ann: writeDAnnotations("Update Sync Proxy Settings", false), scope: "proxy.settings", formula: "proxy-v1", wholeLedger: true,
 			desc:   "Update machine-scoped proxy routing toggles and active profile selection. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"enabled": sBool(), "active_profile_id": sStr(), "bypass_private_lan": sBool(), "bypass_hosts": sArr(sStr()), "proxy_for_lan_hub": sBool()}),
 		}, func(_ context.Context, s *Server, a struct {
@@ -927,7 +927,7 @@ func planningAndOpsTools() []registeredTool {
 		}),
 
 		regTool(toolSpec{
-			name: toolProxyTest, ann: writeDAnnotations("Test Sync Proxy Connectivity", true), scope: "proxy.test", formula: "proxy-v1", strictIntKeys: []string{"port"}, wholeLedger: true,
+			name: ToolProxyTest, ann: writeDAnnotations("Test Sync Proxy Connectivity", true), scope: "proxy.test", formula: "proxy-v1", strictIntKeys: []string{"port"}, wholeLedger: true,
 			desc:   "Probe outbound connectivity through a saved or ephemeral proxy profile without following redirects. [permission_level=D; human_confirmation=true]",
 			schema: objectSchema(M{"profile_id": sStr(), "type": proxyEnum, "host": sStr(), "port": sInt(0, 65535), "username": sStr(), "password": sStr(), "target_url": sStr(), "for_lan_hub": sBool()}),
 		}, func(ctx context.Context, s *Server, a struct {

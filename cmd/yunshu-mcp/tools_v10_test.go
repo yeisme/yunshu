@@ -24,7 +24,7 @@ func TestV10BudgetAndAnnualToolResponses(t *testing.T) {
 	policy.AllowedLevels = map[string]bool{"R": true}
 	srv, a, _, _ := openV06TestServer(t, policy)
 	ctx := context.Background()
-	srv.clock = func() time.Time { return time.Date(2026, 12, 31, 17, 0, 0, 0, time.UTC) }
+	srv.SetClock(func() time.Time { return time.Date(2026, 12, 31, 17, 0, 0, 0, time.UTC) })
 	const categoryName, goalName = "自定义分类", "个人目标"
 	cat, err := a.CreateCategory(ctx, app.CategoryWriteRequest{Name: categoryName, Kind: "expense", IdempotencyKey: "v10-category"})
 	if err != nil {
@@ -91,7 +91,9 @@ func TestV10BudgetAndAnnualToolResponses(t *testing.T) {
 		Markdown      UntrustedText
 	}
 	for _, sensitive := range []bool{false, true} {
-		srv.policy.AllowSensitive = sensitive
+		p := srv.Policy()
+		p.AllowSensitive = sensitive
+		srv.SetPolicy(p)
 		resp := callV10Tool(t, srv, toolAnnualReview, map[string]any{"year": 2026})
 		_, env := decodeToolCallEnvelope[annual](t, resp)
 		d := env.Data
@@ -143,7 +145,7 @@ func TestV10ToolValidationPermissionsAndViews(t *testing.T) {
 	scoped := DefaultLocalPolicy()
 	scoped.ResourceScope.AccountIDs = []string{"acct_one"}
 	for _, policy := range []Policy{noRead, scoped} {
-		srv.policy = policy
+		srv.SetPolicy(policy)
 		for _, name := range []string{toolBudgetList, toolBudgetStatus, toolAnnualReview} {
 			env := decodeErrorEnvelope(t, callV10Tool(t, srv, name, nil))
 			if env.Error.Code != app.CodePermissionDenied {

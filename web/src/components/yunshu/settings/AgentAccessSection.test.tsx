@@ -6,6 +6,7 @@ import {
   AGENT_KEY_PRESETS,
   buildCliEnvSnippet,
   buildMcpConfigSnippet,
+  buildRemoteMcpConfigSnippet,
   computeExpiresAt,
   createDraftFromPreset,
 } from "./AgentKeyDialog";
@@ -18,11 +19,12 @@ import {
 } from "./AgentAccessSection";
 
 describe("AgentKeyDialog presets & config snippet generators", () => {
-  test("maps all three scenario presets with expected channels, scopes, render and redaction rules", () => {
+  test("maps all four scenario presets including remote Streamable HTTP MCP with expected channels, zones, quota, scopes, render and redaction rules", () => {
     expect(AGENT_KEY_PRESETS.map((p) => p.id)).toEqual([
       "readonly_chart",
       "draft_assistant",
       "personal_cli",
+      "remote_mcp_http",
     ]);
 
     const chart = createDraftFromPreset("readonly_chart");
@@ -31,6 +33,8 @@ describe("AgentKeyDialog presets & config snippet generators", () => {
     expect(chart.allowRender).toBe(true);
     expect(chart.allowSensitive).toBe(false);
     expect(chart.allowedTools.includes("yunshu.reports.generate")).toBe(true);
+    expect(chart.allowedZones).toEqual(["loopback"]);
+    expect(chart.dailyQuota).toBe(0);
 
     const draft = createDraftFromPreset("draft_assistant");
     expect(draft.channel).toBe("mcp");
@@ -45,15 +49,31 @@ describe("AgentKeyDialog presets & config snippet generators", () => {
     expect(cli.scopes).toEqual(["R", "D"]);
     expect(cli.allowedCommands.includes("entries")).toBe(true);
     expect(cli.allowedTools).toEqual([]);
+
+    const remoteHttp = createDraftFromPreset("remote_mcp_http");
+    expect(remoteHttp.channel).toBe("mcp");
+    expect(remoteHttp.scopes).toEqual(["R", "D"]);
+    expect(remoteHttp.allowedZones).toEqual(["lan", "tailscale"]);
+    expect(remoteHttp.dailyQuota).toBe(200);
+    expect(remoteHttp.allowSensitive).toBe(false);
+    expect(remoteHttp.allowRender).toBe(true);
   });
 
-  test("generates valid MCP JSON snippet and CLI export snippet", () => {
+  test("generates valid stdio MCP, remote Streamable HTTP MCP, and CLI export snippets", () => {
     const mcpSnippet = buildMcpConfigSnippet("ys_mcp_demo_token_001");
     const parsed = JSON.parse(mcpSnippet) as {
       mcpServers: { yunshu: { command: string; env: { YUNSHU_MCP_TOKEN: string } } };
     };
     expect(parsed.mcpServers.yunshu.command).toBe("yunshu-mcp");
     expect(parsed.mcpServers.yunshu.env.YUNSHU_MCP_TOKEN).toBe("ys_mcp_demo_token_001");
+
+    const remoteMcp = buildRemoteMcpConfigSnippet("ys_mcp_remote_01", "https://hub.ts.net:8787");
+    const parsedRemote = JSON.parse(remoteMcp) as {
+      mcpServers: { yunshu: { type: string; url: string; headers: { Authorization: string } } };
+    };
+    expect(parsedRemote.mcpServers.yunshu.type).toBe("http");
+    expect(parsedRemote.mcpServers.yunshu.url).toBe("https://hub.ts.net:8787/v1/mcp");
+    expect(parsedRemote.mcpServers.yunshu.headers.Authorization).toBe("Bearer ys_mcp_remote_01");
 
     const cliSnippet = buildCliEnvSnippet("ys_cli_demo_token_002");
     expect(cliSnippet).toBe('export YUNSHU_CLI_TOKEN="ys_cli_demo_token_002"');

@@ -1,8 +1,8 @@
 import { useId, useState } from "react";
 import type { ForecastDay } from "@/lib/derive/subscriptions";
 import { money, mmdd } from "@/lib/format";
+import { formatList } from "@/lib/format-list";
 import {
-  ChartEmptyState,
   ChartFloatingTooltip,
   ChartSparseSummary,
   ChartTooltipCard,
@@ -20,6 +20,11 @@ import {
   type ChartDrilldownPayload,
   type ChartPointSelectHandler,
 } from "./shared";
+
+/** 达到 3 个及以上预计扣费日时才绘制 30 天柱图及对应图例 */
+export function hasForecastBarChart(days: readonly ForecastDay[]): boolean {
+  return days.filter((d) => d.items.length > 0).length >= 3;
+}
 
 const KIND_TEXT: Record<string, string> = {
   renewal: "预计",
@@ -73,7 +78,7 @@ export function ForecastBars({
       value: onlyVariable ? "—" : d.items.length ? money(dayTotal) : "¥0.00",
       rawValue: onlyVariable ? null : dayTotal,
       unit,
-      source: "Ledger.Entries 周期推导（预计不计入合计）",
+      source: "账本流水推导（预计不计入合计）",
       status: onlyVariable ? "unavailable" : d.items.length ? "open" : "no_record",
       statusLabel: onlyVariable
         ? "金额不定 · 暂不估算"
@@ -118,14 +123,22 @@ export function ForecastBars({
     ariaLabel: "未来 30 天预计扣费",
   });
 
-  if (!days.some((d) => d.items.length || d.prev_items.length)) {
+  const prevActualTotal = days.reduce((sum, d) => sum + d.prev_actual, 0);
+
+  if (populatedDays.length === 0) {
     return (
-      <div ref={wrapRef}>
-        <ChartEmptyState
-          variant="zero"
-          reason="未来 30 天没有可预计的扣费"
-          detail="周期未知的订阅不预计：至少要两期相邻扣费才能给出周期（aggregation §11）。"
-        />
+      <div
+        ref={wrapRef}
+        role="status"
+        aria-live="polite"
+        data-sparse-tier="empty"
+        className="flex flex-wrap items-center justify-between gap-2 border-y border-border/70 py-3 text-xs text-muted-foreground"
+      >
+        <span className="num">
+          未来 30 天暂无预计扣费
+          {prevActualTotal > 0 ? ` · 往期 30 天实付 ${money(prevActualTotal)}` : ""}
+        </span>
+        {prevActualTotal === 0 && <span>记满两期扣费后自动推算</span>}
       </div>
     );
   }
@@ -135,19 +148,19 @@ export function ForecastBars({
       const total = d.renewal + d.trial_convert + d.after_cancel + d.manual;
       return {
         key: d.date,
+        title: formatList(d.items.map((i) => i.name), { max: 3 }),
         label: mmdd(d.date),
         valueText: d.variable.length && total === 0 ? "金额不定" : money(total),
-        note: d.items.map((i) => i.name).join("、"),
         payload: buildPayload(d),
       };
     });
     return (
-      <div ref={wrapRef}>
+      <div ref={wrapRef} data-sparse-tier="too_sparse">
         <ChartSparseSummary
           items={summaryItems}
-          ariaLabel="未来 30 天扣费稀疏摘要"
+          ariaLabel="未来 30 天预计扣费摘要"
           insideButton={insideButton}
-          summaryText={`只有 ${populatedDays.length} 天有预计扣费，少于 3 个点暂不绘制 30 天柱图。`}
+          summaryText={prevActualTotal > 0 ? `往期 30 天实付 ${money(prevActualTotal)}` : undefined}
           onSelect={(_, pl) => {
             const idx = days.findIndex((x) => x.date === pl.raw.date);
             drill.triggerAt(idx >= 0 ? idx : 0, pl);
@@ -204,7 +217,7 @@ export function ForecastBars({
       }}
       onMouseLeave={() => setHoveredIdx(null)}
     >
-      <ChartUnitBar unit={unit} right={<span>点击任意日期柱查看当日预计与往期对照</span>} />
+      <ChartUnitBar unit={unit} right={<span>点击单日柱查看明细</span>} />
 
       <div className="relative">
         {focusedDay && (focusedDay.items.length > 0 || focusedDay.prev_items.length > 0) && (
@@ -297,7 +310,9 @@ export function ForecastBars({
           const prevY = yAt(d.prev_actual / 100);
           const prevH = Math.max(0, baseY - prevY);
           const isFocused = focusedDayIdx === idx;
-          const showTick = idx % (xInterval + 1) === 0 || idx === days.length - 1;
+          const step = xInterval + 1;
+          const isLast = idx === days.length - 1;
+          const showTick = isLast || (idx % step === 0 && days.length - 1 - idx >= Math.max(2, Math.ceil(step * 0.7)));
 
           const stacks: Array<{ val: number; fill: string }> = [
             { val: d.renewal / 100, fill: t.accentSafe },
@@ -415,7 +430,7 @@ export function ForecastLegend() {
       {item("border border-dashed border-muted-foreground", "往前 30 天同位置实际（对照）")}
       <span className="inline-flex items-center gap-1.5">
         <GapLegendSwatch />
-        金额不定（不补 0）
+        金额不定
       </span>
     </div>
   );

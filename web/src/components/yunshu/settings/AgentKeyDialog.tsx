@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  Globe,
   KeyRound,
   Lock,
   ShieldCheck,
@@ -27,9 +28,16 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { formatUserError } from "@/components/yunshu/EmptyState";
+import { getRpcAccessToken, getRpcBaseUrl } from "@/lib/go-rpc";
+import { updateSecurityPolicy, type NetworkZone } from "@/lib/remote-auth";
 import { cn } from "@/lib/utils";
 
-export type AgentKeyPresetId = "readonly_chart" | "draft_assistant" | "personal_cli" | "custom";
+export type AgentKeyPresetId =
+  | "readonly_chart"
+  | "draft_assistant"
+  | "personal_cli"
+  | "remote_mcp_http"
+  | "custom";
 export type AgentChannel = "mcp" | "cli" | "both";
 export type AgentScope = "R" | "D" | "C";
 export type AgentExpiryPreset = "7d" | "30d" | "90d" | "never";
@@ -42,10 +50,18 @@ export interface AgentKeyFormDraft {
   allowedTools: string[];
   allowedCommands: string[];
   accountIds: string[];
+  allowedZones: NetworkZone[];
+  dailyQuota: number;
   allowSensitive: boolean;
   allowRender: boolean;
   expiry: AgentExpiryPreset;
 }
+
+export const REMOTE_KEY_ZONE_OPTIONS: readonly { id: NetworkZone; label: string }[] = [
+  { id: "lan", label: "局域网" },
+  { id: "tailscale", label: "Tailscale" },
+  { id: "public", label: "公网" },
+] as const;
 
 export interface AgentKeyPresetTemplate {
   id: Exclude<AgentKeyPresetId, "custom">;
@@ -93,6 +109,8 @@ export const AGENT_KEY_PRESETS: readonly AgentKeyPresetTemplate[] = [
         "yunshu.cashflow.forecast",
       ],
       allowedCommands: [],
+      allowedZones: ["loopback"],
+      dailyQuota: 0,
       allowSensitive: false,
       allowRender: true,
     },
@@ -113,6 +131,8 @@ export const AGENT_KEY_PRESETS: readonly AgentKeyPresetTemplate[] = [
         "yunshu.reimbursement.list",
       ],
       allowedCommands: [],
+      allowedZones: ["loopback"],
+      dailyQuota: 0,
       allowSensitive: false,
       allowRender: false,
     },
@@ -128,6 +148,31 @@ export const AGENT_KEY_PRESETS: readonly AgentKeyPresetTemplate[] = [
       scopes: ["R", "D"],
       allowedTools: [],
       allowedCommands: ["status", "entries", "draft", "report", "accounts"],
+      allowedZones: ["loopback"],
+      dailyQuota: 0,
+      allowSensitive: false,
+      allowRender: true,
+    },
+  },
+  {
+    id: "remote_mcp_http",
+    title: "远程 MCP (Streamable HTTP)",
+    subtitle: "MCP · R+D · 局域网 / Tailscale · 日配额 200",
+    badges: ["远程 HTTP", "R+D", "LAN / TS", "限额 200"],
+    draft: {
+      name: "远程 MCP 助手",
+      channel: "mcp",
+      scopes: ["R", "D"],
+      allowedTools: [
+        "yunshu.ledger.query",
+        "yunshu.reports.generate",
+        "yunshu.subscriptions.list",
+        "yunshu.ledger.draft",
+        "yunshu.quick_capture.draft",
+      ],
+      allowedCommands: [],
+      allowedZones: ["lan", "tailscale"],
+      dailyQuota: 200,
       allowSensitive: false,
       allowRender: true,
     },
@@ -153,6 +198,8 @@ export function createDraftFromPreset(
     allowedTools: [...found.draft.allowedTools],
     allowedCommands: [...found.draft.allowedCommands],
     accountIds: [],
+    allowedZones: [...found.draft.allowedZones],
+    dailyQuota: found.draft.dailyQuota,
     allowSensitive: found.draft.allowSensitive,
     allowRender: found.draft.allowRender,
     expiry: "30d",
@@ -186,6 +233,26 @@ export function buildMcpConfigSnippet(plaintextKey: string): string {
 export function buildCliEnvSnippet(plaintextKey: string): string {
   const escaped = plaintextKey.replace(/(["\\$`])/g, "\\$1");
   return `export YUNSHU_CLI_TOKEN="${escaped}"`;
+}
+
+export function buildRemoteMcpConfigSnippet(plaintextKey: string, hubBaseUrl?: string): string {
+  const origin =
+    (hubBaseUrl || "").trim().replace(/\/+$/, "") || "https://your-yunshu-hub:8787";
+  return JSON.stringify(
+    {
+      mcpServers: {
+        yunshu: {
+          type: "http",
+          url: `${origin}/v1/mcp`,
+          headers: {
+            Authorization: `Bearer ${plaintextKey}`,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -225,7 +292,7 @@ export function AgentKeyDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [issued, setIssued] = useState<IssuedKeyResult | null>(initialReveal);
-  const [copiedSlot, setCopiedSlot] = useState<"key" | "mcp" | "cli" | null>(null);
+  const [copiedSlot, setCopiedSlot] = useState<"key" | "mcp" | "remote-mcp" | "cli" | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -307,6 +374,20 @@ export function AgentKeyDialog({
     });
   };
 
+  const toggleAllowedZone = (zone: NetworkZone) => {
+    setDraft((prev) => {
+      const exists = prev.allowedZones.includes(zone);
+      const next = exists
+        ? prev.allowedZones.filter((z) => z !== zone)
+        : [...prev.allowedZones, zone];
+      return {
+        ...prev,
+        presetId: "custom",
+        allowedZones: next.length > 0 ? next : ["loopback"],
+      };
+    });
+  };
+
   const handleCreate = async () => {
     if (submitting) return;
     const trimmedName = draft.name.trim();
@@ -358,6 +439,21 @@ export function AgentKeyDialog({
     setError(null);
     try {
       const result = await AgentAuth.createKey(req);
+      const hasRemotePolicy =
+        draft.dailyQuota > 0 || draft.allowedZones.some((z) => z !== "loopback");
+      if (hasRemotePolicy && result.key?.key_id) {
+        const zonesWithLoopback: NetworkZone[] = Array.from(
+          new Set<NetworkZone>(["loopback", ...draft.allowedZones]),
+        );
+        await updateSecurityPolicy(
+          { baseUrl: getRpcBaseUrl(), accessToken: getRpcAccessToken() },
+          result.key.key_id,
+          {
+            allowed_zones: zonesWithLoopback,
+            daily_quota: Math.max(0, Math.round(draft.dailyQuota)),
+          },
+        ).catch(() => undefined);
+      }
       setIssued(result);
       setPassphrase("");
       onIssued?.(result);
@@ -368,7 +464,7 @@ export function AgentKeyDialog({
     }
   };
 
-  const handleCopy = async (slot: "key" | "mcp" | "cli", text: string) => {
+  const handleCopy = async (slot: "key" | "mcp" | "remote-mcp" | "cli", text: string) => {
     const ok = await copyText(text);
     if (ok) {
       setCopiedSlot(slot);
@@ -502,6 +598,45 @@ export function AgentKeyDialog({
                 </div>
               )}
 
+              {/* 远程 Streamable HTTP MCP JSON 片段 */}
+              {revealShowMcp && draft.allowedZones.some((z) => z !== "loopback") && (
+                <div className="flex flex-col gap-1.5" data-testid="agent-key-remote-mcp-snippet">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                      <Globe className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                      远程 Streamable HTTP MCP 配置片段（/v1/mcp）
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      data-testid="copy-remote-mcp-snippet-btn"
+                      onClick={() =>
+                        void handleCopy(
+                          "remote-mcp",
+                          buildRemoteMcpConfigSnippet(issued.plaintext_key, getRpcBaseUrl()),
+                        )
+                      }
+                    >
+                      {copiedSlot === "remote-mcp" ? (
+                        <>
+                          <Check className="size-3 text-positive" aria-hidden="true" />
+                          已复制
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="size-3" aria-hidden="true" />
+                          复制远程 JSON
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                  <pre className="overflow-x-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs leading-5 text-foreground">
+                    {buildRemoteMcpConfigSnippet(issued.plaintext_key, getRpcBaseUrl())}
+                  </pre>
+                </div>
+              )}
+
               {/* CLI 环境变量片段 */}
               {revealShowCli && (
                 <div className="flex flex-col gap-1.5" data-testid="agent-key-cli-snippet">
@@ -566,7 +701,7 @@ export function AgentKeyDialog({
               {/* 1. 一键场景预设 */}
               <div className="flex flex-col gap-2">
                 <span className="text-xs font-medium text-muted-foreground">一键场景预设</span>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {AGENT_KEY_PRESETS.map((preset) => {
                     const active = draft.presetId === preset.id;
                     return (
@@ -782,7 +917,51 @@ export function AgentKeyDialog({
                 </div>
               )}
 
-              {/* 6. 脱敏与图表渲染开关 + 有效期 */}
+              {/* 6. 远程网段边界与每日配额（安全哨兵） */}
+              <div className="grid grid-cols-1 gap-3 rounded-lg border border-border bg-muted/20 p-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <span className="flex items-center gap-1 text-xs font-medium text-foreground">
+                    <Globe className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                    允许远程来源网段（本机始终放行）
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {REMOTE_KEY_ZONE_OPTIONS.map((zone) => {
+                      const active = draft.allowedZones.includes(zone.id);
+                      return (
+                        <Button
+                          key={zone.id}
+                          type="button"
+                          size="xs"
+                          variant={active ? "default" : "outline"}
+                          data-testid={`agent-zone-${zone.id}`}
+                          onClick={() => toggleAllowedZone(zone.id)}
+                        >
+                          {zone.label}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="agent-key-daily-quota" className="text-xs font-medium text-foreground">
+                    每日调用配额（0 表示不限）
+                  </label>
+                  <Input
+                    id="agent-key-daily-quota"
+                    data-testid="agent-key-daily-quota-input"
+                    type="number"
+                    min={0}
+                    value={draft.dailyQuota}
+                    onChange={(e) => {
+                      const val = Math.max(0, Number.parseInt(e.target.value || "0", 10) || 0);
+                      setDraft((prev) => ({ ...prev, presetId: "custom", dailyQuota: val }));
+                    }}
+                    className="num h-8 text-xs"
+                  />
+                </div>
+              </div>
+
+              {/* 7. 脱敏与图表渲染开关 + 有效期 */}
               <div className="grid grid-cols-1 gap-2 rounded-lg border border-border p-3 sm:grid-cols-2">
                 <label className="flex cursor-pointer items-center justify-between gap-3">
                   <span className="min-w-0">

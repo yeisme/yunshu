@@ -18,10 +18,10 @@ export function FlipCard({ front, back, flipped, className, testId }: FlipCardPr
   return (
     <div className={cn("ys-flip", className)} data-flipped={flipped ? "true" : "false"} data-testid={testId}>
       <div className="ys-flip-rotor">
-        <div className="ys-flip-face ys-flip-front" inert={flipped}>
+        <div className="ys-flip-face ys-flip-front" aria-hidden={flipped} inert={flipped}>
           {front}
         </div>
-        <div className="ys-flip-face ys-flip-back" inert={!flipped}>
+        <div className="ys-flip-face ys-flip-back" aria-hidden={!flipped} inert={!flipped}>
           {back}
         </div>
       </div>
