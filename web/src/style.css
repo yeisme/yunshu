@@ -111,7 +111,7 @@
     /* UI-SYSTEM-V3 阴影只有 4 个：面板 / 抬升 / 器物 / 浮层；旧名保留为别名，P5 收口时删除 */
     --shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 1px 2px rgba(20, 21, 25, 0.045), 0 10px 24px -14px rgba(20, 21, 25, 0.09);
     --shadow-raised: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 3px 8px -2px rgba(20, 21, 25, 0.06), 0 18px 34px -16px rgba(20, 21, 25, 0.14);
-    --shadow-object: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 2px 4px rgba(20, 21, 25, 0.05), 0 14px 28px -12px rgba(20, 21, 25, 0.16), 0 30px 56px -28px rgba(20, 21, 25, 0.22);
+    --shadow-object: inset 0 1px 0 oklch(1 0 0 / 92%), inset 0 -1px 0 oklch(0.22 0.015 78 / 8%), 0 1px 2px oklch(0.16 0.01 78 / 9%), 0 10px 20px -8px oklch(0.16 0.01 78 / 13%), 0 24px 44px -20px oklch(0.16 0.01 78 / 18%);
     --shadow-overlay: 0 24px 64px -16px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.06);
     --shadow-card: var(--shadow-panel);
     --shadow-card-hover: var(--shadow-raised);
@@ -142,9 +142,12 @@
     --dur-enter: 240ms;
     --dur-tween: 280ms;
     --dur-deal: 480ms;
+    --dur-flip: 480ms;
+    --dur-flip-half: 240ms;
     --dur-idle: 7s;
     --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
     --ease-emphasized: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-flip: cubic-bezier(0.45, 0, 0.55, 1);
     --primary: var(--accent-user, #0066e6);
     --primary-foreground: var(--accent-user-fg, #ffffff);
     --secondary: #efeee9;
@@ -278,7 +281,7 @@
     --surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 46%);
     --shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.32), 0 10px 26px -14px rgba(0, 0, 0, 0.62);
     --shadow-raised: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 4px 10px rgba(0, 0, 0, 0.36), 0 18px 36px -14px rgba(0, 0, 0, 0.74);
-    --shadow-object: inset 0 1px 0 rgba(255, 255, 255, 0.095), 0 14px 28px -12px rgba(0, 0, 0, 0.62), 0 36px 64px -30px rgba(0, 0, 0, 0.78);
+    --shadow-object: inset 0 1px 0 oklch(1 0 0 / 14%), inset 0 -1px 0 oklch(0 0 0 / 38%), 0 1px 2px oklch(0 0 0 / 48%), 0 12px 24px -10px oklch(0 0 0 / 58%), 0 28px 54px -22px oklch(0 0 0 / 74%);
     --shadow-overlay: inset 0 1px 0 rgba(255, 255, 255, 0.095), 0 30px 72px -16px rgba(0, 0, 0, 0.85);
     /* 强调色预设（深色态：全部满足高可读 WCAG AA） */
     --accent-preset-blue: #4da3ff;
@@ -1072,16 +1075,16 @@ html {
   --ease-spring-lift: cubic-bezier(0.3, 1.3, 0.6, 1);
   --fisheye: 1.1;
 
-  /* 宣纸（浅 · 宣纸漆器）：ink 18.96:1；paper-ink-muted 在 paper 5.28:1、paper-deep 4.93:1
-     （muted-foreground 在 paper-deep 只有 4.24:1，纸面一律用 --paper-ink-muted） */
-  --paper: oklch(0.985 0.012 88);
-  --paper-deep: oklch(0.962 0.016 84);
+  /* 宣纸（浅 · 棉质档案纸与安静台面拉出清晰层次）：ink > 17:1；paper-ink-muted 在 paper > 5.7:1、paper-deep > 5.2:1 */
+  --paper: oklch(0.972 0.014 86);
+  --paper-deep: oklch(0.948 0.017 82);
   --paper-ink: var(--foreground);
-  --paper-ink-muted: oklch(0.52 0.008 80);
-  --paper-edge: oklch(0.145 0 0 / 8%);
-  --paper-highlight: oklch(1 0 0 / 70%);
-  --paper-shadow-near: oklch(0.145 0 0 / 10%);
-  --paper-shadow-far: oklch(0.145 0 0 / 12%);
+  --paper-ink-muted: oklch(0.49 0.01 80);
+  --paper-edge: oklch(0.2 0.015 78 / 12%);
+  --paper-highlight: oklch(1 0 0 / 88%);
+  --paper-bevel-bottom: oklch(0.22 0.018 75 / 9%);
+  --paper-shadow-near: oklch(0.16 0.01 78 / 10%);
+  --paper-shadow-far: oklch(0.16 0.01 78 / 14%);
   --perf-ink: oklch(0.145 0 0 / 24%);
   --hatch-future-ink: oklch(0.145 0 0 / 10%);
   --notch-r: 7px;
@@ -1106,9 +1109,9 @@ html {
   /* 瓷盘：日期数字用 paper-ink-muted（4.83:1；muted-foreground 只有 4.15:1） */
   --tray: var(--surface-subtle);
   --tray-cell: oklch(0.955 0.003 85);
-  --porcelain: oklch(1 0 0);
-  --porcelain-rim: oklch(0.145 0 0 / 7%);
-  --porcelain-drop: oklch(0.145 0 0 / 10%);
+  --porcelain: oklch(0.996 0.003 240);
+  --porcelain-rim: oklch(0.18 0.008 255 / 10%);
+  --porcelain-drop: oklch(0.16 0.008 255 / 12%);
 
   /* 珐琅：白字 ≥ 6.9:1；叠 10% 高光后 ≥ 5.4:1；次级字 88% 白 ≥ 4.87:1（72% 白只有 3.5–4.4:1，禁用） */
   --enamel-obsidian: oklch(0.24 0.006 260);
@@ -1132,14 +1135,15 @@ html {
 }
 
 .dark {
-  /* 炭纸（深 · 黑曜磨砂）：fg 12.19:1；paper-ink-muted 6.36:1；朱砂 4.93:1；与黑曜漆面分离 1.42:1 */
-  --paper: oklch(0.315 0.008 80);
-  --paper-deep: oklch(0.285 0.008 80);
-  --paper-ink-muted: oklch(0.78 0.006 80);
-  --paper-edge: oklch(1 0 0 / 10%);
-  --paper-highlight: oklch(1 0 0 / 8%);
-  --paper-shadow-near: oklch(0 0 0 / 40%);
-  --paper-shadow-far: oklch(0 0 0 / 45%);
+  /* 炭纸（深 · 温润墨岩炭纸与冷暗瓷面分离，克制色度绝不发泥）：fg > 12:1；paper-ink-muted > 6.6:1 */
+  --paper: oklch(0.278 0.006 80);
+  --paper-deep: oklch(0.248 0.006 80);
+  --paper-ink-muted: oklch(0.8 0.005 80);
+  --paper-edge: oklch(1 0 0 / 13%);
+  --paper-highlight: oklch(1 0 0 / 15%);
+  --paper-bevel-bottom: oklch(0 0 0 / 40%);
+  --paper-shadow-near: oklch(0 0 0 / 46%);
+  --paper-shadow-far: oklch(0 0 0 / 56%);
   --perf-ink: oklch(1 0 0 / 22%);
   --hatch-future-ink: oklch(1 0 0 / 12%);
   --grain-opacity: 0.05;
@@ -1153,9 +1157,9 @@ html {
   --sky-hairline: oklch(1 0 0 / 10%);
   --ruler-ink: color-mix(in oklab, var(--sky-ink) 55%, transparent);
   --tray-cell: oklch(0.235 0 0);
-  --porcelain: oklch(0.3 0.004 260);
-  --porcelain-rim: oklch(1 0 0 / 10%);
-  --porcelain-drop: oklch(0 0 0 / 45%);
+  --porcelain: oklch(0.258 0.01 255);
+  --porcelain-rim: oklch(1 0 0 / 13%);
+  --porcelain-drop: oklch(0 0 0 / 50%);
   --enamel-obsidian: oklch(0.3 0.006 260);
   --enamel-rim: oklch(1 0 0 / 12%);
   --sheen-alpha: 0.07;
@@ -1737,29 +1741,46 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
   height: 100%;
 }
 
-/* 3D 正反面翻转卡片 */
+/* 3D 正反面翻转卡片（全屏卡组专用，严格限定于 .ys-flip-scene 避免与 objects.css 的 .ys-flip 冲突） */
 .ys-flip-scene {
   perspective: 1400px;
+  perspective-origin: 50% 50%;
 }
 .ys-flip-inner {
   position: relative;
   transform-style: preserve-3d;
-  transition: transform var(--m-snap) var(--ease-spring-snap);
+  -webkit-transform-style: preserve-3d;
+  transition: transform var(--dur-flip, 480ms) var(--ease-flip, cubic-bezier(0.45, 0, 0.55, 1));
 }
 .ys-flip-inner[data-flipped="true"] {
   transform: rotateY(180deg);
 }
-.ys-flip-face {
+.ys-flip-scene .ys-flip-face {
   position: absolute;
   inset: 0;
+  transform-style: flat;
+  -webkit-transform-style: flat;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
+  transition: visibility 0s linear var(--dur-flip-half, 240ms);
 }
-.ys-flip-front {
-  transform: rotateY(0deg);
+.ys-flip-scene .ys-flip-front {
+  transform: rotateY(0deg) translateZ(1px);
+  visibility: visible;
+  pointer-events: auto;
 }
-.ys-flip-back {
-  transform: rotateY(180deg);
+.ys-flip-scene .ys-flip-back {
+  transform: rotateY(180deg) translateZ(1px);
+  visibility: hidden;
+  pointer-events: none;
+}
+.ys-flip-inner[data-flipped="true"] > .ys-flip-front {
+  visibility: hidden;
+  pointer-events: none;
+}
+.ys-flip-inner[data-flipped="true"] > .ys-flip-back {
+  visibility: visible;
+  pointer-events: auto;
 }
 
 html[data-motion="reduced"] .ys-fullscreen-deck-backdrop,
@@ -1768,12 +1789,18 @@ html[data-motion="reduced"] .ys-ticket-watermark {
   animation: none !important;
   transition: none !important;
 }
+html[data-motion="reduced"] .ys-flip-scene .ys-flip-face {
+  transition: visibility 0s linear 0ms !important;
+}
 @media (prefers-reduced-motion: reduce) {
   .ys-fullscreen-deck-backdrop,
   .ys-flip-inner,
   .ys-ticket-watermark {
     animation: none !important;
     transition: none !important;
+  }
+  .ys-flip-scene .ys-flip-face {
+    transition: visibility 0s linear 0ms !important;
   }
 }
 
@@ -3072,53 +3099,61 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
 }
 
 /* ============================================================================
- * 右侧检视器 3D 翻面器物卡（UI-SYSTEM-V3 宣纸 / 瓷面体系）+ 左侧对照高亮 + 周期切卡
+ * 右侧检视器 3D 翻面器物卡（UI-SYSTEM-V3 棉质档案纸 / 瓷面标本卡体系）+ 左侧对照高亮 + 周期切卡
+ * WKWebView / Safari 3D 零透穿铁律：
+ *   1. 全树仅 .ys-collector-card 一处 perspective: 1200px，严禁外层重复或入场动画叠加 perspective()；
+ *   2. 空闲微动 .ys-collector-float 位于 perspective 之外且纯 2D translate（无 preserve-3d / rotateY），
+ *      彻底杜绝嵌套 preserve-3d 斜切；
+ *   3. 仅 .ys-collector-rotor 一处 transform-style: preserve-3d；
+ *   4. 正反面以 translateZ(1px) 物理分离 2px、面本身不设 overflow:hidden（内层 .ys-collector-clip 负责裁切），
+ *      并以 visibility 0s linear var(--dur-flip-half) 在 90° 中点确定性隐藏背面。
  * ========================================================================== */
 
 @keyframes ys-gacha-card-draw {
   0% {
     opacity: 0;
-    transform: perspective(1200px) translateY(10px) rotateY(-14deg) rotateX(3deg) scale(0.96);
+    translate: 0 8px;
   }
   100% {
     opacity: 1;
-    transform: perspective(1200px) translateY(0) rotateY(0deg) rotateX(0deg) scale(1);
+    translate: 0 0;
   }
 }
 
 @keyframes ys-collector-float {
   0%, 100% {
-    transform: translateY(0px) rotateY(-0.35deg) rotateX(0.25deg);
+    translate: 0 0;
   }
   50% {
-    transform: translateY(-2.5px) rotateY(0.45deg) rotateX(-0.25deg);
+    translate: 0 -2.5px;
   }
 }
 
 .ys-collector-stage {
-  perspective: 1200px;
+  position: relative;
 }
 
 .ys-collector-card-enter {
-  animation: ys-gacha-card-draw var(--dur-deal) var(--ease-emphasized) both;
+  animation: ys-gacha-card-draw var(--dur-enter) var(--ease-emphasized) backwards;
 }
 
-/* UI-SYSTEM-V3 空闲微动：只在 useIdleMotion 写入 data-idle="on" 时运行（可见、无交互、expressive 档） */
+/* UI-SYSTEM-V3 空闲微动：纯 2D 轻浮，只在 useIdleMotion 写入 data-idle="on" 且正面朝上时运行 */
 .ys-collector-float {
-  transform-style: preserve-3d;
+  position: relative;
 }
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle] .ys-collector-float {
     animation: ys-collector-float var(--dur-idle) ease-in-out infinite;
     animation-play-state: paused;
   }
-  html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle="on"] .ys-collector-card:not([data-flipped="true"]) .ys-collector-float {
+  html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle="on"] .ys-collector-float[data-flipped="false"] {
     animation-play-state: running;
   }
 }
 
 .ys-collector-card {
   perspective: 1200px;
+  perspective-origin: 50% 50%;
   border-radius: var(--radius-2xl);
   background: transparent;
   border: 0;
@@ -3134,12 +3169,13 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
   position: relative;
   display: grid;
   transform-style: preserve-3d;
-  transition: transform 520ms var(--ease-emphasized);
+  -webkit-transform-style: preserve-3d;
+  transition: transform var(--dur-flip) var(--ease-flip);
   transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
 }
 
 .ys-collector-card:hover .ys-collector-rotor {
-  transform: translateY(-2px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  transform: translateY(-1.5px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
 }
 
 .ys-collector-card[data-flipped="true"] .ys-collector-rotor {
@@ -3147,26 +3183,115 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
 }
 
 .ys-collector-card[data-flipped="true"]:hover .ys-collector-rotor {
-  transform: translateY(-2px) rotateY(calc(180deg - var(--tilt-y, 0deg))) rotateX(var(--tilt-x, 0deg));
+  transform: translateY(-1.5px) rotateY(calc(180deg - var(--tilt-y, 0deg))) rotateX(var(--tilt-x, 0deg));
 }
 
+/* 3D 面本身严格不设 overflow:hidden，保证 WebKit -webkit-backface-visibility 对全部合成子层生效 */
 .ys-collector-face {
   grid-area: 1 / 1;
   position: relative;
-  overflow: hidden;
   border-radius: var(--radius-2xl);
+  transform-style: flat;
+  -webkit-transform-style: flat;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   background-color: var(--paper);
   color: var(--paper-ink);
-  background-image:
-    radial-gradient(120% 72% at 50% -10%, color-mix(in oklab, var(--collector-accent, var(--primary)) 10%, transparent) 0%, transparent 66%),
-    linear-gradient(180deg, var(--paper-highlight) 0%, transparent 40%);
-  border: 1px solid color-mix(in oklab, var(--collector-accent, var(--primary)) 18%, var(--paper-edge));
-  box-shadow: var(--shadow-object);
+  border: 1px solid color-mix(in oklab, var(--collector-accent, var(--foreground)) 14%, var(--paper-edge));
+  box-shadow:
+    inset 0 1px 0 var(--paper-highlight),
+    inset 0 -1px 0 var(--paper-bevel-bottom),
+    0 1px 2px var(--paper-shadow-near),
+    0 10px 22px -10px var(--paper-shadow-far),
+    0 24px 44px -22px var(--paper-shadow-far);
+  transition:
+    visibility 0s linear var(--dur-flip-half),
+    box-shadow var(--dur-panel) var(--ease-standard),
+    border-color var(--dur-panel) var(--ease-standard);
 }
 
-.ys-collector-face::after {
+.ys-collector-card:hover .ys-collector-face {
+  border-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 26%, var(--paper-edge));
+  box-shadow:
+    inset 0 1px 0 var(--paper-highlight),
+    inset 0 -1px 0 var(--paper-bevel-bottom),
+    0 2px 4px var(--paper-shadow-near),
+    0 14px 28px -12px var(--paper-shadow-far),
+    0 28px 50px -22px var(--paper-shadow-far);
+}
+
+.ys-collector-front {
+  transform: rotateY(0deg) translateZ(1px);
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.ys-collector-back {
+  transform: rotateY(180deg) translateZ(1px);
+  visibility: hidden;
+  pointer-events: none;
+  background-color: var(--porcelain);
+  color: var(--foreground);
+  border-color: var(--porcelain-rim);
+  box-shadow:
+    inset 0 1px 0 var(--paper-highlight),
+    inset 0 -1px 0 var(--porcelain-rim),
+    0 1px 2px var(--porcelain-drop),
+    0 10px 22px -10px var(--paper-shadow-far),
+    0 24px 44px -22px var(--paper-shadow-far);
+}
+
+.ys-collector-card[data-flipped="true"] .ys-collector-front {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.ys-collector-card[data-flipped="true"] .ys-collector-back {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* 内层平面裁切壳：承载纸纹、压印发丝内框与细微掠光，不污染 3D 背面剔除 */
+.ys-collector-clip {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: calc(var(--radius-2xl) - 1px);
+  background-image: linear-gradient(
+    172deg,
+    color-mix(in oklab, var(--paper-highlight) 52%, transparent) 0%,
+    transparent 38%,
+    color-mix(in oklab, var(--paper-bevel-bottom) 40%, transparent) 100%
+  );
+}
+
+.ys-collector-back .ys-collector-clip {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--paper-highlight) 46%, transparent) 0%,
+    transparent 34%
+  );
+}
+
+/* 压印发丝内框（瑞士 / 日式档案标本卡工艺细节） */
+.ys-collector-clip::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: calc(var(--radius-2xl) - 6px);
+  border: 1px solid color-mix(in oklab, var(--paper-ink) 5.5%, transparent);
+}
+
+.ys-collector-back .ys-collector-clip::before {
+  border-color: color-mix(in oklab, var(--foreground) 6.5%, transparent);
+}
+
+.ys-collector-clip::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -3175,29 +3300,35 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
   background-image: var(--grain-url);
   opacity: var(--grain-opacity);
 }
-html[data-paper="off"] .ys-collector-face::after {
+html[data-paper="off"] .ys-collector-clip::after,
+.ys-collector-back .ys-collector-clip::after {
   display: none;
 }
 
 .dark .ys-collector-face {
-  background-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 6%, var(--card));
-  background-image:
-    radial-gradient(120% 76% at 50% -12%, color-mix(in oklab, var(--collector-accent, var(--primary)) 15%, transparent) 0%, transparent 68%),
-    linear-gradient(180deg, oklch(1 0 0 / 6.5%) 0%, transparent 42%);
-  border-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 26%, var(--border));
-  box-shadow: var(--shadow-object);
+  background-color: var(--paper);
+  border-color: color-mix(in oklab, var(--collector-accent, var(--foreground)) 22%, var(--paper-edge));
+  box-shadow:
+    inset 0 1px 0 var(--paper-highlight),
+    inset 0 -1px 0 var(--paper-bevel-bottom),
+    0 1px 2px var(--paper-shadow-near),
+    0 12px 26px -10px var(--paper-shadow-far),
+    0 28px 54px -24px var(--paper-shadow-far);
 }
 
-.ys-collector-back {
-  transform: rotateY(180deg);
-  background-color: var(--porcelain);
-  background-image: linear-gradient(180deg, var(--paper-highlight) 0%, transparent 36%);
-  border-color: var(--porcelain-rim);
-}
 .dark .ys-collector-back {
-  background-color: var(--surface-elevated);
-  background-image: linear-gradient(180deg, oklch(1 0 0 / 5.5%) 0%, transparent 38%);
-  border-color: var(--border);
+  background-color: var(--porcelain);
+  border-color: var(--porcelain-rim);
+  box-shadow:
+    inset 0 1px 0 oklch(1 0 0 / 12%),
+    inset 0 -1px 0 oklch(0 0 0 / 38%),
+    0 1px 2px var(--paper-shadow-near),
+    0 12px 26px -10px var(--paper-shadow-far),
+    0 28px 54px -24px var(--paper-shadow-far);
+}
+
+.dark .ys-collector-clip::before {
+  border-color: oklch(1 0 0 / 6.5%);
 }
 
 .ys-collector-sheen {
@@ -3208,15 +3339,15 @@ html[data-paper="off"] .ys-collector-face::after {
   transition: opacity var(--dur-panel) var(--ease-standard);
   background-image: radial-gradient(
     circle at var(--sheen-x, 50%) var(--sheen-y, 24%),
-    color-mix(in oklab, var(--card) 42%, transparent) 0%,
-    transparent 56%
+    color-mix(in oklab, var(--paper-highlight) 58%, transparent) 0%,
+    transparent 52%
   );
 }
 .dark .ys-collector-sheen {
   background-image: radial-gradient(
     circle at var(--sheen-x, 50%) var(--sheen-y, 24%),
-    oklch(1 0 0 / 9%) 0%,
-    transparent 56%
+    oklch(1 0 0 / 7.5%) 0%,
+    transparent 52%
   );
 }
 
@@ -3224,71 +3355,68 @@ html[data-paper="off"] .ys-collector-face::after {
   opacity: 1;
 }
 
-.ys-collector-watermark {
-  position: absolute;
-  right: 0.5rem;
-  bottom: 0.25rem;
-  width: 4.5rem;
-  height: 4.5rem;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  opacity: 0.06;
-  transform: rotate(-10deg);
-  pointer-events: none;
+/* 精密内凹瓷质徽章槽（单一釉面凹槽，融汇内部图标避免双层套框，禁止 translateZ 悬停浮出） */
+.ys-collector-emblem {
+  position: relative;
+  z-index: 1;
+  border-radius: var(--radius-lg);
+  background-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 7%, var(--porcelain));
+  border: 1px solid color-mix(in oklab, var(--collector-accent, var(--primary)) 18%, var(--porcelain-rim));
+  box-shadow:
+    inset 0 2px 4px color-mix(in oklab, var(--foreground) 9%, transparent),
+    inset 0 0 0 1px color-mix(in oklab, var(--collector-accent, var(--primary)) 6%, transparent),
+    0 1px 0 var(--paper-highlight);
+}
+.dark .ys-collector-emblem {
+  background-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 11%, var(--porcelain));
+  border-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 26%, var(--porcelain-rim));
+  box-shadow:
+    inset 0 2px 5px oklch(0 0 0 / 52%),
+    inset 0 0 0 1px oklch(1 0 0 / 4%),
+    0 1px 0 oklch(1 0 0 / 11%);
 }
 
-.ys-collector-watermark > .ys-icon-plate,
-.ys-collector-watermark > [data-ys-icon="true"],
-.ys-collector-watermark > span {
-  width: 4.25rem !important;
-  height: 4.25rem !important;
-  background: transparent !important;
+.ys-collector-emblem > .ys-icon-plate {
+  width: 2.75rem !important;
+  height: 2.75rem !important;
+  border-radius: var(--radius-md) !important;
+  background-color: transparent !important;
   border: 0 !important;
   box-shadow: none !important;
 }
 
-.ys-collector-watermark svg {
-  width: 3.75rem !important;
-  height: 3.75rem !important;
-}
-
-.ys-collector-emblem {
-  position: relative;
-  z-index: 1;
-  border-radius: var(--radius-2xl);
-  background-color: var(--porcelain);
-  border: 1px solid color-mix(in oklab, var(--collector-accent, var(--primary)) 22%, var(--porcelain-rim));
-  box-shadow:
-    inset 0 1px 0 var(--paper-highlight),
-    0 2px 4px color-mix(in oklab, var(--foreground) 6%, transparent),
-    0 10px 20px -10px color-mix(in oklab, var(--collector-accent, var(--primary)) 28%, transparent);
-  transition: transform var(--dur-panel) var(--ease-emphasized);
-}
-.dark .ys-collector-emblem {
-  background-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 12%, var(--surface-elevated));
-  border-color: color-mix(in oklab, var(--collector-accent, var(--primary)) 32%, var(--border));
-  box-shadow:
-    inset 0 1px 0 oklch(1 0 0 / 10%),
-    0 10px 22px -10px oklch(0 0 0 / 55%);
-}
-
-.ys-collector-card:hover .ys-collector-emblem {
-  transform: translateZ(16px) scale(1.03);
-}
-
-/* 瓷质方圆徽章台：统一 68px 图标舞台（SVG 40px），摒弃歪扭手绘圆角 */
-.ys-collector-emblem > .ys-icon-plate,
 .ys-collector-emblem > [data-ys-icon="true"],
-.ys-collector-emblem > span {
-  width: 4.25rem !important;
-  height: 4.25rem !important;
-  border-radius: var(--radius-lg) !important;
+.ys-collector-emblem > span:not(.ys-icon-plate) {
+  width: 2.5rem !important;
+  height: 2.5rem !important;
+  border-radius: var(--radius-md) !important;
+  box-shadow: none !important;
 }
 
 .ys-collector-emblem svg {
-  width: 2.5rem !important;
-  height: 2.5rem !important;
+  width: 1.375rem !important;
+  height: 1.375rem !important;
+}
+
+/* 卡片正面细微色标印点 */
+.ys-collector-dot {
+  display: inline-block;
+  width: 0.375rem;
+  height: 0.375rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background-color: var(--collector-accent, var(--primary));
+}
+
+.ys-collector-muted {
+  color: var(--paper-ink-muted);
+}
+
+.ys-collector-rule {
+  border-color: color-mix(in oklab, var(--paper-ink) 9%, transparent);
+}
+.dark .ys-collector-rule {
+  border-color: oklch(1 0 0 / 10%);
 }
 
 /* 左侧对照选中高亮（展开右侧边栏后清晰标识当前选中条目） */
@@ -3423,12 +3551,22 @@ html[data-paper="off"] .ys-collector-face::after {
 :root[data-motion="reduced"] .ys-collector-face {
   transform: none !important;
   backface-visibility: visible;
-  transition: opacity 100ms linear;
+  -webkit-backface-visibility: visible;
+  transition:
+    opacity 100ms linear,
+    visibility 0s linear 0ms;
 }
 :root[data-motion="reduced"] .ys-collector-card[data-flipped="true"] .ys-collector-front,
 :root[data-motion="reduced"] .ys-collector-card[data-flipped="false"] .ys-collector-back {
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
+}
+:root[data-motion="reduced"] .ys-collector-card[data-flipped="false"] .ys-collector-front,
+:root[data-motion="reduced"] .ys-collector-card[data-flipped="true"] .ys-collector-back {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3449,12 +3587,22 @@ html[data-paper="off"] .ys-collector-face::after {
   .ys-collector-face {
     transform: none !important;
     backface-visibility: visible;
-    transition: opacity 100ms linear;
+    -webkit-backface-visibility: visible;
+    transition:
+      opacity 100ms linear,
+      visibility 0s linear 0ms;
   }
   .ys-collector-card[data-flipped="true"] .ys-collector-front,
   .ys-collector-card[data-flipped="false"] .ys-collector-back {
     opacity: 0;
+    visibility: hidden;
     pointer-events: none;
+  }
+  .ys-collector-card[data-flipped="false"] .ys-collector-front,
+  .ys-collector-card[data-flipped="true"] .ys-collector-back {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
   }
   .ys-collector-card:hover .ys-collector-rotor,
   .ys-collector-card:hover .ys-collector-emblem {

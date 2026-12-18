@@ -69,6 +69,9 @@
 .ys-key-scope-tick[data-granted="true"] {
   background-color: color-mix(in oklab, var(--enamel-ink) 20%, transparent);
   border-color: color-mix(in oklab, var(--enamel-ink) 45%, transparent);
+  box-shadow:
+    inset 0 1px 0 oklch(1 0 0 / 28%),
+    inset 0 -1px 0 oklch(0 0 0 / 18%);
   color: var(--enamel-ink);
   opacity: 1;
 }
@@ -132,11 +135,16 @@
   opacity: 0.84;
 }
 
-/* 背面瓷面权限单 */
+/* 背面瓷面权限单：釉面细内框 + 规格表质感 */
 .ys-key-back {
   width: 100%;
   height: 100%;
   color: var(--foreground);
+  box-shadow:
+    inset 0 1px 0 var(--paper-highlight),
+    inset 0 -1px 0 var(--porcelain-rim),
+    0 1px 2px var(--porcelain-drop),
+    0 14px 28px -12px var(--paper-shadow-far);
 }
 
 .ys-key-back-divider {
@@ -165,6 +173,12 @@
 
 .ys-voucher-paper {
   position: relative;
+  box-shadow:
+    inset 0 1px 0 var(--paper-highlight),
+    inset 0 -1px 0 var(--paper-bevel-bottom),
+    0 1px 2px var(--paper-shadow-near),
+    0 12px 26px -10px var(--paper-shadow-far),
+    0 26px 48px -22px var(--paper-shadow-far);
 }
 
 /* 顶部物理齿孔边线（复用既有 --perf-ink 令牌，无装饰渐变） */
@@ -187,11 +201,14 @@
   color: var(--paper-ink-muted);
 }
 
-/* 印刷级 6 位核验印码面板与输入框 */
+/* 印刷级 6 位核验印码面板与输入框（微凹压印槽质感） */
 .ys-verify-code-well {
   border-radius: var(--radius-md);
   border: 1px solid var(--paper-edge);
   background-color: var(--paper-deep);
+  box-shadow:
+    inset 0 1.5px 3px color-mix(in oklab, var(--foreground) 7%, transparent),
+    inset 0 -1px 0 color-mix(in oklab, var(--paper-highlight) 70%, transparent);
 }
 
 .ys-verify-code-display {
@@ -209,6 +226,9 @@
   background-color: var(--paper);
   border-color: var(--paper-edge);
   color: var(--paper-ink);
+  box-shadow:
+    inset 0 1px 2px color-mix(in oklab, var(--foreground) 6%, transparent),
+    0 1px 0 color-mix(in oklab, var(--paper-highlight) 75%, transparent);
 }
 
 .ys-verify-code-input:focus-visible {
@@ -290,13 +310,16 @@
   }
 }
 
-/* 最小化单色二维码框 */
+/* 最小化单色二维码框（装裱微凹边框） */
 .ys-qr-frame {
   border-radius: var(--radius-sm);
   border: 1px solid var(--paper-edge);
-  background-color: var(--paper);
+  background-color: var(--porcelain);
   color: var(--paper-ink);
   padding: 0.375rem;
+  box-shadow:
+    inset 0 1px 2px color-mix(in oklab, var(--foreground) 6%, transparent),
+    0 1px 0 color-mix(in oklab, var(--paper-highlight) 75%, transparent);
 }
 
 /* 台面墨染列表行（值守日程 / 收件令牌 / 哨兵告警 / 活跃会话） */

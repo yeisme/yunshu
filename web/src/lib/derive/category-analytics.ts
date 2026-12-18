@@ -1089,31 +1089,34 @@ export function deriveCategoryDrilldownAnalytics(params: {
   const weekendMinor = (dowTotals[5] ?? 0) + (dowTotals[6] ?? 0);
   const weekendRatio = confirmedSum > 0 ? weekendMinor / confirmedSum : null;
 
-  // 确定性事实信号（去 AI 味：只陈述真实数据因果）
+  // 确定性事实信号（去 AI 味：只在有真实异常、待处理或显著集中度时提示，绝不生成「结构平稳」类填充文案）
   const signals: CategoryDrilldownAnalytics["signals"] = [];
   if (isUncat && confirmedSum > 0) {
     signals.push({
       id: "uncat-alert",
       tone: "warning",
-      title: `存在 ${confirmedInRange.length} 笔未归类已确认记录`,
-      detail: `合计 ${money(confirmedSum)}，归类后将自动并入对应分类趋势与帕累托统计`,
+      title: `${confirmedInRange.length} 笔未归类已确认`,
+      detail: `合计 ${money(confirmedSum, suite.currency)}，归类后并入对应分类统计`,
     });
   }
   if (item?.deltaRatio != null && Math.abs(item.deltaRatio) >= 0.15) {
     signals.push({
       id: "period-delta",
       tone: item.deltaRatio > 0 ? "warning" : "positive",
-      title: item.deltaRatio > 0 ? `较上一周期增加 ${percent(item.deltaRatio, 1)}` : `较上一周期减少 ${percent(Math.abs(item.deltaRatio), 1)}`,
-      detail: `本期 ${money(item.amountMinor)}，上期 ${money(item.prevMinor)}（差额 ${money(item.deltaMinor, suite.currency, { sign: true })}）`,
+      title:
+        item.deltaRatio > 0
+          ? `较上期增加 ${percent(item.deltaRatio, 1)}`
+          : `较上期减少 ${percent(Math.abs(item.deltaRatio), 1)}`,
+      detail: `本期 ${money(item.amountMinor, suite.currency)}，上期 ${money(item.prevMinor, suite.currency)}（${money(item.deltaMinor, suite.currency, { sign: true })}）`,
     });
   }
-  if (item && item.topMerchants.length > 0 && item.topMerchants[0]!.share >= 0.65 && item.entryCount >= 2) {
+  if (item && item.topMerchants.length > 0 && item.topMerchants[0]!.share >= 0.65 && item.entryCount >= 3) {
     const top1 = item.topMerchants[0]!;
     signals.push({
       id: "merchant-concentration",
       tone: "info",
-      title: `消费高度集中于「${top1.merchant}」`,
-      detail: `单一商户占该分类 ${percent(top1.share, 0)}（${top1.count} 笔 · ${money(top1.amountMinor)}）`,
+      title: `主要集中于「${top1.merchant}」`,
+      detail: `占该分类 ${percent(top1.share, 0)}（${top1.count} 笔 · ${money(top1.amountMinor, suite.currency)}）`,
     });
   }
   if (item && item.pendingCount > 0) {
@@ -1121,17 +1124,7 @@ export function deriveCategoryDrilldownAnalytics(params: {
       id: "pending-excluded",
       tone: "warning",
       title: `另有 ${item.pendingCount} 笔待确认未计入`,
-      detail: `待确认合计 ${money(item.pendingMinor)}，确认入账后将自动计入该分类汇总`,
-    });
-  }
-  if (signals.length === 0 && confirmedSum > 0) {
-    signals.push({
-      id: "steady",
-      tone: "positive",
-      title: "本区间支出结构平稳",
-      detail: monthlyAvgMinor != null
-        ? `覆盖月均 ${money(monthlyAvgMinor)}，当前区间共 ${confirmedInRange.length} 笔已确认`
-        : `当前区间共 ${confirmedInRange.length} 笔已确认记录`,
+      detail: `待确认合计 ${money(item.pendingMinor, suite.currency)}，确认后自动并入`,
     });
   }
 
