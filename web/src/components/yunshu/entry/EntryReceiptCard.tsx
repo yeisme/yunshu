@@ -1,17 +1,17 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { RowPrint } from "@/components/yunshu/RowPrint";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDownLeft,
-  ArrowLeftRight,
   ArrowUpRight,
-  Ban,
   CheckCircle2,
   Eye,
-  FileCheck2,
   ReceiptText,
   RotateCcw,
+  ArrowDownLeft,
+  ArrowLeftRight,
+  Ban,
   RotateCw,
-  type LucideIcon,
-} from "lucide-react";
+} from "@/lib/ink-icons";
+import { FileCheck2, type LucideIcon } from "lucide-react";
 import type { EntryRow } from "@/mygo";
 import { recognizeBrand, type BrandMatch } from "@/lib/brands";
 import { mmdd, PENDING_REASON, timeHM } from "@/lib/format";
@@ -29,6 +29,9 @@ import {
   Stamp,
   createScrubChannel,
 } from "@/components/yunshu/objects";
+import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
+import { AnimatedAmount } from "@/components/yunshu/motion";
+import { ReceiptFlight } from "./ReceiptFlight";
 import { directionLabel } from "./entry-service";
 
 const DIRECTION_ICON: Record<string, LucideIcon> = {
@@ -68,6 +71,7 @@ export interface EntryReceiptCardProps {
   brandMatch?: BrandMatch | null;
   /** 本次会话中刚完成确认/作废时触发朱砂落印动效 */
   justStamped?: boolean;
+  flightOrigin?: DOMRect | null;
   /** 仅用于单测与演示的初始翻面态 */
   initialFlipped?: boolean;
   className?: string;
@@ -87,15 +91,25 @@ export function EntryReceiptCard({
   isForeignCurrency = false,
   brandMatch,
   justStamped = false,
+  flightOrigin,
   initialFlipped = false,
   className,
   testId = "entry-receipt-card",
 }: EntryReceiptCardProps) {
   const [flipped, setFlipped] = useState(initialFlipped);
+  const amountRef = useRef<HTMLSpanElement>(null);
+  const { masked } = usePrivacy();
+  const minor = settledCnyMinor ?? row.amount_minor;
+  const currency = settledCnyMinor != null ? "CNY" : row.currency;
+  const celebrate = justStamped && row.status === "confirmed" && !masked;
 
   useEffect(() => {
     setFlipped(initialFlipped);
   }, [row.entry_id, initialFlipped]);
+
+  useEffect(() => {
+    if (justStamped) setFlipped(false);
+  }, [justStamped]);
 
   const resolvedBrand = useMemo(
     () => brandMatch ?? recognizeBrand(row.merchant_name),
@@ -113,7 +127,8 @@ export function EntryReceiptCard({
     <ObjectSurface
       material="paper"
       data-testid="entry-receipt-front"
-      className="ys-perforated-top flex h-full flex-col justify-between gap-3 px-4 pt-5 pb-4 text-left"
+      className="ys-perforated-top ys-receipt-face flex h-full flex-col justify-between gap-3 text-left"
+      data-confirmed-now={celebrate || undefined}
     >
       <div className="relative z-1 flex flex-col gap-3">
         {/* 小票眉行：流水序号 + 方向时间 + 状态徽章 */}
@@ -134,67 +149,29 @@ export function EntryReceiptCard({
           </div>
         </div>
 
-        {/* 商户抬头 + 方向/分类标签 */}
-        <div className="flex items-center gap-2.5">
-          <BrandIcon
-            merchant={row.merchant_name}
-            categoryId={row.category_id}
-            size="md"
-            match={resolvedBrand ?? undefined}
-            decorative
-          />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-base font-semibold tracking-tight text-foreground">
-              {row.merchant_name || "未知商户"}
-            </p>
-            <p className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-              <span className="inline-flex items-center gap-1">
-                <DirIcon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                {directionLabel(row.direction)}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>{row.category_name || "未归类"}</span>
-            </p>
-          </div>
-        </div>
-
-        {/* 金额主视区 */}
-        <div className="flex flex-col gap-1 pr-14">
-          <span className="text-2xs font-medium tracking-wide text-muted-foreground">
-            {settledCnyMinor != null ? "人民币结算金额" : "入账金额"}
-          </span>
-          {settledCnyMinor != null ? (
-            <>
-              <MoneyCell
-                className={cn(
-                  "text-left text-3xl leading-none font-semibold tracking-tight text-foreground",
-                  (row.status === "pending" || row.status === "voided") && "opacity-80",
-                  (row.status === "excluded" || row.status === "voided") && "line-through opacity-75",
-                )}
-                minor={settledCnyMinor}
-                currency="CNY"
-                direction={row.direction as "expense"}
-              />
-              <span
-                className="num font-mono text-xs text-muted-foreground"
-                data-testid="drawer-original-amount-sub"
-              >
-                原币 {formatCurrencyAmount(row.amount_minor, row.currency, { symbol: true })}
-                {settledRateShort && settledRateShort !== "—" ? ` · @${settledRateShort}` : ""}
-              </span>
-            </>
-          ) : (
-            <MoneyCell
-              className={cn(
-                "text-left text-3xl leading-none font-semibold tracking-tight text-foreground",
-                (row.status === "pending" || row.status === "voided") && "opacity-80",
-                (row.status === "excluded" || row.status === "voided") && "line-through opacity-75",
-              )}
-              minor={row.amount_minor}
-              currency={row.currency}
-              direction={row.direction as "expense"}
+        <div className="ys-receipt-purchase">
+          <span className="ys-sketch ys-sketch-printer" aria-hidden="true" />
+          <p className="max-w-full truncate text-base font-semibold">{row.merchant_name || "未知商户"}</p>
+          <span ref={amountRef} className={cn("ys-receipt-number", (row.status === "excluded" || row.status === "voided") && "line-through")}>
+            <span className="sr-only">{settledCnyMinor != null ? "人民币结算金额" : "入账金额"}</span>
+            <AnimatedAmount
+              minor={row.direction === "expense" ? -minor : minor}
+              currency={currency}
+              sign={row.direction === "income" || row.direction === "refund"}
+              split="deck"
             />
+          </span>
+          {settledCnyMinor != null && (
+            <span className="num text-xs text-muted-foreground" data-testid="drawer-original-amount-sub">
+              原币 {masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(row.amount_minor, row.currency, { symbol: true })}
+              {!masked && settledRateShort && settledRateShort !== "—" ? ` · @${settledRateShort}` : ""}
+            </span>
           )}
+          <span className="ys-receipt-category">
+            <BrandIcon merchant={row.merchant_name} categoryId={row.category_id} size="xs" match={resolvedBrand ?? undefined} decorative />
+            <DirIcon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            {directionLabel(row.direction)} · {row.category_name || "未归类"}
+          </span>
         </div>
       </div>
 
@@ -216,7 +193,7 @@ export function EntryReceiptCard({
       {/* 朱砂印：仅已确认 / 已作废态落印，置于右下空白位不遮挡金额 */}
       {stampLabel && (
         <span
-          className="pointer-events-none absolute right-3 bottom-12 z-2"
+          className="ys-receipt-stamp pointer-events-none absolute z-2"
           data-testid="entry-receipt-stamp"
         >
           <Stamp
@@ -234,7 +211,7 @@ export function EntryReceiptCard({
     <ObjectSurface
       material="porcelain"
       data-testid="entry-receipt-back"
-      className="flex h-full flex-col justify-between gap-3 px-4 py-4 text-left"
+      className="ys-receipt-source flex h-full flex-col justify-between gap-3 px-4 py-4 text-left"
     >
       <div className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
@@ -275,7 +252,7 @@ export function EntryReceiptCard({
           <dt className="text-muted-foreground">统计计入</dt>
           <dd className="text-right text-foreground">
             {row.status === "confirmed"
-              ? "已计入本月与近 30 天合计"
+              ? "已按交易日期入账"
               : row.status === "pending"
                 ? "待确认 · 暂不计入合计"
                 : "不计入日常支出统计"}
@@ -291,7 +268,8 @@ export function EntryReceiptCard({
   );
 
   return (
-    <div className={cn("flex flex-col gap-2", className)} data-testid={testId}>
+    <div className={cn("ys-entry-receipt flex flex-col gap-2", className)} data-testid={testId}>
+      {celebrate && flightOrigin && <ReceiptFlight origin={flightOrigin} target={amountRef} />}
       <FlipCard
         flipped={flipped}
         front={frontFace}
@@ -300,7 +278,7 @@ export function EntryReceiptCard({
       />
       <div className="flex items-center justify-between gap-2 px-0.5">
         <span className="text-2xs text-muted-foreground">
-          {flipped ? "背面 · 来源凭据与记账口径" : "正面 · 齿孔消费小票"}
+          {flipped ? "来源凭据与记账口径" : "云枢 · 账目小票"}
         </span>
         <Button
           type="button"
@@ -312,7 +290,7 @@ export function EntryReceiptCard({
           className="h-7 gap-1 px-2 text-2xs text-muted-foreground hover:text-foreground"
         >
           <RotateCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
-          {flipped ? "翻回小票正面" : "翻面看口径"}
+          {flipped ? "翻回小票正面" : "翻面看来源"}
         </Button>
       </div>
     </div>
@@ -345,6 +323,7 @@ export function PendingReceiptDeck({
   className,
   testId = "ledger-pending-receipt-deck",
 }: PendingReceiptDeckProps) {
+  const { masked } = usePrivacy();
   const [selected, setSelected] = useState(0);
   const clampedSelected = rows.length > 0 ? Math.min(selected, rows.length - 1) : 0;
   const channel = useMemo(() => createScrubChannel(rows.map((_, idx) => idx)), [rows]);
@@ -366,7 +345,7 @@ export function PendingReceiptDeck({
         icon={ReceiptText}
         objectLabel="消费小票"
         title="还没有待核对小票"
-        description="新记、导入或 Agent 推送的账目先落入待确认小票叠，核对压印后才计入本月合计。"
+        description="手动记录、导入或由 Agent 提交的待确认账目会显示在这里，确认后计入本月合计。"
         actions={emptyActions}
         className={className}
         testId={testId}
@@ -402,9 +381,7 @@ export function PendingReceiptDeck({
         onCommit={setSelected}
         shape="portrait"
         onOpen={(r) => onInspect(r)}
-        centerLabel={(r) =>
-          `查看待确认小票：${r.merchant_name || "未知商户"}，${formatCurrencyAmount(r.amount_minor, r.currency)}`
-        }
+        centerLabel={(r) => `查看待确认小票：${r.merchant_name || "未知商户"}，${masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(r.amount_minor, r.currency)}`}
         testIds={{
           deck: "pending-receipt-object-deck",
           center: "pending-receipt-center-card",
@@ -419,7 +396,7 @@ export function PendingReceiptDeck({
           return (
             <ObjectSurface
               material="paper"
-              className="ys-perforated-top flex size-full flex-col justify-between gap-2 px-4 pt-5 pb-3.5 text-left"
+              className="ys-perforated-top ys-pending-ticket flex size-full flex-col justify-between gap-2 px-4 pt-5 pb-3.5 text-left"
             >
               <span className="relative z-1 flex flex-col gap-2">
                 <span className="flex items-center justify-between gap-1.5">
@@ -431,15 +408,10 @@ export function PendingReceiptDeck({
                   </span>
                 </span>
                 <span className="flex items-center gap-2">
-                  <BrandIcon
-                    merchant={r.merchant_name}
-                    categoryId={r.category_id}
-                    size="sm"
-                    decorative
-                  />
-                  <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+                  <span className="min-w-0 flex-initial truncate text-sm font-semibold text-foreground">
                     {r.merchant_name || "未知商户"}
                   </span>
+                  <RowPrint merchant={r.merchant_name} categoryId={r.category_id} />
                 </span>
                 <span className="pt-1">
                   <MoneyCell
@@ -449,6 +421,11 @@ export function PendingReceiptDeck({
                     className="text-2xl font-semibold tracking-tight text-foreground"
                   />
                 </span>
+              </span>
+
+              <span className="ys-pending-illustration" aria-hidden="true">
+                <span className="ys-sketch ys-sketch-printer" />
+                <span className="ys-pending-barcode" />
               </span>
 
               <span className="relative z-1 flex flex-col gap-1 border-t border-dashed border-border pt-2 text-2xs text-muted-foreground">

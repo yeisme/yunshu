@@ -1,12 +1,12 @@
 import { useId, useMemo, useState } from "react";
-import { Layers } from "lucide-react";
+import { Layers } from "@/lib/ink-icons";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import {
   UNCATEGORIZED_ID,
   type CategoryAnalyticsSuite,
   type CategoryMonthPoint,
 } from "@/lib/derive/category-analytics";
-import { money, moneyCompact } from "@/lib/format";
+import { currencyScale, currencyUnit, money, moneyCompact } from "@/lib/format";
 import { resolveCategoryColorIndex, resolveCategoryTokens } from "@/lib/category-palette";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
@@ -55,6 +55,8 @@ export function CategoryMonthlyTrendChart({
   onSelectMonth?: (month: CategoryMonthPoint) => void;
   onSelectCategory?: (categoryId: string) => void;
 }) {
+  const scale = currencyScale(suite.currency);
+  const unit = currencyUnit(suite.currency);
   const t = useAccessibleChartTheme();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
@@ -149,7 +151,7 @@ export function CategoryMonthlyTrendChart({
 
   const chartData = useMemo(() => {
     const topSet = new Set(topCategoryIds);
-    const maxTotalYuan = Math.max(100, ...months.map((m) => (m.totalMinor != null ? m.totalMinor / 100 : 0)));
+    const maxTotalYuan = Math.max(100, ...months.map((m) => (m.totalMinor != null ? m.totalMinor / scale : 0)));
     const yScale = computeNiceScale(0, maxTotalYuan, { tickCount: 5, includeZero: true });
     const gapHeight = mode === "share" ? 95 : yScale.domain[1] * 0.92;
 
@@ -176,25 +178,25 @@ export function CategoryMonthlyTrendChart({
       const denom = m.totalMinor && m.totalMinor > 0 ? m.totalMinor : 0;
       for (const s of seriesKeys) {
         const rawMinor = s.key === OTHER_BUCKET_KEY ? otherMinor : (m.byCategory[s.key] ?? 0);
-        rec[s.key] = mode === "share" ? (denom > 0 ? Math.round((rawMinor / denom) * 1000) / 10 : 0) : rawMinor / 100;
+        rec[s.key] = mode === "share" ? (denom > 0 ? Math.round((rawMinor / denom) * 1000) / 10 : 0) : rawMinor / scale;
       }
       // 折线对比支持全部活跃分类（不限于 Top 5）
       for (const cid of comparePoolIds) {
-        if (rec[cid] === undefined) rec[cid] = (m.byCategory[cid] ?? 0) / 100;
+        if (rec[cid] === undefined) rec[cid] = (m.byCategory[cid] ?? 0) / scale;
       }
       return rec;
     });
 
     return { rows, yScale };
-  }, [months, topCategoryIds, comparePoolIds, seriesKeys, mode]);
+  }, [months, topCategoryIds, comparePoolIds, seriesKeys, mode, scale]);
 
   const primaryCompareId = compareIds[0] ?? null;
   const primaryCompareAvgYuan = useMemo(() => {
     if (mode !== "compare" || !primaryCompareId) return null;
-    const vals = months.filter((m) => m.covered).map((m) => (m.byCategory[primaryCompareId] ?? 0) / 100);
+    const vals = months.filter((m) => m.covered).map((m) => (m.byCategory[primaryCompareId] ?? 0) / scale);
     if (vals.length === 0) return null;
     return vals.reduce((s, v) => s + v, 0) / vals.length;
-  }, [mode, primaryCompareId, months]);
+  }, [mode, primaryCompareId, months, scale]);
 
   const compareYScale = useMemo(() => {
     if (mode !== "compare") return chartData.yScale;
@@ -202,12 +204,12 @@ export function CategoryMonthlyTrendChart({
     for (const m of months) {
       if (!m.covered) continue;
       for (const cid of compareIds) {
-        const v = (m.byCategory[cid] ?? 0) / 100;
+        const v = (m.byCategory[cid] ?? 0) / scale;
         if (v > peak) peak = v;
       }
     }
     return computeNiceScale(0, peak, { tickCount: 5, includeZero: true });
-  }, [mode, months, compareIds, chartData.yScale]);
+  }, [mode, months, compareIds, chartData.yScale, scale]);
 
   const drill = useChartDrilldown<CategoryMonthPoint>(months.length, {
     legacySelect: onSelectMonth ? (raw) => onSelectMonth(raw) : undefined,
@@ -220,7 +222,7 @@ export function CategoryMonthlyTrendChart({
         time: m.month,
         value: m.covered ? money(m.totalMinor, suite.currency) : "—",
         rawValue: m.totalMinor,
-        unit: "元",
+        unit,
         source: "Ledger.Entries · 按月已确认",
         status: m.covered ? "observed" : "gap",
         statusLabel: m.covered ? `${m.entryCount} 笔已确认` : "缺口（来源未覆盖）",
@@ -268,7 +270,7 @@ export function CategoryMonthlyTrendChart({
     cid === UNCATEGORIZED_ID ? t.warningSafe : (t.categories[resolveCategoryColorIndex(cid)] ?? t.accentSafe),
   );
   const coveredAvgMinor = coveredMonthAvgMinor != null && coveredMonthAvgMinor > 0 ? coveredMonthAvgMinor : null;
-  const stackedAvgYuan = coveredAvgMinor != null ? coveredAvgMinor / 100 : null;
+  const stackedAvgYuan = coveredAvgMinor != null ? coveredAvgMinor / scale : null;
   const activateMonth = (idx: number) => {
     if (isMobile) {
       if (touchedIdx === idx) {
@@ -332,19 +334,19 @@ export function CategoryMonthlyTrendChart({
         </div>
       )}
       <ChartUnitBar
-        unit={mode === "share" ? "占比 %" : "元"}
+        unit={mode === "share" ? "占比 %" : unit}
         right={
           <div className="flex flex-wrap items-center gap-3">
             {mode === "stacked" && coveredAvgMinor != null && (
               <span className="num inline-flex items-center gap-1.5 text-[var(--series-reference)]">
                 <i className="inline-block w-3 border-t border-dashed border-[var(--series-reference)]" aria-hidden="true" />
-                覆盖月均 {moneyCompact(coveredAvgMinor)}
+                覆盖月均 {moneyCompact(coveredAvgMinor, suite.currency)}
               </span>
             )}
             {mode === "compare" && primaryCompareAvgYuan != null && primaryCompareId && (
               <span className="num inline-flex items-center gap-1.5 text-[var(--series-reference)]">
                 <i className="inline-block w-3 border-t border-dashed border-[var(--series-reference)]" aria-hidden="true" />
-                {compareNames[primaryCompareId]} 月均 {moneyCompact(Math.round(primaryCompareAvgYuan * 100))}
+                {compareNames[primaryCompareId]} 月均 {moneyCompact(Math.round(primaryCompareAvgYuan * scale), suite.currency)}
               </span>
             )}
             {hasGapMonth && (
@@ -457,7 +459,7 @@ export function CategoryMonthlyTrendChart({
                       fontSize={11}
                       className="num"
                     >
-                      {formatChartMoneyAxis(Math.round(tv * 100))}
+                      {formatChartMoneyAxis(Math.round(tv * scale), suite.currency)}
                     </text>
                   </g>
                 );
@@ -586,7 +588,7 @@ export function CategoryMonthlyTrendChart({
                       <ChartTooltipRow
                         key={cid}
                         label={compareNames[cid]}
-                        value={money(Math.round(Number(hoveredRow[cid] ?? 0) * 100), suite.currency)}
+                        value={money(Math.round(Number(hoveredRow[cid] ?? 0) * scale), suite.currency)}
                         color={compareColors[i % compareColors.length]}
                         categoryId={cid}
                         dimmed={activeHoveredCompareId != null && activeHoveredCompareId !== cid}
@@ -664,7 +666,7 @@ export function CategoryMonthlyTrendChart({
                       fontSize={11}
                       className="num"
                     >
-                      {mode === "share" ? `${tv}%` : formatChartMoneyAxis(Math.round(tv * 100))}
+                      {mode === "share" ? `${tv}%` : formatChartMoneyAxis(Math.round(tv * scale), suite.currency)}
                     </text>
                   </g>
                 );
@@ -786,7 +788,7 @@ export function CategoryMonthlyTrendChart({
                         <ChartTooltipRow
                           key={s.key}
                           label={s.label}
-                          value={mode === "share" ? `${val.toFixed(1)}%` : money(Math.round(val * 100), suite.currency)}
+                          value={mode === "share" ? `${val.toFixed(1)}%` : money(Math.round(val * scale), suite.currency)}
                           color={s.color}
                           categoryId={s.key === OTHER_BUCKET_KEY ? null : s.key}
                           icon={s.key === OTHER_BUCKET_KEY ? Layers : undefined}

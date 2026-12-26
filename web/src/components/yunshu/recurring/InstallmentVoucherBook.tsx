@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { CalendarClock, Scissors } from "lucide-react";
+import { CalendarClock, Scissors } from "@/lib/ink-icons";
 import type { LoanScheduleResult, LoanScheduleRow } from "@/mygo";
 import { ObjectSurface } from "@/components/yunshu/objects";
 import { money } from "@/lib/format";

@@ -1,3 +1,4 @@
+import { PlotDefinitions } from "@/components/yunshu/charts/PaperPlot";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -9,6 +10,9 @@ import { logger } from "@/lib/logger";
 import App from "./App";
 import "@/styles/fonts.css";
 import "./style.css";
+import "./styles/ledger-day.css";
+import "./styles/stationery.css";
+import "./styles/calendars.css";
 
 // 全局未捕获异常与 Promise 拒绝监听：脱敏记录至客户端环形日志并上报诊断面板。
 window.addEventListener("error", (event) => {
@@ -72,6 +76,7 @@ createRoot(document.getElementById("root")!).render(
       <ThemeProvider>
         <TooltipProvider delayDuration={200}>
           <WorkspaceProvider>
+            <PlotDefinitions />
             <App />
           </WorkspaceProvider>
         </TooltipProvider>

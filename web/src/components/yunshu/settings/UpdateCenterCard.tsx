@@ -1,17 +1,10 @@
 import { useEffect, useState } from "react";
-import {
-  ArrowUpCircle,
-  ChevronDown,
-  Download,
-  RefreshCw,
-  RotateCcw,
-  ShieldCheck,
-} from "lucide-react";
+import { ChevronDown, Download, RefreshCw, RotateCcw } from "@/lib/ink-icons";
+import { ArrowUpCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Notice } from "@/components/yunshu/kit";
-import { SpatialCard } from "@/components/yunshu/spatial";
 import type { UpdateStatusSnapshot } from "@/mygo";
 import {
   formatCheckedTime,
@@ -94,39 +87,16 @@ export function UpdateCenterCard({ adapter, initialStatus, className }: UpdateCe
   };
 
   return (
-    <SpatialCard
-      padding="default"
-      data-testid="update-center-card"
-      className={cn("flex flex-col gap-4", className)}
-    >
-      <div id="settings-updates" className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-base font-semibold text-foreground">应用更新与版本</h2>
-            <span
-              data-testid="update-engine-version"
-              className="num inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 font-mono text-2xs font-semibold text-primary"
-            >
-              v{status.engine_version}
-            </span>
-            <span
-              data-testid="update-web-mode-badge"
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-medium",
-                status.web_ota_active
-                  ? "border-positive/30 bg-positive-bg text-positive"
-                  : "border-border-hairline bg-muted/45 text-muted-foreground",
-              )}
-            >
-              <ShieldCheck className="size-3 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-              {status.web_ota_active ? `界面热更新 ${status.web_version}` : "内置界面"}
-            </span>
-          </div>
-          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-            签名验真后再安装；原生引擎升级前自动备份本地账本，纯界面修复可免重装生效。
+    <section id="settings-updates" data-testid="update-center-card" className={cn("settings-updates", className)}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h3>应用更新</h3>
+          <p className="num mt-1 text-sm text-muted-foreground">
+            <span data-testid="update-engine-version">云枢 v{status.engine_version}</span>
+            {status.web_ota_active && <span> · 界面热更新 {status.web_version}</span>}
+            {status.last_checked_at && <span> · 上次检查 {formatCheckedTime(status.last_checked_at)}</span>}
           </p>
         </div>
-
         <div className="flex flex-wrap items-center gap-2">
           {status.web_ota_active && (
             <Button
@@ -183,7 +153,7 @@ export function UpdateCenterCard({ adapter, initialStatus, className }: UpdateCe
           <Button
             type="button"
             size="sm"
-            variant={hasEngineUpdate || hasCompatibleWebUpdate || hasAndroidUpdate ? "outline" : "default"}
+            variant="outline"
             disabled={busy}
             data-testid="update-check-btn"
             onClick={() => void checkForUpdates()}
@@ -191,26 +161,6 @@ export function UpdateCenterCard({ adapter, initialStatus, className }: UpdateCe
             <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             {busyAction === "check" || status.checking ? "检查中…" : "检查更新"}
           </Button>
-        </div>
-      </div>
-
-      {/* 3 格版本与更新通道摘要（扁平发丝分隔，零嵌套 Card） */}
-      <div className="grid grid-cols-1 divide-y divide-border-hairline rounded-xl border border-border-hairline bg-muted/20 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-        <div className="px-3.5 py-2.5">
-          <p className="text-2xs text-muted-foreground">引擎与契约</p>
-          <p className="num mt-0.5 truncate font-mono text-xs font-medium text-foreground">
-            v{status.engine_version} · {status.rpc_contract_hash.slice(0, 8)}
-          </p>
-        </div>
-        <div className="px-3.5 py-2.5">
-          <p className="text-2xs text-muted-foreground">更新线路</p>
-          <p className="mt-0.5 truncate text-xs font-medium text-foreground">{status.active_source}</p>
-        </div>
-        <div className="px-3.5 py-2.5">
-          <p className="text-2xs text-muted-foreground">上次检查</p>
-          <p className="num mt-0.5 truncate text-xs font-medium text-foreground">
-            {formatCheckedTime(status.last_checked_at)}
-          </p>
         </div>
       </div>
 
@@ -282,113 +232,127 @@ export function UpdateCenterCard({ adapter, initialStatus, className }: UpdateCe
           testId="update-feedback-notice"
           title={feedback.text}
           role={feedback.tone === "negative" ? "alert" : "status"}
+          dismissible
         />
       )}
 
-      {/* 通道与热更新偏好 */}
-      <div className="flex flex-col gap-3 border-t border-border-hairline pt-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-foreground">更新通道</p>
-            <p className="text-2xs text-muted-foreground">尝鲜版可提前体验新界面与同步改进，正式版更稳妥</p>
+      <details className="settings-version-details">
+        <summary>版本与更新设置<ChevronDown size={17} aria-hidden /></summary>
+        <dl className="settings-environment">
+          <div>
+            <dt>本地引擎</dt>
+            <dd className="num">v{status.engine_version} · {status.rpc_contract_hash.slice(0, 8)}</dd>
           </div>
-          <div
-            role="radiogroup"
-            aria-label="选择更新通道"
-            className="inline-flex rounded-lg border border-border-hairline bg-muted/40 p-0.5"
-          >
-            {(
-              [
-                { id: "stable", label: "稳定版" },
-                { id: "beta", label: "尝鲜版" },
-              ] as const
-            ).map((opt) => {
-              const selected = status.channel === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  disabled={!isNative || busy}
-                  data-testid={`update-channel-${opt.id}`}
-                  onClick={() => handleChannelChange(opt.id)}
-                  className={cn(
-                    "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-                    FOCUS_RING,
-                    selected
-                      ? "bg-card text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
+          <div>
+            <dt>界面版本</dt>
+            <dd data-testid="update-web-mode-badge">{status.web_ota_active ? status.web_version : "内置界面"}</dd>
           </div>
-        </div>
-
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-foreground">优先检查兼容的界面热更新</p>
-            <p className="text-2xs text-muted-foreground">
-              仅更新交互与视觉层，不改动 SQLite 结构，启动异常自动回退内置版本
-            </p>
-          </div>
-          <Switch
-            checked={status.auto_apply_web}
-            disabled={!isNative || busy}
-            data-testid="update-auto-web-switch"
-            aria-label="优先检查兼容的界面热更新"
-            onCheckedChange={handleAutoWebChange}
-          />
-        </div>
-
-        <div className="flex flex-col gap-2">
-          <button
-            type="button"
-            aria-expanded={mirrorOpen}
-            data-testid="update-mirror-toggle"
-            onClick={() => setMirrorOpen((v) => !v)}
-            className={cn(
-              "inline-flex w-fit cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground",
-              FOCUS_RING,
-            )}
-          >
-            <span>高级：自定义更新镜像源（可选）</span>
-            <ChevronDown
-              className={cn("size-3.5 transition-transform duration-150", mirrorOpen && "rotate-180")}
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-          </button>
-
-          {mirrorOpen && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                type="url"
-                value={mirrorDraft}
-                disabled={!isNative || busy}
-                placeholder="https://mirror.example.com/yunshu-releases"
-                aria-label="自定义更新镜像源地址"
-                data-testid="update-mirror-input"
-                onChange={(e) => setMirrorDraft(e.target.value)}
-                className="h-8 min-w-[220px] flex-1 font-mono text-xs"
-              />
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={!isNative || busy}
-                data-testid="update-mirror-save-btn"
-                onClick={handleSaveMirror}
-              >
-                保存镜像
-              </Button>
+          <div><dt>更新来源</dt><dd>{status.active_source}</dd></div>
+        </dl>
+        <div className="flex flex-col gap-4 pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-foreground">更新通道</p>
+              <p className="text-2xs text-muted-foreground">尝鲜版可提前体验新功能。</p>
             </div>
-          )}
+            <div
+              role="radiogroup"
+              aria-label="选择更新通道"
+              className="inline-flex rounded-lg border border-border-hairline bg-muted/40 p-0.5"
+            >
+              {(
+                [
+                  { id: "stable", label: "稳定版" },
+                  { id: "beta", label: "尝鲜版" },
+                ] as const
+              ).map((opt) => {
+                const selected = status.channel === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={!isNative || busy}
+                    data-testid={`update-channel-${opt.id}`}
+                    onClick={() => handleChannelChange(opt.id)}
+                    className={cn(
+                      "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+                      FOCUS_RING,
+                      selected
+                        ? "bg-card text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-foreground">优先检查兼容的界面热更新</p>
+              <p className="text-2xs text-muted-foreground">
+                仅更新界面，启动异常时自动恢复内置版本。
+              </p>
+            </div>
+            <Switch
+              checked={status.auto_apply_web}
+              disabled={!isNative || busy}
+              data-testid="update-auto-web-switch"
+              aria-label="优先检查兼容的界面热更新"
+              onCheckedChange={handleAutoWebChange}
+            />
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              aria-expanded={mirrorOpen}
+              data-testid="update-mirror-toggle"
+              onClick={() => setMirrorOpen((v) => !v)}
+              className={cn(
+                "inline-flex w-fit cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground",
+                FOCUS_RING,
+              )}
+            >
+              <span>自定义更新地址</span>
+              <ChevronDown
+                className={cn("size-3.5 transition-transform duration-150", mirrorOpen && "rotate-180")}
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            </button>
+
+            {mirrorOpen && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  type="url"
+                  value={mirrorDraft}
+                  disabled={!isNative || busy}
+                  placeholder="https://mirror.example.com/yunshu-releases"
+                  aria-label="自定义更新镜像源地址"
+                  data-testid="update-mirror-input"
+                  onChange={(e) => setMirrorDraft(e.target.value)}
+                  className="h-8 min-w-[220px] flex-1 font-mono text-xs"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={!isNative || busy}
+                  data-testid="update-mirror-save-btn"
+                  onClick={handleSaveMirror}
+                >
+                  保存镜像
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-    </SpatialCard>
+      </details>
+    </section>
   );
 }

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Calculator, CalendarClock, Repeat, Target } from "lucide-react";
+import { CalendarClock, Repeat, Target } from "@/lib/ink-icons";
+import { Calculator } from "lucide-react";
 import type { LoanScheduleRequest } from "@/mygo";
 import { BalanceSheet, type Liability, type LoanScheduleResult } from "@/mygo";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -534,8 +535,8 @@ export default function RecurringHubPage() {
 
   const subnavItems = useMemo<readonly TopbarSubnavItem[]>(
     () => [
-      { id: "subs", label: "订阅与周期账", icon: Repeat, testId: "recurring-segment-subs" },
-      { id: "loans", label: "账单与分期计划", icon: CalendarClock, testId: "recurring-segment-loans" },
+      { id: "subs", label: "订阅", icon: Repeat, testId: "recurring-segment-subs" },
+      { id: "loans", label: "账单分期", icon: CalendarClock, testId: "recurring-segment-loans" },
       { id: "goals", label: "储蓄目标", icon: Target, testId: "recurring-segment-goals" },
     ],
     [],
@@ -573,8 +574,8 @@ export default function RecurringHubPage() {
             value={tab}
             onChange={handleTab}
             options={[
-              { value: "subs", label: "订阅与周期账", icon: Repeat },
-              { value: "loans", label: "账单与分期计划", icon: CalendarClock },
+              { value: "subs", label: "订阅", icon: Repeat },
+              { value: "loans", label: "账单分期", icon: CalendarClock },
               { value: "goals", label: "储蓄目标", icon: Target },
             ]}
           />

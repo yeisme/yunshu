@@ -1,11 +1,46 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Landmark, PieChart, ShieldCheck, TrendingUp } from "lucide-react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Landmark, PieChart, ShieldCheck, TrendingUp } from "@/lib/ink-icons";
 import type { CoordinateResult, EnvelopeCoordinateResult } from "@/mygo";
 import { buildLoanScheduleRequest } from "./RecurringHub";
+import { CadenceBreakdown, cadenceShares } from "./Subs";
 import { resolveCoordinateEnvelopeState } from "./Goals";
 import { resolveHoldingIconMeta } from "./Investments";
+
+describe("monthly cadence distribution", () => {
+  const buckets = [
+    { id: "monthly", label: "月付", color: "var(--chart-1)", monthlyMinor: 49900, count: 7 },
+    { id: "quarterly", label: "季付", color: "var(--chart-2)", monthlyMinor: 11600, count: 1 },
+    { id: "yearly", label: "年付", color: "var(--chart-3)", monthlyMinor: 1150, count: 1 },
+  ] as const;
+
+  test("allocates exactly 100 points while retaining unrounded widths and matching accessible labels", () => {
+    const shares = cadenceShares(buckets);
+    expect(shares.map((item) => item.percent)).toEqual([80, 18, 2]);
+    expect(shares.map((item) => item.width)).toEqual(buckets.map((item) => item.monthlyMinor / 62650 * 100));
+    const html = renderToStaticMarkup(
+      <CadenceBreakdown buckets={buckets} selected="quarterly" onSelect={() => {}} />,
+    );
+    expect(html.match(/>\d+%<\/span>/g)).toEqual([">80%</span>", ">18%</span>", ">2%</span>"]);
+    expect(html.includes('aria-label="按季付筛选下方订阅清单，1 项，¥116.00/月，占比 18%" aria-pressed="true"')).toBe(true);
+    expect(html.includes(`width="${11600 / 62650 * 100}"`)).toBe(true);
+    expect(html.includes("19%")).toBe(false);
+  });
+
+  test("uses stable ties, handles both directions of rounding, and skips empty or invalid amounts", () => {
+    const shares = (...values: number[]) => cadenceShares(
+      values.map((monthlyMinor, i) => ({ ...buckets[i]!, monthlyMinor })),
+    ).map((item) => item.percent);
+    expect(shares(1, 1, 1)).toEqual([34, 33, 33]);
+    expect(shares(1, 1, 4)).toEqual([17, 17, 66]);
+    expect(shares(0, 0, 0)).toEqual([]);
+    expect(shares(NaN, 20, -1)).toEqual([100]);
+    expect(shares(1, Number.MAX_SAFE_INTEGER, 1)).toEqual([0, 100, 0]);
+    expect(shares(1, 1, 6)).toEqual([13, 12, 75]);
+  });
+});
 
 describe("v2.2.1 Craft FE Core: Loans guard, Goals empty-state & Investments icons", () => {
   test("buildLoanScheduleRequest omits prepayment_mode and prepayment_month when prepayment_minor is 0", () => {
@@ -103,7 +138,7 @@ describe("v2.2.1 Craft FE Core: Loans guard, Goals empty-state & Investments ico
     }
   });
 
-  test("resolveHoldingIconMeta maps each holding class to a distinct crisp Lucide icon", () => {
+  test("resolveHoldingIconMeta maps each holding class to a distinct ink drawing", () => {
     const deposit = resolveHoldingIconMeta({ asset_class: "fixed_income", name: "定期存款 · 1 年" });
     const shortBond = resolveHoldingIconMeta({ asset_class: "fixed_income", name: "短债基金 · 房" });
     const equity = resolveHoldingIconMeta({ asset_class: "equity", name: "宽基指数基金" });

@@ -1,0 +1,99 @@
+/* A ruled plotting area and an opaque, perforated readout. The original
+ * transparent hit areas, SVG data coordinates and focus outlines stay intact. */
+.ys-paper-tooltip {
+  color: var(--folio-ink);
+  border-radius: 5px 5px 8px 8px;
+  background: var(--folio-paper);
+  border: 1px solid var(--folio-rule-strong);
+  box-shadow: 0 3px 0 -1px var(--folio-paper-alt), 0 4px 0 -1px var(--folio-rule-strong), 0 7px 15px var(--paper-shadow-far);
+  font-variant-numeric: tabular-nums;
+}
+.ys-paper-tooltip > :first-child:not(:last-child) { border-bottom: 1px dashed var(--folio-rule); padding-bottom: 6px; margin-bottom: 6px; }
+.ys-plot-bar { filter: drop-shadow(.7px 1.1px .6px var(--paper-shadow-near)); }
+.ys-plot-bar[data-forecast] > rect:first-child { fill-opacity: .74; }
+.ys-ring-arc { filter: drop-shadow(0 1.6px .5px var(--paper-shadow-far)); }
+.ys-ring-arc[data-raised] { filter: drop-shadow(0 3px 2.5px var(--paper-shadow-far)); }
+.ys-printed-column {
+  border-radius: 3px 3px 1px 1px;
+  background-image: repeating-linear-gradient(133deg, transparent 0 4px, color-mix(in srgb, var(--ledger-canvas) 20%, transparent) 4px 5px);
+  box-shadow: inset 1.5px 1.5px var(--ledger-soft), inset -1.5px -1px var(--paper-shadow-far), 1px 1px 1px var(--paper-shadow-near);
+}
+.ys-peak-tag {
+  background: var(--folio-paper);
+  border: 1px solid var(--folio-rule);
+  border-radius: 3px;
+  padding-inline: 5px;
+  transform: rotate(-3deg);
+  font-family: var(--font-mono);
+  box-shadow: 0 1px 1px var(--paper-shadow-near);
+}
+.ys-peak-tag::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 3px;
+  bottom: -2.5px;
+  height: 4px;
+  border-bottom: 1.4px solid var(--folio-seal);
+  border-radius: 55%;
+  transform: rotate(1deg);
+}
+.ys-plotted-days {
+  background-image: repeating-linear-gradient(90deg, transparent 0 7px, var(--ledger-line) 7px 8px);
+  background-size: 100% 4px;
+  background-position: left bottom;
+  background-repeat: no-repeat;
+}
+.ys-plotted-days [data-bar]:is(:hover, :focus-visible, [data-pressed]) .ys-printed-column {
+  box-shadow: inset 0 0 0 1px var(--ledger-ink), 0 1px 3px var(--paper-shadow-far);
+}
+.ys-pencil-track {
+  display: block;
+  position: relative;
+  height: 11px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--ledger-quiet);
+  box-shadow: inset 0 1px 2px var(--paper-shadow-near);
+}
+.ys-pencil-fill {
+  display: block;
+  height: 100%;
+  background-image: repeating-linear-gradient(120deg, transparent 0 3px, color-mix(in srgb, var(--ledger-canvas) 34%, transparent) 3px 4px);
+  box-shadow: inset 0 1px var(--ledger-soft), inset 0 -1px var(--paper-shadow-near);
+  border-radius: 3px;
+}
+.ys-budget-scale {
+  box-shadow: inset 0 1px 3px var(--paper-shadow-far);
+  border-radius: 3px;
+}
+.ys-budget-scale > div {
+  border-radius: inherit;
+  background-image: repeating-linear-gradient(128deg, transparent 0 4px, var(--ledger-soft) 4px 5px);
+  box-shadow: inset 0 1px var(--ledger-soft);
+}
+.ys-budget-scale::after {
+  position: absolute;
+  content: "";
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(to right, transparent calc(100% - 1.5px), var(--envelope-ink) calc(100% - 1.5px));
+  background-size: 10% 100%;
+  clip-path: inset(0 2px 0 0);
+  opacity: .55;
+}
+.ys-budget-scale [data-testid="budget-pace-marker"] { z-index: 1; }
+.ys-goal-progress-ring { overflow: visible; }
+.ys-goal-progress-ring circle.ys-svg-transition { stroke-linecap: butt; }
+html[data-paper="off"] :is(.ys-printed-column, .ys-pencil-fill, .ys-budget-scale > div) { background-image: none; }
+html[data-paper="off"] [filter="url(#ys-handdrawn-ink)"] { filter: none; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) .ys-reading-rule { transition: transform 110ms ease-out; }
+  html:not([data-motion="reduced"]) .ys-ring-arc { transition: transform 180ms var(--ledger-spring), opacity 145ms ease, stroke-width 155ms ease; }
+  html[data-motion="expressive"] .ys-printed-column { animation: ys-unroll-bar 330ms cubic-bezier(.16,1,.3,1) both; transform-origin: 50% 100%; }
+  html[data-motion="expressive"] .ys-pencil-fill { animation: ys-mark-track 290ms cubic-bezier(.16,1,.3,1) both; transform-origin: 0 50%; }
+}
+@keyframes ys-unroll-bar { from { transform: scaleY(.18); opacity: .48; } to { transform: scaleY(1); opacity: 1; } }
+@keyframes ys-mark-track { from { transform: scaleX(.1); opacity: .65; } to { transform: scaleX(1); opacity: 1; } }
+.ys-certificate-print { font-variant-numeric: tabular-nums; }
+.ys-certificate-print > span:first-of-type { border-bottom-style: dashed; }

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { PenLine, Target } from "lucide-react";
+import { PenLine, Target } from "@/lib/ink-icons";
 import type { Goal } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import {

@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { type CSSProperties, useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { LedgerCalendarView } from "@/components/yunshu/ledger/LedgerCalendarView";
 import { money } from "@/lib/format";
 import { usePrivacy } from "@/lib/privacy";
@@ -8,11 +9,26 @@ import { loanSchedule, type LoanMethod, type LoanMonth, type PrepaymentMode } fr
 const wan = 1_000_000; // one 万元 in cents
 // The sliders cap principal at 500 万元, well within the formatter's safe integer range.
 const amount = (cents: bigint) => money(Number(cents));
+const WEEKDAY_ZH = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
+
+function weekdayOf(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  if (!y || !m || !d) return "";
+  return WEEKDAY_ZH[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? "";
+}
 
 function SpendingCalendar() {
   const [date, setDate] = useState(planningDays[0]!.date);
   const { masked } = usePrivacy();
-  const selected = planningDays.find((day) => day.date === date)!;
+  const selectedIndex = Math.max(
+    0,
+    planningDays.findIndex((day) => day.date === date),
+  );
+  const selected = planningDays[selectedIndex] ?? planningDays[0]!;
+  const stepDay = (delta: number) => {
+    const next = planningDays[selectedIndex + delta];
+    if (next) setDate(next.date);
+  };
   return (
     <section className="planning-calendar" aria-label="本月收支">
       {masked ? (
@@ -25,22 +41,72 @@ function SpendingCalendar() {
           onSelectDate={setDate}
         />
       )}
-      <aside aria-live="polite" data-testid="planning-day-detail">
-        <h2>当日流水</h2>
-        <time className="num" dateTime={date}>
-          {date}
-        </time>
+      <aside className="planning-day-card" aria-live="polite" data-testid="planning-day-detail">
+        <div className="planning-day-head">
+          <div>
+            <h2>当日流水</h2>
+            <time className="num" dateTime={selected.date}>
+              {selected.date} · {weekdayOf(selected.date)}
+            </time>
+          </div>
+          <div className="planning-day-nav" role="group" aria-label="切换日期">
+            <button
+              type="button"
+              aria-label="前一天"
+              disabled={selectedIndex <= 0}
+              onClick={() => stepDay(-1)}
+            >
+              <ChevronLeft aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="后一天"
+              disabled={selectedIndex >= planningDays.length - 1}
+              onClick={() => stepDay(1)}
+            >
+              <ChevronRight aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        <dl className="planning-day-totals">
+          <div>
+            <dt>当日支出</dt>
+            <dd className="num">
+              {masked ? "****" : selected.summary.expense_minor ? money(selected.summary.expense_minor) : "—"}
+            </dd>
+          </div>
+          <div>
+            <dt>当日收入</dt>
+            <dd className="num is-income">
+              {masked ? "****" : selected.summary.income_minor ? money(selected.summary.income_minor) : "—"}
+            </dd>
+          </div>
+        </dl>
+
         {selected.transactions.length === 0 ? (
-          <p>当天没有流水。</p>
+          <div className="planning-day-empty">
+            <p>当天没有流水。</p>
+            <div className="planning-day-jumps">
+              <button type="button" onClick={() => setDate("2026-12-05")}>
+                看 12-05 房租
+              </button>
+              <button type="button" onClick={() => setDate("2026-12-15")}>
+                看 12-15 工资
+              </button>
+            </div>
+          </div>
         ) : (
-          <ul>
+          <ul className="planning-day-list">
             {selected.transactions.map((row) => (
-              <li key={row.merchant}>
+              <li key={row.merchant + row.category}>
                 <span>
-                  {row.merchant}
+                  <strong>{row.merchant}</strong>
                   <small>{row.category}</small>
                 </span>
-                <b className="num">{masked ? "****" : money(row.minor, "CNY", { sign: true })}</b>
+                <b className={row.minor > 0 ? "num is-income" : "num"}>
+                  {masked ? "****" : money(row.minor, "CNY", { sign: true })}
+                </b>
               </li>
             ))}
           </ul>
@@ -65,10 +131,12 @@ function Slider({
   display: string;
   onChange: (value: number) => void;
 }) {
+  const span = Math.max(1, max - min);
+  const pct = Math.max(0, Math.min(100, ((value - min) / span) * 100));
   return (
     <label className="loan-slider">
       <span>{label}</span>
-      <output>{display}</output>
+      <output className="num">{display}</output>
       <input
         type="range"
         aria-label={label}
@@ -76,6 +144,7 @@ function Slider({
         min={min}
         max={max}
         value={value}
+        style={{ "--slider-pct": `${pct.toFixed(1)}%` } as CSSProperties}
         onChange={(event) => onChange(event.currentTarget.valueAsNumber)}
       />
     </label>
@@ -105,11 +174,14 @@ function AmortizationChart({
       )
       .join(" ");
   }
+  const adjustedBalanceLine = points(adjusted, "balance");
+  const adjustedEndX = ((width * adjusted.length) / original.length).toFixed(2);
+  const adjustedBalanceArea = `0,${height} ${adjustedBalanceLine} ${adjustedEndX},${height}`;
   return (
     <figure className="loan-chart">
       <figcaption>
         <strong>还款进度</strong>
-        <span>实线为调整后，虚线为原计划</span>
+        <span>实线为调整后（{adjusted.length} 期），虚线为原计划（{original.length} 期）</span>
       </figcaption>
       <div className="loan-legend">
         <span>剩余本金</span>
@@ -127,6 +199,7 @@ function AmortizationChart({
         {[0, height / 2, height].map((y) => (
           <line key={y} x1="0" x2={width} y1={y} y2={y} stroke="var(--border)" />
         ))}
+        <polygon points={adjustedBalanceArea} fill="var(--primary)" fillOpacity="0.08" />
         {(["balance", "cumulativeInterest"] as const).map((key) => (
           <g key={key} fill="none" stroke={key === "balance" ? "var(--primary)" : "var(--state-positive)"}>
             <polyline
@@ -141,6 +214,7 @@ function AmortizationChart({
       </svg>
       <div className="loan-axis num">
         <span>0</span>
+        <span>原总息 {amount(original.at(-1)!.cumulativeInterest)} → 现 {amount(adjusted.at(-1)!.cumulativeInterest)}</span>
         <span>第 {original.length} 期</span>
       </div>
     </figure>
@@ -236,14 +310,28 @@ function MortgageSimulator() {
           {masked ? (
             <p>提前还款金额　****</p>
           ) : (
-            <Slider
-              label="提前还款金额"
-              min={0}
-              max={maxWan}
-              value={Math.min(prepayWan, maxWan)}
-              display={extra === remaining ? amount(extra) + "（结清）" : prepayWan + " 万元"}
-              onChange={setPrepay}
-            />
+            <>
+              <Slider
+                label="提前还款金额"
+                min={0}
+                max={maxWan}
+                value={Math.min(prepayWan, maxWan)}
+                display={extra === remaining ? amount(extra) + "（结清）" : prepayWan + " 万元"}
+                onChange={setPrepay}
+              />
+              <div className="loan-presets" role="group" aria-label="快捷提前还款金额">
+                {[10, 20, 50].filter((n) => n <= maxWan).map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    aria-pressed={prepayWan === n}
+                    onClick={() => setPrepay(n)}
+                  >
+                    {n} 万
+                  </button>
+                ))}
+              </div>
+            </>
           )}
           <label>
             还款后

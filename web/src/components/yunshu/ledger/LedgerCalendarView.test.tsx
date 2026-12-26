@@ -3,8 +3,23 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { computeHeatLevel, LedgerCalendarView } from "./LedgerCalendarView";
+import { LedgerDayStatement } from "./LedgerDayStatement";
+import { useReviewCalendar } from "./use-review-calendar";
 
 describe("LedgerCalendarView", () => {
+  test("day navigation disables only the unavailable direction at either boundary", () => {
+    const today = "2026-11-30";
+    function Statement({ date }: { date: string }) {
+      const calendar = useReviewCalendar(today, "fixture", false);
+      return <LedgerDayStatement date={date} today={today} calendar={calendar} onDate={() => {}} onCalendar={() => {}} />;
+    }
+    const disabled = (date: string) => [...renderToStaticMarkup(<Statement date={date} />)
+      .matchAll(/<button [^>]*disabled[^>]*aria-label="([^"]+)"/g)].map(match => match[1]);
+    expect(disabled("1900-01-01")).toEqual(["前一天"]);
+    expect(disabled("2026-01-01")).toEqual([]);
+    expect(disabled(today)).toEqual(["后一天"]);
+  });
+
   test("computes 0..4 heat intensity levels accurately without NaN", () => {
     expect(computeHeatLevel(0, 10000)).toBe(0);
     expect(computeHeatLevel(1500, 10000)).toBe(1);
@@ -32,7 +47,7 @@ describe("LedgerCalendarView", () => {
     expect(html.includes('data-testid="ledger-calendar-summary"')).toBe(true);
     expect(html.includes('data-testid="ledger-calendar-grid"')).toBe(true);
     expect(html.includes("待确认 1 笔")).toBe(true);
-    expect(html.includes("零消费冷静日")).toBe(true);
+    expect(html.includes("无支出日")).toBe(true);
     expect(html.includes("29 天")).toBe(true);
     expect(html.includes('data-testid="ledger-cal-day-2026-12-01"')).toBe(true);
     expect(html.includes('data-selected="true"')).toBe(true);

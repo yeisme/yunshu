@@ -436,6 +436,16 @@ const allButtonHeights = new Set();
 const runtimeDrawerWidths = new Set();
 const drawerCheckSlots = new Array(ROUTES.length).fill(null);
 const drawerChecks = [];
+const selectionChecks = [];
+// 有键盘焦点时允许整圈轮廓。选中行不应额外绘制单侧色条或点线。
+const selectionStyle = (selector) => `(() => {
+  const el = document.querySelector(${JSON.stringify(selector)});
+  if (!el) return false;
+  const style = getComputedStyle(el);
+  return style.borderLeft === style.borderRight &&
+    style.boxShadow === "none" &&
+    ["::before", "::after"].every(part => getComputedStyle(el, part).content === "none");
+})()`;
 let totalNestedCards = 0;
 let totalCardWalls = 0;
 let totalSpinners = staticAudit.spinnerHits.length;
@@ -520,7 +530,7 @@ try {
           if (route === "overview") {
             await w.waitFor(`document.querySelector(".today-entry-row")`, 3000, 25);
             const opened = await w.evalVal(`(() => {
-              const row = document.querySelector(".today-entry-row");
+              const row = document.querySelector("#today-queue .today-entry-row") ?? document.querySelector(".today-entry-row");
               if (!row) return false;
               row.setAttribute("data-audit-trigger", "today-row");
               row.focus();
@@ -529,6 +539,10 @@ try {
             })()`);
             if (opened) {
               await waitForOverlayOpen(cmd, '[data-slot="sheet-content"]');
+              selectionChecks.push({
+                label: "总览账目",
+                ok: await w.evalVal(selectionStyle('[data-audit-trigger="today-row"][aria-current="true"]')),
+              });
               const info = await w.evalVal(`(() => {
                 const el = document.querySelector('[data-slot="sheet-content"]');
                 if (!el) return null;
@@ -600,6 +614,10 @@ try {
             })()`);
             if (openedConfirm) {
               await waitForSelector(cmd, '[data-testid^="restore-backup-"]');
+              selectionChecks.push({
+                label: "设置分区",
+                ok: await w.evalVal(selectionStyle('[data-testid="settings-tab-data"][aria-selected="true"]')),
+              });
               const triggered = await w.evalVal(`(() => {
                 const btn = document.querySelector('[data-testid^="restore-backup-"]');
                 if (!btn) return false;
@@ -658,8 +676,25 @@ try {
 const overlaySizeValid = staticAudit.overlaySizes.every((s) => ALLOWED_OVERLAY_SIZES.has(s));
 const runtimeDrawerValid = [...runtimeDrawerWidths].every((w) => ALLOWED_OVERLAY_WIDTHS.has(w));
 const drawerEscOk = drawerChecks.every((d) => d.escCloses && (d.rightEdge === 0 || d.rightEdge === 12));
+const restoreDialog = drawerCheckSlots[ROUTES.findIndex(([route]) => route === "settings")];
 
 const checks = [
+  {
+    name: "restoreFocus",
+    label: "取消恢复后焦点回到原按钮",
+    actual: Number(restoreDialog?.focusReturned === true),
+    limit: "= 1",
+    detail: `outsideBlocked=${restoreDialog?.outsideBlocked} escCloses=${restoreDialog?.escCloses}`,
+    pass: Boolean(restoreDialog?.focusReturned && restoreDialog.outsideBlocked && restoreDialog.escCloses),
+  },
+  {
+    name: "selectionStyles",
+    label: "当前行无侧边装饰",
+    actual: selectionChecks.filter((c) => c.ok).length,
+    limit: "= 2",
+    detail: selectionChecks.map((c) => `${c.label}=${c.ok}`).join(", "),
+    pass: selectionChecks.length === 2 && selectionChecks.every((c) => c.ok),
+  },
   {
     name: "drawerWidths",
     label: "抽屉/浮层宽度种类",

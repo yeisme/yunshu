@@ -1,8 +1,9 @@
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Activity, TrendingUp } from "lucide-react";
+import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
+import { TrendingUp, ReceiptText, Wallet } from "@/lib/ink-icons";
 import type { CashflowMonthlyCenter } from "@/mygo";
-import { SpatialCard } from "@/components/yunshu/spatial";
 import { money, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import "@/styles/statement.css";
 
 const FALLBACK_CATEGORY_LABELS: Record<string, string> = {
   cat_food: "餐饮",
@@ -37,127 +38,44 @@ export function CashflowCenterCard({
   const totalIncome = data.total_income_minor;
   const fixedExp = data.fixed_expense_minor;
   const discExp = data.discretionary_expense_minor;
-  const totalExp =
-    fixedExp != null || discExp != null ? (fixedExp ?? 0) + (discExp ?? 0) : null;
+  const totalExp = fixedExp == null || discExp == null ? null : fixedExp + discExp;
   const netSavings = data.net_savings_minor;
-
-  const maxBar = Math.max(1, totalIncome ?? 0, totalExp ?? 0, Math.abs(netSavings ?? 0));
-  const bars = [
-    { label: "月度总收入", minor: totalIncome, tone: "bg-positive" },
-    { label: "固定 / 订阅支出", minor: fixedExp, tone: "bg-chart-1" },
-    { label: "弹性日常消费", minor: discExp, tone: "bg-chart-3" },
-    {
-      label: netSavings != null && netSavings < 0 ? "本月净超支" : "本月净结余",
-      minor: netSavings != null ? Math.abs(netSavings) : null,
-      tone: netSavings != null && netSavings < 0 ? "bg-negative" : "bg-primary",
-    },
+  const { masked } = usePrivacy();
+  const amount = (n: number | null, sign = false) => n == null ? "—" : masked ? PRIVACY_MASK_TEXT : money(n, cur, { sign });
+  const parts = [
+    { label: "固定与订阅", minor: fixedExp },
+    { label: "日常消费", minor: discExp },
   ];
-
+  const split = !masked && totalExp && totalExp > 0 && fixedExp != null && fixedExp >= 0 && fixedExp <= totalExp
+    ? fixedExp / totalExp : null;
   return (
-    <SpatialCard
-      variant="hero"
-      padding="hero"
-      className={cn("flex flex-col gap-5", className)}
-      data-testid="cashflow-center-card"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <TrendingUp className="size-3.5 text-primary" aria-hidden="true" />
-            {data.month} 月度收支概览
-          </span>
-          <div className="flex flex-wrap items-baseline gap-3">
-            <span className="num text-3xl leading-none font-semibold tracking-tight text-foreground">
-              {netSavings != null ? money(netSavings, cur, { sign: true }) : "—"}
-            </span>
-            {data.savings_rate != null ? (
-              <span
-                className={cn(
-                  "num inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold",
-                  data.savings_rate >= 0
-                    ? "bg-positive-bg text-positive"
-                    : "bg-negative-bg text-negative",
-                )}
-              >
-                {data.savings_rate >= 0 ? (
-                  <ArrowUpRight className="size-3.5" aria-hidden="true" />
-                ) : (
-                  <ArrowDownRight className="size-3.5" aria-hidden="true" />
-                )}
-                结余率 {percent(data.savings_rate, 1)}
-              </span>
-            ) : (
-              <span className="rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">
-                暂无收入基准 · 结余率未知
-              </span>
-            )}
-          </div>
+    <section className={cn("ys-statement", className)} data-testid="cashflow-center-card" aria-label="月度收支概览">
+      <div className="ys-statement-main">
+        <div className="ys-statement-balance">
+          <h2><TrendingUp size={20} aria-hidden />{Number(data.month.slice(0, 4))} 年 {Number(data.month.slice(5))} 月 · 收支结余</h2>
+          <strong className="num">{amount(netSavings, true)}</strong>
+          {!masked && <p>{data.savings_rate == null ? "暂无结余率" : "结余率 " + percent(data.savings_rate, 1)}</p>}
+          <i aria-hidden className="ys-sketch ys-sketch-book" />
         </div>
-
-        <div className="flex flex-wrap gap-4 text-xs">
-          <div>
-            <span className="block text-muted-foreground">总收入</span>
-            <span className="num font-semibold text-positive">
-              {totalIncome != null ? money(totalIncome, cur) : "—"}
-            </span>
-          </div>
-          <div>
-            <span className="block text-muted-foreground">总支出</span>
-            <span className="num font-semibold text-foreground">
-              {totalExp != null ? money(totalExp, cur) : "—"}
-            </span>
-          </div>
+        <dl className="ys-statement-totals">
+          <div><dt><Wallet size={18} aria-hidden />总收入</dt><dd className="num">{amount(totalIncome)}</dd></div>
+          <div><dt><ReceiptText size={18} aria-hidden />总支出</dt><dd className="num">{amount(totalExp)}</dd></div>
+        </dl>
+        <div className="ys-statement-expenses">
+          <dl>{parts.map(({ label, minor }) => <div key={label}><dt>{label}</dt><dd className="num">{amount(minor)}</dd></div>)}</dl>
+          {split != null && <div className="ys-expense-paper" aria-hidden><i style={{ width: split * 100 + "%" }} /></div>}
         </div>
       </div>
-
-      {/* 收支结构进度条（平铺无嵌套卡片） */}
-      <div className="grid gap-x-5 gap-y-3 border-t border-border-hairline pt-3 sm:grid-cols-2 lg:grid-cols-4">
-        {bars.map((b) => {
-          const pct =
-            b.minor != null ? Math.min(100, Math.max(4, Math.round((b.minor / maxBar) * 100))) : 0;
-          return (
-            <div key={b.label} className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="text-muted-foreground">{b.label}</span>
-                <span className="num font-semibold text-foreground">
-                  {b.minor != null ? money(b.minor, cur) : "—"}
-                </span>
-              </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                <div className={cn("h-full rounded-full", b.tone)} style={{ width: `${pct}%` }} />
-              </div>
-            </div>
-          );
+      {!masked && !!data.anomalies?.length && <footer>
+        <span>较近 3 月均值</span>
+        {data.anomalies.slice(0, 3).map(a => {
+          const change = a.average_minor > 0 ? (a.current_minor - a.average_minor) / a.average_minor : null;
+          const name = categoryLabels?.get(a.category_id) ?? FALLBACK_CATEGORY_LABELS[a.category_id] ?? a.category_id;
+          return <span className="num" key={a.category_id}>
+            {name} {amount(a.current_minor)} {change != null && <b>{percent(change, 0, true)}</b>}
+          </span>;
         })}
-      </div>
-
-      {/* 较近 3 月均值偏离 >= 30% 的异常提醒 */}
-      {data.anomalies && data.anomalies.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-border-hairline pt-3 text-xs">
-          <span className="flex items-center gap-1 font-medium text-warning">
-            <AlertTriangle className="size-3.5" aria-hidden="true" />
-            消费偏离提醒
-          </span>
-          {data.anomalies.slice(0, 3).map((a) => {
-            const devRatio =
-              a.average_minor > 0 ? (a.current_minor - a.average_minor) / a.average_minor : null;
-            const catLabel =
-              categoryLabels?.get(a.category_id) ??
-              FALLBACK_CATEGORY_LABELS[a.category_id] ??
-              a.category_id;
-            return (
-              <span
-                key={a.category_id}
-                className="num inline-flex items-center gap-1 rounded-full border border-warning/35 bg-warning-bg px-2.5 py-0.5 text-warning"
-              >
-                <Activity className="size-3" aria-hidden="true" />
-                {catLabel} {money(a.current_minor, cur)}
-                {devRatio != null ? `（较均值 ${percent(devRatio, 0, true)}）` : ""}
-              </span>
-            );
-          })}
-        </div>
-      )}
-    </SpatialCard>
+      </footer>}
+    </section>
   );
 }

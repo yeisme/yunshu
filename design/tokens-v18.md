@@ -8,7 +8,7 @@
 
 本文件是 native Today 与 webview React 视图共用的视觉语义基线。
 业务数据、SQLite 记录和 Go 领域模型只保存稳定语义键。
-渲染端可以选择本地 Lucide、simple-icons 或 native 矢量路径，但不能把渲染库名称写入业务数据。
+渲染端可以选择本地手绘 SVG、Lucide、simple-icons 或 native 矢量路径，但不能把渲染库名称写入业务数据。
 视觉 token 的名字、值、状态文案和降级顺序以本文件为准。
 任何新图标先登记语义键，再登记端侧映射。
 
@@ -58,7 +58,15 @@ Webview 的分隔线是 1px CSS border，native 的分隔线是一个设备像�
 
 ## 5. 图表序列
 
-图表默认使用灰阶序列，只有当前项或警示项使用强调色。
+WebView 账页的主题映射如下。数据层不读取颜色，纸面斜纹、数值和文字共同表达含义。原生视图的基础序列保留在下表。
+
+| WebView | 浅色 | 深色 |
+| --- | --- | --- |
+| `--series-1` / `--series-2` / `--series-3` | #26483c / #546b69 / #73867e | #b8ddcd / #a2c2b8 / #7d9994 |
+| `--series-4` / `--series-5` | #24654f / #91571f | #acedd0 / #f0c28a |
+| `--chart-1` 至 `--chart-5` | #24654f / #355c77 / #91571f / #63557e / #9d4653 | #8bd6b3 / #a0c6e2 / #f0c28a / #c5b6ec / #f5a8ae |
+
+原生基础图表默认使用灰阶序列，只有当前项或警示项使用强调色。
 
 | 序列 | 值 | 用途 |
 | --- | --- | --- |
@@ -113,7 +121,7 @@ Sparkline 无坐标轴，线宽 1.5px，末点直径 3px。
 | surface.* | CSS custom properties in style.css | ui.Theme 表面色 |
 | line.hairline | border: 1px solid | 单物理像素 StrokePath |
 | color.system-blue | #0A84FF / ring token | theme.Accent，固定校准为 #0A84FF |
-| 16px 图标 | 本地 Lucide 或 simple-icons SVG | 本地单色矢量路径 |
+| 16px 图标 | 本地手绘字形、Lucide 或商标 SVG | 本地单色矢量路径 |
 | 20px 图标 | 同一语义键，光学尺寸放大 | 同一语义键，光学尺寸放大 |
 | font.tabular | font-variant-numeric: tabular-nums | native 数字字体等宽选项 |
 | motion.* | CSS transition duration | painter 状态过渡时长 |
@@ -147,9 +155,9 @@ complete 在正常页面可以静默，empty/partial/error 需要显式出现。
 
 ### 10.2 三类图标降级链
 
-品牌图标按 本地 simple-icons SVG → 确定性首字母 → 分类 Lucide → 未分类 Lucide 降级。
+详情与编辑器的品牌图标按 本地 simple-icons SVG → 确定性首字母 → 分类 Lucide → 未分类 Lucide 降级。
 首字母只取已识别品牌登记的 initial，未知商户不从用户输入中拼接任意图形。
-分类图标按 细分类 Lucide → 一级分类 Lucide → uncategorized 降级。
+列表场景按商户关键词、日常分类、一级分类、默认票据匹配。手绘组件沿用 Lucide 的属性与注册表接口，装饰图不参与读屏和交互。
 状态图标按 语义 Lucide → neutral 状态 Lucide + 文案降级，不以 emoji 代替。
 
 ### 10.3 无障碍与安全规则

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { ChevronDown, type LucideIcon } from "lucide-react";
+import { ChevronDown } from "@/lib/ink-icons";
+import { type LucideIcon } from "lucide-react";
 import { formatChineseMagnitudeHint } from "@/components/yunshu/balance/asset-presets";
 import { cn } from "@/lib/utils";
 import { SubNav } from "@/components/yunshu/kit/SubNav";

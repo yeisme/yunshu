@@ -1,3 +1,4 @@
+import { FlipCard } from "../objects/FlipCard";
 import {
   useCallback,
   useEffect,
@@ -5,7 +6,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
 } from "react";
@@ -120,73 +120,8 @@ export function FlipCard3D({
   className,
   "data-testid": testId,
 }: FlipCard3DProps) {
-  const mode = useMotionMode();
-  const onKeyDown = useCallback(
-    (e: KeyboardEvent<HTMLDivElement>) => {
-      if (!onToggle) return;
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        onToggle();
-      }
-    },
-    [onToggle],
-  );
-
-  const rotateExpr = axis === "X" ? `rotateX(${flipped ? 180 : 0}deg)` : `rotateY(${flipped ? 180 : 0}deg)`;
-  const backRotate = axis === "X" ? "rotateX(180deg)" : "rotateY(180deg)";
-
-  if (mode === "reduced") {
-    return (
-      <div
-        data-testid={testId}
-        data-flipped={flipped ? "true" : "false"}
-        role={onToggle ? "button" : undefined}
-        tabIndex={onToggle ? 0 : undefined}
-        onClick={onToggle}
-        onKeyDown={onKeyDown}
-        className={cn("relative", className)}
-      >
-        {flipped ? back : front}
-      </div>
-    );
-  }
-
-  return (
-    <div
-      data-testid={testId}
-      data-flipped={flipped ? "true" : "false"}
-      role={onToggle ? "button" : undefined}
-      tabIndex={onToggle ? 0 : undefined}
-      onClick={onToggle}
-      onKeyDown={onKeyDown}
-      style={{ perspective: "1100px" }}
-      className={cn("relative", onToggle && "cursor-pointer", className)}
-    >
-      <div
-        className="relative h-full w-full transition-transform duration-500"
-        style={{
-          transformStyle: "preserve-3d",
-          transform: rotateExpr,
-          transitionTimingFunction: "var(--m-spring-snap, cubic-bezier(0.22, 1, 0.36, 1))",
-        }}
-      >
-        <div
-          aria-hidden={flipped}
-          className="h-full w-full"
-          style={{ backfaceVisibility: "hidden" }}
-        >
-          {front}
-        </div>
-        <div
-          aria-hidden={!flipped}
-          className="absolute inset-0 h-full w-full"
-          style={{ backfaceVisibility: "hidden", transform: backRotate }}
-        >
-          {back}
-        </div>
-      </div>
-    </div>
-  );
+  return <FlipCard front={front} back={back} flipped={flipped} axis={axis}
+    onToggle={onToggle} className={className} testId={testId} />;
 }
 
 /* ---------------- 3. SharedPillIndicator ---------------- */

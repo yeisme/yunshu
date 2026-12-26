@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Check, Copy } from "@/lib/ink-icons";
 import { Button } from "@/components/ui/button";
-import { FolioFullscreenDialog, type FolioDocumentMeta } from "@/components/yunshu/folio";
-import type { BudgetStatusReport, LedgerTodayPayload } from "@/mygo";
+import { FolioFullscreenDialog, type FolioEdition, type FolioDocumentMeta } from "@/components/yunshu/folio";
+import type { BudgetStatusReport, LedgerTodayPayload, ReviewTotals } from "@/mygo";
 import { spanLabel, type CoverageSummary } from "@/lib/coverage-summary";
 import { mmdd, money, percent } from "@/lib/format";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
@@ -14,6 +14,7 @@ export interface TodayMonthlyFolioInput {
   state: TodayFolioState;
   asOf?: string;
   data: LedgerTodayPayload | null;
+  totals?: ReviewTotals;
   coverageSummary: CoverageSummary;
   budget?: BudgetStatusReport | null;
   staleValuationsCount?: number;
@@ -78,6 +79,7 @@ export function buildTodayMonthlyFolioMarkdown(
     state,
     asOf,
     data,
+    totals,
     coverageSummary,
     budget = null,
     staleValuationsCount = 0,
@@ -100,7 +102,7 @@ export function buildTodayMonthlyFolioMarkdown(
   const currency = data?.mtd.currency || "CNY";
   const readable = state !== "empty" && state !== "error" && data != null;
   const hasGaps = coverageSummary.month.gaps > 0;
-  const confirmedCount = readable ? (data.confirmed_count ?? 0) : 0;
+  const confirmedCount = readable ? (data.mtd.entry_count ?? 0) : 0;
   const mtdMinor = readable ? data.mtd.total_minor : null;
   const mtdText = formatAmount(mtdMinor, currency, masked);
 
@@ -165,7 +167,7 @@ export function buildTodayMonthlyFolioMarkdown(
         ? "尚未入账"
         : mtdMinor == null
           ? "总额暂不合计"
-          : `${confirmedCount} 笔已确认`;
+          : `${confirmedCount} 笔支出及退款`;
 
   const pendingTone = !readable ? "neutral" : pending.waiting ? "warn" : "pos";
 
@@ -198,7 +200,7 @@ export function buildTodayMonthlyFolioMarkdown(
   lines.push("## 本月总览与支出节奏");
   lines.push("");
   lines.push(":::kpi");
-  lines.push(`本月已确认支出 | ${mtdText} | ${mtdDelta} | neutral`);
+  lines.push(`本月净支出 | ${mtdText} | ${mtdDelta} | neutral`);
   lines.push(`来源覆盖进度 | ${coverageValue} | ${coverageDelta} | ${coverageTone}`);
   lines.push(`待核对账目 | ${pending.value} | ${sanitizeCell(pending.note)} | ${pendingTone}`);
   lines.push(":::");
@@ -212,24 +214,32 @@ export function buildTodayMonthlyFolioMarkdown(
     const narrativeParts: string[] = [];
     if (mtdMinor != null) {
       narrativeParts.push(
-        `截至 ${effectiveDate || monthHeading}，账本共入账 ${confirmedCount} 笔已确认记录，合计净支出 ${mtdText}。`,
+        `截至 ${effectiveDate || monthHeading}，本月已确认 ${confirmedCount} 笔支出及退款，合计净支出 ${mtdText}。`,
       );
     } else {
       narrativeParts.push(
-        `截至 ${effectiveDate || monthHeading}，账本共录得 ${confirmedCount} 笔已确认记录；因当前口径限制，本月总额暂不合并。`,
+        `截至 ${effectiveDate || monthHeading}，本月净支出暂不可用。`,
       );
     }
     if (observedDays.length > 0 && observedAvgMinor != null) {
       narrativeParts.push(
-        `已观测 ${observedDays.length} 个业务日，日均已确认支出 ${formatAmount(observedAvgMinor, currency, masked)}。`,
+        `有支出或退款的 ${observedDays.length} 天，日均净支出 ${formatAmount(observedAvgMinor, currency, masked)}。`,
       );
     }
     if (peakDay) {
       narrativeParts.push(
-        `单日最高支出出现在 ${mmdd(peakDay.business_date)}，为 ${formatAmount(peakDay.amount_minor, currency, masked)}（${peakDay.entry_count} 笔）。`,
+        `净支出最高的一天是 ${mmdd(peakDay.business_date)}，共 ${formatAmount(peakDay.amount_minor, currency, masked)}（${peakDay.entry_count} 笔）。`,
       );
     }
     lines.push(narrativeParts.join(""));
+    if (totals && mtdMinor != null) {
+      const amount = (value: number) => formatAmount(value, currency, masked);
+      lines.push("", "### 收支结算单", "", "| 项目 | 金额 |", "| --- | ---: |",
+        `| 收入（${totals.income_count} 笔） | ${amount(totals.income_minor)} |`,
+        `| 支出 | ${amount(totals.expense_minor)} |`,
+        `| 退款 | ${amount(totals.refund_minor)} |`,
+        `| 收支结余 | ${amount(totals.balance_minor)} |`);
+    }
   }
   lines.push("");
 
@@ -269,10 +279,11 @@ export function buildTodayMonthlyFolioMarkdown(
     lines.push("本月暂无已确认的分类支出记录。");
   } else {
     const topCategories = activeCategories.slice(0, 10);
-    lines.push("| 分类 | 已确认金额 | 占比 | 笔数 | 较上月 |");
+    lines.push("| 分类 | 净支出 | 占比 | 笔数 | 较上月同期 |");
     lines.push("| --- | ---: | ---: | ---: | ---: |");
     for (const cat of topCategories) {
-      const shareStr = cat.share != null && Number.isFinite(cat.share) ? percent(cat.share, 1) : "—";
+      const shareStr = cat.share != null && (mtdMinor ?? 0) > 0 && cat.share >= 0 && Number.isFinite(cat.share)
+        ? percent(cat.share, 1) : "—";
       const deltaStr =
         cat.delta_minor != null && Number.isSafeInteger(cat.delta_minor)
           ? formatAmount(cat.delta_minor, currency, masked, { sign: true })
@@ -302,7 +313,7 @@ export function buildTodayMonthlyFolioMarkdown(
       .slice(0, 6);
     lines.push("### 本月重点支出日");
     lines.push("");
-    lines.push("| 业务日 | 当日已确认支出 | 入账笔数 |");
+    lines.push("| 业务日 | 当日净支出 | 入账笔数 |");
     lines.push("| --- | ---: | ---: |");
     for (const pt of topDays) {
       lines.push(
@@ -336,13 +347,17 @@ export function buildTodayMonthlyFolioMarkdown(
   }
 
   const alerts: string[] = [];
+  if (totals?.missing_fx_count) alerts.push(`${totals.missing_fx_count} 笔缺少汇率，未计入合计。`);
+  if (totals && totals.transfer_count + totals.excluded_count > 0) {
+    alerts.push(`另有 ${totals.transfer_count} 笔转账、${totals.excluded_count} 笔不计入。`);
+  }
   if (coverageSummary.currentGaps.length > 0) {
     const spans = coverageSummary.currentGaps.slice(0, 3).map(spanLabel).join("、");
-    alerts.push(`本月存在未覆盖区间（${spans}），合计仅计入已覆盖日期，未作补零或推算。`);
+    alerts.push(`本月来源未完整覆盖（${spans}），合计只包含已确认且可折算的记录。`);
   }
   if (coverageSummary.comparisonGaps.length > 0) {
     const spans = coverageSummary.comparisonGaps.slice(0, 3).map(spanLabel).join("、");
-    alerts.push(`上月同期存在缺口（${spans}），同比节奏仅供参考。`);
+    alerts.push(`上月同期存在缺口（${spans}），环比仅供参考。`);
   }
   if (coverageSummary.lagging.length > 0) {
     const laggingText = coverageSummary.lagging
@@ -376,7 +391,7 @@ export function buildTodayMonthlyFolioMarkdown(
   } else if (state === "complete" && confirmedCount > 0 && !hasGaps && pendingCount === 0) {
     const stampHead = stampArc ? `已确认 · ${stampArc}` : "已确认";
     lines.push(
-      `:::stamp ${stampHead} | 本月来源覆盖完整，${confirmedCount} 笔记录已全部核清`,
+      `:::stamp ${stampHead} | 本月来源覆盖完整，已计入 ${confirmedCount} 笔支出及退款`,
     );
     lines.push(":::");
     lines.push("");
@@ -389,6 +404,9 @@ export function buildTodayMonthlyFolioMarkdown(
 }
 
 export interface TodayMonthlyFolioDialogProps extends Omit<TodayMonthlyFolioInput, "masked"> {
+  edition?: FolioEdition;
+  headingSlot?: ReactNode;
+  actions?: ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** 可选覆盖隐私遮罩状态（单测用；默认读取 usePrivacy()） */
@@ -401,27 +419,32 @@ export interface TodayMonthlyFolioDialogProps extends Omit<TodayMonthlyFolioInpu
  */
 export function TodayMonthlyFolioDialog({
   open,
+  edition,
+  headingSlot,
+  actions,
   onOpenChange,
   state,
   asOf,
   data,
+  totals,
   coverageSummary,
   budget,
   staleValuationsCount,
   masked: maskedProp,
 }: TodayMonthlyFolioDialogProps) {
   const { masked: privacyMasked } = usePrivacy();
-  const masked = maskedProp ?? privacyMasked;
-  const [copied, setCopied] = useState(false);
+  const masked = privacyMasked || !!maskedProp;
+  const [copied, setCopied] = useState<"success" | "error" | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    setCopied(null);
     return () => {
       if (copyTimerRef.current != null) {
         window.clearTimeout(copyTimerRef.current);
       }
     };
-  }, []);
+  }, [asOf, masked]);
 
   const folio = useMemo(
     () =>
@@ -430,46 +453,51 @@ export function TodayMonthlyFolioDialog({
             state,
             asOf,
             data,
+            totals,
             coverageSummary,
             budget,
             staleValuationsCount,
             masked,
           })
         : null,
-    [open, state, asOf, data, coverageSummary, budget, staleValuationsCount, masked],
+    [open, state, asOf, data, totals, coverageSummary, budget, staleValuationsCount, masked],
   );
 
   if (!open || !folio) return null;
 
   const handleCopyMarkdown = async () => {
     try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(folio.markdown);
-        setCopied(true);
-        if (copyTimerRef.current != null) window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
-      }
+      await navigator.clipboard.writeText(folio.markdown);
+      setCopied("success");
     } catch {
-      // 静默忽略剪贴板受限环境
+      setCopied("error");
     }
+    if (copyTimerRef.current != null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopied(null), 1800);
   };
 
   return (
     <FolioFullscreenDialog
+      edition={edition}
+      headingSlot={headingSlot}
       open={open}
       onOpenChange={onOpenChange}
       content={folio.markdown}
       meta={folio.meta}
       testId="today-monthly-folio-dialog"
-      actions={
+      actions={<>
+        {actions}
         <Button
           type="button"
           size="sm"
           variant="outline"
+          aria-label="复制 Markdown"
+          title="复制 Markdown"
+          disabled={!!edition && !data}
           data-testid="today-folio-copy-btn"
           onClick={() => void handleCopyMarkdown()}
         >
-          {copied ? (
+          {copied === "success" ? (
             <>
               <Check className="size-3.5 text-positive" strokeWidth={1.75} aria-hidden="true" />
               <span>已复制</span>
@@ -481,7 +509,8 @@ export function TodayMonthlyFolioDialog({
             </>
           )}
         </Button>
-      }
+        {copied && <span role="status" className="ys-copy-result">{copied === "error" ? "无法复制，请检查剪贴板权限" : "已复制 Markdown"}</span>}
+      </>}
     />
   );
 }

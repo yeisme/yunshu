@@ -1,6 +1,7 @@
+import { PaperBar } from "./PaperPlot";
+import { RowPrint } from "@/components/yunshu/RowPrint";
 import { useId, useState } from "react";
-import { CheckCircle2, Clock } from "lucide-react";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
+import { CheckCircle2, Clock } from "@/lib/ink-icons";
 import type { LedgerDay, MerchantCompare } from "@/lib/derive/ledger";
 import { money, moneyCompact, mmdd } from "@/lib/format";
 import { useIsMobile } from "@/lib/use-mobile";
@@ -648,14 +649,14 @@ export function LedgerDailyChart({
                     )}
 
                     {showConfirmed && confH > 0 && (
-                      <rect
+                      <PaperBar
                         x={Number(barX.toFixed(1))}
                         y={Number(confTop.toFixed(1))}
                         width={Number(barW.toFixed(1))}
                         height={Number(confH.toFixed(1))}
                         rx={barRx}
                         fill={t.series1Safe}
-                        fillOpacity={series.getOpacity("confirmed")}
+                        opacity={series.getOpacity("confirmed")}
                       />
                     )}
 
@@ -894,8 +895,8 @@ export function MerchantCompareBars({
                   aria-label={`${r.merchant}，本期 ${money(r.now_minor)}${r.prev_minor != null ? `，上期 ${money(r.prev_minor)}` : ""}，查看明细`}
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <BrandIcon merchant={r.merchant} categoryId={r.category_id} size="sm" />
                     <span className="truncate text-sm">{r.merchant}</span>
+                    <RowPrint merchant={r.merchant} categoryId={r.category_id} />
                   </span>
                   <span className="num text-right text-sm font-medium whitespace-nowrap">{money(r.now_minor)}</span>
                   <CompareBarPair
@@ -945,8 +946,8 @@ export function MerchantCompareBars({
                   aria-label={`${r.merchant}，本期 ${money(r.now_minor)}${r.prev_minor != null ? `，上期 ${money(r.prev_minor)}` : ""}，查看明细`}
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <BrandIcon merchant={r.merchant} categoryId={r.category_id} size="sm" />
                     <span className="truncate text-sm">{r.merchant}</span>
+                    <RowPrint merchant={r.merchant} categoryId={r.category_id} />
                   </span>
                   <CompareBarPair
                     nowMinor={r.now_minor}

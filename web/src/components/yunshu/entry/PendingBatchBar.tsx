@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Ban, CheckCircle2, Clock, Tag, X } from "lucide-react";
+import { CheckCircle2, Clock, X, Ban, Tag } from "@/lib/ink-icons";
 import type { EntryRow } from "@/mygo";
 import { money } from "@/lib/format";
 import { Button } from "@/components/ui/button";

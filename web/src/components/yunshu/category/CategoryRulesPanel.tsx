@@ -1,14 +1,7 @@
+import { RowPrint } from "@/components/yunshu/RowPrint";
 import { useMemo, useState } from "react";
-import {
-  BookmarkPlus,
-  CheckCircle2,
-  GitBranch,
-  PieChart,
-  Plus,
-  ShieldAlert,
-  Tags,
-  TriangleAlert,
-} from "lucide-react";
+import { CheckCircle2, PieChart, Plus, TriangleAlert, ShieldAlert, Tags } from "@/lib/ink-icons";
+import { BookmarkPlus, GitBranch } from "lucide-react";
 import { Rules, type ClassificationRuleSnapshot, type EntryRow, type WriteResult } from "@/mygo";
 
 import {
@@ -43,7 +36,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Section } from "@/components/yunshu/Section";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
@@ -411,7 +403,7 @@ export function CategoryRulesPanel({
                   <strong className="num font-semibold">
                     {suite.uncategorizedEntries.filter((r) => r.direction === "income").length}
                   </strong>{" "}
-                  笔为收入记录，尚未建立收入分类，新建后即可一键归类。
+                  笔为收入记录，尚未建立收入分类，新建后可直接归类。
                 </span>
                 {onCreateCategoryWithKind && (
                   <Button
@@ -499,8 +491,7 @@ export function CategoryRulesPanel({
                     className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-2 max-md:py-3"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                      <BrandIcon merchant={row.merchant_name} size="sm" decorative />
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-initial">
                         <p className="truncate text-sm font-medium text-foreground">
                           {row.merchant_name ?? "未知商户"}
                         </p>
@@ -513,6 +504,7 @@ export function CategoryRulesPanel({
                           />
                         </div>
                       </div>
+                      <RowPrint merchant={row.merchant_name} />
                     </div>
 
                     {/* 窄屏 contents：金额落在第一行右侧，选择器独占第二行整宽（避免把商户名挤成一个字） */}
@@ -617,7 +609,7 @@ export function CategoryRulesPanel({
         <Section
           title="商户归类规则与冲突核查"
           icon={Tags}
-          description="从已确认账目自动沉淀「商户 → 分类」映射；同一商户归到多类时标出冲突，品牌建议支持一键批量归类或存为永久规则"
+          description="按已确认账目汇总「商户 → 分类」映射，同商户归入多类时标出冲突，可批量归类或存为规则"
           contentClassName="flex flex-col gap-4"
         >
           {conflicts.length > 0 && (
@@ -649,7 +641,6 @@ export function CategoryRulesPanel({
                   return (
                     <li key={s.merchant} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
                       <div className="flex min-w-0 items-center gap-2.5 max-md:basis-full">
-                        <BrandIcon merchant={s.merchant} categoryId={s.category_id} size="sm" decorative />
                         <div className="min-w-0">
                           <p className="truncate text-sm text-foreground">
                             <span className="font-medium">{s.merchant}</span>{" "}
@@ -659,6 +650,7 @@ export function CategoryRulesPanel({
                             命中 {s.count} 笔 · 合计 {money(s.amount_minor)}
                           </p>
                         </div>
+                        <RowPrint merchant={s.merchant} categoryId={s.category_id} />
                       </div>
                       <div className="flex shrink-0 flex-wrap items-center gap-2 max-md:w-full">
                         {alreadySaved ? (
@@ -690,7 +682,7 @@ export function CategoryRulesPanel({
                           disabled={busyMerchant != null}
                           onClick={() => void handleApplySuggestion(s.merchant, s.category_id, s.category_name)}
                         >
-                          {busyMerchant === s.merchant ? "正在应用…" : "一键应用"}
+                          {busyMerchant === s.merchant ? "应用中…" : "应用规则"}
                         </Button>
                       </div>
                     </li>
@@ -702,7 +694,7 @@ export function CategoryRulesPanel({
 
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>已沉淀商户映射规则 · 共 {rules.length} 条</span>
+              <span>商户映射规则 · 共 {rules.length} 条</span>
               <span>按命中笔数降序</span>
             </div>
             {rules.length === 0 ? (
@@ -720,8 +712,8 @@ export function CategoryRulesPanel({
                     className="flex items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2 text-xs last:border-b-0 sm:odd:border-r"
                   >
                     <span className="flex min-w-0 items-center gap-2">
-                      <BrandIcon merchant={r.matcher_value} categoryId={r.category_id} size="sm" decorative />
                       <span className="truncate font-medium text-foreground">{r.matcher_value}</span>
+                      <RowPrint merchant={r.matcher_value} categoryId={r.category_id} />
                       <span className="text-muted-foreground">→</span>
                       <button
                         type="button"

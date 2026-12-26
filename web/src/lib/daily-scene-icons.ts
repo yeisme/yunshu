@@ -1,20 +1,10 @@
 import {
-  Baby,
   BookOpen,
-  CircleParking,
   Coffee,
-  Droplets,
-  Dumbbell,
-  Flame,
-  Fuel,
   Gift,
   Home,
   Landmark,
-  Package,
-  PawPrint,
   Plane,
-  Scissors,
-  Shirt,
   ShoppingBasket,
   Smartphone,
   Stethoscope,
@@ -22,11 +12,21 @@ import {
   TrainFront,
   Utensils,
   Wallet,
+  Baby,
+  CircleParking,
+  Droplets,
+  Dumbbell,
+  Flame,
+  Fuel,
+  Package,
+  PawPrint,
+  Scissors,
+  Shirt,
   Wifi,
   Wrench,
   Zap,
-  type LucideIcon,
-} from "lucide-react";
+} from "@/lib/ink-icons";
+import { type LucideIcon } from "lucide-react";
 
 export type DailySceneTone = "amber" | "sky" | "emerald" | "rose" | "violet" | "slate" | "teal";
 

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { CalendarClock, Check, Copy, Eye, EyeOff, Lock, Plus, Smartphone, Sparkles, Wallet } from "lucide-react";
+import { CalendarClock, Check, Eye, EyeOff, Plus, Smartphone, Wallet, Copy, Lock } from "@/lib/ink-icons";
+import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { SpatialCard } from "@/components/yunshu/spatial";

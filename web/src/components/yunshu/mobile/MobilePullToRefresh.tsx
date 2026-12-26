@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, Check, RefreshCw } from "lucide-react";
+import { Check, RefreshCw } from "@/lib/ink-icons";
+import { ArrowDown } from "lucide-react";
 import { useWorkspace } from "@/lib/go";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";

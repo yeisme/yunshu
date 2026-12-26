@@ -1,16 +1,6 @@
 import { useId, useMemo, useRef, useState } from "react";
-import {
-  Ban,
-  Check,
-  ChevronDown,
-  Download,
-  Globe,
-  Grid2x2,
-  ImageUp,
-  Info,
-  SlidersHorizontal,
-  type LucideIcon,
-} from "lucide-react";
+import { Check, ChevronDown, Download, Info, SlidersHorizontal, Ban, Globe } from "@/lib/ink-icons";
+import { Grid2x2, ImageUp, type LucideIcon } from "lucide-react";
 import {
   cacheIconURLToVault,
   uploadIconAttachment,

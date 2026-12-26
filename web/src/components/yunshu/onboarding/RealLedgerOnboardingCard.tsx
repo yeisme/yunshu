@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Database, FileUp, KeyRound, PenLine } from "lucide-react";
+import { KeyRound, PenLine, Database, FileUp } from "@/lib/ink-icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 

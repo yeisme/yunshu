@@ -1,15 +1,18 @@
+import { StationeryPrint } from "../StationeryPrint";
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  ArrowRightLeft,
+  ChevronDown,
+  ChevronUp,
   CreditCard,
   Landmark,
   Plus,
-  RotateCw,
-  Scale,
   ShieldCheck,
   TriangleAlert,
   Wallet,
-} from "lucide-react";
+  ArrowRightLeft,
+  RotateCw,
+  Scale,
+} from "@/lib/ink-icons";
 import type { AssetValuation, EntityAppearance, Liability } from "@/mygo";
 import { normalizeCardStyle, useEnamelSurface } from "@/lib/appearance-service";
 import type { WalletCard, WalletForeignValue } from "@/lib/derive/wallet";
@@ -237,8 +240,9 @@ function WalletEnamelDeckFace({
       material="enamel"
       {...enamel}
       data-testid={center ? "wallet-deck-card-front" : undefined}
-      className="ys-enamel ys-sheen flex size-full flex-col justify-between p-4 text-left"
+      className="ys-enamel ys-wallet-print flex size-full flex-col justify-between p-4 text-left"
     >
+      <StationeryPrint className="ys-wallet-bridge" subject="bridge" />
       <span className="relative z-2 flex size-full flex-col justify-between gap-2">
         {/* 顶行：银行徽标 + 名称 + 币种 */}
         <span className="flex min-w-0 items-center gap-2">
@@ -264,8 +268,8 @@ function WalletEnamelDeckFace({
             <WalletAmount minor={item.balanceMinor} currency={item.currency} />
           </span>
 
-          {util && (
-            <span className="flex flex-col gap-1" data-testid={center ? "wallet-deck-credit-meter" : undefined}>
+          {util && !masked && (
+            <span className="flex flex-col gap-1" data-usage="" data-testid={center ? "wallet-deck-credit-meter" : undefined}>
               <span className="h-1.5 w-full overflow-hidden rounded-full bg-background/20">
                 <span
                   className={cn(
@@ -277,7 +281,7 @@ function WalletEnamelDeckFace({
               </span>
               <span className="ys-enamel-muted num flex items-center justify-between gap-2 text-2xs">
                 <span>已用 {percent(util.ratio, 0)}</span>
-                <span>额度 {masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(util.limitMinor, item.currency)}</span>
+                <span>额度 {formatCurrencyAmount(util.limitMinor, item.currency)}</span>
               </span>
             </span>
           )}
@@ -330,20 +334,20 @@ function WalletEnamelDeckFace({
           <ShieldCheck className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
           <span className="truncate">{item.name}</span>
         </span>
-        <span className="shrink-0 text-2xs text-muted-foreground">对账口径</span>
+        <span className="shrink-0 text-2xs text-muted-foreground">对账明细</span>
       </span>
 
       <span className="grid gap-1 text-2xs">
         <span className="flex items-baseline justify-between gap-2">
-          <span className="shrink-0 text-muted-foreground">余额口径</span>
+          <span className="shrink-0 text-muted-foreground">余额来源</span>
           <span className="min-w-0 truncate font-medium text-foreground">
             {item.anchorSource
               ? `锚点校准（${item.anchorSource}）`
               : item.balanceMode === "computed"
-                ? "实时流水驱动"
+                ? "按流水计算"
                 : item.assets.length > 0
                   ? `关联 ${item.assets.length} 项估值资产`
-                  : "未关联资产 · 不知道 ≠ 0"}
+                  : "未关联资产，暂无余额"}
           </span>
         </span>
 
@@ -395,7 +399,7 @@ function WalletEnamelDeckFace({
             ? "部分外币缺汇率快照"
             : item.stale
               ? "存在过期估值，建议盘点"
-              : "口径完整 · 随时可对账"}
+              : "可以对账"}
         </span>
         <span className="num shrink-0 font-mono">{item.currency}</span>
       </span>
@@ -421,6 +425,10 @@ export interface WalletCardDeckProps {
   onReconcile?: (account: SpatialAccountBalanceItem) => void;
   onViewAsset?: (asset: AssetValuation) => void;
   onAddAccount?: () => void;
+  onOpenTransfer?: () => void;
+  collapsible?: boolean;
+  storageKey?: string;
+  defaultCollapsed?: boolean;
   emptyPresets?: ReactNode;
   emptyActions?: ReactNode;
   initialFlipped?: boolean;
@@ -428,9 +436,21 @@ export interface WalletCardDeckProps {
   testId?: string;
 }
 
+function readCollapsedPref(storageKey: string, fallback: boolean): boolean {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (raw === "1") return true;
+    if (raw === "0") return false;
+  } catch {
+    // ignore storage restriction
+  }
+  return fallback;
+}
+
 /**
- * UI-SYSTEM-V4 账户与净值主角器物：「横幅 · 珐琅银行卡包」。
- * - 复用 `ObjectDeck`（`shape="landscape"`）+ `ObjectSurface`（`material="enamel"` + `useEnamelSurface` 指针柔光）+ `FlipCard` 瓷面对账口径层。
+ * 横向账户卡包默认收起，优先使用已存的展开偏好。
+ * - 复用 `ObjectDeck`（`shape="landscape"`）+ `ObjectSurface`（`material="enamel"` + `useEnamelSurface` 卡面套色）+ `FlipCard` 瓷面对账口径层。
  * - 信用卡内置额度使用率刻度与朱砂还款日标；空态呈现横幅幽灵卡包 `GhostDeck`。
  */
 export function WalletCardDeck({
@@ -441,6 +461,10 @@ export function WalletCardDeck({
   onReconcile,
   onViewAsset,
   onAddAccount,
+  onOpenTransfer,
+  collapsible = true,
+  storageKey = "yunshu:wallet-deck-collapsed",
+  defaultCollapsed = true,
   emptyPresets,
   emptyActions,
   initialFlipped = false,
@@ -449,8 +473,21 @@ export function WalletCardDeck({
 }: WalletCardDeckProps) {
   const [selected, setSelected] = useState(0);
   const [flipped, setFlipped] = useState(initialFlipped);
+  const [collapsed, setCollapsed] = useState<boolean>(() =>
+    collapsible ? readCollapsedPref(storageKey, defaultCollapsed) : false,
+  );
   const clampedSelected = items.length > 0 ? Math.min(selected, items.length - 1) : 0;
   const channel = useMemo(() => createScrubChannel(items.map((_, idx) => idx)), [items]);
+
+  const toggleCollapsed = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      window.localStorage.setItem(storageKey, next ? "1" : "0");
+    } catch {
+      // 存储受限时仍可在本页展开和收起。
+    }
+  };
 
   useEffect(() => {
     if (selected !== clampedSelected) setSelected(clampedSelected);
@@ -471,7 +508,7 @@ export function WalletCardDeck({
         <GhostDeck
           shape="landscape"
           icon={CreditCard}
-          objectLabel="珐琅银行卡"
+          objectLabel="银行卡"
           title="添加第一个账户"
           description="选择账户类型，填入余额。之后的消费与转账会更新账户余额。"
           actions={
@@ -492,129 +529,152 @@ export function WalletCardDeck({
 
   const current = items[clampedSelected] ?? items[0]!;
   const isCredit = current.accountType === "card";
+  const creditCount = items.filter((item) => item.accountType === "card").length;
 
+  const folded = collapsible && collapsed;
+  const Chevron = folded ? ChevronDown : ChevronUp;
   return (
     <section
-      aria-label="珐琅账户卡包"
+      aria-label="账户卡包"
       data-testid={testId}
-      className={cn("flex min-w-0 flex-col gap-3", className)}
+      data-collapsed={folded}
+      className={cn("flex w-full min-w-0 flex-col gap-3", className)}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <div className="flex items-center gap-2">
-          <Wallet className="size-4 text-primary" strokeWidth={1.75} aria-hidden="true" />
-          <h2 className="text-sm font-semibold text-foreground">珐琅账户卡包</h2>
-          <span className="num text-2xs text-muted-foreground">
-            第 {clampedSelected + 1} / {items.length} 张
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline px-1 pb-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Wallet className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+          <h2 className="text-sm font-semibold">账户卡包</h2>
+          <span className="num text-xs text-muted-foreground">
+            {folded ? (
+              <>共 {items.length} 张{creditCount > 0 && <> · 含 {creditCount} 张信用卡</>}</>
+            ) : <>第 {clampedSelected + 1} / {items.length} 张</>}
           </span>
         </div>
-        {onAddAccount && (
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            data-testid="wallet-deck-add-btn"
-            onClick={onAddAccount}
-          >
-            <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            新增账户
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {onAddAccount && (
+            <Button type="button" size="xs" variant="ghost" data-testid="wallet-deck-add-btn" onClick={onAddAccount}>
+              <Plus className="size-3.5" aria-hidden="true" />
+              新增账户
+            </Button>
+          )}
+          {folded && onOpenTransfer && (
+            <Button type="button" size="sm" variant="outline" onClick={onOpenTransfer}>
+              <ArrowRightLeft className="size-3.5" aria-hidden="true" />
+              转账 / 还款
+            </Button>
+          )}
+          {collapsible && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              aria-expanded={!folded}
+              data-testid="wallet-deck-collapse-btn"
+              onClick={toggleCollapsed}
+            >
+              {folded ? "展开卡包" : "收起卡包"}
+              <Chevron className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </Button>
+          )}
+        </div>
       </div>
 
-      <ObjectDeck
-        items={items}
-        getKey={(item) => item.accountId}
-        selected={clampedSelected}
-        channel={channel}
-        onCommit={setSelected}
-        shape="landscape"
-        onOpen={() => setFlipped((prev) => !prev)}
-        centerLabel={(item) => `${item.name}，点按翻转查看对账口径`}
-        testIds={{
-          deck: "wallet-object-deck",
-          center: "wallet-deck-center-card",
-          prev: "wallet-deck-prev-btn",
-          next: "wallet-deck-next-btn",
-        }}
-        navLabels={{ prev: "上一张账户卡", next: "下一张账户卡" }}
-        mobileScrollId="wallet-card-deck"
-        renderFace={(item, { center }) => (
-          <WalletEnamelDeckFace
-            item={item}
-            appearance={appearances.get(item.accountId)}
-            center={center}
-            flipped={flipped}
-          />
-        )}
-      />
+      {!folded && <>
+        <ObjectDeck
+          items={items}
+          getKey={(item) => item.accountId}
+          selected={clampedSelected}
+          channel={channel}
+          onCommit={setSelected}
+          shape="landscape"
+          onOpen={() => setFlipped((prev) => !prev)}
+          centerLabel={(item) => `${item.name}，翻面查看余额明细`}
+          testIds={{
+            deck: "wallet-object-deck",
+            center: "wallet-deck-center-card",
+            prev: "wallet-deck-prev-btn",
+            next: "wallet-deck-next-btn",
+          }}
+          navLabels={{ prev: "上一张账户卡", next: "下一张账户卡" }}
+          mobileScrollId="wallet-card-deck"
+          renderFace={(item, { center }) => (
+            <WalletEnamelDeckFace
+              item={item}
+              appearance={appearances.get(item.accountId)}
+              center={center}
+              flipped={flipped}
+            />
+          )}
+        />
 
-      {/* 紧凑卡包操作条置于 ObjectDeck 下方，保障无嵌套按钮 */}
-      <div className="flex flex-wrap items-center justify-center gap-2 px-1">
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          aria-pressed={flipped}
-          data-testid="wallet-deck-flip-btn"
-          onClick={() => setFlipped((prev) => !prev)}
-          className="max-md:min-h-9"
-        >
-          <RotateCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-          {flipped ? "翻回卡面" : "翻面看对账口径"}
-        </Button>
-
-        {isCredit && onRepayCard ? (
-          <Button
-            type="button"
-            size="xs"
-            data-testid="wallet-deck-repay-btn"
-            onClick={() => onRepayCard(current.liveAccount)}
-            className="max-md:min-h-9"
-          >
-            <ArrowRightLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            一键还款
-          </Button>
-        ) : onTransferFrom ? (
+        {/* 紧凑卡包操作条置于 ObjectDeck 下方，保障无嵌套按钮 */}
+        <div className="flex flex-wrap items-center justify-center gap-2 px-1">
           <Button
             type="button"
             size="xs"
             variant="outline"
-            data-testid="wallet-deck-transfer-btn"
-            onClick={() => onTransferFrom(current.liveAccount)}
+            aria-pressed={flipped}
+            data-testid="wallet-deck-flip-btn"
+            onClick={() => setFlipped((prev) => !prev)}
             className="max-md:min-h-9"
           >
-            <ArrowRightLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            转账
+            <RotateCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            {flipped ? "翻回卡面" : "翻面看余额明细"}
           </Button>
-        ) : null}
 
-        {onReconcile && (
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            data-testid="wallet-deck-reconcile-btn"
-            onClick={() => onReconcile(current.liveAccount)}
-            className="max-md:min-h-9"
-          >
-            <Scale className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            校准余额
-          </Button>
-        )}
+          {isCredit && onRepayCard ? (
+            <Button
+              type="button"
+              size="xs"
+              data-testid="wallet-deck-repay-btn"
+              onClick={() => onRepayCard(current.liveAccount)}
+              className="max-md:min-h-9"
+            >
+              <ArrowRightLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              去还款
+            </Button>
+          ) : onTransferFrom ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              data-testid="wallet-deck-transfer-btn"
+              onClick={() => onTransferFrom(current.liveAccount)}
+              className="max-md:min-h-9"
+            >
+              <ArrowRightLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              转账
+            </Button>
+          ) : null}
 
-        {current.assets[0] && onViewAsset && (
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            data-testid="wallet-deck-view-asset-btn"
-            onClick={() => onViewAsset(current.assets[0]!)}
-            className="max-md:min-h-9"
-          >
-            查看估值
-          </Button>
-        )}
-      </div>
+          {onReconcile && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              data-testid="wallet-deck-reconcile-btn"
+              onClick={() => onReconcile(current.liveAccount)}
+              className="max-md:min-h-9"
+            >
+              <Scale className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              校准余额
+            </Button>
+          )}
+
+          {current.assets[0] && onViewAsset && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              data-testid="wallet-deck-view-asset-btn"
+              onClick={() => onViewAsset(current.assets[0]!)}
+              className="max-md:min-h-9"
+            >
+              查看估值
+            </Button>
+          )}
+        </div>
+      </>}
     </section>
   );
 }

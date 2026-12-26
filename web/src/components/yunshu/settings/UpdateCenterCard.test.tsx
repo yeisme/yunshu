@@ -31,7 +31,9 @@ describe("UpdateCenterCard", () => {
   test("renders default up-to-date V3 surface with zero nested card slots", () => {
     const html = renderToStaticMarkup(<UpdateCenterCard initialStatus={makeSnapshot()} />);
     expect(html.includes('data-testid="update-center-card"')).toBe(true);
-    expect(html.includes("应用更新与版本")).toBe(true);
+    expect(html.includes("应用更新")).toBe(true);
+    expect(html.includes("版本与更新设置")).toBe(true);
+    expect(html.indexOf('data-testid="update-check-btn"') < html.indexOf("<details")).toBe(true);
     expect(html.includes("v1.0.0")).toBe(true);
     expect(html.includes("内置界面")).toBe(true);
     expect(html.includes("云枢中枢加速")).toBe(true);

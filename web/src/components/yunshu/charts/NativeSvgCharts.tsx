@@ -1,3 +1,4 @@
+import { PaperBar, ReadingRule, RingPaper } from "./PaperPlot";
 import {
   useEffect,
   useId,
@@ -303,7 +304,7 @@ export function IsometricBar3D({ x, y, width, height, fill, depth = 5, opacity =
   if (!solid) return <rect x={safeCoord(x)} y={safeCoord(y)} width={safeCoord(width)} height={safeCoord(height)} fill={fill} opacity={opacity} rx={2} />;
   return (
     <g opacity={opacity} filter="url(#ys-handdrawn-ink)">
-      <rect x={safeCoord(x)} y={safeCoord(y + d)} width={safeCoord(width - d)} height={safeCoord(height - d)} fill={fill} />
+      <PaperBar x={safeCoord(x)} y={safeCoord(y + d)} width={safeCoord(width - d)} height={safeCoord(height - d)} fill={fill} rx={0} />
       <path d={`M ${safeCoord(x)} ${safeCoord(y + d)} L ${safeCoord(x + d)} ${safeCoord(y)} L ${safeCoord(x + width)} ${safeCoord(y)} L ${safeCoord(x + width - d)} ${safeCoord(y + d)} Z`} fill={`color-mix(in oklab, ${fill} 78%, var(--card))`} stroke="currentColor" strokeOpacity="0.28" />
       <path d={`M ${safeCoord(x + width - d)} ${safeCoord(y + d)} L ${safeCoord(x + width)} ${safeCoord(y)} L ${safeCoord(x + width)} ${safeCoord(y + height - d)} L ${safeCoord(x + width - d)} ${safeCoord(y + height)} Z`} fill={`color-mix(in oklab, ${fill} 68%, var(--foreground))`} stroke="currentColor" strokeOpacity="0.28" />
     </g>
@@ -634,15 +635,7 @@ export function NativeAreaLineChart({
 
         {/* 悬停参考线与锚点 */}
         {activeIdx != null ? (
-          <line
-            x1={safeCoord(geometry.xAt(activeIdx))}
-            x2={safeCoord(geometry.xAt(activeIdx))}
-            y1={geometry.padTop}
-            y2={geometry.baseY}
-            stroke="var(--muted-foreground)"
-            strokeOpacity={0.45}
-            strokeDasharray="3 3"
-          />
+          <ReadingRule x={safeCoord(geometry.xAt(activeIdx))} top={geometry.padTop} bottom={geometry.baseY} color={color} />
         ) : null}
         {activeSecondary ? (
           <circle
@@ -891,7 +884,7 @@ export function NativeBarChart({
                   fill="var(--muted)"
                   fillOpacity={0.55}
                 />
-                <rect
+                <PaperBar
                   x={labelW}
                   y={safeCoord(y + 6)}
                   width={safeCoord(barW)}
@@ -1625,6 +1618,7 @@ export function NativeDonutChart({
           className="block size-full"
           onMouseLeave={() => setHoverIdx(null)}
         >
+          <RingPaper x={cx} y={cy} radius={radius} thickness={thickness} />
           <circle
             cx={cx}
             cy={cy}
@@ -1653,9 +1647,10 @@ export function NativeDonutChart({
                 strokeWidth={isHovered ? thickness + 2.5 : thickness}
                 strokeDasharray={`${safeCoord(arcLen)} ${safeCoord(circumference)}`}
                 strokeDashoffset={safeCoord(dashOffset)}
-                transform={`rotate(-90 ${cx} ${cy})`}
+                transform={`translate(${isHovered ? 3 * Math.sin((arcLen / 2 - dashOffset) / radius) : 0} ${isHovered ? -3 * Math.cos((arcLen / 2 - dashOffset) / radius) : 0}) rotate(-90 ${cx} ${cy})`}
                 opacity={isDimmed ? 0.45 : 1}
-                className="cursor-pointer transition-[stroke-width,opacity] duration-150"
+                data-raised={isHovered || undefined}
+                className="ys-ring-arc cursor-pointer transition-[stroke-width,opacity] duration-150"
                 onMouseEnter={() => setHoverIdx(idx)}
                 onClick={() => onSegmentClick?.(seg, idx)}
               />

@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { AlertCircle, CheckCircle2, FileText } from "lucide-react";
+import { CheckCircle2, FileText, AlertCircle } from "@/lib/ink-icons";
 import type { CSVDetectionResult, ImportMapping } from "@/mygo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

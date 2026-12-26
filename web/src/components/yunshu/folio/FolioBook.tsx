@@ -7,18 +7,12 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import {
-  BookOpen,
-  ChevronLeft,
-  ChevronRight,
-  Maximize2,
-  ScrollText,
-  Sun,
-  Tablet,
-} from "lucide-react";
+import { BookOpen, ChevronLeft, ChevronRight, Sun } from "@/lib/ink-icons";
+import { Maximize2, ScrollText, Tablet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SubNav, type SubNavOption } from "@/components/yunshu/kit/SubNav";
 import { readMotionMode } from "@/lib/motion/use-motion";
@@ -53,7 +47,32 @@ export type FolioPaperTone = "xuan" | "eink-cool" | "night-ink";
 export type FolioEditorialFont = "serif" | "kai";
 export type FolioCoverTone = "indigo" | "pine" | "hemp";
 
+/** Structured pages can use the same leaf, spine, gestures and reading modes
+ * as Markdown documents without converting interactive rows to Markdown. */
+export interface FolioSheet {
+  id: string;
+  section?: string;
+  chapter: string;
+  body: ReactNode;
+}
+
+export interface FolioNavigation {
+  index: number;
+  labels: string[];
+  medium: FolioMedium;
+  go: (index: number) => void;
+  step: (direction: -1 | 1) => void;
+  testId?: string;
+}
+
+export interface FolioEdition {
+  paginate: (size: { width: number; height: number; medium: FolioMedium }) => FolioSheet[];
+  controls: (navigation: FolioNavigation) => ReactNode;
+  showTools: boolean;
+}
+
 export interface FolioBookProps {
+  edition?: FolioEdition;
   content: string;
   meta?: Partial<FolioDocumentMeta>;
   defaultMedium?: FolioMedium;
@@ -79,6 +98,8 @@ interface EdgeDragState {
   dir: TurnDirection;
   targetSpread: number;
   startX: number;
+  initialProgress: number;
+  reduced: boolean;
   lastX: number;
   lastT: number;
   vel: number;
@@ -353,16 +374,19 @@ function cloneMeasuredBlockNode(
 }
 
 function FolioPageContent({
+  sheet,
   page,
   pageNum,
   totalPages,
   meta,
 }: {
+  sheet?: FolioSheet;
   page: FolioPage | undefined;
   pageNum: number;
   totalPages: number;
   meta: FolioDocumentMeta;
 }) {
+  if (sheet) return <div className="ys-print-sheet" data-sheet={sheet.id}>{sheet.body}</div>;
   if (!page) return null;
   if (page.kind === "title") {
     return <EditorialTitlePage meta={meta} />;
@@ -405,6 +429,7 @@ function FolioPageContent({
  * - 真实离屏累积 DOM 测量自动分页 + ResizeObserver (80ms) + 阅读锚点保位（SSR/jsdom 自动退化为确定性高度估算）
  */
 export function FolioBook({
+  edition,
   content,
   meta,
   defaultMedium,
@@ -456,7 +481,16 @@ export function FolioBook({
   const [tocOpen, setTocOpen] = useState(false);
 
   const userPickedMediumRef = useRef(false);
+  const scrollAnchor = useRef(0);
   const handleSelectMedium = useCallback((next: FolioMedium) => {
+    const scroll = rootRef.current?.querySelector<HTMLElement>(".ys-folio-scroll-sheet");
+    if (scroll && next !== "scroll") {
+      // Capture once on a mode change, without measuring every scroll frame.
+      const line = scroll.scrollTop + scroll.clientHeight / 3;
+      const index = Array.from(scroll.children).findIndex(node =>
+        node instanceof HTMLElement && node.offsetTop + node.offsetHeight > line);
+      scrollAnchor.current = Math.max(0, index);
+    }
     userPickedMediumRef.current = true;
     setMedium(next);
   }, []);
@@ -480,10 +514,16 @@ export function FolioBook({
     signature: string;
   } | null>(null);
 
-  const pages =
+  const [sheetSize, setSheetSize] = useState({ width: 480, height: 560 });
+  const paginate = edition?.paginate;
+  const sheets = useMemo(() => paginate?.({ ...sheetSize, medium }), [paginate, sheetSize, medium]);
+  const printedPages = useMemo(() => sheets?.map((sheet, index): FolioPage => ({
+    index, chapter: sheet.chapter, kind: index === 0 ? "title" : "body", blocks: [],
+  })), [sheets]);
+  const pages = printedPages ?? (
     measuredState && measuredState.docRef === doc
       ? measuredState.pages
-      : fallbackPages;
+      : fallbackPages);
 
   const totalPages = Math.max(1, pages.length);
   const totalSpreads = Math.max(1, Math.ceil(totalPages / 2));
@@ -513,8 +553,12 @@ export function FolioBook({
 
   const dragRef = useRef<EdgeDragState | null>(null);
   const scrubbingRef = useRef(false);
-  const einkSwipeRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const einkSwipeRef = useRef<{ id: number; x: number; y: number; dx: number } | null>(null);
+  const swallowSwipeClick = useRef(false);
   const isAnimatingRef = useRef(false);
+  const queuedSpread = useRef<number | null>(null);
+  const peekFrame = useRef(0);
+  const narrow = typeof window !== "undefined" && window.innerWidth < NARROW_VIEWPORT_PX;
   const turnSessionRef = useRef<TurnSession | null>(turnSession);
   turnSessionRef.current = turnSession;
 
@@ -586,6 +630,7 @@ export function FolioBook({
     const controller = controllerRef.current;
     return () => {
       controller?.cancel();
+      if (peekFrame.current) cancelAnimationFrame(peekFrame.current);
       if (einkFlashTimerRef.current !== null && typeof window !== "undefined") {
         window.clearTimeout(einkFlashTimerRef.current);
       }
@@ -619,26 +664,30 @@ export function FolioBook({
 
   // Cancel any in-flight turn when leaving book mode or switching document
   useEffect(() => {
-    if (medium !== "book" && (turnSessionRef.current || isAnimatingRef.current)) {
+    if (turnSessionRef.current || isAnimatingRef.current) {
+      if (peekFrame.current) cancelAnimationFrame(peekFrame.current);
+      queuedSpread.current = null;
       controllerRef.current?.cancel();
       isAnimatingRef.current = false;
       dragRef.current = null;
       setTurnSession(null);
     }
-  }, [medium, doc]);
+  }, [medium, doc, sheetSize]);
 
   // Responsive viewport auto-switch (< 900px -> eink) unless user explicitly chose a medium
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onResize = () => {
-      if (userPickedMediumRef.current || compact) return;
+      if (compact || (userPickedMediumRef.current && !edition)) return;
       if (window.innerWidth < NARROW_VIEWPORT_PX && mediumRef.current === "book") {
         setMedium("eink");
+      } else if (edition && !userPickedMediumRef.current && window.innerWidth >= NARROW_VIEWPORT_PX && mediumRef.current === "eink") {
+        setMedium("book");
       }
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [compact]);
+  }, [compact, edition]);
 
   // Close Ribbon TOC on outside click
   useEffect(() => {
@@ -672,6 +721,15 @@ export function FolioBook({
     if (typeof window === "undefined") return;
     const activeMedium = mediumRef.current;
     if (activeMedium === "scroll") return;
+    if (paginate) {
+      const area = activeMedium === "book" ? bookSpreadRef.current : einkScreenRef.current;
+      if (area && area.clientHeight > 0) {
+        const width = Math.floor(area.clientWidth / (activeMedium === "book" ? 2 : 1));
+        const height = area.clientHeight;
+        setSheetSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
+      }
+      return;
+    }
 
     const sandbox = measureSandboxRef.current;
     const pool = measurePoolRef.current;
@@ -774,7 +832,7 @@ export function FolioBook({
     }
     setEinkPageIdx((prev) => Math.min(maxPage, prev));
     setSpreadIdx((prev) => Math.min(maxSpread, prev));
-  }, [doc, getCurrentAnchorBlockId]);
+  }, [doc, getCurrentAnchorBlockId, paginate]);
 
   useLayoutEffect(() => {
     runDomMeasurement();
@@ -800,58 +858,84 @@ export function FolioBook({
     };
   }, [runDomMeasurement, medium]);
 
-  // Turn actions for Book Spread
-  const triggerTurn = useCallback(
-    (dir: TurnDirection) => {
-      if (isAnimatingRef.current || dragRef.current) return;
-      const cur = spreadIdxRef.current;
-      const maxSpread = totalSpreadsRef.current - 1;
-      if (dir === "next" && cur >= maxSpread) return;
-      if (dir === "prev" && cur <= 0) return;
-
-      const target = dir === "next" ? cur + 1 : cur - 1;
-      if (readMotionMode() === "reduced") {
-        setTurnSession(null);
-        setSpreadIdx(target);
-        setEinkPageIdx(Math.min(totalPagesRef.current - 1, target * 2));
-        return;
-      }
-
-      isAnimatingRef.current = true;
-      setTurnSession({ dir, fromSpread: cur, targetSpread: target, peeking: false });
-      controllerRef.current?.trigger(dir, target, 480);
-    },
-    [],
-  );
+  // Row counts can change even when the total page count stays the same.
+  // Only a different issue resets reading progress to the cover.
+  const priorEdition = useRef({ sheets, medium, issue: meta?.issue });
+  useLayoutEffect(() => {
+    const old = priorEdition.current;
+    priorEdition.current = { sheets, medium, issue: meta?.issue };
+    if (!old.sheets || !sheets) return;
+    const scroll = rootRef.current?.querySelector<HTMLElement>(".ys-folio-scroll-sheet");
+    if (meta?.issue !== old.issue) {
+      setSpreadIdx(0);
+      setEinkPageIdx(0);
+      scroll?.scrollTo(0, 0);
+      return;
+    }
+    if (old.medium === medium && (sheets === old.sheets || medium === "scroll" ||
+      (sheets.length === old.sheets.length && sheets.every((p, i) => p.id === old.sheets?.[i]?.id)))) return;
+    const index = old.medium === "scroll" ? scrollAnchor.current : old.medium === "eink" ? einkPageIdx : spreadIdx * 2;
+    const sheet = old.sheets[index];
+    if (!sheet) return;
+    let next = sheets.findIndex(item => item.id === sheet.id);
+    if (next < 0 && sheet.section) next = sheets.findIndex(item => item.section === sheet.section);
+    if (next < 0) next = sheets.findIndex(item => item.chapter === sheet.chapter);
+    if (next >= 0) {
+      setSpreadIdx(Math.floor(next / 2));
+      setEinkPageIdx(next);
+      const anchor = scroll?.children[next];
+      if (scroll && anchor instanceof HTMLElement) scroll.scrollTop = anchor.offsetTop;
+    }
+  }, [sheets, medium, spreadIdx, einkPageIdx, meta?.issue]);
 
   const jumpToSpread = useCallback((target: number) => {
-    if (isAnimatingRef.current || dragRef.current) return;
-    const cur = spreadIdxRef.current;
+    if (dragRef.current) return;
     const clamped = Math.max(0, Math.min(totalSpreadsRef.current - 1, target));
+    if (isAnimatingRef.current) {
+      queuedSpread.current = clamped;
+      return;
+    }
+    const cur = spreadIdxRef.current;
     if (clamped === cur) return;
-
+    if (peekFrame.current) cancelAnimationFrame(peekFrame.current);
     if (readMotionMode() === "reduced") {
+      controllerRef.current?.cancel();
       setTurnSession(null);
+      spreadIdxRef.current = clamped;
       setSpreadIdx(clamped);
       setEinkPageIdx(Math.min(totalPagesRef.current - 1, clamped * 2));
       return;
     }
-
     const dir: TurnDirection = clamped > cur ? "next" : "prev";
+    const frame = controllerRef.current?.getFrame();
     isAnimatingRef.current = true;
     setTurnSession({ dir, fromSpread: cur, targetSpread: clamped, peeking: false });
-    controllerRef.current?.trigger(
-      dir,
-      clamped,
-      Math.abs(clamped - cur) === 1 ? 480 : 420,
-    );
+    controllerRef.current?.animate({
+      dir, targetSpread: clamped, commit: true, durationMs: Math.abs(clamped - cur) === 1 ? 420 : 360,
+      fromProgress: frame?.active && frame.dir === dir ? frame.progress : 0,
+    });
   }, []);
+
+  const triggerTurn = useCallback((dir: TurnDirection) => {
+    const origin = queuedSpread.current ?? (isAnimatingRef.current
+      ? turnSessionRef.current?.targetSpread : undefined) ?? spreadIdxRef.current;
+    jumpToSpread(origin + (dir === "next" ? 1 : -1));
+  }, [jumpToSpread]);
+
+  useLayoutEffect(() => {
+    if (turnSession || queuedSpread.current == null) return;
+    const next = queuedSpread.current;
+    queuedSpread.current = null;
+    jumpToSpread(next);
+  }, [turnSession, jumpToSpread]);
 
   // E-Ink page navigation (flash ONLY when readMotionMode() === "expressive")
   const jumpToEinkPage = useCallback((targetPage: number, allowFlash: boolean) => {
     const maxPage = totalPagesRef.current - 1;
     const next = Math.max(0, Math.min(maxPage, targetPage));
     if (next === einkIdxRef.current) return;
+    if (einkScreenRef.current) einkScreenRef.current.dataset.direction = next > einkIdxRef.current ? "next" : "prev";
+    einkIdxRef.current = next;
     setEinkPageIdx(next);
     setSpreadIdx(Math.floor(next / 2));
 
@@ -900,11 +984,19 @@ export function FolioBook({
       targetSpread: target,
       peeking: true,
     });
-    controllerRef.current?.setManual(dir, PEEK_PROGRESS, target);
+    if (peekFrame.current) cancelAnimationFrame(peekFrame.current);
+    const start = performance.now();
+    const lift = (now: number) => {
+      const t = Math.min(1, Math.max(0, (now - start) / 120));
+      controllerRef.current?.setManual(dir, PEEK_PROGRESS * (1 - (1 - t) ** 3), target);
+      peekFrame.current = t < 1 ? requestAnimationFrame(lift) : 0;
+    };
+    peekFrame.current = requestAnimationFrame(lift);
   };
 
   const handleEdgePointerLeave = (dir: TurnDirection) => {
     if (dragRef.current || isAnimatingRef.current) return;
+    if (peekFrame.current) cancelAnimationFrame(peekFrame.current);
     if (turnSessionRef.current?.peeking && turnSessionRef.current.dir === dir) {
       controllerRef.current?.cancel();
       setTurnSession(null);
@@ -921,18 +1013,13 @@ export function FolioBook({
     e.preventDefault();
     const target = dir === "next" ? clampedSpreadIdx + 1 : clampedSpreadIdx - 1;
 
-    if (readMotionMode() === "reduced") {
-      setTurnSession(null);
-      setSpreadIdx(target);
-      setEinkPageIdx(Math.min(totalPages - 1, target * 2));
-      return;
-    }
-
+    if (peekFrame.current) cancelAnimationFrame(peekFrame.current);
+    const reduced = readMotionMode() === "reduced";
     e.currentTarget.setPointerCapture(e.pointerId);
     const spreadWidth =
       bookSpreadRef.current?.getBoundingClientRect().width ?? 820;
 
-    setTurnSession({
+    if (!reduced) setTurnSession({
       dir,
       fromSpread: clampedSpreadIdx,
       targetSpread: target,
@@ -941,14 +1028,14 @@ export function FolioBook({
 
     const initialProgress =
       turnSessionRef.current?.peeking && turnSessionRef.current.dir === dir
-        ? PEEK_PROGRESS
-        : 0.03;
+        ? controllerRef.current?.getFrame().progress ?? 0
+        : 0;
 
     dragRef.current = {
       pointerId: e.pointerId,
       dir,
       targetSpread: target,
-      startX: e.clientX,
+      startX: e.clientX, initialProgress, reduced,
       lastX: e.clientX,
       lastT: performance.now(),
       vel: 0,
@@ -956,7 +1043,7 @@ export function FolioBook({
       span: Math.max(240, spreadWidth * 0.68),
       moved: false,
     };
-    controllerRef.current?.setManual(dir, initialProgress, target);
+    if (!reduced) controllerRef.current?.setManual(dir, initialProgress, target);
   };
 
   const handleEdgePointerMove = (
@@ -977,9 +1064,9 @@ export function FolioBook({
     drag.vel = step / dt;
     drag.lastX = e.clientX;
     drag.lastT = now;
-    drag.progress = Math.max(0, Math.min(1, dx / drag.span));
+    drag.progress = Math.max(0, Math.min(1, drag.initialProgress + dx / drag.span));
 
-    controllerRef.current?.setManual(dir, drag.progress, drag.targetSpread);
+    if (!drag.reduced) controllerRef.current?.setManual(dir, drag.progress, drag.targetSpread);
   };
 
   const finishEdgeDrag = (
@@ -994,6 +1081,11 @@ export function FolioBook({
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
 
+    if (performance.now() - drag.lastT > 90) drag.vel = 0;
+    if (drag.reduced) {
+      if (!cancelled && (!drag.moved || shouldCommitTurn(drag.progress, drag.vel))) jumpToSpread(drag.targetSpread);
+      return;
+    }
     isAnimatingRef.current = true;
     if (cancelled) {
       controllerRef.current?.animate({
@@ -1012,7 +1104,7 @@ export function FolioBook({
         fromProgress: drag.progress,
         commit: true,
         targetSpread: drag.targetSpread,
-        durationMs: 460,
+        durationMs: 420,
       });
       return;
     }
@@ -1086,21 +1178,42 @@ export function FolioBook({
     }
   };
 
-  // Touch horizontal swipe on E-Ink screen
+  // Only the visual sheet follows the finger. Vertical scrolling and pinch
+  // zoom stay native, and a cancelled swipe must never open a day detail.
   const handleEinkPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    swallowSwipeClick.current = false;
     if (e.pointerType !== "touch" || !e.isPrimary) return;
-    einkSwipeRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    einkSwipeRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0 };
   };
 
-  const handleEinkPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+  const handleEinkPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const swipe = einkSwipeRef.current;
+    if (!edition || !swipe || swipe.id !== e.pointerId) return;
+    const dx = e.clientX - swipe.x;
+    if (Math.abs(dx) < 6 || Math.abs(dx) < 1.3 * Math.abs(e.clientY - swipe.y)) return;
+    swipe.dx = dx;
+    if (readMotionMode() === "reduced") return;
+    const sheet = e.currentTarget.querySelector<HTMLElement>(".ys-print-sheet");
+    if (sheet) sheet.style.translate = Math.round(44 * Math.tanh(dx / 165)) + "px 0";
+  };
+
+  const finishEinkSwipe = (e: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
     const swipe = einkSwipeRef.current;
     if (!swipe || swipe.id !== e.pointerId) return;
     einkSwipeRef.current = null;
     const dx = e.clientX - swipe.x;
     const dy = e.clientY - swipe.y;
-    if (Math.abs(dx) >= 48 && Math.abs(dx) > 1.3 * Math.abs(dy)) {
-      stepEink(dx < 0 ? 1 : -1);
+    const horizontal = !cancelled && Math.abs(dx) >= 48 && Math.abs(dx) > 1.3 * Math.abs(dy);
+    const sheet = e.currentTarget.querySelector<HTMLElement>(".ys-print-sheet");
+    swallowSwipeClick.current = horizontal || Math.abs(swipe.dx) > 8;
+    if (sheet && sheet.style.translate) {
+      const from = sheet.style.translate;
+      sheet.style.removeProperty("translate");
+      if (readMotionMode() !== "reduced") {
+        sheet.animate([{ translate: from }, { translate: "0px 0" }], { duration: 230, easing: "cubic-bezier(.16,1,.3,1)" });
+      }
     }
+    if (horizontal) stepEink(dx < 0 ? 1 : -1);
   };
 
   // Keyboard navigation when focused/active inside FolioBook
@@ -1115,9 +1228,9 @@ export function FolioBook({
       return;
     }
 
-    if (isEditableOrInteractiveTarget(e.target)) return;
+    if (e.defaultPrevented || e.metaKey || e.altKey || e.ctrlKey || isEditableOrInteractiveTarget(e.target)) return;
 
-    if (e.key === "ArrowRight") {
+    if (e.key === "ArrowRight" || e.key === "PageDown") {
       if (medium === "book") {
         e.preventDefault();
         triggerTurn("next");
@@ -1125,7 +1238,7 @@ export function FolioBook({
         e.preventDefault();
         stepEink(1);
       }
-    } else if (e.key === "ArrowLeft") {
+    } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
       if (medium === "book") {
         e.preventDefault();
         triggerTurn("prev");
@@ -1179,7 +1292,18 @@ export function FolioBook({
   const rightStackWidth = Math.round(3 + (1 - spreadRatio) * 13);
   const needlePct = spreadRatio * 100;
 
-  const tocEntries = useMemo(() => extractFolioToc(pages), [pages]);
+  const tocEntries = useMemo(() => sheets ? sheets.map(({ id, chapter }, i) => ({
+    id, label: chapter, pageNumber: i + 1, spreadIndex: Math.floor(i / 2),
+  })) : extractFolioToc(pages), [pages, sheets]);
+  const controls = edition && sheets ? edition.controls({
+    medium, testId,
+    index: medium === "book" ? clampedSpreadIdx : clampedEinkIdx,
+    labels: medium === "book"
+      ? Array.from({ length: totalSpreads }, (_, i) => sheets.slice(i * 2, i * 2 + 2).map(p => p.chapter).join(" · "))
+      : sheets.map(p => p.chapter),
+    go: index => medium === "book" ? jumpToSpread(index) : jumpToEinkPage(index, true),
+    step: direction => medium === "book" ? triggerTurn(direction === 1 ? "next" : "prev") : stepEink(direction),
+  }) : null;
 
   const einkPage = pages[clampedEinkIdx];
   const einkWarmthUnit = (einkWarmth / 100).toFixed(2);
@@ -1191,6 +1315,8 @@ export function FolioBook({
       onKeyDown={handleRootKeyDown}
       data-testid={testId ?? "folio-book"}
       data-editorial="true"
+      data-edition={edition ? "print" : undefined}
+      data-tools={edition?.showTools || undefined}
       data-medium={medium}
       data-paper-tone={paperTone}
       data-editorial-font={font}
@@ -1204,6 +1330,7 @@ export function FolioBook({
       {/* Compact Top Control Ribbon */}
       <div
         className="ys-folio-toolbar"
+        hidden={!!edition && !edition.showTools}
         data-testid={testId ? `${testId}-toolbar` : "folio-toolbar"}
       >
         <div className="flex flex-wrap items-center gap-2">
@@ -1213,11 +1340,15 @@ export function FolioBook({
             testId={testId ? `${testId}-medium` : "folio-medium"}
             value={medium}
             onChange={handleSelectMedium}
-            options={MEDIUM_OPTIONS}
+            options={edition && narrow ? MEDIUM_OPTIONS.filter(option => option.value !== "book") : MEDIUM_OPTIONS}
           />
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {edition && medium === "eink" && <label className="ys-folio-eink-warmth-ctrl">
+            暖度 <input type="range" min={0} max={100} value={einkWarmth} aria-label="前光暖度"
+              onChange={event => setEinkWarmth(Number(event.target.value))} />
+          </label>}
           {/* Three paper tones */}
           <div
             role="group"
@@ -1413,6 +1544,7 @@ export function FolioBook({
                       aria-hidden="true"
                     />
                     <FolioPageContent
+                      sheet={sheets?.[displayLeftPageIdx]}
                       page={pages[displayLeftPageIdx]}
                       pageNum={displayLeftPageIdx + 1}
                       totalPages={totalPages}
@@ -1433,6 +1565,7 @@ export function FolioBook({
                       aria-hidden="true"
                     />
                     <FolioPageContent
+                      sheet={sheets?.[displayRightPageIdx]}
                       page={pages[displayRightPageIdx]}
                       pageNum={displayRightPageIdx + 1}
                       totalPages={totalPages}
@@ -1449,6 +1582,7 @@ export function FolioBook({
                       turnSession?.dir === "next" && "dir-next",
                       turnSession?.dir === "prev" && "dir-prev",
                     )}
+                    inert
                     data-half="first"
                     aria-hidden="true"
                   >
@@ -1463,6 +1597,7 @@ export function FolioBook({
                           )}
                         >
                           <FolioPageContent
+                            sheet={sheets?.[leafFrontPageIdx]}
                             page={pages[leafFrontPageIdx]}
                             pageNum={leafFrontPageIdx + 1}
                             totalPages={totalPages}
@@ -1486,6 +1621,7 @@ export function FolioBook({
                           )}
                         >
                           <FolioPageContent
+                            sheet={sheets?.[leafBackPageIdx]}
                             page={pages[leafBackPageIdx]}
                             pageNum={leafBackPageIdx + 1}
                             totalPages={totalPages}
@@ -1517,6 +1653,7 @@ export function FolioBook({
                     onPointerMove={(e) => handleEdgePointerMove("prev", e)}
                     onPointerUp={(e) => finishEdgeDrag("prev", e, false)}
                     onPointerCancel={(e) => finishEdgeDrag("prev", e, true)}
+                    onLostPointerCapture={(e) => finishEdgeDrag("prev", e, true)}
                   >
                     <div className="ys-folio-corner-ear" />
                   </div>
@@ -1537,6 +1674,7 @@ export function FolioBook({
                     onPointerMove={(e) => handleEdgePointerMove("next", e)}
                     onPointerUp={(e) => finishEdgeDrag("next", e, false)}
                     onPointerCancel={(e) => finishEdgeDrag("next", e, true)}
+                    onLostPointerCapture={(e) => finishEdgeDrag("next", e, true)}
                   >
                     <div className="ys-folio-corner-ear" />
                   </div>
@@ -1554,7 +1692,7 @@ export function FolioBook({
           </div>
 
           {/* Bottom Page-Stack Thickness Scrubber */}
-          <div
+          {!edition && <div
             className="ys-folio-scrubber"
             data-testid={testId ? `${testId}-scrubber` : "folio-scrubber"}
           >
@@ -1638,7 +1776,7 @@ export function FolioBook({
             >
               跨页 {clampedSpreadIdx + 1} / {totalSpreads}
             </span>
-          </div>
+          </div>}
         </div>
       )}
 
@@ -1649,7 +1787,7 @@ export function FolioBook({
           data-testid={testId ? `${testId}-eink-arena` : "folio-eink-arena"}
         >
           <div className="ys-folio-eink-device">
-            <div className="ys-folio-eink-bezel-top">
+            {!edition && <div className="ys-folio-eink-bezel-top">
               <span>YUNSHU FOLIO · E-INK</span>
               <span
                 className="num"
@@ -1660,7 +1798,7 @@ export function FolioBook({
                 P.{String(clampedEinkIdx + 1).padStart(2, "0")} /{" "}
                 {String(totalPages).padStart(2, "0")}
               </span>
-            </div>
+            </div>}
 
             <div
               ref={einkScreenRef}
@@ -1670,7 +1808,16 @@ export function FolioBook({
               )}
               style={{ "--eink-warmth": einkWarmthUnit } as CSSProperties}
               onPointerDown={handleEinkPointerDown}
-              onPointerUp={handleEinkPointerUp}
+              onPointerMove={handleEinkPointerMove}
+              onPointerUp={e => finishEinkSwipe(e, false)}
+              onPointerCancel={e => finishEinkSwipe(e, true)}
+              onClickCapture={e => {
+                if (swallowSwipeClick.current && e.detail !== 0) {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  swallowSwipeClick.current = false;
+                }
+              }}
             >
               <div
                 className="ys-folio-eink-warmth"
@@ -1678,7 +1825,7 @@ export function FolioBook({
                 aria-hidden="true"
               />
 
-              <button
+              {!edition && <><button
                 type="button"
                 className="ys-folio-eink-tap is-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label="上一页"
@@ -1691,10 +1838,10 @@ export function FolioBook({
                 aria-label="下一页"
                 disabled={clampedEinkIdx >= totalPages - 1}
                 onClick={() => stepEink(1)}
-              />
-
-              <div className="ys-folio-page relative z-2 flex h-full flex-col">
+              /></>}
+              <div key={sheets?.[clampedEinkIdx]?.id} className="ys-folio-page relative z-2 flex h-full flex-col">
                 <FolioPageContent
+                  sheet={sheets?.[clampedEinkIdx]}
                   page={einkPage}
                   pageNum={clampedEinkIdx + 1}
                   totalPages={totalPages}
@@ -1703,7 +1850,7 @@ export function FolioBook({
               </div>
             </div>
 
-            <div className="ys-folio-eink-controls">
+            {!edition && <div className="ys-folio-eink-controls">
               <div className="flex items-center gap-2">
                 <Button
                   type="button"
@@ -1760,7 +1907,7 @@ export function FolioBook({
                   onChange={(e) => setEinkWarmth(Number(e.target.value))}
                 />
               </label>
-            </div>
+            </div>}
           </div>
         </div>
       )}
@@ -1771,7 +1918,9 @@ export function FolioBook({
           className="ys-folio-scroll-sheet"
           data-testid={testId ? `${testId}-scroll-sheet` : "folio-scroll-sheet"}
         >
-          <div className="ys-folio-scroll-inner">
+          {sheets ? sheets.map(sheet =>
+            <div className="ys-print-sheet" data-sheet={sheet.id} key={sheet.id}>{sheet.body}</div>
+          ) : <div className="ys-folio-scroll-inner">
             <header className="mb-5 border-b border-border pb-4">
               <div className="ys-ed-issue-row">
                 <span className="num">
@@ -1795,12 +1944,13 @@ export function FolioBook({
             </header>
 
             <EditorialBlocks blocks={doc.blocks} />
-          </div>
+          </div>}
         </div>
       )}
+      {controls}
 
       {/* Off-Screen Cumulative DOM Measurement Sandbox (inherits exact editorial font & tokens) */}
-      <div
+      {!edition && <div
         ref={measureSandboxRef}
         className="ys-folio-measure-sandbox"
         data-folio-measure-sandbox="true"
@@ -1822,7 +1972,7 @@ export function FolioBook({
           className="ys-folio-page-flow"
           style={{ overflow: "visible", height: "auto" }}
         />
-      </div>
+      </div>}
     </div>
   );
 }

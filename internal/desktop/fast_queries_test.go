@@ -30,4 +30,8 @@ func TestDesktopFastQueries(t *testing.T) {
 	if err != nil || cal.TotalPendingCount != 1 {
 		t.Fatalf("real CalendarMonth = %+v err=%v", cal, err)
 	}
+	review, err := svc.MonthReview("2026-11")
+	if err != nil || review.Totals.PendingCount != 1 || review.Totals.NetExpenseMinor != 0 || len(review.Days) != 30 {
+		t.Fatalf("MonthReview = %+v err=%v", review.Totals, err)
+	}
 }

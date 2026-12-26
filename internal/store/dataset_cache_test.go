@@ -533,6 +533,10 @@ func TestDatasetCacheFXCutoffAcrossBusinessDays(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	first, err := s.Dataset(asOf)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		at   time.Time
 		want int64
@@ -546,6 +550,12 @@ func TestDatasetCacheFXCutoffAcrossBusinessDays(t *testing.T) {
 		got := d.MonthSpend().TotalMinor
 		if got == nil || *got != tc.want {
 			t.Fatalf("%v: total %v, want %d", tc.at, got, tc.want)
+		}
+		if &first.SeedData().Entries[0] != &d.SeedData().Entries[0] {
+			t.Fatal("a cutoff change reloaded unchanged ledger rows")
+		}
+		if old := first.MonthSpend().TotalMinor; old == nil || *old != 720 || !first.AsOf().Equal(asOf) {
+			t.Fatal("a cutoff change mutated an earlier reader's rates or timestamp")
 		}
 	}
 }

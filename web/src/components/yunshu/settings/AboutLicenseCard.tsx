@@ -1,23 +1,16 @@
-import { useState } from "react";
-import {
-  CheckCircle2,
-  Database,
-  Download,
-  FileCheck2,
-  Scale,
-  ShieldCheck,
-  Type,
-} from "lucide-react";
+import { Download, ShieldCheck, Database, Scale } from "@/lib/ink-icons";
+import { FileCheck2, Type } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog";
-import { SpatialCard } from "@/components/yunshu/spatial";
 import { YunshuMark } from "@/components/yunshu/YunshuMark";
 import { cn } from "@/lib/utils";
 
@@ -42,7 +35,7 @@ export const BUNDLED_FONT_LICENSES: readonly BundledFontLicenseEntry[] = [
     license: "SIL OFL 1.1",
     weights: "400 / 500 / 600 / 700",
     copyright: "Copyright (c) 2016 The Inter Project Authors",
-    note: "西文界面、等宽财务数字（tabular-nums）与货币符号全量离线打包。",
+    note: "用于西文界面、等宽数字和货币符号。",
   },
   {
     id: "jetbrains-mono",
@@ -51,7 +44,7 @@ export const BUNDLED_FONT_LICENSES: readonly BundledFontLicenseEntry[] = [
     license: "SIL OFL 1.1",
     weights: "400 / 500 / 600",
     copyright: "Copyright 2020 The JetBrains Mono Project Authors",
-    note: "代码配置片段、SQLite Schema 与审计编号等宽字体，零外部 CDN。",
+    note: "用于配置、数据库结构和审计编号。",
   },
   {
     id: "noto-sans-sc",
@@ -81,11 +74,11 @@ export const BUNDLED_FONT_LICENSES: readonly BundledFontLicenseEntry[] = [
     license: "SIL OFL 1.1",
     weights: "400 / 600（离线 3,786 常用简体字子集）",
     copyright: "Copyright 2017-2024 Adobe",
-    note: "适合年报与长文复盘阅读的离线中文衬线子集，生僻字优雅回退至系统原生字体。",
+    note: "用于年报和长文，未收录的字由系统字体显示。",
   },
 ];
 
-const SOVEREIGNTY_HIGHLIGHTS = [
+const ABOUT_FACTS = [
   {
     id: "sqlite",
     icon: Database,
@@ -117,21 +110,16 @@ export interface AboutLicenseCardProps {
 function LicenseInventoryBody() {
   return (
     <div className="flex flex-col gap-3" data-testid="about-license-inventory">
-      <div className="flex items-start gap-2.5 rounded-xl border border-positive/30 bg-positive-bg/50 px-3.5 py-2.5 text-xs text-foreground">
-        <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-positive" strokeWidth={1.85} aria-hidden="true" />
-        <p className="leading-5">
-          云枢内置的全部 5 套离线字体均遵循 <strong>SIL Open Font License 1.1 (SIL OFL 1.1)</strong>
-          ，允许随商业软件离线打包、嵌入与对外销售（不单独出售字体文件），且运行时零外部 CDN 请求。完整英文许可证全文随仓库{" "}
-          <code className="rounded bg-card px-1 py-0.5 font-mono text-2xs">THIRD_PARTY_FONT_LICENSES.md</code> 附带。
-        </p>
-      </div>
-
-      <ul className="divide-y divide-border-hairline rounded-xl border border-border-hairline bg-muted/20">
+      <p className="break-words text-sm leading-6 text-muted-foreground">
+        5 套字体均随应用安装，遵循 SIL Open Font License 1.1。许可全文见
+        {" "}<code className="break-all text-xs">THIRD_PARTY_FONT_LICENSES.md</code>。
+      </p>
+      <ul className="divide-y divide-border">
         {BUNDLED_FONT_LICENSES.map((font) => (
           <li
             key={font.id}
             data-testid={`license-font-${font.id}`}
-            className="flex flex-col gap-1 px-3.5 py-3"
+            className="flex min-w-0 flex-col gap-1 py-3"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-baseline gap-1.5">
@@ -141,10 +129,7 @@ function LicenseInventoryBody() {
                 )}
                 <span className="num font-mono text-2xs text-muted-foreground">{font.version}</span>
               </div>
-              <span className="inline-flex items-center gap-1 rounded-full border border-positive/30 bg-positive-bg px-2 py-0.5 text-2xs font-medium text-positive">
-                <ShieldCheck className="size-3 shrink-0" strokeWidth={1.85} aria-hidden="true" />
-                {font.license}
-              </span>
+              <span className="text-xs text-muted-foreground">{font.license}</span>
             </div>
             <p className="text-xs leading-5 text-muted-foreground">{font.note}</p>
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-2xs text-muted-foreground">
@@ -158,52 +143,30 @@ function LicenseInventoryBody() {
   );
 }
 
-/**
- * macOS System Settings 风格「关于云枢与商业开源授权合规」卡片：
- * - 展示版本档案、本机数据主权承诺与可选一键备份触发；
- * - 提供 Radix Dialog（z-[75]）承载 5 套离线 SIL OFL 1.1 商用字体完整合规清单。
- */
 export function AboutLicenseCard({
   version = YUNSHU_COMMERCIAL_VERSION,
   onExportBackup,
   defaultExpandLicenses = false,
   className,
 }: AboutLicenseCardProps) {
-  const [dialogOpen, setDialogOpen] = useState(false);
-
   return (
-    <SpatialCard
-      padding="default"
+    <section
       data-testid="about-license-card"
       className={cn("flex flex-col gap-4", className)}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
-          <div className="grid size-11 shrink-0 place-items-center rounded-2xl border border-border-hairline bg-muted/35">
-            <YunshuMark className="size-6" />
-          </div>
+          <YunshuMark size="md" />
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-semibold text-foreground">关于云枢 Yunshu</h2>
-              <span
-                data-testid="about-version-badge"
-                className="num inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 font-mono text-2xs font-semibold text-primary"
-              >
-                v{version}
-              </span>
-              <span
-                data-testid="about-platform-badge"
-                className="inline-flex items-center rounded-full border border-border-hairline bg-muted/45 px-2 py-0.5 text-2xs font-medium text-muted-foreground"
-              >
-                macOS · Linux · Windows 本地桌面版
-              </span>
-            </div>
-            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-              在本机记录收支、核对账目和管理订阅。
+            <h3 className="flex flex-wrap items-baseline gap-2 text-base font-semibold">
+              关于云枢 Yunshu
+              <span data-testid="about-version-badge" className="num text-sm font-normal text-muted-foreground">v{version}</span>
+            </h3>
+            <p data-testid="about-platform-badge" className="text-xs leading-5 text-muted-foreground">
+              macOS · Linux · Windows 本地桌面版
             </p>
           </div>
         </div>
-
         <div className="flex flex-wrap items-center gap-2">
           {onExportBackup && (
             <Button
@@ -218,27 +181,37 @@ export function AboutLicenseCard({
               导出数据备份
             </Button>
           )}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            data-testid="about-open-licenses-btn"
-            onClick={() => setDialogOpen(true)}
-            className="max-md:h-9"
-          >
-            <FileCheck2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            字体授权清单（5 套）
-          </Button>
+          <Dialog>
+            <DialogTrigger asChild>
+              <Button type="button" size="sm" variant="outline" data-testid="about-open-licenses-btn" className="max-md:h-9">
+                <FileCheck2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                字体授权清单（5 套）
+              </Button>
+            </DialogTrigger>
+            <DialogContent size="lg" className="z-[75] max-h-[85dvh] overflow-y-auto" data-testid="about-licenses-dialog">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+                  <ShieldCheck className="size-4" strokeWidth={1.85} aria-hidden="true" />
+                  字体授权清单
+                </DialogTitle>
+                <DialogDescription>云枢 Yunshu v{version} 随附的字体、作者与许可证。</DialogDescription>
+              </DialogHeader>
+              <LicenseInventoryBody />
+              <DialogFooter>
+                <DialogClose asChild>
+                  <Button type="button" size="sm" variant="outline">关闭</Button>
+                </DialogClose>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
         </div>
       </div>
-
-      {/* 3 格数据主权与商业分发亮点条（扁平发丝分隔，零嵌套 Card） */}
-      <div className="grid grid-cols-1 divide-y divide-border-hairline rounded-xl border border-border-hairline bg-muted/20 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-        {SOVEREIGNTY_HIGHLIGHTS.map((item) => {
+      <div className="grid gap-4 sm:grid-cols-3">
+        {ABOUT_FACTS.map((item) => {
           const Icon = item.icon;
           return (
-            <div key={item.id} className="flex items-start gap-2.5 px-3.5 py-3">
-              <Icon className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+            <div key={item.id} className="flex items-start gap-2.5">
+              <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" strokeWidth={1.8} aria-hidden="true" />
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-foreground">{item.title}</p>
                 <p className="mt-0.5 text-2xs leading-4 text-muted-foreground">{item.detail}</p>
@@ -249,28 +222,6 @@ export function AboutLicenseCard({
       </div>
 
       {defaultExpandLicenses && <LicenseInventoryBody />}
-
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent size="lg" className="z-[75] max-h-[85vh] overflow-y-auto" data-testid="about-licenses-dialog">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-              <ShieldCheck className="size-4 text-positive" strokeWidth={1.85} aria-hidden="true" />
-              商用开源字体授权清单（SIL OFL 1.1）
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              云枢 Yunshu v{version} 随附字体的版本、作者与许可证。
-            </DialogDescription>
-          </DialogHeader>
-
-          <LicenseInventoryBody />
-
-          <DialogFooter>
-            <Button type="button" size="sm" variant="outline" onClick={() => setDialogOpen(false)}>
-              关闭
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </SpatialCard>
+    </section>
   );
 }

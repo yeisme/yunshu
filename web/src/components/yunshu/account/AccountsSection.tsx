@@ -1,5 +1,6 @@
+import { RowPrint } from "@/components/yunshu/RowPrint";
 import { useMemo, useState } from "react";
-import { Ban, CircleCheck, Ellipsis, Landmark, PenLine, Plus } from "lucide-react";
+import { CircleCheck, Landmark, PenLine, Plus, Ban, Ellipsis } from "@/lib/ink-icons";
 import { Ledger, type AccountSnapshot } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { EMPTY_LEDGER_ROWS, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
@@ -13,7 +14,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CardNetworkBadge } from "@/components/yunshu/CardNetworkBadge";
-import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
 import { EmptyState, LoadError, formatUserError } from "@/components/yunshu/EmptyState";
 import { resolveAccountIdFromName } from "@/components/yunshu/entry/entry-service";
 import { AccountAnalyticsCharts } from "@/components/yunshu/charts/AccountAnalyticsCharts";
@@ -81,16 +81,11 @@ export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSection
   };
 
   return (
-    <section id="settings-accounts" className="pt-6" data-testid="settings-accounts-section">
+    <section id="settings-accounts" className="settings-section" data-testid="settings-accounts-section">
       <div className="flex flex-wrap items-start justify-between gap-3 pb-4">
         <div className="flex flex-col gap-0.5">
-          <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
-            <Landmark className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-            账户管理
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            管理记账与订阅扣费账户；停用仅变更状态，历史账目与审计日志完整保留
-          </p>
+          <h3 className="text-base font-semibold">记账账户</h3>
+          <p className="text-[13px] text-muted-foreground">停用账户后，历史账目和审计记录仍会保留。</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -124,58 +119,6 @@ export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSection
         )}
       </div>
 
-      {/* 币种与账户类型结构条 */}
-      {analytics.structure.activeCount > 0 && (
-        <div
-          data-testid="accounts-summary-bar"
-          className="mb-3 flex flex-col gap-2 rounded-lg border border-border bg-muted/20 px-3.5 py-2.5 text-xs"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-muted-foreground">启用构成</span>
-              {analytics.structure.byType.map((b) => (
-                <span key={b.account_type} className="inline-flex items-center gap-1 text-foreground">
-                  <span className={cn("size-2 rounded-full", TYPE_SEGMENT_CLS[b.account_type] ?? "bg-muted-foreground")} aria-hidden="true" />
-                  <span>{accountTypeLabel(b.account_type)}</span>
-                  <span className="num text-muted-foreground">{b.count}</span>
-                </span>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-1">
-              {analytics.structure.byCurrency.map((b) => (
-                <Badge key={b.currency} variant="outline" className="num h-5 px-1.5 font-mono text-2xs font-normal">
-                  {b.currency} · {b.count}
-                </Badge>
-              ))}
-            </div>
-          </div>
-          <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
-            {analytics.structure.byType.map((b) => (
-              <div
-                key={b.account_type}
-                className={cn("h-full", TYPE_SEGMENT_CLS[b.account_type] ?? "bg-muted-foreground")}
-                style={{ width: `${Math.max(4, Number((BigInt(b.shareBps) + 50n) / 100n))}%` }}
-              />
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* 账户消费占比与近 6 个月趋势图表 */}
-      {!(loading && items.length === 0) && !error && (
-        <div className="mb-3">
-          <Button type="button" size="sm" variant="outline" aria-expanded={showAnalytics}
-            onClick={() => setShowAnalytics(open => !open)}>
-            {showAnalytics ? "收起账户分析" : "查看账户分析"}
-            {overview.data && ` · ${overview.data.status_counts.confirmed ?? 0} 笔已确认`}
-          </Button>
-          {showAnalytics && (overview.error || entries.error
-            ? <LoadError error={overview.error ?? entries.error ?? null} onRetry={overview.error ? overview.reload : entries.reload} />
-            : entries.data ? <AccountAnalyticsCharts analytics={analytics} onSelectAccount={onSelectAccount} />
-              : <p role="status" className="text-sm text-muted-foreground">正在读取已确认流水…</p>)}
-        </div>
-      )}
-
       {/* 紧凑状态过滤条 */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label="按账户状态筛选">
@@ -202,8 +145,60 @@ export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSection
             </button>
           ))}
         </div>
-        <span className="num text-xs text-muted-foreground">共 {visible.length} 个账户</span>
+        {!loading && !error && items.length > 0 && (
+          <Button type="button" size="sm" variant="ghost" aria-expanded={showAnalytics}
+            onClick={() => setShowAnalytics(open => !open)}>
+            {showAnalytics ? "收起账户分析" : "账户分析"}
+            {overview.data && ` · ${overview.data.status_counts.confirmed ?? 0} 笔已确认`}
+          </Button>
+        )}
       </div>
+
+      {showAnalytics && (
+        <div className="mb-5">
+          {/* 币种与账户类型结构条 */}
+          {analytics.structure.activeCount > 0 && (
+            <div
+              data-testid="accounts-summary-bar"
+              className="my-4 flex flex-col gap-2 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-muted-foreground">账户类型</span>
+                  {analytics.structure.byType.map((b) => (
+                    <span key={b.account_type} className="inline-flex items-center gap-1 text-foreground">
+                      <span className={cn("size-2 rounded-full", TYPE_SEGMENT_CLS[b.account_type] ?? "bg-muted-foreground")} aria-hidden="true" />
+                      <span>{accountTypeLabel(b.account_type)}</span>
+                      <span className="num text-muted-foreground">{b.count}</span>
+                    </span>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  {analytics.structure.byCurrency.map((b) => (
+                    <Badge key={b.currency} variant="outline" className="num h-5 px-1.5 font-mono text-2xs font-normal">
+                      {b.currency} · {b.count}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+              <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                {analytics.structure.byType.map((b) => (
+                  <div
+                    key={b.account_type}
+                    className={cn("h-full", TYPE_SEGMENT_CLS[b.account_type] ?? "bg-muted-foreground")}
+                    style={{ width: `${Math.max(4, Number((BigInt(b.shareBps) + 50n) / 100n))}%` }}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {overview.error || entries.error
+            ? <LoadError error={overview.error ?? entries.error ?? null} onRetry={overview.error ? overview.reload : entries.reload} />
+            : entries.data ? <AccountAnalyticsCharts analytics={analytics} onSelectAccount={onSelectAccount} />
+              : <p role="status" className="text-sm text-muted-foreground">正在读取已确认流水…</p>}
+        </div>
+      )}
 
       {loading && items.length === 0 ? (
         <div className="flex flex-col gap-2" aria-busy="true">
@@ -229,7 +224,7 @@ export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSection
         />
       ) : (
         <ul
-          className="divide-y divide-border rounded-lg border border-border"
+          className="divide-y divide-border"
           data-testid="accounts-list"
         >
           {visible.map((acct) => {
@@ -240,50 +235,32 @@ export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSection
                 key={acct.account_id}
                 data-testid={`account-row-${acct.account_id}`}
                 className={cn(
-                  "group flex min-h-12 items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-muted/40",
+                  "group flex min-h-16 items-center justify-between gap-3 py-3",
                   isArchived && "opacity-75",
                 )}
               >
-                <div className="flex min-w-0 items-center gap-3">
-                  <EntityAvatar
-                    entityType="account"
-                    entityId={acct.account_id}
-                    fallbackQuery={brandQuery}
-                    fallbackIcon={Landmark}
-                    size="md"
-                    decorative
-                  />
+                <div className="flex min-w-0 flex-1 items-center gap-3">
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className={cn("truncate text-sm font-medium text-foreground", isArchived && "line-through text-muted-foreground")}>
                         {acct.name}
                       </span>
-                      <Badge variant="outline" className="h-5 px-1.5 text-2xs font-normal">
-                        {accountTypeLabel(acct.account_type)}
-                      </Badge>
                       <CardNetworkBadge network={acct.card_network} variant="compact" />
-                      <Badge
-                        variant="outline"
-                        className={cn(
-                          "h-5 px-1.5 text-2xs font-normal",
-                          isArchived
-                            ? "bg-muted text-muted-foreground"
-                            // 窄屏：「启用中」是常态，视觉上收起（读屏仍会读到），只让「已停用」这类例外亮出来；名称与类型标签才不会被挤到换行
-                            : "border-positive/30 bg-positive-bg text-positive max-md:sr-only",
-                        )}
-                      >
-                        {ACCOUNT_STATUS_LABEL[acct.status] ?? acct.status}
-                      </Badge>
+                      <span className="sr-only">{ACCOUNT_STATUS_LABEL[acct.status] ?? acct.status}</span>
                     </div>
-                    <span className="num truncate text-xs text-muted-foreground max-md:overflow-visible max-md:whitespace-normal">
-                      {acct.institution ?? "未填机构"}
+                    <span
+                      className="num text-xs text-muted-foreground"
+                      title={`账户版本 ${acct.revision}`}
+                    >
+                      {accountTypeLabel(acct.account_type)}
+                      {acct.institution && acct.institution !== acct.name ? ` · ${acct.institution}` : ""}
                       {acct.last4 ? ` · •••• ${acct.last4}` : ""}
                       {` · ${acct.currency}`}
                       {acct.opened_on ? ` · 开户 ${acct.opened_on}` : ""}
                       {acct.closed_on ? ` · 停用 ${acct.closed_on}` : ""}
-                      {` · 第 ${acct.revision} 版`}
                     </span>
                   </div>
+                  <RowPrint merchant={brandQuery} icon={Landmark} />
                 </div>
 
                 <div className="flex shrink-0 items-center gap-3">

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Check, ChevronsUpDown, Landmark, Plus } from "lucide-react";
+import { Check, Landmark, Plus } from "@/lib/ink-icons";
+import { ChevronsUpDown } from "lucide-react";
 import { Popover } from "radix-ui";
 import type { AccountSnapshot } from "@/mygo";
 import { Badge } from "@/components/ui/badge";

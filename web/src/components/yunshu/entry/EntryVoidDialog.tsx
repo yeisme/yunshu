@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { AlertCircle, Ban, Clock, RefreshCw } from "lucide-react";
+import { Clock, RefreshCw, AlertCircle, Ban } from "@/lib/ink-icons";
 import type { EntryRow, WriteResult } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { money } from "@/lib/format";

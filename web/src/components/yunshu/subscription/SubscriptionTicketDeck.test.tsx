@@ -72,7 +72,8 @@ test("center is the only interactive ticket card; 3D stage renders up to three p
   expect((html.match(/data-testid="subs-ticket-center"/g) ?? []).length).toBe(1);
   expect(html.includes('data-testid="subs-deck-prev"')).toBe(true);
   expect(html.includes('data-testid="subs-deck-next"')).toBe(true);
-  expect(html.includes('class="ys-ticket-specular"')).toBe(true);
+  expect((html.match(/class="ys-ticket-fibres"/g) ?? []).length).toBe(7);
+  expect(html.includes('class="ys-deck-sheen"')).toBe(true);
   expect(html.includes('aria-label="打开 Merchant 4 详情，12月10日 周四，USD 12.34"')).toBe(true);
   expect(html.includes("已退订仍预计扣费")).toBe(true);
   expect(html.includes("touch-pan-y")).toBe(true);
@@ -82,23 +83,19 @@ test("center is the only interactive ticket card; 3D stage renders up to three p
   expect(ticketAmount(tickets[0]!, true)).toBe("••••");
 });
 
-test("deck cards wear full OKLCH brand surface gradients, 84px frameless transparent monochrome hero icons, 220px 12% watermarks, and zero white-box IconTile", () => {
-  const html = render(1); // Netflix center, iCloud+ / Spotify / ChatGPT / B站 peeking
-  // 零白色 IconTile 框体
+test("ticket print follows the service and retains brand tints without a logo tile", () => {
+  const html = render(1);
+  for (const key of ["netflix", "icloud", "spotify"]) {
+    expect(html.includes('data-brand-card="' + key + '"')).toBe(true);
+  }
+  for (const subject of ["film", "cloud", "radio"]) {
+    expect(html.includes('data-print="' + subject + '"')).toBe(true);
+  }
+  expect(html.includes("ys-ticket-fibres")).toBe(true);
+  expect(html.includes("--ticket-brand-color:oklch(")).toBe(true);
   expect(html.includes("ys-icon-tile")).toBe(false);
-  // 全卡面使用 OKLCH 品牌色（Netflix + 邻居品牌各自独立着色）
-  expect(html.includes('data-brand-card="netflix"')).toBe(true);
-  expect(html.includes('data-brand-card="icloud"')).toBe(true);
-  expect(html.includes('data-brand-card="spotify"')).toBe(true);
-  expect(html.includes("oklch(")).toBe(true);
-  // 84px 无边框透明单色主徽标
-  expect(html.includes('data-slot="brand-hero-icon"')).toBe(true);
-  expect(html.includes('data-icon-size="84"')).toBe(true);
-  expect(html.includes("background:transparent")).toBe(true);
-  // 220px 12% 不透明度角落品牌水印
-  expect(html.includes('data-slot="brand-watermark"')).toBe(true);
-  expect(html.includes('data-icon-size="220"')).toBe(true);
-  expect(html.includes("opacity:0.12")).toBe(true);
+  expect(html.includes('data-slot="brand-hero-icon"')).toBe(false);
+  expect(html.includes('data-slot="brand-watermark"')).toBe(false);
 });
 
 test("hero replaces heavy opaque ambient sky with restrained radial ambient glow and preserves empty-state disclosure", () => {
@@ -122,8 +119,6 @@ test("hero replaces heavy opaque ambient sky with restrained radial ambient glow
             },
           ],
         }}
-        coverage={{ rows: [], unlinkedByCurrency: {}, unlinkedCount: 0 }}
-        coverageStatus="ready"
         onOpen={() => {}}
       />
     </ThemeProvider>,
@@ -163,8 +158,6 @@ test("hero replaces heavy opaque ambient sky with restrained radial ambient glow
             },
           ],
         }}
-        coverage={{ rows: [], unlinkedByCurrency: {}, unlinkedCount: 0 }}
-        coverageStatus="ready"
         onOpen={() => {}}
       />
     </ThemeProvider>,
@@ -262,8 +255,6 @@ test("same-day multi-subscription cluster shows summary pill, interactive switch
         tickets={clusterTickets}
         excludedUnknownCycle={0}
         month={{ month: "2026-11", pending_count: 0, byCurrency: [] }}
-        coverage={{ rows: [], unlinkedByCurrency: {}, unlinkedCount: 0 }}
-        coverageStatus="ready"
         onOpen={() => {}}
       />
     </ThemeProvider>,
@@ -291,8 +282,6 @@ test("same-day multi-subscription cluster shows summary pill, interactive switch
         tickets={[clusterTickets[3]!]}
         excludedUnknownCycle={0}
         month={{ month: "2026-11", pending_count: 0, byCurrency: [] }}
-        coverage={{ rows: [], unlinkedByCurrency: {}, unlinkedCount: 0 }}
-        coverageStatus="ready"
         onOpen={() => {}}
       />
     </ThemeProvider>,
@@ -562,8 +551,6 @@ test("3D subscription pass renders cadence pill, annualized & price-delta stub m
         tickets={[monthlyUnicom, priceUpNetflix, yearlyRacknerd]}
         excludedUnknownCycle={0}
         month={{ month: "2026-11", pending_count: 0, byCurrency: [] }}
-        coverage={{ rows: [], unlinkedByCurrency: {}, unlinkedCount: 0 }}
-        coverageStatus="ready"
         onOpen={() => {}}
       />
     </ThemeProvider>,
@@ -586,7 +573,7 @@ test("3D subscription pass renders cadence pill, annualized & price-delta stub m
 
   // Brand-tinted morphing pagination dot & informative dot tooltips
   expect(heroHtml.includes('data-dot-active="true"')).toBe(true);
-  expect(heroHtml.includes("transition-all duration-300")).toBe(true);
+  expect(heroHtml.includes("transition-[width,background-color] duration-300")).toBe(true);
   expect(heroHtml.includes(`background-color:${unicomTheme.surfaceColor}`)).toBe(true);
   expect(heroHtml.includes('title="中国联通 · 12月1日 周二 · ¥59.00"')).toBe(true);
   expect(heroHtml.includes('title="Netflix · 12月12日 周六 · ¥78.00"')).toBe(true);

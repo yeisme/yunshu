@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { AlertTriangle, Check, Copy, Home, RotateCw } from "lucide-react";
+import { Check, Home, AlertTriangle, Copy, RotateCw } from "@/lib/ink-icons";
 import { Button } from "@/components/ui/button";
 import { logger, redactText } from "@/lib/logger";
 

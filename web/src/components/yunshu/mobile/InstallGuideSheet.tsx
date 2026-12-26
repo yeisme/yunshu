@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Download, PlusSquare, Share, Smartphone } from "lucide-react";
+import { Download, Smartphone } from "@/lib/ink-icons";
+import { PlusSquare, Share } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { isNativeMyGo } from "@/lib/go-rpc";

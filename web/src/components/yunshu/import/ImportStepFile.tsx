@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent, type DragEvent } from "react";
-import { FileUp, Upload } from "lucide-react";
+import { Upload, FileUp } from "@/lib/ink-icons";
 
 import { cn } from "@/lib/utils";
 import { MAX_CSV_BYTES } from "@/lib/import-preview";

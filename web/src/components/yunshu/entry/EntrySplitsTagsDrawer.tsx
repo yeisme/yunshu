@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Hash, Plus, Split, Trash2, Users } from "lucide-react";
+import { Plus, Users, Trash2 } from "@/lib/ink-icons";
+import { Hash, Split } from "lucide-react";
 import { Ledger, Tags, type EntrySplitInput } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -247,7 +248,7 @@ export function EntrySplitsTagsDrawer({
             <div className="flex items-center gap-1.5">
               <Button type="button" size="xs" variant="outline" onClick={splitEqualAA}>
                 <Users className="size-3" aria-hidden="true" />
-                一键均分 2 人 AA
+                均分 2 人 AA
               </Button>
               <Button
                 type="button"

@@ -73,7 +73,7 @@ const samplePayload: LedgerTodayPayload = {
     cleared: true,
     items: [],
   },
-  confirmed_count: 26,
+  confirmed_count: 467,
   daily: [
     {
       business_date: "2026-12-10",
@@ -183,6 +183,8 @@ describe("TodayMonthlyFolioDialog & Song Editorial monthly synthesis", () => {
     expect(out.markdown.includes("¥2,460.00")).toBe(true);
     expect(out.markdown.includes("18/18 天")).toBe(true);
     expect(out.markdown.includes("70.2%")).toBe(true);
+    expect(out.markdown.includes("26 笔支出及退款")).toBe(true);
+    expect(out.markdown.includes("467 笔")).toBe(false);
   });
 
   test("respects privacy mask by replacing every monetary amount with •••• while keeping counts and percentages", () => {

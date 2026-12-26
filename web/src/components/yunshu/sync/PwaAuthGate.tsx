@@ -6,20 +6,8 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import {
-  Camera,
-  CheckCircle2,
-  Clock,
-  Fingerprint,
-  KeyRound,
-  Link2,
-  QrCode,
-  RefreshCw,
-  RotateCw,
-  ShieldCheck,
-  Smartphone,
-  WifiOff,
-} from "lucide-react";
+import { CheckCircle2, Clock, KeyRound, RefreshCw, ShieldCheck, Smartphone, RotateCw } from "@/lib/ink-icons";
+import { Camera, Fingerprint, Link2, QrCode, WifiOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -1165,7 +1153,7 @@ export function PwaAuthGate() {
         <DialogHeader>
           <DialogTitle className="text-base font-semibold">准入通行牌 · 连接云枢</DialogTitle>
           <DialogDescription className="text-xs">
-            优先使用已信任设备核对 6 位印码一键放行，或通过 Passkey 与零明文口令解锁账本。
+            用已信任设备核对 6 位印码放行，或以 Passkey、本地口令解锁账本。
           </DialogDescription>
         </DialogHeader>
         <PwaAuthPassCard

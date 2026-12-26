@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 export interface FlipCardProps {
@@ -7,21 +7,45 @@ export interface FlipCardProps {
   flipped: boolean;
   className?: string;
   testId?: string;
+  axis?: "Y" | "X";
+  /** Only for a whole-card control without other interactive children. */
+  onToggle?: () => void;
 }
 
-/**
- * 翻面（UI-SYSTEM-V3 §1.2「翻面 Flip」）：正面是器物本身，背面是来源 / 口径 / 证据。
- * 不在可见面的一侧设为 inert，键盘焦点永远不会落到背面看不见的按钮上；
- * reduced 档位不做 3D 旋转，改为交叉淡入。翻面开关由调用方的按钮控制（aria-pressed）。
- */
-export function FlipCard({ front, back, flipped, className, testId }: FlipCardProps) {
+/** The rotor is shared by booklets, tickets, decks and the motion preview.
+ * Keep both faces mounted (including uncontrolled inputs). CSS handles the
+ * visible side at the actual rotation angle, even when a turn is reversed. */
+export function FlipCard({ front, back, flipped, className, testId, axis = "Y", onToggle }: FlipCardProps) {
+  const root = useRef<HTMLDivElement>(null);
+  const lastFocused = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    // An internal "return" button just became inert. Never take focus from
+    // an external switch, a deck gesture, or an independently opened dialog.
+    const el = root.current;
+    const face = lastFocused.current;
+    if (el && face?.inert && (document.activeElement === document.body || face.contains(document.activeElement))) {
+      el.querySelector<HTMLElement>(".ys-flip-face:not([inert])")?.focus({ preventScroll: true });
+    }
+    lastFocused.current = null;
+  }, [flipped]);
   return (
-    <div className={cn("ys-flip", className)} data-flipped={flipped ? "true" : "false"} data-testid={testId}>
+    <div ref={root} className={cn("ys-flip", onToggle && "cursor-pointer", className)}
+      data-axis={axis} data-flipped={flipped} data-testid={testId}
+      role={onToggle ? "button" : undefined} aria-pressed={onToggle ? flipped : undefined}
+      tabIndex={onToggle ? 0 : undefined} onClick={onToggle}
+      onKeyDown={onToggle ? e => {
+        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault();
+          if (!e.repeat) onToggle();
+        }
+      } : undefined}>
       <div className="ys-flip-rotor">
-        <div className="ys-flip-face ys-flip-front" aria-hidden={flipped} inert={flipped}>
+        <div className="ys-flip-face ys-flip-front" aria-hidden={flipped} inert={flipped}
+          tabIndex={-1} onFocusCapture={e => { lastFocused.current = e.currentTarget; }}>
           {front}
         </div>
-        <div className="ys-flip-face ys-flip-back" aria-hidden={!flipped} inert={!flipped}>
+        <div className="ys-flip-face ys-flip-back" aria-hidden={!flipped} inert={!flipped}
+          tabIndex={-1} onFocusCapture={e => { lastFocused.current = e.currentTarget; }}>
           {back}
         </div>
       </div>

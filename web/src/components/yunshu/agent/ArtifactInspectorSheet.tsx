@@ -1,15 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  BookOpen,
-  Check,
-  Copy,
-  Download,
-  FileText,
-  Pencil,
-  Pin,
-  Save,
-  Trash2,
-} from "lucide-react";
+import { BookOpen, Check, Download, FileText, Pencil, Copy, Trash2 } from "@/lib/ink-icons";
+import { Pin, Save } from "lucide-react";
 import { AgentRuntime, type ArtifactRecord } from "@/mygo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

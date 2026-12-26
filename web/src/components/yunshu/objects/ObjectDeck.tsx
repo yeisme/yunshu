@@ -1,14 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import {
-  fanStageCssTransform3D,
-  fanStagePose3D,
-  mobileCarouselCssTransform3D,
-  mobileCarouselPose3D,
-} from "@/lib/motion/physics";
+import { ChevronLeft, ChevronRight } from "@/lib/ink-icons";
 import { useMotionMode } from "@/lib/motion/use-motion";
 import { cn } from "@/lib/utils";
-import { initialDeckGeometry, measureDeck, type DeckLayout, type DeckShape } from "./deck-geometry";
+import { measureDeck, type DeckShape } from "./deck-geometry";
 import { clamp, useScrubGesture, type ScrubChannel, type ScrubFrame } from "./scrub-channel";
 import { useIdleMotion } from "./useIdleMotion";
 
@@ -37,7 +31,7 @@ export interface ObjectDeckProps<T> {
   shape?: DeckShape;
   /**
    * 快速拖过 ±3 挂载窗口之外的卡时，克隆主卡卡面并就地重绘（不经 React）。
-   * 不提供时窗口外的卡在拖动中不显示，落位后正常挂载。
+   * 不提供时窗口外只显示相邻边沿，落位后正常挂载卡面。
    */
   paintPreview?: (node: HTMLElement, item: T, index: number) => void;
   /** 预览卡重绘依赖（例如隐私遮罩开关），变化时清空并重建预览卡 */
@@ -58,15 +52,27 @@ export interface ObjectDeckProps<T> {
   maxSwipeStep?: number;
 }
 
-/**
- * 器物卡组引擎（UI-SYSTEM-V3 objects/）：订阅票根、卡包、还款券、愿景卡、持仓凭证、钥匙卡共用。
- *
- * - 桌面：3D 透视扇形（`fanStagePose3D`），左右各露 3 张；手机：全宽轮播（`mobileCarouselPose3D`）。
- * - 拖动、滚轮、方向键、日期标尺都通过同一条 scrub channel 驱动连续位置，引擎直接写 DOM，不触发 React 渲染；
- *   只有落位（settle）时通过 onCommit 提交选中项。
- * - 只有主卡是按钮；侧卡点按会动画切换到该卡。
- * - 舞台只在水平方向裁切（侧卡露边），垂直方向不裁，卡片阴影自然落下，不会在舞台底边切出硬边灰带。
- */
+/** 首帧与连续拖动共用同一个位置函数。按卡宽平移，缩小后的邻卡只露出约 6%。
+ * 以最近的整数索引判定前景，恰好翻过半张时也只有一张卡展示内容。 */
+export function deckCardPose(index: number, position: number, reduced: boolean) {
+  const offset = index - Math.round(position);
+  const drag = reduced ? offset : index - position;
+  const depth = Math.min(1, Math.abs(drag));
+  // 手指移动时拉开两卡，落位时收回；平移量不随舞台宽度增长。
+  const travel = Math.sign(drag) * depth * (8 + (1 - depth) * 36);
+  return {
+    offset,
+    hidden: Math.abs(offset) > 1,
+    peek: Math.abs(offset) === 1,
+    side: offset < 0 ? "left" : offset > 0 ? "right" : "center",
+    transform: `translate3d(${travel.toFixed(3)}%, 0, 0) scale(${(1 - depth * 0.04).toFixed(4)})`,
+    opacity: clamp((1.5 - Math.abs(drag)) * 2, 0, 1),
+    zIndex: offset === 0 ? 2 : 1,
+    dragOffset: clamp(drag, -1, 1).toFixed(3),
+  };
+}
+
+/** 共用卡组只在落位时提交 React 选择。拖动和日期标尺在每帧直接更新前景与相邻边沿。 */
 export function ObjectDeck<T>({
   items,
   getKey,
@@ -92,7 +98,7 @@ export function ObjectDeck<T>({
   const stage = useRef<HTMLDivElement>(null);
   const fan = useRef<HTMLDivElement>(null);
   const step = useRef(86);
-  const focusAfter = useRef(false);
+  const focusAfter = useRef<number | null>(null);
   const prevSelectedRef = useRef(selected);
   const switchDir: "next" | "prev" | null =
     selected > prevSelectedRef.current ? "next" : selected < prevSelectedRef.current ? "prev" : null;
@@ -103,13 +109,14 @@ export function ObjectDeck<T>({
   const gesture = useScrubGesture(channel, "index", selected, onCommit, () => step.current, {
     maxSwipeStep,
   });
-  useIdleMotion(stage, { enabled: idle && items.length > 0 });
+  useIdleMotion(stage, { enabled: idle && items.length > 0 && mode === "expressive" });
   const painter = useRef(paintPreview);
   painter.current = paintPreview;
 
   const start = Math.max(0, selected - 3);
   const mounted = items.slice(start, selected + 4);
-  const initial = initialDeckGeometry(shape);
+  const reduced = mode === "reduced";
+  const navBelow = items.length > 1;
 
   useLayoutEffect(() => {
     const el = stage.current!;
@@ -118,58 +125,64 @@ export function ObjectDeck<T>({
       Array.from(root.children, (node) => [Number((node as HTMLElement).dataset.index), node as HTMLElement]),
     );
     const previews = new Map<number, HTMLElement>();
-    let layout: DeckLayout = measureDeck(shape, 0, mode === "expressive");
 
-    function paint({ index, settled }: ScrubFrame) {
-      const mobileStage = layout.mobile;
-      const reach = mobileStage ? (settled ? 2 : 2.4) : settled ? 3 : 3.4;
+    function paint({ index }: ScrubFrame) {
+      // 无预览画笔时，跨过挂载窗口的长跳转停在最远的可用卡面，直到提交新窗口。
+      const position = painter.current
+        ? clamp(index, 0, items.length - 1)
+        : clamp(index, start, start + mounted.length - 1);
+      const front = Math.round(position);
       for (const [i, node] of previews)
-        if (Math.abs(i - index) > reach || (settled && originals.has(i))) {
+        if (Math.abs(i - front) > 1) {
           node.remove();
           previews.delete(i);
         }
-      for (const [i, node] of originals) node.hidden = Math.abs(i - index) > reach;
-      for (let i = Math.max(0, Math.ceil(index - reach)); i <= Math.min(items.length - 1, Math.floor(index + reach)); i++) {
+      for (const [i, node] of originals) {
+        const hidden = Math.abs(i - front) > 1;
+        if (node.hidden !== hidden) node.hidden = hidden;
+      }
+      for (let i = Math.max(0, front - 1); i <= Math.min(items.length - 1, front + 1); i++) {
         let node = originals.get(i) ?? previews.get(i);
         if (!node) {
-          const paintNode = painter.current;
-          const face = root.querySelector<HTMLElement>("[data-deck-card] > *");
-          if (!paintNode || !face) continue;
           node = document.createElement("div");
           node.className = cn("ys-deck-card", cardClassName, "pointer-events-none");
           node.setAttribute("aria-hidden", "true");
-          const clone = face.cloneNode(true) as HTMLElement;
-          clone.querySelectorAll("[data-deck-center-only]").forEach((n) => n.remove());
-          node.appendChild(clone);
-          paintNode(node, items[i]!, i);
           root.appendChild(node);
           previews.set(i, node);
         }
-        const offset = i - index;
-        const pose = mobileStage ? mobileCarouselPose3D(offset, layout.geometry) : fanStagePose3D(offset, layout.geometry);
-        node.style.transform = mobileStage
-          ? mobileCarouselCssTransform3D(offset, layout.geometry)
-          : fanStageCssTransform3D(offset, layout.geometry);
+        // 窗口外的邻卡只需边沿，进入前景时才克隆、填充真实内容。
+        if (i === front && previews.has(i) && !node.firstElementChild && painter.current) {
+          const face = root.querySelector<HTMLElement>("[data-deck-center] > :first-child");
+          if (!face) continue;
+          const clone = face.cloneNode(true) as HTMLElement;
+          clone.querySelectorAll("[data-deck-center-only]").forEach((n) => n.remove());
+          node.appendChild(clone);
+          painter.current(node, items[i]!, i);
+        }
+        const pose = deckCardPose(i, position, reduced);
+        node.style.transform = pose.transform;
         node.style.opacity = String(pose.opacity);
-        node.style.zIndex = String(pose.z);
-        node.style.filter = pose.blurPx > 0 ? `blur(${pose.blurPx}px)` : "";
-        node.style.setProperty("--drag-offset", clamp(offset, -1.2, 1.2).toFixed(3));
-        node.dataset.offset = String(Math.round(offset));
-        node.dataset.side = offset < -0.25 ? "left" : offset > 0.25 ? "right" : "center";
-        node.dataset.peek = Math.abs(offset) >= 0.5 && Math.abs(offset) <= (mobileStage ? 1.6 : 2.6) ? "true" : "false";
+        node.style.zIndex = String(pose.zIndex);
+        node.style.setProperty("--drag-offset", pose.dragOffset);
+        node.dataset.offset = String(pose.offset);
+        node.dataset.side = pose.side;
+        node.dataset.peek = String(pose.peek);
       }
     }
 
     function measure(width: number) {
-      layout = measureDeck(shape, width, mode === "expressive");
-      step.current = layout.step;
+      const layout = measureDeck(shape, width, mode === "expressive");
+      // 只需容纳主卡和左右边沿，不再按展开三张扇面的宽度缩小主卡。
+      const scale = width > 0 ? Math.min(1, width / (layout.cardW * 1.14)) : 1;
+      step.current = Math.max(84, layout.cardW * scale * (layout.mobile ? 0.62 : 0.52));
       if (layout.mobile) el.dataset.mobileStage = "true";
       else delete el.dataset.mobileStage;
-      el.style.setProperty("--fan-scale", String(layout.scale));
+      el.style.setProperty("--fan-scale", String(scale));
       el.style.setProperty("--card-w", layout.cardW + "px");
       el.style.setProperty("--card-h", layout.cardH + "px");
-      el.style.setProperty("--deck-h", layout.deckH + "px");
-      paint(channel.get());
+      const frame = channel.get();
+      // 父组件可能在下一次 layout effect 才把受控选择同步到 channel。
+      paint(frame.settled ? { ...frame, index: selected } : frame);
     }
 
     measure(el.getBoundingClientRect().width);
@@ -178,38 +191,45 @@ export function ObjectDeck<T>({
     });
     observer.observe(el);
     const unsubscribe = channel.subscribe(paint);
-    if (focusAfter.current) {
+    if (focusAfter.current === selected) {
       root.querySelector<HTMLElement>("[data-deck-center]")?.focus({ preventScroll: true });
-      focusAfter.current = false;
+      focusAfter.current = null;
     }
     return () => {
       unsubscribe();
       observer.disconnect();
       for (const node of previews.values()) node.remove();
     };
-  }, [items, selected, channel, mode, shape, cardClassName, previewKey]);
+  }, [items, selected, channel, mode, shape, cardClassName, previewKey, start, mounted.length, reduced]);
+
+  function navigateTo(index: number, keyboard: boolean) {
+    const origin = keyboard ? document.activeElement : null;
+    channel.animateTo(index, {
+      onComplete: (next) => {
+        // 只在翻页落位后回焦。长跳转会隐藏原按钮，但用户已 Tab 离开时不能夺回焦点。
+        const active = document.activeElement;
+        focusAfter.current = origin && next !== selected && (active === origin || active === document.body) ? next : null;
+        onCommit(next);
+      },
+    });
+  }
 
   function keyDown(e: KeyboardEvent) {
+    if (e.defaultPrevented) return;
     const current = channel.target();
     const index = { ArrowLeft: current - 1, ArrowRight: current + 1, Home: 0, End: items.length - 1 }[e.key];
     if (index == null) return;
     e.preventDefault();
-    const target = clamp(index, 0, items.length - 1);
-    focusAfter.current = target !== selected;
-    channel.animateTo(target, { onComplete: onCommit });
+    navigateTo(index, true);
   }
-
-  const step1 = (delta: -1 | 1) => {
-    const target = clamp(channel.target() + delta, 0, items.length - 1);
-    const atEdge = delta < 0 ? selected <= 0 : selected >= items.length - 1;
-    if (target !== channel.target() || !atEdge) channel.animateTo(target, { onComplete: onCommit });
-  };
 
   return (
     <div
       ref={stage}
       className={cn("ys-deck touch-pan-y overflow-x-clip overflow-y-visible", className)}
       data-shape={shape}
+      data-nav-placement={navBelow ? "below" : undefined}
+      onKeyDown={keyDown}
       data-artifact="deck"
       data-testid={testIds?.deck}
       data-mobile-scroll={mobileScrollId}
@@ -220,29 +240,28 @@ export function ObjectDeck<T>({
           const i = start + j;
           const f = i - selected;
           const center = f === 0;
-          const pose = fanStagePose3D(f, initial);
+          const pose = deckCardPose(i, selected, reduced);
           const props = {
             className: cn(
               "ys-deck-card",
               cardClassName,
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
               center && centerCardClassName,
-              center && switchDir === "next" && "ys-deck-arrive-next",
-              center && switchDir === "prev" && "ys-deck-arrive-prev",
+              !reduced && center && switchDir === "next" && "ys-deck-arrive-next",
+              !reduced && center && switchDir === "prev" && "ys-deck-arrive-prev",
             ),
             "data-deck-card": "",
-            "data-offset": f,
+            hidden: pose.hidden,
+            "data-offset": pose.offset,
             "data-index": i,
-            "data-side": f < 0 ? "left" : f > 0 ? "right" : "center",
-            "data-peek": Math.abs(f) >= 1 && Math.abs(f) <= 2 ? "true" : "false",
+            "data-side": pose.side,
+            "data-peek": String(pose.peek),
             "data-switch-dir": center && switchDir ? switchDir : undefined,
             style: {
-              transform: fanStageCssTransform3D(f, initial),
-              opacity: pose.opacity,
-              zIndex: pose.z,
-              filter: pose.blurPx > 0 ? `blur(${pose.blurPx}px)` : undefined,
-              "--drag-offset": clamp(f, -1.2, 1.2).toFixed(3),
               ...cardStyle?.(item, i),
+              transform: pose.transform,
+              opacity: pose.opacity,
+              zIndex: pose.zIndex,
+              "--drag-offset": pose.dragOffset,
             } as CSSProperties,
           };
           const face = renderFace(item, { center, index: i, offset: f });
@@ -253,7 +272,6 @@ export function ObjectDeck<T>({
               {...props}
               data-deck-center=""
               data-testid={testIds?.center}
-              onKeyDown={keyDown}
               aria-label={centerLabel(item)}
               onClick={(e) => {
                 if (e.detail === 0 || !gesture.suppressClick.current) onOpen?.(item, i);
@@ -280,7 +298,7 @@ export function ObjectDeck<T>({
           );
         })}
       </div>
-      {items.length > 1 && (
+      {navBelow && (
         <>
           <button
             type="button"
@@ -289,10 +307,10 @@ export function ObjectDeck<T>({
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              step1(-1);
+              navigateTo(channel.target() - 1, e.detail === 0);
             }}
             aria-label={navLabels.prev}
-            className="ys-deck-nav-btn left-2 max-sm:hidden sm:left-3"
+            className="ys-deck-nav-btn ys-deck-nav-prev"
           >
             <ChevronLeft className="size-4" aria-hidden="true" />
           </button>
@@ -303,10 +321,10 @@ export function ObjectDeck<T>({
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              step1(1);
+              navigateTo(channel.target() + 1, e.detail === 0);
             }}
             aria-label={navLabels.next}
-            className="ys-deck-nav-btn right-2 max-sm:hidden sm:right-3"
+            className="ys-deck-nav-btn ys-deck-nav-next"
           >
             <ChevronRight className="size-4" aria-hidden="true" />
           </button>

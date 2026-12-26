@@ -81,7 +81,7 @@ func TestPreviewServerPositiveRPCAndStaticServing(t *testing.T) {
 		t.Fatalf("SPA fallback = %d %q", spaRec.Code, spaRec.Body.String())
 	}
 
-	// 3. Workspace.Info + Ledger.SearchFast + Ledger.CalendarMonth + Categories.MonthlySummaryFast + Subscriptions.ForecastFast + Planner.Goals.
+	// 3. Workspace.Info + Ledger.SearchFast + Ledger.CalendarMonth + Ledger.MonthReview + Categories.MonthlySummaryFast + Subscriptions.ForecastFast + Planner.Goals.
 	rec, env := postRPC(t, h, "Workspace", "Info", `[]`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("Workspace.Info = %d %+v", rec.Code, env)
@@ -107,6 +107,14 @@ func TestPreviewServerPositiveRPCAndStaticServing(t *testing.T) {
 	var cal app.CalendarMonthSummary
 	if err := json.Unmarshal(env.Result, &cal); err != nil || cal.Month != "2026-11" || cal.TotalExpenseMinor <= 0 {
 		t.Fatalf("Ledger.CalendarMonth = %+v, err=%v", cal, err)
+	}
+
+	rec, env = postRPC(t, h, "Ledger", "MonthReview", `["2026-11"]`)
+	var statement model.MonthReview
+	if err := json.Unmarshal(env.Result, &statement); err != nil || rec.Code != http.StatusOK ||
+		statement.Month != "2026-11" || len(statement.Days) != 30 || statement.Totals.EntryCount != 41 ||
+		statement.Totals.PendingCount != 0 || statement.Totals.NetExpenseMinor != 772871 {
+		t.Fatalf("Ledger.MonthReview = %d %+v, err=%v", rec.Code, statement.Totals, err)
 	}
 
 	rec, env = postRPC(t, h, "Categories", "MonthlySummaryFast", `["2026-11"]`)

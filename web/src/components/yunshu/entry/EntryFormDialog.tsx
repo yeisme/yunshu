@@ -1,9 +1,25 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
-  AlertCircle, ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowRightLeft, ArrowUpRight,
-  CheckCircle2, ChevronDown, CircleCheck, Clock, FileText, Paperclip, PenLine,
-  ReceiptText, RefreshCw, RotateCcw, ScanText, ShieldAlert, X, type LucideIcon,
-} from "lucide-react";
+  ArrowUpRight,
+  CheckCircle2,
+  ChevronDown,
+  CircleCheck,
+  Clock,
+  FileText,
+  PenLine,
+  ReceiptText,
+  RefreshCw,
+  RotateCcw,
+  X,
+  AlertCircle,
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowRight,
+  ArrowRightLeft,
+  Paperclip,
+  ShieldAlert,
+} from "@/lib/ink-icons";
+import { ScanText, type LucideIcon } from "lucide-react";
 import {
   FX, Importer, type AttachmentItem, type EntryRow, type EntrySettlementInput,
   type FXDateRateResult, type ReceiptOCRResult, type WriteRequest, type WriteResult,
@@ -1804,7 +1820,7 @@ export function EntryFormDialog({
                   <span className="num text-2xs text-muted-foreground">{diffs.length > 0 ? `共 ${diffs.length} 项变更` : "暂无变更"}</span>
                 </div>
                 {diffs.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">调整上方任意字段后，这里会实时展示修改前后对比。</p>
+                  <p className="text-xs text-muted-foreground">调整任意字段后显示变更对比。</p>
                 ) : (
                   <ul className="divide-y divide-border/70 text-xs">
                     {diffs.map((d) => (

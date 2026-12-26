@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
-import { AlertCircle, ChevronDown, CircleCheck, Info, OctagonAlert, type LucideIcon } from "lucide-react";
+import { ChevronDown, CircleCheck, Info, AlertCircle, X } from "@/lib/ink-icons";
+import { OctagonAlert, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export type NoticeTone = "info" | "warning" | "negative" | "positive" | "neutral";
@@ -11,6 +12,26 @@ const TONE_ICON: Record<NoticeTone, LucideIcon> = {
   positive: CircleCheck,
   neutral: Info,
 };
+
+const DISMISS_STORAGE_PREFIX = "yunshu:notice-dismissed:";
+
+function readDismissed(dismissKey?: string): boolean {
+  if (!dismissKey || typeof window === "undefined") return false;
+  try {
+    return window.sessionStorage.getItem(DISMISS_STORAGE_PREFIX + dismissKey) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeDismissed(dismissKey?: string): void {
+  if (!dismissKey || typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(DISMISS_STORAGE_PREFIX + dismissKey, "1");
+  } catch {
+    // 隐私模式静默忽略
+  }
+}
 
 export interface NoticeProps {
   tone?: NoticeTone;
@@ -26,6 +47,11 @@ export interface NoticeProps {
   detailLabel?: string;
   /** 右侧动作（链接或按钮） */
   action?: ReactNode;
+  /** 允许用户关闭提示条；配合 dismissKey 在当前会话内记住关闭状态 */
+  dismissible?: boolean;
+  /** 会话级去重键（写入 sessionStorage），避免重复弹出已关闭提示 */
+  dismissKey?: string;
+  onDismiss?: () => void;
   role?: "status" | "alert";
   className?: string;
   testId?: string;
@@ -46,16 +72,31 @@ export function Notice({
   detail,
   detailLabel = "详情",
   action,
+  dismissible = false,
+  dismissKey,
+  onDismiss,
   role = "status",
   className,
   testId,
   id,
 }: NoticeProps) {
+  const canDismiss = dismissible || Boolean(dismissKey);
+  const [dismissed, setDismissed] = useState<boolean>(() => (canDismiss ? readDismissed(dismissKey) : false));
   const [open, setOpen] = useState(false);
   const detailId = useId();
+
+  if (canDismiss && dismissed) return null;
+
   const Icon = icon ?? TONE_ICON[tone];
   const shown = points.slice(0, maxPoints);
   const hidden = points.length - shown.length;
+
+  const handleDismiss = () => {
+    writeDismissed(dismissKey);
+    setDismissed(true);
+    onDismiss?.();
+  };
+
   return (
     <div
       id={id}
@@ -98,7 +139,7 @@ export function Notice({
             </ul>
           )}
         </div>
-        {(detail || action) && (
+        {(detail || action || canDismiss) && (
           <div className="ys-notice-actions">
             {detail ? (
               <button
@@ -113,6 +154,17 @@ export function Notice({
               </button>
             ) : null}
             {action}
+            {canDismiss ? (
+              <button
+                type="button"
+                aria-label="关闭提示"
+                data-testid={testId ? `${testId}-dismiss` : undefined}
+                onClick={handleDismiss}
+                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+              >
+                <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            ) : null}
           </div>
         )}
       </div>

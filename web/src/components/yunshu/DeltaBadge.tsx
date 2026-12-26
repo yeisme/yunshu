@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Minus } from "lucide-react";
+import { ArrowUpRight, Minus, ArrowDownRight, ArrowRight } from "@/lib/ink-icons";
 import { cn } from "@/lib/utils";
 import { money, percent } from "@/lib/format";
 

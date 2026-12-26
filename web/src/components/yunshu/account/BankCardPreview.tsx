@@ -1,4 +1,4 @@
-import { Landmark } from "lucide-react";
+import { Landmark } from "@/lib/ink-icons";
 import {
   CARD_STYLE_OPTIONS,
   useEnamelSurface,
@@ -51,7 +51,7 @@ export function BankCardPreview({
       <div
         data-card-style={styleId}
         {...enamel}
-        className="ys-enamel ys-sheen flex min-h-32 flex-col justify-between px-4 py-3.5"
+        className="ys-enamel ys-wallet-print flex min-h-32 flex-col justify-between px-4 py-3.5"
       >
         {/* 顶部：发卡行/图标 + 名称 + 币种 */}
         <div className="flex items-start justify-between gap-2">

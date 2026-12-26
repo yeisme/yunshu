@@ -10,6 +10,7 @@ import {
   CREDENTIAL_KIND_HUE,
   computeQuotaScale,
   formatExpiryNote,
+  formatGrantedScopes,
   formatNetworkZones,
   formatPermissionBoundary,
   resolveCredentialHue,
@@ -158,15 +159,15 @@ describe("AgentKeyDeck rendering & V3 craft contracts", () => {
   test("renders landscape GhostDeck empty state when no keys exist", () => {
     const html = renderToStaticMarkup(
       <ThemeProvider>
-        <AgentKeyDeck items={[]} onCreateKey={() => {}} onCreateGuestPass={() => {}} />
+        <AgentKeyDeck items={[]} />
       </ThemeProvider>,
     );
     expect(html.includes('data-testid="agent-key-deck-empty"')).toBe(true);
     expect(html.includes('data-shape="landscape"')).toBe(true);
     expect(html.includes('data-artifact="ghost"')).toBe(true);
     expect(html.includes("还没有钥匙卡")).toBe(true);
-    expect(html.includes('data-testid="agent-key-empty-create-btn"')).toBe(true);
-    expect(html.includes('data-testid="agent-key-empty-guest-btn"')).toBe(true);
+    expect(html.includes("创建钥匙卡")).toBe(false);
+    expect(html.includes("签发密钥")).toBe(false);
   });
 
   test("renders landscape ObjectDeck with enamel front face, FlipCard porcelain back face, and action toolbar", () => {
@@ -175,8 +176,6 @@ describe("AgentKeyDeck rendering & V3 craft contracts", () => {
         <AgentKeyDeck
           items={SAMPLE_CARDS}
           now={NOW}
-          onCreateKey={() => {}}
-          onCreateGuestPass={() => {}}
           onCopyConfig={() => {}}
           onToggleEnabled={() => {}}
           onRotate={() => {}}
@@ -194,8 +193,8 @@ describe("AgentKeyDeck rendering & V3 craft contracts", () => {
     expect(html.includes('data-testid="agent-key-card-front"')).toBe(true);
     expect(html.includes('data-testid="agent-key-card-back"')).toBe(true);
     expect(html.includes('data-online="true"')).toBe(true);
-    expect(html.includes('data-scope="R" data-granted="true"')).toBe(true);
-    expect(html.includes('data-scope="C" data-granted="false"')).toBe(true);
+    expect(html.includes("查询 / 提草稿")).toBe(true);
+    expect(html.includes("ys-key-scope-tick")).toBe(false);
     expect(html.includes("今日 42 / 200")).toBe(true);
     expect(html.includes("14 天后到期")).toBe(true);
     expect(html.includes("等 5 个工具")).toBe(true);
@@ -205,10 +204,53 @@ describe("AgentKeyDeck rendering & V3 craft contracts", () => {
     expect(html.includes("第 4 条不应在背面显示")).toBe(false);
     expect(html.includes('data-testid="agent-key-action-bar"')).toBe(true);
     expect(html.includes('data-testid="agent-key-flip-btn"')).toBe(true);
+    expect(html.includes('data-testid="agent-key-permissions-btn"')).toBe(false);
+    expect(/<button[^>]*data-variant="outline"[^>]*data-testid="agent-key-manage-btn"/.test(html)).toBe(true);
     expect(html.includes('data-testid="agent-key-copy-config-btn"')).toBe(true);
-    expect(html.includes('data-testid="agent-key-toggle-btn"')).toBe(true);
-    expect(html.includes('data-testid="agent-key-rotate-btn"')).toBe(true);
-    expect(html.includes('data-testid="agent-key-revoke-btn"')).toBe(true);
+    expect(html.includes("查看权限")).toBe(true);
+    expect(html.includes("复制配置")).toBe(true);
+    expect(html.includes('aria-label="管理「Claude 桌面账本助手」"')).toBe(true);
+    expect(html.includes('aria-haspopup="menu"')).toBe(true);
+    for (const action of ["toggle", "rotate", "revoke"]) {
+      expect(html.includes(`data-testid="agent-key-${action}-btn"`)).toBe(false);
+    }
+  });
+
+  test("only shows tracks for real quotas, including zero usage and limited guest passes", () => {
+    const front = (item: AgentDeckCardItem) => renderToStaticMarkup(
+      <ThemeProvider><AgentKeyCardFront item={item} center now={NOW} /></ThemeProvider>,
+    );
+    for (const quotaLimit of [null, undefined, 0, -1, 0.5, NaN, Infinity]) {
+      for (const quotaUsed of [0, 44]) {
+        const item = { ...SAMPLE_CARDS[0]!, quotaUsed, quotaLimit };
+        expect(computeQuotaScale(item)).toEqual({
+          label: `今日 ${quotaUsed} 次 · 不限额`, ratio: null, tone: "normal",
+        });
+        expect(front(item).includes("ys-key-quota-track")).toBe(false);
+      }
+    }
+    expect(front({ ...SAMPLE_CARDS[0]!, quotaUsed: 0 }).includes("--quota-ratio:0.000")).toBe(true);
+    expect(front({ ...SAMPLE_CARDS[0]!, quotaUsed: 260 }).includes("--quota-ratio:1.000")).toBe(true);
+    const guest = { ...SAMPLE_CARDS[4]!, usesUsed: 2, maxUses: 5 };
+    expect(front(guest).includes("--quota-ratio:0.400")).toBe(true);
+    expect(front({ ...guest, maxUses: 0 }).includes("ys-key-quota-track")).toBe(false);
+    expect(front({ ...guest, maxUses: null }).includes("访问 2 次 · 不限额")).toBe(true);
+  });
+
+  test("only granted permissions appear on the face, with the masked identifier in details", () => {
+    const item = SAMPLE_CARDS[0]!;
+    const face = renderToStaticMarkup(<ThemeProvider><AgentKeyCardFront item={item} center /></ThemeProvider>);
+    const back = renderToStaticMarkup(<ThemeProvider><AgentKeyCardBack item={item} center /></ThemeProvider>);
+    expect(face.includes("查询 / 提草稿")).toBe(true);
+    expect(face.includes("确认写入")).toBe(false);
+    expect(face.includes(item.keyPrefix!)).toBe(false);
+    expect(back.includes(item.keyPrefix!)).toBe(true);
+    expect(formatGrantedScopes(["C", "D", "R", "D"])).toBe("查询 / 提草稿 / 确认写入");
+    expect(formatGrantedScopes([])).toBe("暂无授权");
+    const ingress = SAMPLE_CARDS[3]!;
+    expect(formatPermissionBoundary({ ...ingress, scopes: ["R"] }).value).toBe("查询");
+    expect(formatPermissionBoundary({ ...ingress, scopes: ["D", "C"] }).value).toBe("提草稿 / 确认写入");
+    expect(formatPermissionBoundary({ ...ingress, scopes: [] }).value).toBe("暂无授权");
   });
 
   test("stamps cinnabar seal on paused, revoked, tripped, and expired cards only", () => {
@@ -258,8 +300,7 @@ describe("AgentKeyDeck rendering & V3 craft contracts", () => {
         />
       </ThemeProvider>,
     );
-    expect(revokedDeck.includes('disabled="" data-testid="agent-key-revoke-btn"')).toBe(true);
-    expect(revokedDeck.includes('disabled="" data-testid="agent-key-rotate-btn"')).toBe(true);
+    expect(/<button[^>]*disabled=""[^>]*data-testid="agent-key-manage-btn"/.test(revokedDeck)).toBe(true);
     expect(revokedDeck.includes('disabled="" data-testid="agent-key-copy-config-btn"')).toBe(true);
 
     // Guest pass hides rotate button and shows warm ochre hue 38

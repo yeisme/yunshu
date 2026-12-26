@@ -10,6 +10,7 @@ import {
   formatReceiptSerial,
   resolveReceiptStamp,
 } from "./EntryReceiptCard";
+import { coinFrames } from "./ReceiptFlight";
 
 function renderWithProviders(node: ReactNode): string {
   return renderToStaticMarkup(
@@ -139,4 +140,28 @@ describe("EntryReceiptCard helpers & SSR contract", () => {
     expect(ghostHtml.includes("ys-ghost-deck")).toBe(true);
     expect(ghostHtml.includes("消费小票")).toBe(true);
   });
+});
+
+test("confirmed receipts expose a single signed amount, and pending rows never animate as confirmed", () => {
+  const paid = renderWithProviders(<EntryReceiptCard row={makeEntry()} justStamped />);
+  expect(paid.includes('data-confirmed-now="true"')).toBe(true);
+  expect(paid.includes('class="sr-only">−¥68.00')).toBe(true);
+  const pending = renderWithProviders(<EntryReceiptCard row={makeEntry({ status: "pending" })} justStamped />);
+  expect(pending.includes("data-confirmed-now")).toBe(false);
+  const refund = renderWithProviders(<EntryReceiptCard row={makeEntry({ direction: "refund" })} />);
+  expect(refund.includes('class="sr-only">+¥68.00')).toBe(true);
+});
+
+test("all three coin arcs fan out and meet at the actual receipt amount", () => {
+  const start = { x: 10, y: 660, width: 100, height: 40 };
+  const end = { x: 120, y: 360, width: 120, height: 40 };
+  for (const lane of [-1, 0, 1]) {
+    const frames = coinFrames(start, end, lane);
+    expect(String(frames[0]?.transform).startsWith("translate3d(60px,680px,0)")).toBe(true);
+    expect(frames[0]?.opacity).toBe(0);
+    expect(String(frames[10]?.transform).startsWith(`translate3d(${120 + lane * 36}px,428px,0)`)).toBe(true);
+    expect(frames[10]?.opacity).toBe(1);
+    expect(String(frames.at(-1)?.transform).startsWith("translate3d(180px,380px,0)")).toBe(true);
+    expect(frames.at(-1)?.opacity).toBe(0);
+  }
 });

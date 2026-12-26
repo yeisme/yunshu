@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from "react";
-import { Check } from "lucide-react";
+import { Check } from "@/lib/ink-icons";
 import { Stamp } from "@/components/yunshu/objects";
 import type { StampLabel } from "@/components/yunshu/motion/MotionPrimitives";
 import { ThemeProvider, useTheme } from "@/lib/theme";

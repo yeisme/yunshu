@@ -1,9 +1,31 @@
+import { RowPrint } from "@/components/yunshu/RowPrint";
+import { navigateSettingsSection } from "@/lib/settings-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowRight, Bot, CalendarSync, Compass, CreditCard, Eye, FileUp, History, ImagePlus, KeyRound,
-  Keyboard, Landmark, LayoutGrid, List, Palette, Paperclip, Plus, ReceiptText, Repeat, Scale,
-  Settings, SlidersHorizontal, Tag, Target, Terminal, TrendingUp, Wallet, type LucideIcon
-} from "lucide-react";
+  Compass,
+  CreditCard,
+  Eye,
+  KeyRound,
+  Keyboard,
+  Landmark,
+  LayoutGrid,
+  Palette,
+  Plus,
+  ReceiptText,
+  Repeat,
+  SlidersHorizontal,
+  Target,
+  TrendingUp,
+  Wallet,
+  ArrowRight,
+  FileUp,
+  History,
+  Paperclip,
+  Scale,
+  Tag,
+  Terminal,
+} from "@/lib/ink-icons";
+import { CalendarSync, ImagePlus, List, Settings, type LucideIcon } from "lucide-react";
 import {
   Attachments, BalanceSheet, Goals, Ledger,
   type AssetValuation, type EntityAttachmentSummary, type EntityMemo,
@@ -63,27 +85,49 @@ const TONE_PILL_CLS: Record<NonNullable<SearchItem["statusTone"]>, string> = {
   info: "border-primary/25 bg-primary/10 text-primary",
 };
 
-const CATEGORY_SQUIRCLE: Record<SearchCategory, { icon: LucideIcon; cls: string }> = {
-  command: { icon: Terminal, cls: "bg-primary/14 text-primary" },
-  account: { icon: Landmark, cls: "bg-positive/14 text-positive" },
-  category: { icon: Tag, cls: "bg-warning-bg text-warning" },
-  asset: { icon: Scale, cls: "bg-[color-mix(in_oklab,var(--chart-2)_14%,transparent)] text-[var(--chart-2)]" },
-  liability: { icon: CreditCard, cls: "bg-negative-bg text-negative" },
-  entry: { icon: History, cls: "bg-muted text-foreground" },
-  subscription: { icon: Repeat, cls: "bg-primary/14 text-primary" },
-  goal: { icon: Target, cls: "bg-positive/14 text-positive" },
-  page: { icon: Compass, cls: "bg-[color-mix(in_oklab,var(--chart-3)_15%,transparent)] text-[var(--chart-3)]" },
+const CATEGORY_DRAWINGS: Record<SearchCategory, LucideIcon> = {
+  command: Terminal,
+  account: Landmark,
+  category: Tag,
+  asset: Scale,
+  liability: CreditCard,
+  entry: History,
+  subscription: Repeat,
+  goal: Target,
+  page: Compass,
 };
 
-const PAGE_ICON_SQUIRCLE: Record<PageNavIcon, { icon: LucideIcon; cls: string }> = {
-  LayoutGrid: { icon: LayoutGrid, cls: "bg-primary/14 text-primary ring-1 ring-inset ring-primary/15" },
-  ReceiptText: { icon: ReceiptText, cls: "bg-[color-mix(in_oklab,var(--chart-2)_14%,transparent)] text-[var(--chart-2)] ring-1 ring-inset ring-[color-mix(in_oklab,var(--chart-2)_22%,transparent)]" },
-  Wallet: { icon: Wallet, cls: "bg-positive/14 text-positive ring-1 ring-inset ring-positive/20" },
-  TrendingUp: { icon: TrendingUp, cls: "bg-[color-mix(in_oklab,var(--chart-4)_15%,transparent)] text-[var(--chart-4)] ring-1 ring-inset ring-[color-mix(in_oklab,var(--chart-4)_22%,transparent)]" },
-  CalendarSync: { icon: CalendarSync, cls: "bg-warning-bg text-warning ring-1 ring-inset ring-warning/20" },
-  Compass: { icon: Compass, cls: "bg-[color-mix(in_oklab,var(--chart-5)_14%,transparent)] text-[var(--chart-5)] ring-1 ring-inset ring-[color-mix(in_oklab,var(--chart-5)_22%,transparent)]" },
-  Bot: { icon: Bot, cls: "bg-info-bg text-info-text ring-1 ring-inset ring-info/20" },
-  Settings: { icon: Settings, cls: "bg-muted text-foreground ring-1 ring-inset ring-border" },
+const PAGE_DRAWINGS: Record<PageNavIcon, LucideIcon> = {
+  LayoutGrid: LayoutGrid,
+  ReceiptText: ReceiptText,
+  Wallet: Wallet,
+  TrendingUp: TrendingUp,
+  CalendarSync: CalendarSync,
+  Compass: Compass,
+  Bot: KeyRound,
+  Settings: Settings,
+};
+
+const ROUTE_CHINESE_LABEL: Record<string, string> = {
+  "/overview": "总览",
+  "/today": "总览",
+  "/ledger": "流水",
+  "/accounts": "账户与净值",
+  "/balance": "账户与净值",
+  "/investments": "投资",
+  "/recurring": "周期与目标",
+  "/subs": "周期与目标",
+  "/goals": "周期与目标",
+  "/planning": "规划与工具",
+  "/categories": "规划与工具",
+  "/agents": "Agent 与连接",
+  "/settings": "设置",
+};
+
+const PAGE_SUBTITLE_CLEAN: Record<string, string> = {
+  "/accounts": "账户余额、转账还款、净值曲线与资产配置",
+  "/recurring": "订阅扣费、账单分期计划与储蓄目标",
+  "/agents": "MCP / CLI 密钥管理、写入记录、定时值守与待审队列",
 };
 
 const PAGE_ROUTE_ICON_KEY: Record<string, PageNavIcon> = {
@@ -102,23 +146,23 @@ const PAGE_ROUTE_ICON_KEY: Record<string, PageNavIcon> = {
   "/settings": "Settings",
 };
 
-function resolvePageSquircle(route: string, pageIcon?: PageNavIcon): { icon: LucideIcon; cls: string } {
+function pageDrawing(route: string, pageIcon?: PageNavIcon): LucideIcon {
   const key = pageIcon ?? PAGE_ROUTE_ICON_KEY[route];
-  return key ? PAGE_ICON_SQUIRCLE[key] : CATEGORY_SQUIRCLE.page;
+  return key ? PAGE_DRAWINGS[key] : CATEGORY_DRAWINGS.page;
 }
 
-const ACTION_SQUIRCLE: Record<string, { icon: LucideIcon; cls: string }> = {
-  "cmd:open-agents": { icon: Bot, cls: "bg-primary/14 text-primary" },
-  "cmd:create-agent-key": { icon: KeyRound, cls: "bg-positive/14 text-positive" },
-  "action:quick-entry": { icon: Plus, cls: "bg-primary/14 text-primary" },
-  "action:paste-quick-entry": { icon: ImagePlus, cls: "bg-positive/14 text-positive" },
-  "action:import-csv": { icon: FileUp, cls: "bg-warning-bg text-warning" },
-  "action:privacy-mask": { icon: Eye, cls: "bg-muted text-foreground" },
-  "action:shortcuts": { icon: Keyboard, cls: "bg-[color-mix(in_oklab,var(--chart-2)_14%,transparent)] text-[var(--chart-2)]" },
-  "cmd:open-accounts": { icon: Landmark, cls: "bg-positive/14 text-positive" },
-  "cmd:cycle-theme": { icon: Palette, cls: "bg-[color-mix(in_oklab,var(--chart-3)_15%,transparent)] text-[var(--chart-3)]" },
-  "cmd:open-fx": { icon: SlidersHorizontal, cls: "bg-primary/14 text-primary" },
-  "cmd:open-account-switcher": { icon: Compass, cls: "bg-muted text-foreground" },
+const ACTION_DRAWINGS: Record<string, LucideIcon> = {
+  "cmd:open-agents": KeyRound,
+  "cmd:create-agent-key": KeyRound,
+  "action:quick-entry": Plus,
+  "action:paste-quick-entry": ImagePlus,
+  "action:import-csv": FileUp,
+  "action:privacy-mask": Eye,
+  "action:shortcuts": Keyboard,
+  "cmd:open-accounts": Landmark,
+  "cmd:cycle-theme": Palette,
+  "cmd:open-fx": SlidersHorizontal,
+  "cmd:open-account-switcher": Compass,
 };
 
 const CORE_QUICK_ACTION_IDS = new Set([
@@ -128,17 +172,14 @@ const CORE_QUICK_ACTION_IDS = new Set([
 const CORE_QUICK_ACTIONS = SEARCH_COMMANDS.filter((c) => CORE_QUICK_ACTION_IDS.has(c.id));
 const WORKSPACE_QUICK_COMMANDS = SEARCH_COMMANDS.filter((c) => !CORE_QUICK_ACTION_IDS.has(c.id));
 
-function SquircleBadge({ icon: Icon, cls }: { icon: LucideIcon; cls: string }) {
-  return (
-    <span className={cn("grid size-7 shrink-0 place-items-center rounded-lg", cls)} aria-hidden="true">
-      <Icon className="size-3.5" strokeWidth={1.8} />
-    </span>
-  );
+function itemDrawing(item: SearchItem): LucideIcon {
+  if (item.kind === "page") return pageDrawing(item.route, item.pageIcon);
+  if (item.kind === "command" && item.commandId) return ACTION_DRAWINGS[item.commandId] ?? Terminal;
+  return CATEGORY_DRAWINGS[item.kind];
 }
 
-function QuickActionGlyph({ id }: { id: string }) {
-  const spec = ACTION_SQUIRCLE[id] ?? { icon: Terminal, cls: "bg-muted text-foreground" };
-  return <SquircleBadge icon={spec.icon} cls={spec.cls} />;
+function ResultPrint({ item }: { item: SearchItem }) {
+  return <RowPrint merchant={item.merchantName} categoryId={item.categoryId} icon={itemDrawing(item)} />;
 }
 
 function ItemGlyph({ item }: { item: SearchItem }) {
@@ -150,13 +191,8 @@ function ItemGlyph({ item }: { item: SearchItem }) {
   ) {
     return <BrandIcon merchant={item.merchantName} categoryId={item.categoryId} size="sm" decorative />;
   }
-  if (item.kind === "page") {
-    const pageSpec = resolvePageSquircle(item.route, item.pageIcon);
-    return <SquircleBadge icon={pageSpec.icon} cls={pageSpec.cls} />;
-  }
-  if (item.kind === "command" && item.commandId) return <QuickActionGlyph id={item.commandId} />;
-  const spec = CATEGORY_SQUIRCLE[item.kind];
-  return <SquircleBadge icon={spec.icon} cls={spec.cls} />;
+  const Drawing = itemDrawing(item);
+  return <Drawing size={22} aria-hidden />;
 }
 
 function InlineAttachmentPill({ count }: { count?: number }) {
@@ -271,8 +307,10 @@ function buildPreviewRows(item: SearchItem, memo?: EntityMemo | null): Array<{ l
   } else if (item.kind === "command") {
     if (item.shortcut) rows.push({ label: "快捷键", value: item.shortcut });
     rows.push({ label: "动作", value: item.settingsAnchor ? "前往设置分区" : "立即执行" });
+  } else if (item.kind === "page") {
+    rows.push({ label: "目标页面", value: ROUTE_CHINESE_LABEL[item.route] ?? item.title });
   } else {
-    rows.push({ label: "目标视图", value: item.route });
+    rows.push({ label: "目标视图", value: ROUTE_CHINESE_LABEL[item.route] ?? item.route });
   }
   return rows;
 }
@@ -339,9 +377,9 @@ function SearchPreviewPanel({
     return (
       <div data-testid="search-preview-panel" className="hidden w-60 shrink-0 flex-col justify-between border-l border-border/80 bg-muted/20 p-3.5 md:flex">
         <div className="flex flex-col gap-2">
-          <span className="text-2xs font-medium text-muted-foreground">实时预览</span>
+          <span className="text-2xs font-medium text-muted-foreground">条目预览</span>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            使用方向键或悬停选择账目、账户、资产、目标或命令，可在此预览详细字段与凭证缩略图。
+            使用方向键或悬停选择账目、账户、资产、目标或命令，在此查看字段与凭证缩略图。
           </p>
         </div>
         <div className="flex flex-col gap-1 border-t border-border/70 pt-2.5 text-2xs text-muted-foreground">
@@ -396,9 +434,13 @@ function SearchPreviewPanel({
           )}
         </div>
 
-        {(item.amountText || item.statusLabel) && (
+        {(item.amountText || (item.statusLabel && item.kind !== "page")) && (
           <div className="flex items-baseline justify-between gap-2 border-y border-border/70 py-2">
-            <span className="num text-base font-semibold text-foreground">{item.amountText ?? "—"}</span>
+            {item.amountText ? (
+              <span className="num text-base font-semibold text-foreground">{item.amountText}</span>
+            ) : (
+              <span className="text-xs text-muted-foreground">状态</span>
+            )}
             {item.statusLabel && (
               <span className={cn("text-2xs font-medium", item.statusTone ? TONE_CLS[item.statusTone] : "text-muted-foreground")}>
                 {item.statusLabel}
@@ -417,7 +459,10 @@ function SearchPreviewPanel({
         </dl>
       </div>
       <div className="flex items-center justify-between border-t border-border/70 pt-2.5 text-2xs text-muted-foreground">
-        <span>Enter {item.kind === "command" ? "执行" : "打开"}</span>
+        <span className="inline-flex items-center gap-1.5">
+          <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-2xs leading-none text-foreground">↵</kbd>
+          <span>{item.kind === "command" ? "执行" : "打开"}</span>
+        </span>
         <ArrowRight className="size-3" strokeWidth={1.75} aria-hidden="true" />
       </div>
     </div>
@@ -442,9 +487,9 @@ function SearchCardItem({ item, onSelect }: { item: SearchItem; onSelect: (item:
       className="flex h-auto min-h-24 flex-col items-stretch justify-between gap-2 rounded-xl border border-border-hairline bg-card p-3 transition-colors data-[selected=true]:ring-2 data-[selected=true]:ring-ring"
     >
       <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <ItemGlyph item={item} />
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="truncate text-sm font-semibold text-foreground">{item.title}</span>
+          <ResultPrint item={item} />
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <InlineAttachmentPill count={item.attachmentCount} />
@@ -475,7 +520,6 @@ function SearchListItem({ item, onSelect, showJump }: { item: SearchItem; onSele
       className={cn(showJump ? "min-h-10" : "min-h-11", "gap-2.5")}
       data-testid={`search-item-${item.id}`}
     >
-      <ItemGlyph item={item} />
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center gap-1.5">
           <span className="truncate text-sm font-medium">{item.title}</span>
@@ -483,10 +527,11 @@ function SearchListItem({ item, onSelect, showJump }: { item: SearchItem; onSele
         </div>
         <span className="truncate text-xs text-muted-foreground">{item.subtitle}</span>
       </div>
+      <ResultPrint item={item} />
       {showJump ? (
-        <CommandShortcut className="inline-flex items-center gap-1 tracking-normal">
+        <CommandShortcut className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap tracking-normal">
           <span>跳转</span>
-          <ArrowRight className="size-3" strokeWidth={1.75} aria-hidden="true" />
+          <ArrowRight className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
         </CommandShortcut>
       ) : (
         <div className="flex shrink-0 flex-col items-end">
@@ -679,7 +724,9 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       ...buildCategorySearchItems(managedCategories),
       ...buildAssetSearchItems(catalog.assets, catalog.summaries.asset),
       ...buildLiabilitySearchItems(catalog.liabilities, catalog.summaries.liability),
-      ...buildPageSearchItems(),
+      ...buildPageSearchItems().map((it) =>
+        PAGE_SUBTITLE_CLEAN[it.route] ? { ...it, subtitle: PAGE_SUBTITLE_CLEAN[it.route]! } : it,
+      ),
       ...(buildRealGoalSearchItems(catalog.realGoals, catalog.summaries.goal)),
       ...subItems.values(),
       ...(previous?.matches ?? []),
@@ -794,7 +841,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     const target = openerRef.current;
     setTimeout(() => {
       if (target?.isConnected) target.focus();
-      else document.getElementById("main")?.focus();
+      else if (!location.hash.startsWith("#/settings?section=")) document.getElementById("main")?.focus();
     }, 0);
   }, []);
 
@@ -809,12 +856,10 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
         window.setTimeout(() => window.dispatchEvent(new CustomEvent("yunshu:open-create-agent-key")), 60);
         return;
       case "cmd:open-accounts":
-        sessionStorage.setItem("yunshu.settingsScrollTarget", "settings-accounts");
-        return navigateTo("/settings");
+        return navigateSettingsSection("settings-accounts", navigateTo);
       case "cmd:cycle-theme": return cycleTheme();
       case "cmd:open-fx":
-        sessionStorage.setItem("yunshu.settingsScrollTarget", "settings-fx");
-        return navigateTo("/settings");
+        return navigateSettingsSection("settings-fx", navigateTo);
       case "cmd:open-account-switcher": return void window.dispatchEvent(new CustomEvent(EVENT_OPEN_ACCOUNT_SWITCHER));
       case "action:quick-entry": {
         sessionStorage.setItem("yunshu.openCreate", "1");
@@ -836,8 +881,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       case "action:privacy-mask": return void window.dispatchEvent(new CustomEvent(EVENT_TOGGLE_PRIVACY));
       case "action:shortcuts": return void window.dispatchEvent(new CustomEvent(EVENT_OPEN_SHORTCUTS));
       case "action:diagnostics":
-        sessionStorage.setItem("yunshu.settingsTab", "advanced");
-        return navigateTo("/settings");
+        return navigateSettingsSection("settings-diagnostics-anchor", navigateTo);
     }
   }, [onOpenChange, navigateTo, dataset, cycleTheme]);
 
@@ -856,11 +900,11 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       setSelectedEntry(item.entry);
       return;
     }
-    if (item.settingsAnchor) sessionStorage.setItem("yunshu.settingsScrollTarget", item.settingsAnchor);
     openingDetailRef.current = false;
     openerRef.current = null;
     onOpenChange(false);
-    navigateTo(item.route);
+    if (item.settingsAnchor) navigateSettingsSection(item.settingsAnchor, navigateTo);
+    else navigateTo(item.route);
   }, [recentKey, onOpenChange, navigateTo, handleRunAction]);
 
   const handleSelectRecent = useCallback((recent: RecentVisitItem) => {
@@ -1043,7 +1087,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                       <>
                         <CommandGroup heading="最近访问" data-testid="search-group-recent">
                           {recentVisits.map((r) => {
-                            const spec = r.kind === "page" ? resolvePageSquircle(r.route) : CATEGORY_SQUIRCLE[r.kind];
+                            const spec = r.kind === "page" ? pageDrawing(r.route) : CATEGORY_DRAWINGS[r.kind];
                             return (
                               <CommandItem
                                 key={`recent:${r.id}`}
@@ -1052,11 +1096,11 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                                 className="min-h-10 gap-2.5"
                                 data-testid={`search-recent-${r.id}`}
                               >
-                                <SquircleBadge icon={spec.icon} cls={spec.cls} />
-                                <div className="flex min-w-0 flex-1 flex-col">
+                                <div className="flex min-w-0 flex-initial flex-col">
                                   <span className="truncate text-sm font-medium">{r.title}</span>
                                   <span className="truncate text-xs text-muted-foreground">{SEARCH_CATEGORY_LABEL[r.kind]} · {r.subtitle}</span>
                                 </div>
+                                <RowPrint icon={spec} />
                                 {r.amountText && <span className="num shrink-0 text-xs font-medium text-foreground">{r.amountText}</span>}
                               </CommandItem>
                             );
@@ -1095,11 +1139,11 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                               className="min-h-10 gap-2.5"
                               data-testid={`search-item-${action.id}`}
                             >
-                              <QuickActionGlyph id={action.id} />
-                              <div className="flex min-w-0 flex-1 flex-col">
+                              <div className="flex min-w-0 flex-initial flex-col">
                                 <span className="truncate text-sm font-medium">{action.title}</span>
                                 <span className="truncate text-xs text-muted-foreground">{action.subtitle}</span>
                               </div>
+                              <RowPrint icon={ACTION_DRAWINGS[action.id] ?? Terminal} />
                               {action.shortcut && <CommandShortcut className="num tracking-normal">{action.shortcut}</CommandShortcut>}
                             </CommandItem>
                           ))}
@@ -1221,9 +1265,18 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                 <span>轻点结果打开</span>
               ) : (
                 <div className="flex items-center gap-3">
-                  <span>↑↓ 选择</span>
-                  <span>Enter 打开</span>
-                  <span>Esc 关闭</span>
+                  <span className="inline-flex items-center gap-1">
+                    <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-2xs leading-none text-foreground">↑↓</kbd>
+                    <span>选择</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-2xs leading-none text-foreground">↵</kbd>
+                    <span>打开</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-2xs leading-none text-foreground">Esc</kbd>
+                    <span>关闭</span>
+                  </span>
                 </div>
               )}
               {!hasQuery && recentVisits.length > 0 ? (

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Check, Keyboard, LayoutPanelLeft, Monitor, RotateCcw } from "lucide-react";
+import { Check, Monitor, RotateCcw, AlertTriangle } from "@/lib/ink-icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -15,11 +15,10 @@ import {
   type KeymapPlatform,
 } from "@/lib/keymap";
 import { useWorkspaceLayoutPrefs } from "@/lib/workspace-layout";
-import { cn } from "@/lib/utils";
 
 const PLATFORM_LABEL: Record<KeymapPlatform, string> = {
   macos: "macOS（⌘ / ⌥ / ⇧）",
-  windows: "Windows（Ctrl / Alt / Shift · 已避开浏览器冲突）",
+  windows: "Windows（Ctrl / Alt / Shift）",
   linux: "Linux（Ctrl / Alt / Shift）",
 };
 
@@ -97,24 +96,16 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
     <section
       id="settings-keymap"
       data-testid="settings-keymap-section"
-      className="flex flex-col gap-5 py-6"
+      className="settings-section flex flex-col gap-5"
       aria-labelledby="settings-keymap-heading"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h2 id="settings-keymap-heading" className="flex items-center gap-2 text-base font-semibold text-foreground">
-            <Keyboard className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-            <span>工作区布局与跨平台快捷键</span>
-          </h2>
-          <p className="text-xs leading-5 text-muted-foreground">
-            适配宽屏与悬浮检视卡片布局，支持 macOS / Windows 键位自动切换、中文输入法免切换触发与自定义录制。
-          </p>
-        </div>
+        <h3 id="settings-keymap-heading" className="text-base font-semibold">工作区布局</h3>
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="outline" data-testid="settings-keymap-platform" className="h-6 gap-1.5 px-2.5 text-2xs font-normal text-muted-foreground">
-            <Monitor className="size-3 shrink-0" aria-hidden="true" />
-            <span>{PLATFORM_LABEL[platform]}</span>
-          </Badge>
+          <span data-testid="settings-keymap-platform" className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+            <Monitor className="size-3.5" aria-hidden />
+            {PLATFORM_LABEL[platform]}
+          </span>
           {overrideCount > 0 && (
             <Button
               type="button"
@@ -136,12 +127,9 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
       </div>
 
       {/* 1. 宽屏画布与悬浮检视器偏好 */}
-      <div className="grid gap-3 rounded-2xl border border-border/80 bg-card/70 p-4 md:grid-cols-3">
-        <div className="flex flex-col justify-between gap-2.5">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-            <LayoutPanelLeft className="size-3.5 text-muted-foreground" aria-hidden="true" />
-            <span>宽屏画布宽度</span>
-          </div>
+      <div className="divide-y divide-border-hairline">
+        <div className="settings-control-row">
+          <span className="text-sm font-medium">页面宽度</span>
           <div
             role="radiogroup"
             aria-label="宽屏画布宽度模式"
@@ -150,8 +138,8 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
           >
             {(
               [
-                { value: "balanced", label: "宽屏流体 (1880px)" },
-                { value: "full", label: "100% 铺满" },
+                { value: "balanced", label: "最大 1880px" },
+                { value: "full", label: "铺满窗口" },
               ] as const
             ).map((opt) => {
               const active = layoutPrefs.wideCanvasMode === opt.value;
@@ -178,12 +166,12 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
 
         <label
           htmlFor="settings-inspector-side-by-side"
-          className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/60 px-3.5 py-2.5"
+          className="settings-control-row"
         >
           <span className="min-w-0">
-            <span className="block text-xs font-medium text-foreground">宽屏并排悬浮检视</span>
-            <span className="mt-0.5 block text-2xs leading-4 text-muted-foreground">
-              视口 ≥ 1600px 时右侧详情卡自动并排停靠，主画布可同时操作
+            <span className="block text-sm font-medium text-foreground">在右侧查看详情</span>
+            <span className="mt-1 block text-xs leading-5 text-muted-foreground">
+              窗口足够宽时，列表和详情可并排操作。
             </span>
           </span>
           <Switch
@@ -192,19 +180,19 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
             checked={layoutPrefs.inspectorSideBySide}
             onCheckedChange={(checked) => {
               updateLayoutPrefs({ inspectorSideBySide: checked });
-              onAnnounce?.(checked ? "已开启宽屏并排悬浮检视" : "已关闭宽屏并排检视，恢复遮罩浮层模式");
+              onAnnounce?.(checked ? "已开启在右侧查看详情" : "已关闭宽屏并排检视，恢复遮罩浮层模式");
             }}
           />
         </label>
 
         <label
           htmlFor="settings-sidebar-collapsed"
-          className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/60 px-3.5 py-2.5"
+          className="settings-control-row"
         >
           <span className="min-w-0">
-            <span className="block text-xs font-medium text-foreground">左侧精简图标胶囊</span>
-            <span className="mt-0.5 block text-2xs leading-4 text-muted-foreground">
-              收起为 64px 悬浮图标条，随时可用 {formatKeyBinding(bindings["toggle-sidebar"], platform)} 切换
+            <span className="block text-sm font-medium text-foreground">侧栏只显示图标</span>
+            <span className="mt-1 block text-xs leading-5 text-muted-foreground">
+              使用 {formatKeyBinding(bindings["toggle-sidebar"], platform)} 切换
             </span>
           </span>
           <Switch
@@ -213,7 +201,7 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
             checked={layoutPrefs.sidebarCollapsed}
             onCheckedChange={(checked) => {
               updateLayoutPrefs({ sidebarCollapsed: checked });
-              onAnnounce?.(checked ? "已收起左侧悬浮导航胶囊" : "已展开左侧悬浮导航胶囊");
+              onAnnounce?.(checked ? "已收起侧栏" : "已展开侧栏");
             }}
           />
         </label>
@@ -221,7 +209,7 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
 
       {/* 2. Keymap 方案预设选择 */}
       <div className="flex flex-col gap-2">
-        <span className="text-xs font-medium text-foreground">快捷键方案</span>
+        <h3 className="mb-2 text-base font-semibold">快捷键方案</h3>
         <div
           role="radiogroup"
           aria-label="快捷键方案"
@@ -241,16 +229,11 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
                   setPreset(preset.id);
                   onAnnounce?.(`已切换到「${preset.label}」快捷键方案`);
                 }}
-                className={cn(
-                  "flex flex-col items-start gap-1 rounded-xl border px-3.5 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  active
-                    ? "border-primary/50 bg-primary/8"
-                    : "border-border bg-card/60 hover:bg-muted/60",
-                )}
+                className="settings-choice flex flex-col items-start gap-1 rounded-xl border px-3.5 py-3 text-left"
               >
                 <span className="flex w-full items-center justify-between gap-2 text-xs font-semibold text-foreground">
                   <span>{preset.label}</span>
-                  {active && <Check className="size-3.5 text-primary" aria-hidden="true" />}
+                  {active && <Check className="size-3.5" aria-hidden="true" />}
                 </span>
                 <span className="text-2xs leading-4 text-muted-foreground">{preset.description}</span>
               </button>
@@ -274,7 +257,7 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
       {/* 4. 可视化键位录制列表 */}
       <ul
         data-testid="settings-keymap-list"
-        className="divide-y divide-border rounded-2xl border border-border bg-card/70"
+        className="divide-y divide-border"
       >
         {editableActions.map((action) => {
           const binding = bindings[action.id];
@@ -287,13 +270,13 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
             <li
               key={action.id}
               data-testid={`keymap-row-${action.id}`}
-              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+              className="flex flex-wrap items-center justify-between gap-3 py-3.5"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium text-foreground">{action.label}</span>
                   {isCustom && (
-                    <Badge variant="outline" className="h-5 px-1.5 text-2xs font-normal text-primary">
+                    <Badge variant="outline" className="h-5 px-1.5 text-2xs font-normal text-muted-foreground">
                       已自定义
                     </Badge>
                   )}
@@ -308,9 +291,9 @@ export function KeymapSection({ onAnnounce }: KeymapSectionProps) {
                 {isRecording ? (
                   <span
                     data-testid={`keymap-recording-${action.id}`}
-                    className="inline-flex h-8 items-center rounded-lg border border-primary/50 bg-primary/10 px-3 text-xs font-medium text-primary"
+                    className="inline-flex h-8 items-center rounded-lg border border-border bg-muted px-3 text-xs font-medium text-foreground"
                   >
-                    请按下组合键… (Esc 取消)
+                    按下组合键，Esc 取消
                   </span>
                 ) : (
                   <div className="flex items-center gap-1" data-testid={`keymap-keys-${action.id}`}>

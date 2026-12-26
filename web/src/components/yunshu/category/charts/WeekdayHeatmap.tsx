@@ -1,3 +1,4 @@
+import { RowPrint } from "@/components/yunshu/RowPrint";
 import { useRef, useState } from "react";
 import type { EntryRow } from "@/mygo";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -6,10 +7,9 @@ import type {
   WeekdayHeatmapCell,
   WeekdayHeatmapRow,
 } from "@/lib/derive/category-analytics";
-import { money, moneyCompact, percent } from "@/lib/format";
+import { currencyUnit, money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { ChartEmptyState, ChartTooltipRow, ChartUnitBar } from "@/components/yunshu/charts/shared";
 import { phoneCellAmount } from "./chart-math";
@@ -18,8 +18,8 @@ import { CategoryFloatingTooltip, HeatScaleLegend, heatCellStyle } from "./primi
 type HeatmapNormMode = "row" | "global";
 
 /** 桌面格子写「1,234」（去掉 ¥），手机写紧凑整数，保证 11px 字号放得进窄格。 */
-const cellAmount = (minor: number, isMobile: boolean) =>
-  isMobile ? phoneCellAmount(minor) : moneyCompact(minor).replace(/^¥/, "");
+const cellAmount = (minor: number, isMobile: boolean, currency: string) =>
+  isMobile ? phoneCellAmount(minor, currency) : moneyCompact(minor, currency).replace(/^(?:¥|[A-Z]{3} )/, "");
 
 /** 分类 × 星期消费热力表：默认按行内分布着色，可切到全表金额对比。 */
 export function CategoryWeekdayHeatmap({
@@ -88,7 +88,7 @@ export function CategoryWeekdayHeatmap({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ChartUnitBar
           className="flex-1 max-md:basis-full"
-          unit="元 / 格"
+          unit={currencyUnit(suite.currency) + " / 格"}
           right={
             <span className="num">
               {normMode === "row"
@@ -174,7 +174,7 @@ export function CategoryWeekdayHeatmap({
                               activeLevel >= 4 ? "text-primary-foreground" : "text-foreground",
                             )}
                           >
-                            {cellAmount(cell.amountMinor, isMobile)}
+                            {cellAmount(cell.amountMinor, isMobile, suite.currency)}
                           </button>
                         ) : (
                           <span
@@ -207,7 +207,7 @@ export function CategoryWeekdayHeatmap({
               </th>
               {weekdayTotals.map((amt, idx) => (
                 <td key={idx} className="num px-1 py-2 text-center font-medium text-foreground max-md:px-0">
-                  {amt > 0 ? cellAmount(amt, isMobile) : "—"}
+                  {amt > 0 ? cellAmount(amt, isMobile, suite.currency) : "—"}
                 </td>
               ))}
               {!isMobile && <td className="num py-2 pl-2 text-right font-medium text-muted-foreground">{weekendAllText}</td>}
@@ -271,7 +271,7 @@ export function WeekdayCellDrillList({
   onSelectEntry: (entry: EntryRow) => void;
 }) {
   const stats = [
-    { key: "amount", label: "金额", value: moneyCompact(cell.amountMinor) },
+    { key: "amount", label: "金额", value: moneyCompact(cell.amountMinor, currency) },
     { key: "count", label: "笔数", value: `${cell.count} 笔` },
     { key: "share", label: `占「${row.name}」`, value: percent(cell.rowRatio, 1) },
   ];
@@ -295,13 +295,13 @@ export function WeekdayCellDrillList({
               onClick={() => onSelectEntry(entry)}
               className="flex min-h-11 w-full items-center justify-between gap-2.5 px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
-              <BrandIcon merchant={entry.merchant_name} categoryId={entry.category_id} size="sm" decorative />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-initial">
                 <p className="truncate text-sm font-medium text-foreground">{entry.merchant_name ?? "未知商户"}</p>
                 <p className="num text-xs text-muted-foreground">
                   {entry.business_date} · {entry.account_name}
                 </p>
               </div>
+              <RowPrint merchant={entry.merchant_name} categoryId={entry.category_id} />
               <span className="num shrink-0 text-sm font-medium text-foreground">{money(entry.amount_minor, currency)}</span>
             </button>
           </li>

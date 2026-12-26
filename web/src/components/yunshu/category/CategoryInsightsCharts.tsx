@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { SlidersHorizontal } from "lucide-react";
+import { SlidersHorizontal } from "@/lib/ink-icons";
 import { CATEGORY_GROUP_LABEL } from "@/lib/categories";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
@@ -12,7 +12,7 @@ import {
   type MerchantConcentrationTier,
   type StabilityTier,
 } from "@/lib/derive/category-analytics";
-import { money, moneyCompact, moneyLabel, percent } from "@/lib/format";
+import { currencyUnit, money, moneyCompact, moneyLabel, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
 import { Button } from "@/components/ui/button";
@@ -69,7 +69,7 @@ export function CategoryStabilityChart({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ChartUnitBar
           className="flex-1 max-md:basis-full"
-          unit="元 / 月（每行独立刻度）"
+          unit={currencyUnit(suite.currency) + " / 月（每行独立刻度）"}
           right={
             <span className="flex flex-wrap items-center gap-3">
               <span className="inline-flex items-center gap-1">
@@ -230,9 +230,9 @@ function StabilityRow({
   );
   const budgetOrLatestText =
     budgetVal != null
-      ? `限 ${moneyCompact(budgetVal)} (${percent(item.budgetRatio, 0)})`
+      ? `限 ${moneyCompact(budgetVal, currency)} (${percent(item.budgetRatio, 0)})`
       : latestVal != null
-        ? `近月 ${moneyCompact(latestVal)}`
+        ? `近月 ${moneyCompact(latestVal, currency)}`
         : "近月 —";
   const budgetOrLatestCls = overBudget
     ? "font-medium text-negative"
@@ -266,14 +266,14 @@ function StabilityRow({
                 {item.tierLabel}
               </span>
               <span className="num ml-auto shrink-0 text-xs font-medium whitespace-nowrap text-foreground">
-                均 {item.avgMinor != null ? moneyCompact(item.avgMinor) : "—"}
+                均 {item.avgMinor != null ? moneyCompact(item.avgMinor, currency) : "—"}
               </span>
             </span>
             {track}
             <span className="num flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
               <span className="whitespace-nowrap">
-                区间 {item.minMinor != null ? moneyCompact(item.minMinor) : "—"}–
-                {item.maxMinor != null ? moneyCompact(item.maxMinor) : "—"}
+                区间 {item.minMinor != null ? moneyCompact(item.minMinor, currency) : "—"}–
+                {item.maxMinor != null ? moneyCompact(item.maxMinor, currency) : "—"}
               </span>
               <span className="whitespace-nowrap">{item.cv != null ? `CV ${Math.round(item.cv * 100)}%` : "CV —"}</span>
               <span className={cn("whitespace-nowrap", budgetOrLatestCls)}>{budgetOrLatestText}</span>
@@ -309,8 +309,8 @@ function StabilityRow({
               {track}
               <span className="num flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                 <span>
-                  区间 {item.minMinor != null ? moneyCompact(item.minMinor) : "—"}–
-                  {item.maxMinor != null ? moneyCompact(item.maxMinor) : "—"}
+                  区间 {item.minMinor != null ? moneyCompact(item.minMinor, currency) : "—"}–
+                  {item.maxMinor != null ? moneyCompact(item.maxMinor, currency) : "—"}
                 </span>
                 <span>
                   {item.cv != null ? `CV ${Math.round(item.cv * 100)}%` : "CV —"}
@@ -321,7 +321,7 @@ function StabilityRow({
             {/* 右侧精确读数 */}
             <span className="flex min-w-24 flex-col items-end">
               <span className="num text-xs font-medium text-foreground">
-                均 {item.avgMinor != null ? moneyCompact(item.avgMinor) : "—"}
+                均 {item.avgMinor != null ? moneyCompact(item.avgMinor, currency) : "—"}
               </span>
               <span
                 className={cn(

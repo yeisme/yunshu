@@ -1,16 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import {
-  ArrowUpRight,
-  Briefcase,
-  CalendarClock,
-  Flag,
-  Layers,
-  Plus,
-  Repeat,
-  Target,
-  Wallet,
-  X,
-} from "lucide-react";
+import { ArrowUpRight, CalendarClock, Plus, Repeat, Target, Wallet, X, Layers } from "@/lib/ink-icons";
+import { Briefcase, Flag } from "lucide-react";
 import {
   Budgets,
   Ledger,

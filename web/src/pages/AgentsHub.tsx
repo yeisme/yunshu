@@ -1,19 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Activity,
-  CalendarClock,
-  Clock,
-  Cpu,
-  Database,
-  FileCheck2,
-  Inbox,
-  KeyRound,
-  Plus,
-  RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-  ShieldOff,
-} from "lucide-react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { CalendarClock, ChevronDown, ChevronUp, Clock, KeyRound, RefreshCw, ShieldCheck, Database } from "@/lib/ink-icons";
+import { Cpu, FileCheck2, Inbox } from "lucide-react";
 import {
   Accounts,
   AgentAuth,
@@ -31,37 +18,42 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { NativeBarChart, type BarDatum } from "@/components/yunshu/charts/NativeSvgCharts";
-import {
-  AgentInboxDrawer,
-  AgentInboxList,
-} from "@/components/yunshu/agent/AgentInboxDrawer";
+import { computeIntegerBarScale } from "@/components/yunshu/charts/NativeSvgCharts";
+import { SvgChartTooltip } from "@/components/yunshu/charts/InteractiveSvgPrimitives";
+import { ChartFloatingTooltip, useContainerWidth } from "@/components/yunshu/charts/shared";
+import { AgentInboxList } from "@/components/yunshu/agent/AgentInboxDrawer";
 import { AgentWorkspacePanel } from "@/components/yunshu/agent/AgentWorkspacePanel";
 import {
   AgentKeyDeck,
+  type AgentKeyControls,
   type AgentDeckCardItem,
   type AgentDeckCardStatus,
   type AgentDeckCredentialKind,
   type AgentPermissionScope,
   type NetworkZoneKind,
 } from "@/components/yunshu/agent/AgentKeyDeck";
-import { AgentRoutinesSection } from "@/components/yunshu/agent/AgentRoutinesSection";
+import { AgentKeyIdentity, AgentKeyList } from "@/components/yunshu/agent/AgentKeyList";
+import { AgentRoutinesSection, buildIngressSnippet } from "@/components/yunshu/agent/AgentRoutinesSection";
 import {
   AgentWorkflowTemplatesCard,
   buildAgentWorkflowTemplates,
-  buildRemoteWorkflowTemplates,
 } from "@/components/yunshu/agent/AgentWorkflowTemplatesCard";
 import {
   GuestPassDialog,
+  buildGuestPassShareUrl,
   type CreateGuestPassInput,
   type IssuedGuestPassResult,
 } from "@/components/yunshu/agent/GuestPassDialog";
 import { SecuritySentinelSection } from "@/components/yunshu/agent/SecuritySentinelSection";
 import { formatUserError } from "@/components/yunshu/EmptyState";
-import { Notice, Panel, SubNav, type NoticeTone } from "@/components/yunshu/kit";
+import { Notice, Panel, SubNav } from "@/components/yunshu/kit";
+import {
+  buildCliEnvSnippet, buildMcpConfigSnippet, buildRemoteMcpConfigSnippet,
+} from "@/components/yunshu/settings/AgentKeyDialog";
 import {
   AgentAccessSection,
-  channelBadgeLabel,
+  AgentDetails,
+  type AgentKeyRequest,
   formatAuditActionLabel,
 } from "@/components/yunshu/settings/AgentAccessSection";
 import { useWorkspace } from "@/lib/go";
@@ -71,7 +63,8 @@ import {
   EVENT_SECURITY_ALERT,
   getRpcAccessToken,
   getRpcBaseUrl,
-  type ApprovalUpdatedEventPayload,
+  isHttpRpcRuntime,
+  probeIsolatedGateway,
 } from "@/lib/go-rpc";
 import {
   beginPasskeyStepUp,
@@ -94,10 +87,32 @@ import {
   type SecurityPolicy,
   type SecurityStatusResponse,
 } from "@/lib/remote-auth";
-import { useTopbarSubnav, type TopbarSubnavItem } from "@/lib/topbar-slot";
+import { TopbarSubnavSetterContext, useTopbarSubnav, type TopbarSubnavItem } from "@/lib/topbar-slot";
 import { cn } from "@/lib/utils";
 
 const EMPTY_SUBNAV: readonly TopbarSubnavItem[] = [];
+const AGENTS_DECK_STORAGE_KEY = "yunshu:agents-deck-expanded";
+
+function readAgentsDeckPref(): boolean | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(AGENTS_DECK_STORAGE_KEY);
+    if (raw === "1") return true;
+    if (raw === "0") return false;
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function writeAgentsDeckPref(expanded: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(AGENTS_DECK_STORAGE_KEY, expanded ? "1" : "0");
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function useIsDesktopLg(): boolean {
   const [isDesktop, setIsDesktop] = useState(() =>
@@ -127,6 +142,23 @@ export function normalizeAgentsTab(raw?: AgentsHubTab | string | null): Canonica
 }
 
 export const OPEN_CREATE_AGENT_KEY_EVENT = "yunshu:open-create-agent-key";
+
+/** 明文仅在签发时可见。后续仅复制与凭证类型相符、等待用户填入密钥的模板。 */
+export function credentialConfigTemplate(item: AgentDeckCardItem, hubUrl?: string): string {
+  if (item.kind === "guest_pass") {
+    return buildGuestPassShareUrl({ token: "YOUR_GUEST_PASS" }, hubUrl);
+  }
+  if (item.kind === "ingress") {
+    return item.scopes.includes("D") || item.scopes.includes("C")
+      ? buildIngressSnippet("webhook", hubUrl)
+      : "Authorization: Bearer <填写签发的 yst_... 令牌>";
+  }
+  const placeholder = "<填写签发的 Agent 密钥>";
+  if (item.kind === "cli") return buildCliEnvSnippet(placeholder);
+  return hubUrl || item.allowedZones?.some((zone) => zone !== "loopback")
+    ? buildRemoteMcpConfigSnippet(placeholder, hubUrl)
+    : buildMcpConfigSnippet(placeholder);
+}
 
 export type { AgentActivityItem, AgentDailyUsage, AgentKeyUsage, AgentUsageStats };
 
@@ -173,10 +205,10 @@ function toDeckKind(channel: string): AgentDeckCredentialKind {
 }
 
 function toDeckStatus(status: string, enabled?: boolean, tripped?: boolean): AgentDeckCardStatus {
-  if (tripped) return "tripped";
   const st = status.trim().toLowerCase();
   if (st === "revoked") return "revoked";
   if (st === "expired" || st === "exhausted") return "expired";
+  if (tripped) return "tripped";
   if (st === "paused" || enabled === false) return "paused";
   return "active";
 }
@@ -186,7 +218,7 @@ function toDeckScopes(scopes?: readonly string[]): AgentPermissionScope[] {
   for (const s of scopes ?? []) {
     if (s === "R" || s === "D" || s === "C") out.push(s);
   }
-  return out.length > 0 ? out : ["R"];
+  return out;
 }
 
 function toNetworkZones(zones?: readonly string[]): NetworkZoneKind[] {
@@ -246,7 +278,10 @@ export function buildUnifiedDeckItems(params: {
       scopes: toDeckScopes(key.scopes),
       online: onlineKeyIds.has(key.key_id),
       lastSeenAt: key.last_used_at ?? null,
-      quotaUsed: pol?.daily_used ?? key.use_count,
+      quotaUsed: pol?.daily_used,
+      totalUses: key.use_count,
+      allowSensitive: key.allow_sensitive,
+      allowRender: key.allow_render,
       quotaLimit: pol && pol.daily_quota > 0 ? pol.daily_quota : null,
       expiresAt: key.expires_at ?? null,
       allowedTools: key.allowed_tools,
@@ -264,17 +299,20 @@ export function buildUnifiedDeckItems(params: {
   }
 
   for (const tok of params.ingressTokens ?? []) {
-    const scopes: AgentPermissionScope[] = tok.scopes.includes("capture:confirm")
-      ? ["D", "C"]
-      : tok.scopes.includes("capture:pending")
-        ? ["D"]
-        : ["R"];
+    const scopes: AgentPermissionScope[] = [];
+    if (tok.scopes.includes("widgets:read")) scopes.push("R");
+    if (tok.scopes.includes("capture:pending")) scopes.push("D");
+    if (tok.scopes.includes("capture:confirm")) scopes.push("C");
+    const pol = policyBySubject.get(tok.token_id);
     items.push({
       id: `ingress:${tok.token_id}`,
       name: tok.label,
       kind: "ingress",
       keyPrefix: `yst_…${tok.token_id.slice(-4)}`,
-      status: toDeckStatus(tok.status),
+      status: toDeckStatus(tok.status, undefined, pol?.tripped),
+      quotaUsed: pol?.daily_used,
+      quotaLimit: pol?.daily_quota,
+      allowSensitive: !tok.force_masked,
       scopes,
       online: tok.status === "active" && Boolean(tok.last_used_at),
       lastSeenAt: tok.last_used_at ?? null,
@@ -609,27 +647,146 @@ export const CONNECT_SNIPPETS = {
   cliAndSqlite: DEFAULT_CONNECT_TEMPLATES[3]!.snippet,
 } as const;
 
-function keyStatusBadge(status: string): { label: string; className: string } {
-  const st = status.trim().toLowerCase();
-  if (st === "revoked") {
-    return { label: "已吊销", className: "border-negative/35 bg-negative-bg text-negative" };
+function ActivityKey({ row }: { row: AgentKeyUsage }) {
+  return <AgentKeyIdentity name={row.name} kind={toDeckKind(row.channel)} status={toDeckStatus(row.status)} />;
+}
+
+export function AgentKeysHeading({ items, stats }: {
+  items: readonly AgentDeckCardItem[];
+  stats?: Pick<AgentUsageStats, "paused_keys" | "revoked_keys">;
+}) {
+  // 按当前列表统计，含访客与收件令牌。未取得本地明细时才用汇总值补齐密钥状态。
+  const counts = { paused: 0, expired: 0, tripped: 0, revoked: 0 };
+  for (const item of items) {
+    if (item.status !== "active") counts[item.status]++;
   }
-  if (st === "expired") {
-    return { label: "已过期", className: "border-warning/40 bg-warning-bg text-warning" };
+  if (stats && !items.some((item) => item.id.startsWith("key:"))) {
+    counts.paused += stats.paused_keys;
+    counts.revoked += stats.revoked_keys;
   }
-  if (st === "paused") {
-    return { label: "已暂停", className: "border-warning/40 bg-warning-bg text-warning" };
-  }
-  return { label: "启用中", className: "border-positive/35 bg-positive/10 text-positive" };
+  const exceptions = [
+    counts.paused > 0 && `已暂停 ${counts.paused}`,
+    counts.expired > 0 && `已过期 ${counts.expired}`,
+    counts.tripped > 0 && `已停用 ${counts.tripped}`,
+    counts.revoked > 0 && `已吊销 ${counts.revoked}`,
+  ].filter(Boolean).join(" · ");
+  return (
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+      <h2 className="text-base font-semibold">密钥与通行证</h2>
+      {exceptions && <span className="num text-xs text-muted-foreground" data-testid="agents-key-exceptions">{exceptions}</span>}
+    </div>
+  );
+}
+
+type TrendMetric = "entries_written" | "calls";
+
+function AgentUsageTrend({ series, metric }: { series: readonly AgentDailyUsage[]; metric: TrendMetric }) {
+  const [containerRef, measuredWidth] = useContainerWidth();
+  const dayRefs = useRef<(SVGGElement | null)[]>([]);
+  const [focused, setFocused] = useState<number | null>(null);
+  const [hovered, setHovered] = useState<number | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+  const active = dismissed ? null : hovered ?? focused;
+  const writing = metric === "entries_written";
+  const color = writing ? "var(--chart-1)" : "var(--chart-2)";
+  const height = 136;
+  const baseline = 110;
+  const width = measuredWidth || 560;
+  const max = Math.max(0, ...series.map((day) => day[metric]));
+  const { ticks, domainTop } = computeIntegerBarScale(0, max, 3);
+  const left = Math.max(24, String(domainTop).length * 8 + 10);
+  const right = width - 20;
+  const step = Math.max(1, right - left) / Math.max(1, series.length);
+  const barWidth = Math.min(32, step * 0.54);
+  const labelStep = Math.ceil(52 / step);
+  const y = (value: number) => baseline - value / domainTop * (baseline - 10);
+  const last = series.length - 1;
+  const barData = series.map((day, index) => ({
+    date: day.date,
+    value: day[metric],
+    caption: `写入 ${day.entries_written} 笔 · 调用 ${day.calls} 次`,
+    x: left + step * (index + 0.5),
+    top: y(day[metric]),
+    showDate: index === 0 || index === last || (index % labelStep === 0 && last - index >= labelStep),
+  }));
+  const current = active == null ? undefined : barData[active];
+
+  return (
+    <div ref={containerRef} className="relative min-w-0" data-testid="agents-daily-trend">
+      <svg
+        width="100%"
+        height={height}
+        viewBox={`0 0 ${width} ${height}`}
+        className="num block cursor-default text-xs text-muted-foreground"
+        role="group"
+        aria-label={writing ? "近 14 天每日写入笔数" : "近 14 天每日调用次数"}
+        aria-description="使用左右方向键逐日查看，Home 和 End 跳至首尾日期"
+      >
+        {ticks.map((tick) => (
+          <g key={tick} aria-hidden="true">
+            <line x1={left} x2={right} y1={y(tick)} y2={y(tick)}
+              stroke={tick === 0 ? "var(--border)" : "var(--border-hairline)"} />
+            <text data-axis="y-tick" x={left - 8} y={y(tick)} dy="0.35em" fill="currentColor" textAnchor="end">{tick}</text>
+          </g>
+        ))}
+        {barData.map((day, index) => (
+          <g
+            key={day.date}
+            ref={(node) => { dayRefs.current[index] = node; }}
+            role="img"
+            aria-label={`${day.date} · ${day.caption}`}
+            tabIndex={index === (focused ?? 0) ? 0 : -1}
+            className="focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+            onMouseEnter={() => { setDismissed(false); setHovered(index); }}
+            onMouseLeave={() => setHovered(null)}
+            onFocus={() => { setDismissed(false); setHovered(null); setFocused(index); }}
+            onBlur={() => setFocused(null)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                setDismissed(true);
+                return;
+              }
+              const target = event.key === "ArrowLeft" ? index - 1
+                : event.key === "ArrowRight" ? index + 1
+                : event.key === "Home" ? 0 : event.key === "End" ? last : null;
+              if (target == null) return;
+              event.preventDefault();
+              dayRefs.current[Math.max(0, Math.min(target, last))]?.focus();
+            }}
+          >
+            <rect x={day.x - step / 2} y={0} width={step} height={height}
+              fill={active === index ? "var(--ledger-selected)" : "transparent"} />
+            {day.value > 0 && (
+              <rect x={day.x - barWidth / 2} y={day.top} width={barWidth} height={baseline - day.top}
+                rx={2} fill={color} fillOpacity={active === index ? 1 : 0.82} />
+            )}
+            {day.showDate && (
+              <text data-axis="x-tick" x={day.x} y={130} textAnchor="middle" fill="currentColor">{day.date.slice(5)}</text>
+            )}
+          </g>
+        ))}
+        {max === 0 && !current && (
+          <text x="50%" y="45%" textAnchor="middle" fill="currentColor" pointerEvents="none">
+            {writing ? "近 14 天暂无写入" : "近 14 天暂无调用"}
+          </text>
+        )}
+      </svg>
+      {current && (
+        <ChartFloatingTooltip
+          x={current.x} y={Math.max(current.top, 44)} containerWidth={width} containerHeight={height}
+          estimatedWidth={180} estimatedHeight={58} data-testid="agents-day-tooltip"
+        >
+          <SvgChartTooltip title={current.date} subtitle={current.caption} live={false} />
+        </ChartFloatingTooltip>
+      )}
+    </div>
+  );
 }
 
 export interface AgentsOverviewPanelProps {
   stats: AgentUsageStats;
   source: "native" | "fallback";
   loading?: boolean;
-  onOpenInbox: () => void;
-  onGoKeys: () => void;
-  onTriggerCreateKey: () => void;
   onRefresh: () => void;
 }
 
@@ -637,175 +794,18 @@ export function AgentsOverviewPanel({
   stats,
   source,
   loading = false,
-  onOpenInbox,
-  onGoKeys,
-  onTriggerCreateKey,
   onRefresh,
 }: AgentsOverviewPanelProps) {
-  const [chartMetric, setChartMetric] = useState<"entries_written" | "calls">("entries_written");
-
-  const barData = useMemo<BarDatum[]>(
-    () =>
-      stats.daily_series.map((d) => ({
-        id: d.date,
-        label: d.date.slice(5),
-        value: chartMetric === "entries_written" ? d.entries_written : d.calls,
-        subtitle: `${d.date} · 写入 ${d.entries_written} 笔 · 调用 ${d.calls} 次`,
-        color: chartMetric === "entries_written" ? "var(--primary)" : "var(--chart-2)",
-      })),
-    [stats.daily_series, chartMetric],
-  );
-
-  const hasAnyChartActivity = useMemo(
-    () => barData.some((item) => item.value > 0),
-    [barData],
-  );
+  const [chartMetric, setChartMetric] = useState<TrendMetric>("entries_written");
 
   return (
     <div className="flex flex-col gap-4" data-testid="agents-overview-panel">
-      {/* Kill Switch 告警条 */}
-      {stats.kill_switch && (
-        <div
-          role="alert"
-          data-testid="agents-overview-kill-banner"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-negative/45 bg-negative-bg px-4 py-3 text-negative"
-        >
-          <div className="flex min-w-0 items-start gap-2.5">
-            <ShieldOff className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <div className="min-w-0">
-              <p className="text-sm font-semibold">全局安全熔断（Kill Switch）已激活</p>
-              <p className="mt-0.5 text-xs leading-5 text-foreground/85">
-                所有外部 MCP 与 CLI Agent 请求已被实时拦截。请前往「密钥与权限」验证主密码后解除。
-              </p>
-            </div>
-          </div>
-          <Button type="button" size="sm" variant="outline" onClick={onGoKeys}>
-            前往密钥管理
-          </Button>
-        </div>
-      )}
-
-      {/* 4 个核心 KPI 卡 */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="agents-kpi-grid">
-        <Panel padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-keys">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-muted-foreground">活跃连接密钥</span>
-            <span className="ys-icon-plate flex size-7 items-center justify-center bg-primary/10 text-primary">
-              <KeyRound className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            </span>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="num text-3xl leading-none font-semibold tracking-tight text-foreground">
-              {stats.active_keys}
-            </span>
-            <span className="text-xs text-muted-foreground">把启用中</span>
-          </div>
-          <p className="num text-2xs text-muted-foreground">
-            暂停 {stats.paused_keys} · 吊销 {stats.revoked_keys}
-          </p>
-        </Panel>
-
-        <Panel padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-writes">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-muted-foreground">近 7 日 Agent 写入</span>
-            <span className="ys-icon-plate flex size-7 items-center justify-center bg-muted text-foreground">
-              <Activity className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            </span>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="num text-3xl leading-none font-semibold tracking-tight text-foreground">
-              {stats.entries_written_7d}
-            </span>
-            <span className="text-xs text-muted-foreground">笔账目</span>
-          </div>
-          <p className="num text-2xs text-muted-foreground">
-            近 7 日累计调用 {stats.total_calls_7d} 次
-          </p>
-        </Panel>
-
-        <Panel padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-pending">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-muted-foreground">待人类审阅队列</span>
-            <span
-              className={cn(
-                "ys-icon-plate flex size-7 items-center justify-center",
-                stats.pending_review_count > 0
-                  ? "bg-warning-bg text-warning"
-                  : "bg-muted text-muted-foreground",
-              )}
-            >
-              <Inbox className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            </span>
-          </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <div className="flex items-baseline gap-2">
-              <span
-                className={cn(
-                  "num text-3xl leading-none font-semibold tracking-tight",
-                  stats.pending_review_count > 0 ? "text-warning" : "text-foreground",
-                )}
-              >
-                {stats.pending_review_count}
-              </span>
-              <span className="text-xs text-muted-foreground">条待核对</span>
-            </div>
-            <Button
-              type="button"
-              size="xs"
-              variant={stats.pending_review_count > 0 ? "default" : "outline"}
-              data-testid="agents-kpi-open-inbox-btn"
-              onClick={onOpenInbox}
-            >
-              打开审阅
-            </Button>
-          </div>
-          <p className="text-2xs text-muted-foreground">
-            Agent 提交的敏感变更需人工核对。
-          </p>
-        </Panel>
-
-        <Panel padding="compact" className="flex flex-col justify-between gap-2.5" data-testid="agents-kpi-killswitch">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-muted-foreground">全局安全熔断状态</span>
-            <span
-              className={cn(
-                "ys-icon-plate flex size-7 items-center justify-center",
-                stats.kill_switch
-                  ? "bg-negative-bg text-negative"
-                  : "bg-positive/10 text-positive",
-              )}
-            >
-              {stats.kill_switch ? (
-                <ShieldAlert className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              ) : (
-                <ShieldCheck className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              )}
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span
-              className={cn(
-                "text-xl leading-tight font-semibold",
-                stats.kill_switch ? "text-negative" : "text-positive",
-              )}
-            >
-              {stats.kill_switch ? "已熔断阻断" : "正常放行"}
-            </span>
-          </div>
-          <p className="text-2xs text-muted-foreground">
-            MCP 鉴权{stats.require_mcp_key ? "强制" : "默认"} · CLI 鉴权
-            {stats.require_cli_key ? "强制" : "可选"}
-          </p>
-        </Panel>
-      </div>
-
-      {/* 14 日 Agent 写入趋势柱状图 */}
-      <Panel className="flex flex-col gap-3" data-testid="agents-14d-chart-card">
+      <Panel padding="none" className="flex flex-col gap-2 px-4 py-3" data-testid="agents-14d-chart-card">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-foreground">近 14 日 Agent 写入与调用趋势</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              按北京时间统计每日 MCP / CLI 写入笔数与调用次数。
+            <h2 className="text-base font-semibold text-foreground">近 14 天写入与调用趋势</h2>
+            <p className="num mt-1 text-sm text-muted-foreground" data-testid="agents-week-summary">
+              近 7 日写入 {stats.entries_written_7d} 笔，调用 {stats.total_calls_7d} 次
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -817,6 +817,7 @@ export function AgentsOverviewPanel({
               <button
                 type="button"
                 data-active={chartMetric === "entries_written" ? "true" : "false"}
+                aria-pressed={chartMetric === "entries_written"}
                 onClick={() => setChartMetric("entries_written")}
                 className="ys-spatial-segment-btn cursor-pointer text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
@@ -825,19 +826,17 @@ export function AgentsOverviewPanel({
               <button
                 type="button"
                 data-active={chartMetric === "calls" ? "true" : "false"}
+                aria-pressed={chartMetric === "calls"}
                 onClick={() => setChartMetric("calls")}
                 className="ys-spatial-segment-btn cursor-pointer text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
-                总调用次
+                调用次数
               </button>
             </div>
-            <Badge variant="outline" className="text-2xs">
-              {source === "native" ? "实时统计引擎" : "审计回放聚合"}
-            </Badge>
             <Button
               type="button"
               size="xs"
-              variant="outline"
+              variant="ghost"
               disabled={loading}
               onClick={onRefresh}
             >
@@ -847,113 +846,68 @@ export function AgentsOverviewPanel({
           </div>
         </div>
 
-        <NativeBarChart
-          data={barData}
-          orientation="vertical"
-          height={210}
-          integerTicks
-          color={chartMetric === "entries_written" ? "var(--primary)" : "var(--chart-2)"}
-          showPeakBadge={hasAnyChartActivity}
-          formatValue={(v) => (chartMetric === "entries_written" ? `${Math.round(v)} 笔` : `${Math.round(v)} 次`)}
-          ariaLabel="近 14 日 Agent 写入与调用趋势"
-          emptyLabel="近 14 日暂无 Agent 写入记录"
-        />
+        <AgentUsageTrend series={stats.daily_series} metric={chartMetric} />
+        <AgentDetails title="统计详情" testId="agents-trend-details">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 py-1 [&_dt]:text-muted-foreground">
+            <dt>时区</dt><dd>北京时间（UTC+8）</dd>
+            <dt>统计来源</dt><dd>{source === "native" ? "本地统计" : "审计回放汇总"}</dd>
+            <dt>统计范围</dt><dd>MCP 与 CLI 的写入和调用</dd>
+          </dl>
+        </AgentDetails>
       </Panel>
 
       {/* 下半部：按密钥活动表 + 最近写入审计轨迹 */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-        <Panel className="flex min-w-0 flex-col gap-3" data-testid="agents-by-key-table">
+        <Panel padding="none" className="flex min-w-0 flex-col gap-3 p-4" data-testid="agents-by-key-table">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <KeyRound className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
               <h3 className="text-sm font-semibold text-foreground">各连接密钥活跃度</h3>
             </div>
-            <Button type="button" size="xs" variant="outline" onClick={onTriggerCreateKey}>
-              <Plus className="size-3" aria-hidden="true" />
-              签发新 Key
-            </Button>
           </div>
 
           {stats.by_key.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border px-4 py-6 text-center">
               <p className="text-sm font-medium text-foreground">尚未签发外部 Agent 密钥</p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                前往「密钥与权限」初始化保险箱并签发最小权限 MCP / CLI Key。
-              </p>
             </div>
           ) : (
             <>
               <ul className="divide-y divide-border-hairline sm:hidden">
-                {stats.by_key.map((row) => {
-                  const st = keyStatusBadge(row.status);
-                  return (
-                    <li key={row.key_id} className="flex flex-col gap-1.5 py-2.5 text-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-                          {row.name}
-                        </span>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <Badge variant="outline" className="text-2xs">
-                            {channelBadgeLabel(row.channel)}
-                          </Badge>
-                          <Badge variant="outline" className={cn("text-2xs", st.className)}>
-                            {st.label}
-                          </Badge>
-                        </div>
-                      </div>
-                      <div className="num flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-2xs text-muted-foreground">
-                        <span>
-                          调用 {row.calls} · 写入 {row.entries_written}
-                        </span>
-                        <span>{formatShortTimestamp(row.last_used_at)}</span>
-                      </div>
-                    </li>
-                  );
-                })}
+                {stats.by_key.map((row) => (
+                  <li key={row.key_id} className="flex flex-col gap-1.5 py-2.5 text-xs">
+                    <ActivityKey row={row} />
+                    <div className="num flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-2xs text-muted-foreground">
+                      <span>调用 {row.calls} · 写入 {row.entries_written}</span>
+                      <span>{formatShortTimestamp(row.last_used_at)}</span>
+                    </div>
+                  </li>
+                ))}
               </ul>
               <div className="hidden overflow-x-auto sm:block">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-border text-2xs text-muted-foreground">
                       <th className="min-w-[220px] py-2 pr-3 font-medium whitespace-nowrap">密钥名称</th>
-                      <th className="px-1.5 py-2 font-medium whitespace-nowrap">渠道</th>
-                      <th className="px-1.5 py-2 font-medium whitespace-nowrap">状态</th>
                       <th className="px-1.5 py-2 text-right font-medium whitespace-nowrap">调用</th>
                       <th className="px-1.5 py-2 text-right font-medium whitespace-nowrap">写入</th>
                       <th className="py-2 pl-2 text-right font-medium whitespace-nowrap">最近使用</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-hairline">
-                    {stats.by_key.map((row) => {
-                      const st = keyStatusBadge(row.status);
-                      return (
-                        <tr key={row.key_id} className="hover:bg-muted/35">
-                          <td
-                            title={row.name}
-                            className="min-w-[220px] max-w-[340px] truncate py-2.5 pr-3 font-medium text-foreground"
-                          >
-                            {row.name}
-                          </td>
-                          <td className="px-1.5 py-2.5 whitespace-nowrap">
-                            <Badge variant="outline" className="text-2xs">
-                              {channelBadgeLabel(row.channel)}
-                            </Badge>
-                          </td>
-                          <td className="px-1.5 py-2.5 whitespace-nowrap">
-                            <Badge variant="outline" className={cn("text-2xs", st.className)}>
-                              {st.label}
-                            </Badge>
-                          </td>
-                          <td className="num px-1.5 py-2.5 text-right text-foreground whitespace-nowrap">{row.calls}</td>
-                          <td className="num px-1.5 py-2.5 text-right font-medium text-foreground whitespace-nowrap">
-                            {row.entries_written}
-                          </td>
-                          <td className="num py-2.5 pl-2 text-right text-2xs text-muted-foreground whitespace-nowrap">
-                            {formatShortTimestamp(row.last_used_at)}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {stats.by_key.map((row) => (
+                      <tr key={row.key_id} className="hover:bg-muted/35">
+                        <th scope="row" className="min-w-[220px] max-w-[340px] py-2.5 pr-3 text-left font-medium text-foreground">
+                          <ActivityKey row={row} />
+                        </th>
+                        <td className="num px-1.5 py-2.5 text-right text-foreground whitespace-nowrap">{row.calls}</td>
+                        <td className="num px-1.5 py-2.5 text-right font-medium text-foreground whitespace-nowrap">
+                          {row.entries_written}
+                        </td>
+                        <td className="num py-2.5 pl-2 text-right text-2xs text-muted-foreground whitespace-nowrap">
+                          {formatShortTimestamp(row.last_used_at)}
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
@@ -961,23 +915,22 @@ export function AgentsOverviewPanel({
           )}
         </Panel>
 
-        <Panel className="flex min-w-0 flex-col gap-3" data-testid="agents-recent-activity">
+        <Panel padding="none" className="flex min-w-0 flex-col gap-3 p-4" data-testid="agents-recent-activity">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Clock className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
               <h3 className="text-sm font-semibold text-foreground">近期 Agent 写入与操作审计</h3>
             </div>
-            <span className="num text-2xs text-muted-foreground">
-              最近 {stats.recent_activity.length} 条
-            </span>
+            {stats.recent_activity.length > 0 && (
+              <span className="num text-2xs text-muted-foreground">
+                最近 {Math.min(10, stats.recent_activity.length)} 条
+              </span>
+            )}
           </div>
 
           {stats.recent_activity.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border px-4 py-6 text-center">
               <p className="text-sm font-medium text-foreground">暂无 Agent 写入轨迹</p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                通过 Claude Desktop、Cursor、Codex 或命令行接入后，每次读写都将落入防篡改审计链。
-              </p>
             </div>
           ) : (
             <ul className="divide-y divide-border-hairline">
@@ -1035,15 +988,11 @@ const SECURITY_REFERENCE_ITEMS = [
 
 export function AgentsConnectPanel({
   onAnnounce,
-  onOpenInbox,
   onGoKeys,
-  pendingCount = 0,
   hubUrl,
 }: {
   onAnnounce?: (msg: string) => void;
-  onOpenInbox?: () => void;
   onGoKeys?: () => void;
-  pendingCount?: number;
   hubUrl?: string;
 }) {
   return (
@@ -1087,23 +1036,6 @@ export function AgentsConnectPanel({
                 管理密钥
               </Button>
             )}
-            {onOpenInbox && (
-              <Button
-                type="button"
-                size="xs"
-                variant={pendingCount > 0 ? "default" : "outline"}
-                data-testid="agents-connect-open-inbox-btn"
-                onClick={onOpenInbox}
-              >
-                <Inbox className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                待人类审阅队列
-                {pendingCount > 0 && (
-                  <Badge variant="secondary" className="num text-2xs">
-                    {pendingCount}
-                  </Badge>
-                )}
-              </Button>
-            )}
           </div>
         </div>
 
@@ -1126,26 +1058,91 @@ export function AgentsConnectPanel({
   );
 }
 
-/**
- * UI-SYSTEM-V3 §7「Agent 与连接」器物台控制中心（#/agents）：
- * 1. 顶部 Notice（实时汇总在线远端 Agent、待落印审批笺、哨兵/Kill Switch 态势）
- * 2. 主角器物 Hero：AgentKeyDeck（横幅珐琅钥匙卡组，统一 Agent Key / 收件令牌 / 访客通行证）+ 7 日精简数字带
- * 3. SubNav 四段切换（≥ lg 顶栏插槽同步）：钥匙与通行证 (keys) / 审批笺叠 (approvals) / 值守与收件 (routines) / 安全哨兵与接入 (connect)
- * 4. 完整兼容历史 hash（tab=overview|keys|connect 及 approvals|routines）与既有 data-testid
- */
-export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTab }) {
+export function agentSubnavItems(pendingBadgeCount: number): readonly TopbarSubnavItem[] {
+  return [
+    { id: "keys", label: "密钥", icon: KeyRound, testId: "agents-tab-keys" },
+    { id: "workspace", label: "工作台", icon: Cpu, testId: "agents-tab-workspace" },
+    {
+      id: "approvals",
+      label: "审批",
+      icon: FileCheck2,
+      badge: pendingBadgeCount > 0 ? pendingBadgeCount : undefined,
+      testId: "agents-tab-approvals",
+    },
+    { id: "routines", label: "值守", icon: CalendarClock, testId: "agents-tab-routines" },
+    { id: "connect", label: "安全", icon: ShieldCheck, testId: "agents-tab-connect" },
+  ];
+}
+
+export function AgentHubNotice({
+  tab, paused, tripped, hasPending, onChange,
+}: {
+  tab: CanonicalAgentsTab;
+  paused: boolean;
+  tripped: number;
+  hasPending: boolean;
+  onChange: (tab: CanonicalAgentsTab) => void;
+}) {
+  if (paused) {
+    return (
+      <Notice
+        testId="agents-hub-status-notice"
+        role="alert"
+        tone="negative"
+        title="全部 Agent 访问已紧急暂停"
+      />
+    );
+  }
+  if (tripped > 0 && tab !== "connect") {
+    return (
+      <Notice
+        testId="agents-hub-status-notice"
+        tone="warning"
+        title={`${tripped} 把异常密钥已自动停用`}
+        action={<Button type="button" size="xs" variant="outline" onClick={() => onChange("connect")}>查看安全</Button>}
+      />
+    );
+  }
+  if (!hasPending || tab === "approvals") return null;
+  return (
+    <div
+      role="status"
+      data-testid="agents-hub-pending-note"
+      className="flex flex-wrap items-center justify-start gap-x-2.5 gap-y-1 px-1 text-xs text-muted-foreground"
+    >
+      <span>写入请求须经审批才会执行</span>
+      <button
+        type="button"
+        data-testid="agents-hub-pending-link"
+        onClick={() => onChange("approvals")}
+        className="inline-flex min-h-8 cursor-pointer items-center rounded-md px-1.5 text-xs font-medium text-foreground underline decoration-border underline-offset-4 transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-10"
+      >
+        查看审批
+      </button>
+    </div>
+  );
+}
+
+export default function AgentsHubPage({
+  initialTab,
+  defaultDeckExpanded,
+}: {
+  initialTab?: AgentsHubTab;
+  defaultDeckExpanded?: boolean;
+}) {
   const { info, version } = useWorkspace();
   const [tab, setTab] = useState<CanonicalAgentsTab>(() =>
     initialTab ? normalizeAgentsTab(initialTab) : parseAgentsTabFromHash(),
   );
   const isDesktopLg = useIsDesktopLg();
-  const [topbarSlotMounted, setTopbarSlotMounted] = useState(false);
-  const [createKeyTriggerSeq, setCreateKeyTriggerSeq] = useState(0);
+  const topbarSlotMounted = useContext(TopbarSubnavSetterContext) !== null;
+  const [deckPref, setDeckPref] = useState<boolean | null>(() => readAgentsDeckPref());
+  const [keyRequest, setKeyRequest] = useState<AgentKeyRequest | null>(null);
   const [usage, setUsage] = useState<AgentUsageLoadResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
-  const [inboxOpen, setInboxOpen] = useState(false);
+  const [keyFeedback, setKeyFeedback] = useState<{ error: boolean; message: string } | null>(null);
   const [guestDialogOpen, setGuestDialogOpen] = useState(false);
   const [pendingItems, setPendingItems] = useState<PendingConfirmationItem[]>([]);
   const [remoteApprovals, setRemoteApprovals] = useState<RemoteApprovalRequest[]>([]);
@@ -1161,9 +1158,6 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
   const [securityPolicies, setSecurityPolicies] = useState<SecurityPolicy[]>([]);
   const [busyDeckCardId, setBusyDeckCardId] = useState<string | null>(null);
 
-  const keysContainerRef = useRef<HTMLDivElement | null>(null);
-  const pendingCreateTriggerRef = useRef(false);
-
   const remoteClientOpts = useCallback(
     () => ({
       baseUrl: getRpcBaseUrl(),
@@ -1172,57 +1166,56 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
     [],
   );
 
+  // The standalone ledger preview has real local RPC but no /v1 Hub router.
+  // Share one probe between panel reads, and bypass it for explicit Hub connections.
+  const isolated = useRef<Promise<boolean> | null>(null);
+  const localOnly = useCallback(() => {
+    if (!isHttpRpcRuntime() || getRpcBaseUrl() || getRpcAccessToken()) return Promise.resolve(false);
+    return isolated.current ??= probeIsolatedGateway();
+  }, []);
+
   const loadPending = useCallback(async () => {
     setPendingLoading(true);
     setPendingError(null);
     try {
       const [localRes, remoteRes] = await Promise.allSettled([
         AgentAuth.listPendingConfirmations(),
-        listApprovals(remoteClientOpts(), { state: "pending", limit: 50 }),
+        localOnly().then(skip => skip ? null : listApprovals(remoteClientOpts(), { state: "pending", limit: 50 })),
       ]);
       const nextLocal = localRes.status === "fulfilled" ? (localRes.value ?? []) : [];
       const nextRemote =
-        remoteRes.status === "fulfilled" ? (remoteRes.value.approvals ?? []) : [];
+        remoteRes.status === "fulfilled" ? (remoteRes.value?.approvals ?? []) : [];
       setPendingItems(nextLocal);
       setRemoteApprovals(nextRemote);
-      if (localRes.status === "rejected" && remoteRes.status === "rejected") {
+      if (localRes.status === "rejected" && (remoteRes.status === "rejected" || remoteRes.value === null)) {
         setPendingError(formatUserError(localRes.reason, "读取待确认请求").inlineText);
-      }
-      const total =
-        nextLocal.filter((i) => i.state === "pending").length +
-        nextRemote.filter((r) => r.state === "pending").length;
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(
-          new CustomEvent<ApprovalUpdatedEventPayload>(EVENT_APPROVAL_UPDATED, {
-            detail: { kind: "decided", pending_count: total },
-          }),
-        );
       }
     } catch (err) {
       setPendingError(formatUserError(err, "读取待确认请求").inlineText);
     } finally {
       setPendingLoading(false);
     }
-  }, [remoteClientOpts]);
+  }, [remoteClientOpts, localOnly]);
 
   const loadRemoteHubState = useCallback(async () => {
+    const skip = await localOnly();
     const opts = remoteClientOpts();
     const [nodesRes, ingressRes, guestsRes, secStatusRes, secPolRes, accRes] =
       await Promise.allSettled([
-        listAgentNodes(opts),
-        listIngressTokens(opts),
-        listGuestPasses(opts),
-        getSecurityStatus(opts),
-        listSecurityPolicies(opts),
+        skip ? null : listAgentNodes(opts),
+        skip ? null : listIngressTokens(opts),
+        skip ? null : listGuestPasses(opts),
+        skip ? null : getSecurityStatus(opts),
+        skip ? null : listSecurityPolicies(opts),
         Accounts.listAccounts({ limit: 200 }),
       ]);
-    if (nodesRes.status === "fulfilled") setRemoteNodes(nodesRes.value.nodes ?? []);
-    if (ingressRes.status === "fulfilled") setIngressTokens(ingressRes.value.tokens ?? []);
-    if (guestsRes.status === "fulfilled") setGuestPasses(guestsRes.value.passes ?? []);
+    if (nodesRes.status === "fulfilled") setRemoteNodes(nodesRes.value?.nodes ?? []);
+    if (ingressRes.status === "fulfilled") setIngressTokens(ingressRes.value?.tokens ?? []);
+    if (guestsRes.status === "fulfilled") setGuestPasses(guestsRes.value?.passes ?? []);
     if (secStatusRes.status === "fulfilled") setSecurityStatus(secStatusRes.value);
-    if (secPolRes.status === "fulfilled") setSecurityPolicies(secPolRes.value.policies ?? []);
+    if (secPolRes.status === "fulfilled") setSecurityPolicies(secPolRes.value?.policies ?? []);
     if (accRes.status === "fulfilled") setAccounts(accRes.value.items ?? []);
-  }, [remoteClientOpts]);
+  }, [remoteClientOpts, localOnly]);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -1247,10 +1240,7 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
 
   // 实时 SSE 事件监听：审批更新、节点心跳、安全哨兵告警自动刷新页面状态
   useEffect(() => {
-    const onApprovalEvent = (ev: Event) => {
-      const detail = (ev as CustomEvent<ApprovalUpdatedEventPayload | undefined>).detail;
-      // 忽略本组件自己回写的 pending_count 同步事件，避免递归刷新
-      if (detail && typeof detail.pending_count === "number") return;
+    const onApprovalEvent = () => {
       void loadPending();
       void loadOverview();
     };
@@ -1299,22 +1289,7 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
     usage?.stats.pending_review_count ?? 0,
   );
 
-  const subnavItems = useMemo<readonly TopbarSubnavItem[]>(
-    () => [
-      { id: "keys", label: "钥匙与通行证", icon: KeyRound, testId: "agents-tab-keys" },
-      { id: "workspace", label: "智能工作台", icon: Cpu, testId: "agents-tab-workspace" },
-      {
-        id: "approvals",
-        label: "审批笺叠",
-        icon: FileCheck2,
-        badge: pendingBadgeCount > 0 ? pendingBadgeCount : undefined,
-        testId: "agents-tab-approvals",
-      },
-      { id: "routines", label: "值守与收件", icon: CalendarClock, testId: "agents-tab-routines" },
-      { id: "connect", label: "安全哨兵与接入", icon: ShieldCheck, testId: "agents-tab-connect" },
-    ],
-    [pendingBadgeCount],
-  );
+  const subnavItems = useMemo(() => agentSubnavItems(pendingBadgeCount), [pendingBadgeCount]);
 
   useTopbarSubnav(
     isDesktopLg ? subnavItems : EMPTY_SUBNAV,
@@ -1323,80 +1298,19 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
     "Agent 与连接模块切换",
   );
 
-  useEffect(() => {
-    if (!isDesktopLg) {
-      setTopbarSlotMounted(false);
-      return;
-    }
-    const check = () => {
-      setTopbarSlotMounted(Boolean(document.querySelector('[data-testid="topbar-subnav-slot"]')));
-    };
-    check();
-    const raf = window.requestAnimationFrame(check);
-    const timer = window.setTimeout(check, 50);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      window.clearTimeout(timer);
-    };
-  }, [isDesktopLg, tab]);
-
-  const tryClickCreateKeyButton = useCallback((): boolean => {
-    const root = keysContainerRef.current ?? document;
-    const btn = root.querySelector<HTMLButtonElement>('[data-testid="agent-issue-key-btn"]');
-    if (btn && !btn.disabled) {
-      btn.click();
-      return true;
-    }
-    return false;
-  }, []);
-
+  // 顶栏和全局搜索共用此事件。等保险箱状态就绪后由弹窗消费一次请求。
   useEffect(() => {
     const onOpenCreateKey = () => {
-      pendingCreateTriggerRef.current = true;
-      setCreateKeyTriggerSeq((n) => n + 1);
       handleTabChange("keys");
+      setKeyRequest({ kind: "issue" });
     };
     window.addEventListener(OPEN_CREATE_AGENT_KEY_EVENT, onOpenCreateKey);
     return () => window.removeEventListener(OPEN_CREATE_AGENT_KEY_EVENT, onOpenCreateKey);
   }, [handleTabChange]);
 
   useEffect(() => {
-    if (tab !== "keys" || !pendingCreateTriggerRef.current) return;
-    let cancelled = false;
-    let attempts = 0;
-
-    const tick = () => {
-      if (cancelled || !pendingCreateTriggerRef.current) return;
-      if (tryClickCreateKeyButton()) {
-        pendingCreateTriggerRef.current = false;
-        return;
-      }
-      attempts += 1;
-      if (attempts < 20) {
-        window.setTimeout(tick, 75);
-      } else {
-        pendingCreateTriggerRef.current = false;
-        const fallbackTarget = keysContainerRef.current?.querySelector<HTMLElement>(
-          '[data-testid="agent-vault-onboarding"], [data-testid="agent-policy-card"]',
-        );
-        fallbackTarget?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }
-    };
-    const raf = window.requestAnimationFrame(tick);
-    return () => {
-      cancelled = true;
-      window.cancelAnimationFrame(raf);
-    };
-  }, [tab, createKeyTriggerSeq, tryClickCreateKeyButton]);
-
-  const openInbox = useCallback(() => {
-    setInboxOpen(true);
-    void loadPending();
-  }, [loadPending]);
-
-  const triggerCreateKeyEvent = useCallback(() => {
-    window.dispatchEvent(new CustomEvent(OPEN_CREATE_AGENT_KEY_EVENT));
-  }, []);
+    if (tab !== "keys") setKeyRequest(null);
+  }, [tab]);
 
   const accountNames = useMemo(() => {
     const map: Record<string, string> = {};
@@ -1434,101 +1348,60 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
     ],
   );
 
-  const onlineAgentsCount = useMemo(() => {
-    const fromNodes = remoteNodes.filter((n) => n.status === "online" || n.status === "busy").length;
-    return Math.max(fromNodes, securityStatus?.online_agents ?? 0);
-  }, [remoteNodes, securityStatus?.online_agents]);
-
   const killSwitchActive = Boolean(usage?.stats.kill_switch || securityStatus?.kill_switch);
   const trippedCount = securityStatus?.tripped_keys ?? 0;
+  const deckExpanded = deckPref ?? defaultDeckExpanded ?? false;
 
-  const topNotice = useMemo<{ tone: NoticeTone; title: string; points: string[] }>(() => {
-    const points = [
-      `在线远端 Agent ${onlineAgentsCount}`,
-      `待落印审批 ${pendingBadgeCount}`,
-      `活跃密钥 ${usage?.stats.active_keys ?? 0}`,
-    ];
-    if (killSwitchActive) {
-      return {
-        tone: "negative",
-        title: "安全熔断总闸已激活，所有外部 Agent 与远程调用已被拦截",
-        points,
-      };
-    }
-    if (pendingBadgeCount > 0) {
-      return {
-        tone: "warning",
-        title: `有 ${pendingBadgeCount} 份待落印审批笺等待核对，确认前不会落账`,
-        points,
-      };
-    }
-    if (trippedCount > 0) {
-      return {
-        tone: "warning",
-        title: `安全哨兵已自动熔断 ${trippedCount} 把异常密钥，请在安全哨兵区核查`,
-        points,
-      };
-    }
-    return {
-      tone: "positive",
-      title: "Agent 器物台运行正常，权限与审计边界受控",
-      points,
-    };
-  }, [killSwitchActive, onlineAgentsCount, pendingBadgeCount, trippedCount, usage?.stats.active_keys]);
+  const toggleDeckExpanded = useCallback((next: boolean) => {
+    setDeckPref(next);
+    writeAgentsDeckPref(next);
+  }, []);
 
   const handleCopyDeckConfig = useCallback(
     async (item: AgentDeckCardItem) => {
-      const hubOrigin = getRpcBaseUrl() || undefined;
-      const remoteTemplates = buildRemoteWorkflowTemplates({ hubUrl: hubOrigin });
-      const text =
-        item.kind === "cli"
-          ? remoteTemplates[3]!.snippet
-          : item.kind === "ingress"
-            ? remoteTemplates[2]!.snippet
-            : remoteTemplates[0]!.snippet;
+      const text = credentialConfigTemplate(item, getRpcBaseUrl() || undefined);
       try {
-        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(text);
-          setAnnouncement(`已复制「${item.name}」的远程接入配置模板`);
-        }
+        if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
+        await navigator.clipboard.writeText(text);
+        setKeyFeedback({ error: false, message: `已复制「${item.name}」的配置模板` });
       } catch {
-        // ignore clipboard failure
+        setKeyFeedback({ error: true, message: "复制失败，请检查剪贴板权限后重试。" });
       }
     },
     [],
   );
 
-  const handleRevokeDeckItem = useCallback(
-    async (item: AgentDeckCardItem) => {
-      if (item.id.startsWith("ingress:")) {
-        const tokenId = item.id.slice("ingress:".length);
-        setBusyDeckCardId(item.id);
-        try {
-          await revokeIngressToken(remoteClientOpts(), tokenId);
-          setAnnouncement(`已吊销收件令牌「${item.name}」`);
-          await loadRemoteHubState();
-        } finally {
-          setBusyDeckCardId(null);
-        }
+  const handleRevokeDeckItem = async (item: AgentDeckCardItem) => {
+    if (item.readOnly || item.status === "revoked" || busyDeckCardId) return;
+    if (item.id.startsWith("key:")) {
+      setKeyRequest({ kind: "revoke", keyId: item.id.slice(4) });
+      return;
+    }
+    setBusyDeckCardId(item.id);
+    try {
+      if (item.kind === "ingress") {
+        await revokeIngressToken(remoteClientOpts(), item.id.slice("ingress:".length));
+      } else if (item.kind === "guest_pass") {
+        await revokeGuestPass(remoteClientOpts(), item.id.slice("guest:".length));
+      } else {
         return;
       }
-      if (item.id.startsWith("guest:")) {
-        const passId = item.id.slice("guest:".length);
-        setBusyDeckCardId(item.id);
-        try {
-          await revokeGuestPass(remoteClientOpts(), passId);
-          setAnnouncement(`已吊销访客通行证「${item.name}」`);
-          await loadRemoteHubState();
-        } finally {
-          setBusyDeckCardId(null);
-        }
-        return;
-      }
-      handleTabChange("keys");
-      keysContainerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    },
-    [remoteClientOpts, loadRemoteHubState, handleTabChange],
-  );
+      setKeyFeedback({ error: false, message: `已吊销「${item.name}」` });
+      await loadRemoteHubState();
+    } catch (err) {
+      setKeyFeedback({ error: true, message: formatUserError(err, "吊销凭证").inlineText });
+    } finally {
+      setBusyDeckCardId(null);
+    }
+  };
+
+  const keyControls: AgentKeyControls = {
+    busyCardId: busyDeckCardId,
+    onCopyConfig: handleCopyDeckConfig,
+    onToggleEnabled: (item) => setKeyRequest({ kind: "toggle", keyId: item.id.slice(4) }),
+    onRotate: (item) => setKeyRequest({ kind: "rotate", keyId: item.id.slice(4) }),
+    onRevoke: handleRevokeDeckItem,
+  };
 
   const handleIssueGuestPass = useCallback(
     async (input: CreateGuestPassInput): Promise<IssuedGuestPassResult> => {
@@ -1604,89 +1477,12 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
   );
 
   const showInlineSegment = !isDesktopLg || !topbarSlotMounted;
-
   return (
     <div className="flex flex-col gap-4 max-md:pb-16" data-testid="agents-hub-page">
       <div className="sr-only" role="status" aria-live="polite">
         {announcement}
       </div>
 
-      {/* ① V3 §7 顶部实时汇总 Notice */}
-      <Notice
-        tone={topNotice.tone}
-        title={topNotice.title}
-        points={topNotice.points}
-        testId="agents-hub-status-notice"
-        action={
-          pendingBadgeCount > 0 ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={() => handleTabChange("approvals")}
-            >
-              前往落印
-            </Button>
-          ) : undefined
-        }
-      />
-
-      {/* ② V3 §7 主角器物 Hero：横幅珐琅钥匙卡组 + 7 日精简数字带 */}
-      <Panel padding="default" data-testid="agents-hub-hero" className="flex flex-col gap-4">
-        <AgentKeyDeck
-          items={deckItems}
-          busyCardId={busyDeckCardId}
-          onCreateKey={triggerCreateKeyEvent}
-          onCreateGuestPass={() => setGuestDialogOpen(true)}
-          onCopyConfig={(item) => void handleCopyDeckConfig(item)}
-          onToggleEnabled={() => {
-            handleTabChange("keys");
-            keysContainerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-          }}
-          onRotate={() => {
-            handleTabChange("keys");
-            keysContainerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-          }}
-          onRevoke={(item) => void handleRevokeDeckItem(item)}
-        />
-
-        <div
-          className="grid grid-cols-2 divide-x divide-border-hairline border-t border-border-hairline pt-3 sm:grid-cols-4"
-          data-testid="agents-hero-numeric-strip"
-        >
-          <div className="flex flex-col gap-0.5 px-2 first:pl-0 max-sm:pb-2.5">
-            <span className="text-2xs text-muted-foreground">活跃钥匙卡</span>
-            <span className="num text-xl font-semibold text-foreground">
-              {usage?.stats.active_keys ?? 0}
-            </span>
-          </div>
-          <div className="flex flex-col gap-0.5 px-3 max-sm:pb-2.5">
-            <span className="text-2xs text-muted-foreground">近 7 日调用</span>
-            <span className="num text-xl font-semibold text-foreground">
-              {usage?.stats.total_calls_7d ?? 0}
-            </span>
-          </div>
-          <div className="flex flex-col gap-0.5 px-3 max-sm:border-t max-sm:border-border-hairline max-sm:border-l-0 max-sm:pt-2.5 max-sm:pl-0">
-            <span className="text-2xs text-muted-foreground">近 7 日写入</span>
-            <span className="num text-xl font-semibold text-foreground">
-              {usage?.stats.entries_written_7d ?? 0}
-            </span>
-          </div>
-          <div className="flex flex-col gap-0.5 px-3 max-sm:border-t max-sm:border-border-hairline max-sm:pt-2.5">
-            <span className="text-2xs text-muted-foreground">待落印审批</span>
-            <span
-              className={cn(
-                "num text-xl font-semibold",
-                pendingBadgeCount > 0 ? "text-warning" : "text-foreground",
-              )}
-            >
-              {pendingBadgeCount}
-            </span>
-          </div>
-        </div>
-      </Panel>
-
-      {/* ③ V3 §7 二级切换 SubNav（窄屏或独立挂载时内联展示，桌面端同步至 56px 顶栏插槽） */}
       {showInlineSegment && (
         <div
           data-testid="agents-inline-subnav-row"
@@ -1708,39 +1504,80 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
               testId: item.testId,
             }))}
           />
-
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            data-testid="agents-open-inbox-btn"
-            onClick={openInbox}
-            className="rounded-full"
-          >
-            <Inbox className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            待人类审阅队列
-            {pendingBadgeCount > 0 && (
-              <Badge variant="secondary" className="num text-2xs">
-                {pendingBadgeCount}
-              </Badge>
-            )}
-          </Button>
         </div>
       )}
 
+      <AgentHubNotice
+        tab={tab}
+        paused={killSwitchActive}
+        tripped={trippedCount}
+        hasPending={pendingBadgeCount > 0}
+        onChange={handleTabChange}
+      />
+
       {tab === "workspace" && (
-        <AgentWorkspacePanel
-          pendingCount={pendingBadgeCount}
-          onOpenInbox={openInbox}
-          onAnnounce={setAnnouncement}
-        />
+        <AgentWorkspacePanel onAnnounce={setAnnouncement} />
       )}
 
-      {/* Tab 1：钥匙与通行证（密钥保险箱 + 14 日运行监控） */}
       {tab === "keys" && (
-        <div ref={keysContainerRef} className="flex flex-col gap-4" data-testid="agents-keys-panel">
-          <Panel padding="default">
-            <AgentAccessSection onAnnounce={setAnnouncement} />
+        <div className="flex flex-col gap-4" data-testid="agents-keys-panel">
+          <Panel padding="none" data-testid="agents-hub-hero" className="flex flex-col gap-2 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline pb-2">
+              <AgentKeysHeading items={deckItems} stats={usage?.stats} />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  data-testid="agents-guest-btn"
+                  disabled={!usage || usage.readOnly || killSwitchActive}
+                  onClick={() => setGuestDialogOpen(true)}
+                >
+                  访客通行证
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  data-testid="agents-deck-toggle"
+                  aria-expanded={deckExpanded}
+                  aria-controls="agents-key-view"
+                  onClick={() => toggleDeckExpanded(!deckExpanded)}
+                >
+                  {deckExpanded ? "返回列表" : "查看卡组"}
+                  {deckExpanded ? <ChevronUp className="size-3.5" aria-hidden="true" /> : <ChevronDown className="size-3.5" aria-hidden="true" />}
+                </Button>
+              </div>
+            </div>
+            <div id="agents-key-view">
+              {deckExpanded ? (
+                <AgentKeyDeck items={deckItems} {...keyControls} />
+              ) : (
+                <>
+                  <AgentKeyList items={deckItems} {...keyControls} />
+                  {!usage && loading ? <Skeleton className="h-12 w-full" /> : deckItems.length === 0 && usage?.vaultInitialized ? (
+                    <p className="py-2 text-sm text-muted-foreground">暂无密钥或通行证</p>
+                  ) : null}
+                </>
+              )}
+            </div>
+            {keyFeedback && (
+              <p role={keyFeedback.error ? "alert" : "status"} className={cn("text-xs", keyFeedback.error ? "text-negative" : "text-muted-foreground")}>
+                {keyFeedback.message}
+              </p>
+            )}
+          </Panel>
+          <Panel padding="none" className="p-4" data-testid="agents-access-panel">
+            <AgentAccessSection
+              onAnnounce={setAnnouncement}
+              keyRequest={keyRequest}
+              onRequestHandled={() => setKeyRequest(null)}
+              emergencyPaused={killSwitchActive}
+              onVaultChanged={() => {
+                void loadOverview();
+                void loadRemoteHubState();
+              }}
+            />
           </Panel>
           {loading && !usage ? (
             <div className="flex flex-col gap-4" aria-busy="true">
@@ -1762,9 +1599,6 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
               stats={usage.stats}
               source={usage.source}
               loading={loading}
-              onOpenInbox={openInbox}
-              onGoKeys={() => keysContainerRef.current?.scrollIntoView({ behavior: "smooth" })}
-              onTriggerCreateKey={triggerCreateKeyEvent}
               onRefresh={() => {
                 void loadOverview();
                 void loadPending();
@@ -1775,16 +1609,11 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
         </div>
       )}
 
-      {/* Tab 2：纸质审批笺叠（远程 C 级落印审批 + 本机确认队列） */}
+      {/* 远程和本机待确认请求共用同一个审批页签。 */}
       {tab === "approvals" && (
         <Panel padding="default" data-testid="agents-approvals-panel" className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-foreground">纸质审批笺叠</h2>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                外部 MCP / CLI 提交的 C 级操作须经主人核对差异并落印批准，绝不自签确认令牌。
-              </p>
-            </div>
+            <h2 className="text-base font-semibold text-foreground">待核对请求</h2>
             <Button
               type="button"
               size="xs"
@@ -1794,7 +1623,7 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
               onClick={() => void loadPending()}
             >
               <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              刷新笺叠
+              刷新
             </Button>
           </div>
           <AgentInboxList
@@ -1843,35 +1672,10 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
           <AgentsConnectPanel
             hubUrl={getRpcBaseUrl() || undefined}
             onAnnounce={setAnnouncement}
-            onOpenInbox={() => handleTabChange("approvals")}
             onGoKeys={() => handleTabChange("keys")}
-            pendingCount={pendingBadgeCount}
           />
         </div>
       )}
-
-      {/* ④ 浮层：纸质审批笺叠抽屉 + 限时访客通行证弹窗 */}
-      <AgentInboxDrawer
-        open={inboxOpen}
-        onOpenChange={setInboxOpen}
-        items={pendingItems}
-        remoteItems={remoteApprovals}
-        loading={pendingLoading}
-        error={pendingError}
-        readOnly={usage?.readOnly}
-        requirePasskey={Boolean(securityStatus?.require_passkey_for_c_level)}
-        onRefresh={() => void loadPending()}
-        onApprove={async (tokenId, reason) => {
-          const receipt = await AgentAuth.approvePendingConfirmation(tokenId, reason);
-          setAnnouncement(`已批准并落印：${receipt.summary}`);
-          await Promise.all([loadPending(), loadOverview()]);
-          return receipt;
-        }}
-        onReject={handleRejectLocal}
-        onApproveRemote={handleApproveRemote}
-        onRejectRemote={handleRejectRemote}
-        onRequestPasskeyStepUp={handlePasskeyStepUp}
-      />
 
       <GuestPassDialog
         open={guestDialogOpen}

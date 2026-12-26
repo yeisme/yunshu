@@ -12,7 +12,7 @@ export interface DetentRulerProps {
   minorPerMajor?: number; // 默认 3
   label?: (unit: number) => string | null; // 主刻度文字（12px HTML）；null 不渲染
   markers?: readonly { at: number; kind: "today" | "event" }[];
-  surface?: "sky" | "paper";
+  surface?: "sky" | "paper" | "metal";
   /** 拖动逐帧（只允许轻量写 DOM / 变量，禁止 setState） */
   onScrub?: (pos: number) => void;
   /** 落位后提交 */
@@ -100,18 +100,26 @@ export function DetentRuler({ value, min, max, detents, minorPerMajor = 3, label
     return stop;
   }, [value, min, max, mode]);
 
+  const tickGap = (el: HTMLElement) => surface === "metal"
+    ? clamp(el.clientWidth / 4, 32, 62) : parseFloat(getComputedStyle(document.documentElement).fontSize) * 2.25;
+
   function down(e: PointerEvent<HTMLDivElement>) {
     if (!e.isPrimary || e.button !== 0) return;
     stop();
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
     el.dataset.dragging = "true";
-    const gap = parseFloat(getComputedStyle(document.documentElement).fontSize) * 2.25;
+    const gap = tickGap(el);
     drag.current = { pointerId: e.pointerId, x0: e.clientX, pos0: pos.current, gap,
       detent: null, samples: [{ t: e.timeStamp, x: pos.current }] };
   }
   function move(e: PointerEvent<HTMLDivElement>) {
     const d = drag.current;
+    if (!d && surface === "metal" && e.pointerType === "mouse" && !frame.current) {
+      const el = e.currentTarget;
+      const pos = value + (e.clientX - el.getBoundingClientRect().left - el.clientWidth / 2) / tickGap(el);
+      callbacks.current.onScrub?.(clamp(pos, min, max));
+    }
     if (!d || d.pointerId !== e.pointerId) return;
     const raw = d.pos0 - (e.clientX - d.x0) / d.gap;
     const bounded = mode === "expressive" ? clampWithRubber(raw, min, max) : clamp(raw, min, max);
@@ -136,9 +144,12 @@ export function DetentRuler({ value, min, max, detents, minorPerMajor = 3, label
     let velocity = estimateVelocity(d.samples);
     stop();
     const from = pos.current;
-    const projected = projectRelease(from, velocity, 0.16);
+    const tap = surface === "metal" && Math.abs(e.clientX - d.x0) < 4;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const projected = tap ? clamp(value + (e.clientX - rect.left - rect.width / 2) / d.gap, min, max)
+      : projectRelease(from, velocity, surface === "metal" ? 0.05 : 0.16);
     const target = nearestDetent(projected, localStops(projected, min, max, stops));
-    const finish = () => { scrub(target); callbacks.current.onCommit(target); };
+    const finish = () => { frame.current = 0; scrub(target); callbacks.current.onCommit(target); };
     const activeMode = readMotionMode();
     if (activeMode === "reduced" || isSpringAtRest(from, velocity, target)) return finish();
     const start = performance.now();
@@ -166,6 +177,7 @@ export function DetentRuler({ value, min, max, detents, minorPerMajor = 3, label
     const target = rulerKeyTarget(e.key, value, min, max, stops, pageStep);
     if (target === null) return;
     e.preventDefault();
+    e.stopPropagation();
     stop();
     scrub(target);
     onCommit(target);
@@ -173,21 +185,22 @@ export function DetentRuler({ value, min, max, detents, minorPerMajor = 3, label
 
   const divisions = Math.max(1, Math.floor(minorPerMajor) + 1);
   const ticks = [];
-  const begin = Math.max(center - 5, min);
-  const end = Math.min(center + 5, max);
+  const begin = surface === "metal" ? center - 5 : Math.max(center - 5, min);
+  const end = surface === "metal" ? center + 5 : Math.min(center + 5, max);
   for (let i = Math.ceil(begin * divisions); i <= Math.floor(end * divisions); i++) {
     const unit = i / divisions;
     const major = i % divisions === 0;
     const style = { "--i": unit } as CSSProperties;
     const caption = major ? label?.(unit) : null;
     ticks.push(<Fragment key={i}>
-      <i className="ys-ruler-tick" data-major={major || undefined} style={style} />
+      <i className="ys-ruler-tick" data-outside={unit < min || unit > max || undefined} data-major={major || undefined} style={style} />
       {caption != null && <span className="ys-ruler-label text-xs" style={style}>{caption}</span>}
     </Fragment>);
   }
   return <div ref={root} role="slider" tabIndex={0} aria-label={ariaLabel} aria-valuemin={min} aria-valuemax={max}
     aria-valuenow={value} aria-valuetext={ariaValueText(value)} className="ys-ruler focus-visible:outline-ring" style={{ "--pos": value } as CSSProperties}
     data-surface={surface} data-testid={testId} data-mobile-scroll={mobileScroll}
+    onPointerLeave={() => { if (surface === "metal" && !drag.current && !frame.current) callbacks.current.onScrub?.(value); }}
     onPointerDown={down} onPointerMove={move} onPointerUp={release} onPointerCancel={cancel} onLostPointerCapture={cancel} onKeyDown={keyDown}>
     <div className="ys-ruler-track" aria-hidden="true">{ticks}
       {markers?.filter(({ at }) => at >= begin && at <= end).map(({ at, kind }) => (

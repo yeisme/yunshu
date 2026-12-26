@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertCircle, Clock, EyeOff, RotateCcw, ShieldCheck } from "lucide-react";
+import { Clock, EyeOff, RotateCcw, ShieldCheck, AlertCircle } from "@/lib/ink-icons";
 import type { EntryRow } from "@/mygo";
 import {
   archiveCategory,
@@ -162,7 +162,7 @@ export function CategoryArchiveDialog({
                 <RotateCcw className="mt-0.5 size-3.5 shrink-0 text-info-text" aria-hidden="true" />
                 <span>
                   <strong className="font-medium text-foreground">随时可恢复：</strong>
-                  在分类管理打开「含已归档」即可一键重新启用，变更全程记入审计链。
+                  在分类管理中打开「含已归档」即可重新启用，变更记入审计记录。
                 </span>
               </li>
             </ul>

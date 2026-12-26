@@ -4,7 +4,7 @@ import {
   type CategoryAnalyticsSuite,
   type CategoryMonthPoint,
 } from "@/lib/derive/category-analytics";
-import { money, moneyCompact, percent } from "@/lib/format";
+import { currencyUnit, money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { ChartTooltipRow, ChartUnitBar, GAP_PATTERN, GapLegendSwatch } from "@/components/yunshu/charts/shared";
@@ -88,7 +88,7 @@ export function TrendMatrixView({
   return (
     <div ref={setMergedRef} className="relative flex flex-col gap-2.5" data-testid="category-month-matrix">
       <ChartUnitBar
-        unit="元 / 月（每行按该类峰值着色）"
+        unit={currencyUnit(suite.currency) + " / 月（每行按该类峰值着色）"}
         right={
           <div className="flex flex-wrap items-center gap-3">
             {hasGapMonth && (
@@ -236,13 +236,13 @@ export function TrendMatrixView({
                             level >= 4 ? "text-primary-foreground" : amt > 0 ? "text-foreground" : "text-muted-foreground/60",
                           )}
                         >
-                          {amt > 0 ? moneyCompact(amt).replace(/^¥/, "") : "—"}
+                          {amt > 0 ? moneyCompact(amt, suite.currency).replace(/^(?:¥|[A-Z]{3} )/, "") : "—"}
                         </button>
                       </td>
                     );
                   })}
                   <td className="num px-2 py-1.5 text-right font-medium text-foreground">
-                    {row.avgMinor != null ? moneyCompact(row.avgMinor) : "—"}
+                    {row.avgMinor != null ? moneyCompact(row.avgMinor, suite.currency) : "—"}
                   </td>
                   <td className="hidden px-2 py-1.5 text-center sm:table-cell">
                     <svg aria-hidden="true" width={SPARK_W} height={SPARK_H} viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} className="mx-auto block">

@@ -1,3 +1,4 @@
+import { PaperBar, ReadingRule } from "./PaperPlot";
 import { useMemo, useState } from "react";
 import { subscriptionChargeHistory, type PriceChange, type Subscription } from "@/lib/derive/subscriptions";
 import { addDays, daysBetween, mmdd, money, moneyLabel } from "@/lib/format";
@@ -216,16 +217,10 @@ export function SubscriptionChargeCharts({
                         fill={isActive ? "var(--muted)" : "transparent"}
                         fillOpacity={isActive ? 0.45 : 0}
                       />
-                      <rect
-                        x={Number(x.toFixed(1))}
-                        y={Number(y.toFixed(1))}
-                        width={Number(barW.toFixed(1))}
-                        height={Number(h.toFixed(1))}
-                        rx={3}
-                        fill={point.status === "confirmed" ? theme.series1Safe : "transparent"}
-                        stroke={point.status === "pending" ? theme.warningSafe : undefined}
-                        strokeWidth={point.status === "pending" ? 1.5 : undefined}
-                      />
+                      {point.status === "confirmed" ?
+                        <PaperBar x={x} y={y} width={barW} height={h} fill={theme.series1Safe} /> :
+                        <rect x={x} y={y} width={barW} height={h} rx={2} fill="transparent"
+                          stroke={theme.warningSafe} strokeDasharray="3 2" strokeWidth={1.5} />}
                       {hasChange && point.change && (
                         <path
                           data-price-change={up ? "up" : "down"}
@@ -353,8 +348,11 @@ export function SubscriptionChargeCharts({
                 );
               })}
 
+              {activeCumIdx != null && elapsed[activeCumIdx] && <ReadingRule
+                x={cumXAt(elapsed[activeCumIdx].day)} top={cumPadT} bottom={cumPadT + cumPlotH} />}
               <path
                 d={stepPath}
+                filter="url(#ys-handdrawn-ink)"
                 fill="none"
                 stroke={theme.accentSafe}
                 strokeWidth={2}

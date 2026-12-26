@@ -1,7 +1,7 @@
+import { RowPrint } from "@/components/yunshu/RowPrint";
 import { useMemo, useState } from "react";
-import { AlertTriangle, BarChart3, ChevronRight, TrendingUp } from "lucide-react";
+import { ChevronRight, TrendingUp, AlertTriangle, BarChart3 } from "@/lib/ink-icons";
 import { Badge } from "@/components/ui/badge";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { EmptyState } from "@/components/yunshu/EmptyState";
 import { accountTypeLabel } from "@/components/yunshu/account/account-service";
 import {
@@ -273,12 +273,8 @@ export function AccountAnalyticsCharts({
                           style={{ backgroundColor: colorToken }}
                           aria-hidden="true"
                         />
-                        <BrandIcon
-                          merchant={acct.institution ? `${acct.institution} ${acct.name}` : acct.name}
-                          size="sm"
-                          decorative
-                        />
                         <span className="truncate text-sm font-medium text-foreground">{acct.name}</span>
+                        <RowPrint merchant={acct.institution ? `${acct.institution} ${acct.name}` : acct.name} />
                         <span className="hidden text-xs text-muted-foreground sm:inline">
                           {accountTypeLabel(acct.account_type)}
                         </span>
@@ -397,17 +393,13 @@ export function AccountAnalyticsCharts({
                       dimmed && "opacity-50",
                     )}
                   >
-                    <BrandIcon
-                      merchant={acct.institution ? `${acct.institution} ${acct.name}` : acct.name}
-                      size="xs"
-                      decorative
-                    />
                     <span
                       className="size-2 shrink-0 rounded-full"
                       style={{ backgroundColor: token }}
                       aria-hidden="true"
                     />
                     <span className="max-w-28 truncate">{acct.name}</span>
+                    <RowPrint merchant={acct.institution ? `${acct.institution} ${acct.name}` : acct.name} />
                   </button>
                 );
               })}

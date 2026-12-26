@@ -1,5 +1,5 @@
 import { useEffect, useState, type FocusEvent } from "react";
-import { CheckCircle2, RotateCcw, X } from "lucide-react";
+import { CheckCircle2, RotateCcw, X } from "@/lib/ink-icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 

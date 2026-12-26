@@ -1,28 +1,27 @@
+import { RowPrint } from "@/components/yunshu/RowPrint";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import {
-  AlertTriangle,
   Archive,
-  ArrowDown,
-  ArrowUp,
   CalendarClock,
-  CalendarRange,
   Check,
   ChevronDown,
+  ChevronUp,
   CircleCheck,
-  CircleHelp,
   Coins,
-  Ellipsis,
   Landmark,
-  Layers,
   PenLine,
   Plus,
   RotateCcw,
   SlidersHorizontal,
   Target,
-  Timer,
   TrendingUp,
-  Trophy,
-} from "lucide-react";
+  AlertTriangle,
+  CircleHelp,
+  Ellipsis,
+  Layers,
+  X,
+} from "@/lib/ink-icons";
+import { ArrowDown, ArrowUp, CalendarRange, Timer, Trophy } from "lucide-react";
 import {
   Planner,
   PlannerEnvelope,
@@ -632,18 +631,15 @@ function GoalCard({
       onClick={() => onSelect?.()}
       data-selected={highlighted ? "true" : undefined}
       className={cn(
-        "ys-goal-stage-card flex flex-col gap-4 p-6 transition-all max-md:p-4",
+        "ys-goal-stage-card flex flex-col gap-4 p-6 transition-colors max-md:p-4",
         onSelect && "cursor-pointer",
-        highlighted && "ys-selected-row ring-2 ring-primary/50",
+        highlighted && "ys-selected-row",
       )}
       data-testid={`goal-card-${g.goal_id}`}
     >
       <GoalVisionCover dataset={dataset} goalId={g.goal_id} goalName={g.name} category={g.category} />
       <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5 text-base font-semibold">
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
-            <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-          </span>
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 text-base font-semibold">
           <span className="flex min-w-0 flex-col">
             {/* 手机：目标名宁可折成两行也不截断成「春节前出游 · 2 人 7…」 */}
             <span className="truncate max-md:line-clamp-2 max-md:whitespace-normal">{g.name}</span>
@@ -660,6 +656,7 @@ function GoalCard({
               {g.date_flexibility === "fixed" ? "时间固定" : `最多可顺延 ${g.max_delay_months} 个月`}
             </span>
           </span>
+          <RowPrint merchant={g.name} icon={Icon} />
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {g.status && g.status !== "active" && (
@@ -1059,6 +1056,27 @@ export default function GoalsPage() {
   const [archivingGoal, setArchivingGoal] = useState<GoalSnapshot | null>(null);
   const [baselineDialogOpen, setBaselineDialogOpen] = useState(false);
   const [liveMsg, setLiveMsg] = useState("");
+  const [visionDeckExpanded, setVisionDeckExpanded] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      const raw = window.localStorage.getItem("yunshu:goals-deck-expanded");
+      if (raw === "0") return false;
+      if (raw === "1") return true;
+    } catch {
+      // ignore storage errors
+    }
+    return true;
+  });
+  const toggleVisionDeck = (next: boolean) => {
+    setVisionDeckExpanded(next);
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("yunshu:goals-deck-expanded", next ? "1" : "0");
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [refreshing, setRefreshing] = useState(false);
   const [highlightedGoalId, setHighlightedGoalId] = useState<string | null>(null);
 
@@ -1301,10 +1319,20 @@ export default function GoalsPage() {
                   <div
                     role="status"
                     data-testid="goals-live-feedback"
-                    className="flex items-center gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
                   >
-                    <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
-                    <span>{liveMsg}</span>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+                      <span>{liveMsg}</span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="关闭提示"
+                      onClick={() => setLiveMsg("")}
+                      className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-positive/80 transition-colors hover:bg-positive/10 hover:text-positive focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
                   </div>
                 )}
               </div>
@@ -1533,15 +1561,63 @@ export default function GoalsPage() {
                         </Section>
                       </div>
 
-                      <GoalFloatingStage
-                        goals={activePlannerGoals}
-                        asOf={asOf}
-                        dataset={info?.dataset}
-                        focusedGoalId={highlightedGoalId}
-                        achievedByGoalId={achievedByGoalId}
-                        onFocusGoal={setHighlightedGoalId}
-                        onEditGoal={(g) => openEditSnapshot(plannerGoalToSnapshot(g, persistedById.get(g.goal_id)))}
-                      />
+                      <div className="flex flex-col gap-2" data-testid="goals-deck-section">
+                        <div
+                          data-testid="goals-deck-header"
+                          className="flex flex-wrap items-center justify-between gap-2 px-1"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-medium text-foreground">目标愿景卡</span>
+                            <span className="num text-2xs text-muted-foreground">
+                              {activePlannerGoals.length} 个进行中
+                            </span>
+                          </div>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            data-testid="goals-deck-toggle"
+                            aria-expanded={visionDeckExpanded}
+                            onClick={() => toggleVisionDeck(!visionDeckExpanded)}
+                            className="text-muted-foreground hover:text-foreground"
+                          >
+                            {visionDeckExpanded ? "收起愿景卡" : "展开愿景卡"}
+                            {visionDeckExpanded ? (
+                              <ChevronUp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            ) : (
+                              <ChevronDown className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            )}
+                          </Button>
+                        </div>
+                        {visionDeckExpanded ? (
+                          <GoalFloatingStage
+                            goals={activePlannerGoals}
+                            asOf={asOf}
+                            dataset={info?.dataset}
+                            focusedGoalId={highlightedGoalId}
+                            achievedByGoalId={achievedByGoalId}
+                            onFocusGoal={setHighlightedGoalId}
+                            onEditGoal={(g) => openEditSnapshot(plannerGoalToSnapshot(g, persistedById.get(g.goal_id)))}
+                          />
+                        ) : (
+                          <div
+                            data-testid="goals-deck-collapsed-bar"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-hairline bg-card px-4 py-2.5 text-xs text-muted-foreground"
+                          >
+                            <span className="num">
+                              已收起 {activePlannerGoals.length} 张目标愿景卡，下方仍可逐项调整目标详情
+                            </span>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() => toggleVisionDeck(true)}
+                            >
+                              展开愿景卡
+                            </Button>
+                          </div>
+                        )}
+                      </div>
 
                       <div id="goals-active" className="scroll-mt-28 max-md:scroll-mt-24" data-testid="goals-grid">
                         <div data-bento-grid="true" className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">

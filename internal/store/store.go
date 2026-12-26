@@ -794,7 +794,7 @@ func (s *Store) WithCachedReadTx(ctx context.Context, day string, fn func(*sql.T
 
 // Dataset reads entries, sources and accounts in one SQLite snapshot.
 // Returned *ledger.Dataset snapshots are immutable; callers must treat them as read-only.
-// Rows can be reused across exact instants within the same FX cutoff day.
+// A different cutoff can reuse the same immutable rows, with its own FX rates.
 func (s *Store) Dataset(asOf time.Time) (*ledger.Dataset, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -810,14 +810,26 @@ func (s *Store) Dataset(asOf time.Time) (*ledger.Dataset, error) {
 	}
 	sh := asOf.In(model.Shanghai)
 	endOfDayMS := time.Date(sh.Year(), sh.Month(), sh.Day(), 23, 59, 59, 999999999, model.Shanghai).UnixMilli()
-	if s.cachedDataset != nil && s.datasetVersion == version && s.cachedFXCutoffMS == endOfDayMS {
+	if s.cachedDataset != nil && s.datasetVersion == version {
+		ds := s.cachedDataset
+		if !ds.AsOf().Equal(sh) {
+			ds = ds.WithAsOf(sh)
+		}
+		// Changing months only changes the reporting window and the valid
+		// rates. Set rates on the new view, never on a snapshot in use.
+		if s.cachedFXCutoffMS != endOfDayMS {
+			rates, err := loadCNYFallbackRates(tx, endOfDayMS)
+			if err != nil {
+				return nil, err
+			}
+			ds.SetFXFallbackRates(rates)
+		}
 		if err := tx.Commit(); err != nil {
 			return nil, err
 		}
-		if !s.cachedDataset.AsOf().Equal(sh) {
-			s.cachedDataset = s.cachedDataset.WithAsOf(sh)
-		}
-		return s.cachedDataset, nil
+		s.cachedDataset = ds
+		s.cachedFXCutoffMS = endOfDayMS
+		return ds, nil
 	}
 	v, err := readSchemaVersion(tx)
 	if err != nil {

@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertCircle, AlertTriangle, ArrowRight, Clock, GitMerge } from "lucide-react";
+import { Clock, AlertCircle, AlertTriangle, ArrowRight } from "@/lib/ink-icons";
+import { GitMerge } from "lucide-react";
 import type { EntryRow } from "@/mygo";
 import {
   CATEGORY_KIND_LABEL,

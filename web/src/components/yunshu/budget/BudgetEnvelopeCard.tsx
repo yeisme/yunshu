@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
-import { ArrowUpRight, ChevronDown, ChevronUp, Pencil, Plus, PowerOff, Wallet } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronUp, Pencil, Plus, Wallet } from "@/lib/ink-icons";
+import { PowerOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { GhostDeck, ObjectSurface } from "@/components/yunshu/objects";
@@ -428,7 +429,7 @@ export function BudgetEnvelopeCard({
               aria-valuemax={100}
               aria-valuenow={Math.round(metrics.barPct)}
               aria-valuetext={metrics.usagePct !== null ? `${metrics.usagePct}%` : "未启用"}
-              className="relative h-2.5 w-full rounded-full bg-(--envelope-ink)/15"
+              className="ys-budget-scale relative h-2.5 w-full bg-(--envelope-ink)/15"
             >
               <div
                 className={cn(

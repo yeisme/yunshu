@@ -1,16 +1,6 @@
 import { useState } from "react";
-import {
-  ArrowRight,
-  Bot,
-  Check,
-  Clock,
-  Fingerprint,
-  Globe,
-  RefreshCw,
-  RotateCw,
-  ShieldCheck,
-  X,
-} from "lucide-react";
+import { Check, Clock, RefreshCw, ShieldCheck, X, ArrowRight, Globe, RotateCw } from "@/lib/ink-icons";
+import { Cpu, Fingerprint } from "lucide-react";
 import type { ApproveConfirmationResult, PendingConfirmationItem } from "@/mygo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -220,7 +210,7 @@ export function RemoteApprovalVoucher({
                     {sanitizeUntrustedSummary(request.action)}
                   </Badge>
                   <Badge variant="secondary" className="text-2xs">
-                    <Bot className="mr-1 size-3" strokeWidth={1.75} aria-hidden="true" />
+                    <Cpu className="mr-1 size-3" strokeWidth={1.75} aria-hidden="true" />
                     <bdi>{sanitizeUntrustedSummary(request.agent_name || "远端 Agent")}</bdi>
                   </Badge>
                 </div>
@@ -687,7 +677,7 @@ export function AgentInboxDrawer({ open, onOpenChange, onRefresh, ...list }: Age
         <DialogHeader>
           <DialogTitle className="pr-8 text-base">纸质审批笺叠 · 待确认收件箱</DialogTitle>
           <DialogDescription className="text-xs">
-            原生智能体或外部 / 远端 Agent 提交的 C 级操作必须由本机或已信任设备核对摘要后决定落印或驳回。
+            本地或远端 Agent 提交的写入操作，需经本机或已信任设备核对摘要后确认落印或驳回。
           </DialogDescription>
         </DialogHeader>
         {totalCount > 0 && (

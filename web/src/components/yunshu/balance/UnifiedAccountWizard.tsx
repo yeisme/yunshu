@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Building2, CreditCard, Landmark, SlidersHorizontal, TrendingUp, Wallet } from "lucide-react";
+import { CreditCard, Landmark, SlidersHorizontal, TrendingUp, Wallet } from "@/lib/ink-icons";
+import { Building2 } from "lucide-react";
 import { Accounts, BalanceSheet } from "@/mygo";
 import { SUPPORTED_FX_CURRENCIES } from "@/lib/fx";
 import { isPreview } from "@/lib/go-rpc";
@@ -455,7 +456,7 @@ export function UnifiedAccountWizard({
         : "当前剩余本金（留空表示待校准）"
       : kind === "investment_physical"
         ? "当前估值（留空表示待录入）"
-        : "当前真实余额（记账后自动实时联动）";
+        : "当前余额（记账后自动更新）";
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
@@ -466,7 +467,7 @@ export function UnifiedAccountWizard({
             添加账户或资产
           </DialogTitle>
           <DialogDescription className="text-xs">
-            账户与净值自动合一，日常消费与转账将实时驱动余额变化。
+            账户余额与净值保持同步，记账与转账后自动更新。
           </DialogDescription>
         </DialogHeader>
 

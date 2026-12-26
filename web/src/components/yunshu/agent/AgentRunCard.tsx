@@ -1,21 +1,19 @@
 import { useMemo, useState } from "react";
 import {
-  AlertTriangle,
   ArrowUpRight,
   BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Circle,
   Clock,
   FileText,
-  ListChecks,
   RotateCcw,
-  Square,
-  Wrench,
   X,
-} from "lucide-react";
+  AlertTriangle,
+  Wrench,
+} from "@/lib/ink-icons";
+import { Circle, ListChecks, Square } from "lucide-react";
 import {
   AgentAuth,
   Ledger,

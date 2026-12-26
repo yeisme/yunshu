@@ -6,12 +6,14 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { BookOpen, X } from "lucide-react";
+import { BookOpen, X } from "@/lib/ink-icons";
 import { Button } from "@/components/ui/button";
-import { FolioBook } from "./FolioBook";
+import { FolioBook, type FolioEdition } from "./FolioBook";
 import type { FolioDocumentMeta } from "./editorial-markdown";
 
 export interface FolioFullscreenDialogProps {
+  edition?: FolioEdition;
+  headingSlot?: ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   content: string;
@@ -27,6 +29,8 @@ export interface FolioFullscreenDialogProps {
  */
 export function FolioFullscreenDialog({
   open,
+  edition,
+  headingSlot,
   onOpenChange,
   content,
   meta,
@@ -34,6 +38,7 @@ export function FolioFullscreenDialog({
   testId,
 }: FolioFullscreenDialogProps) {
   const titleId = useId();
+  const stageRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onOpenChangeRef = useRef(onOpenChange);
@@ -50,22 +55,47 @@ export function FolioFullscreenDialog({
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
-    const focusTimer = window.requestAnimationFrame(() => {
-      closeButtonRef.current?.focus({ preventScroll: true });
-    });
+    const focusBook = () => {
+      (stageRef.current?.querySelector<HTMLElement>(".ys-folio-root") ?? closeButtonRef.current)?.focus({ preventScroll: true });
+    };
+    let focusTimer = window.requestAnimationFrame(focusBook);
+    const onBlur = (event: FocusEvent) => {
+      if (event.relatedTarget || !(event.target instanceof Node) || !stageRef.current?.contains(event.target)) return;
+      // A page replacement or a newly disabled end-stop can strand keyboard
+      // focus on body. Leave focus alone when the user has opened a portal.
+      window.cancelAnimationFrame(focusTimer);
+      focusTimer = window.requestAnimationFrame(() => {
+        if (document.activeElement === document.body && !stageRef.current?.closest('[aria-hidden="true"]')) focusBook();
+      });
+    };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) {
+      const stage = stageRef.current;
+      if (!stage || e.defaultPrevented || !(e.target instanceof Node) || stage.closest('[aria-hidden="true"]')) return;
+      if (!stage.contains(e.target) && e.target !== document.body) return;
+      if (e.key === "Tab") {
+        const focusable = Array.from(stage.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), [href], [tabindex="0"]'
+        )).filter(el => el.getClientRects().length && el.tabIndex >= 0 && !el.closest("[inert]"));
+        const first = focusable[0], last = focusable.at(-1);
+        if (first && last && (e.target === document.body || (e.shiftKey ? e.target === first : e.target === last))) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      }
+      if (e.key === "Escape") {
         e.preventDefault();
         onOpenChangeRef.current(false);
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onBlur, true);
 
     return () => {
       window.cancelAnimationFrame(focusTimer);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onBlur, true);
       document.body.style.overflow = prevOverflow;
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
@@ -88,10 +118,12 @@ export function FolioFullscreenDialog({
   const overlay = (
     <div
       className="ys-folio-fullscreen-backdrop"
+      data-edition={edition ? "print" : undefined}
       data-testid={testId ?? "folio-fullscreen-dialog"}
       onClick={handleBackdropClick}
     >
       <div
+        ref={stageRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -99,6 +131,7 @@ export function FolioFullscreenDialog({
         data-testid={testId ? `${testId}-stage` : "folio-fullscreen-stage"}
       >
         <div className="ys-folio-fullscreen-topbar">
+          {headingSlot ? <><h2 className="sr-only" id={titleId}>{heading}</h2>{headingSlot}</> :
           <div className="flex min-w-0 items-center gap-2.5">
             <BookOpen
               className="size-4 shrink-0 text-primary"
@@ -113,9 +146,9 @@ export function FolioFullscreenDialog({
                 {meta.kind}
               </span>
             )}
-          </div>
+          </div>}
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="ys-folio-actions flex shrink-0 items-center gap-2">
             {actions}
             <Button
               ref={closeButtonRef}
@@ -134,8 +167,9 @@ export function FolioFullscreenDialog({
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+        <div className="ys-folio-body min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
           <FolioBook
+            edition={edition}
             content={content}
             meta={meta}
             defaultMedium="book"

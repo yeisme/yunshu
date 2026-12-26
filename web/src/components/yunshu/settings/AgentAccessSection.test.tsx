@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AgentAuth, Appearance, Audit } from "@/mygo";
+import { AgentAuth, Appearance, Audit, type VaultStatus } from "@/mygo";
 import { createHttpRpcRuntime } from "@/lib/go-rpc";
 import {
   AGENT_KEY_PRESETS,
@@ -11,6 +11,11 @@ import {
   createDraftFromPreset,
 } from "./AgentKeyDialog";
 import {
+  AgentAuditDetails,
+  AgentDetails,
+  AgentPolicyList,
+  AgentSecurityDetails,
+  AgentVaultAlerts,
   AgentVaultOnboardingCard,
   KillSwitchBanner,
   channelBadgeLabel,
@@ -89,6 +94,127 @@ describe("AgentKeyDialog presets & config snippet generators", () => {
 });
 
 describe("AgentAccessSection rendering states & helpers", () => {
+  const vault: VaultStatus = {
+    vault_dir: "",
+    vault_initialized: true,
+    index_valid: true,
+    read_only: false,
+    keys: [],
+    active_key_count: 0,
+    legacy_token_count: 0,
+    policy: {
+      vault_initialized: true,
+      require_mcp_key: true,
+      require_cli_key: false,
+      kill_switch: false,
+      updated_at: "2026-12-01T08:00:00Z",
+    },
+  };
+
+  test("keeps algorithms, verification and policy time inside closed security details", () => {
+    const details = renderToStaticMarkup(<AgentSecurityDetails status={vault} />);
+    expect(details.includes("<details")).toBe(true);
+    expect(/<details[^>]* open/.test(details)).toBe(false);
+    expect(details.includes("安全详情")).toBe(true);
+    for (const label of ["Argon2id", "AES-256-GCM", "Ed25519", "验签通过", "策略更新时间"]) {
+      expect(details.indexOf(label) > details.indexOf("</summary>")).toBe(true);
+    }
+    const rows = renderToStaticMarkup(<AgentPolicyList status={vault} onChange={() => {}} />);
+    expect(rows.match(/role="switch"/g)?.length).toBe(3);
+    expect(rows.match(/<label /g)?.length).toBe(3);
+    expect(rows.includes("暂停全部 Agent 访问")).toBe(true);
+    expect(rows.includes("divide-border-hairline")).toBe(true);
+    expect(/rounded-lg|bg-card|Kill Switch|密钥派生|Ed25519|YUNSHU_CLI_TOKEN/.test(rows)).toBe(false);
+    expect(renderToStaticMarkup(<AgentVaultAlerts status={vault} onResume={() => {}} />)).toBe("");
+  });
+
+  test("policy rows use a bounded two-column grid and guide hover/focus without enlarging the switch label into the gap", () => {
+    const html = renderToStaticMarkup(<AgentPolicyList status={vault} onChange={() => {}} />);
+    expect(html.includes("max-w-[40rem]")).toBe(true);
+    const rows = html.match(/<div class="[^"]*min-h-12[^"]*"><label[^>]+>/g) ?? [];
+    expect(rows.length).toBe(3);
+    for (const [index, row] of rows.entries()) {
+      expect(row.includes("grid-cols-[minmax(0,1fr)_auto]")).toBe(true);
+      expect(row.includes("justify-items-start")).toBe(true);
+      expect(row.includes("hover:bg-[var(--ledger-quiet)]")).toBe(true);
+      expect(row.includes("focus-within:bg-[var(--ledger-quiet)]")).toBe(true);
+      expect(row.includes("mt-3")).toBe(index === 2);
+      expect(row.includes("font-semibold")).toBe(index === 2);
+      expect(/cursor-pointer|flex-1|w-full|role="button"/.test(row)).toBe(false);
+    }
+    expect(rows[2]?.includes('for="policy-kill-switch"')).toBe(true);
+    // D12: kill_switch relies on single parent divide-y separator without a duplicate border-t
+    expect(rows[2]?.includes("border-t")).toBe(false);
+    const paused = { ...vault, policy: { ...vault.policy, kill_switch: true } };
+    const disabled = renderToStaticMarkup(<AgentPolicyList status={paused} disabled onChange={() => {}} />);
+    expect(disabled.includes("text-negative")).toBe(true);
+    expect(disabled.match(/<button[^>]*disabled=""/g)?.length).toBe(3);
+  });
+
+  test("security and audit share 40rem-bounded native disclosure controls while unconstrained AgentDetails spans full width", () => {
+    const summaries = [
+      renderToStaticMarkup(<AgentSecurityDetails status={vault} />),
+      renderToStaticMarkup(<AgentAuditDetails auditEvents={[]} />),
+    ].map((html) => html.match(/<summary[\s\S]*?<\/summary>/)?.[0] ?? "");
+    expect(summaries[0]!.replace("安全详情", "")).toBe(summaries[1]!.replace("最近访问记录", ""));
+    for (const summary of summaries) {
+      for (const token of ["min-h-[44px]", "w-full", "max-w-[40rem]", "text-sm", "ml-auto", "group-open:rotate-180", "hover:bg-muted/50", "focus-visible:outline-2"]) {
+        expect(summary.includes(token)).toBe(true);
+      }
+      expect(summary.match(/<svg/g)?.length).toBe(1);
+    }
+
+    const fullWidthDetails = renderToStaticMarkup(
+      <AgentDetails title="统计详情" testId="agents-trend-details">
+        <div>full width body</div>
+      </AgentDetails>,
+    );
+    const fullWidthSummary = fullWidthDetails.match(/<summary[\s\S]*?<\/summary>/)?.[0] ?? "";
+    expect(fullWidthSummary.includes("w-full")).toBe(true);
+    expect(fullWidthSummary.includes("max-w-[40rem]")).toBe(false);
+
+    const expandedAudit = renderToStaticMarkup(
+      <AgentAuditDetails
+        auditEvents={[
+          {
+            audit_id: "a1",
+            entrypoint: "mcp",
+            action: "ledger.list",
+            resource_refs: ["entries"],
+            occurred_at: "2026-12-01T08:00:00Z",
+          } as unknown as Parameters<typeof AgentAuditDetails>[0]["auditEvents"][number],
+        ]}
+      />,
+    );
+    const auditBody = expandedAudit.split("</summary>")[1] ?? "";
+    expect(auditBody.includes("max-w-[40rem]")).toBe(false);
+  });
+
+  test("a bad signature, read-only mode and emergency pause stay visible together and disable all switches", () => {
+    const blocked = {
+      ...vault, read_only: true, index_valid: false, tamper_error: "invalid signature",
+      policy: { ...vault.policy, kill_switch: true },
+    };
+    const html = renderToStaticMarkup(
+      <>
+        <AgentVaultAlerts status={blocked} onResume={() => {}} />
+        <AgentPolicyList status={blocked} onChange={() => {}} />
+        <AgentSecurityDetails status={blocked} />
+      </>,
+    );
+    const visible = html.split("<details")[0]!;
+    expect(visible.includes("验签失败")).toBe(true);
+    expect(visible.includes("只读")).toBe(true);
+    expect(visible.includes("全部 Agent 访问已紧急暂停")).toBe(true);
+    expect(visible.includes("invalid signature")).toBe(false);
+    expect(html.includes("验签通过")).toBe(false);
+    expect(visible.match(/<button[^>]*disabled=""/g)?.length).toBe(4);
+    for (const status of [{ ...vault, read_only: true }, { ...vault, index_valid: false }, { ...vault, tamper_error: "bad" }]) {
+      const rows = renderToStaticMarkup(<AgentPolicyList status={status} onChange={() => {}} />);
+      expect(rows.match(/<button[^>]*disabled=""/g)?.length).toBe(3);
+    }
+  });
+
   test("renders prominent Kill Switch warning banner when active and omits when inactive", () => {
     const inactiveHtml = renderToStaticMarkup(<KillSwitchBanner active={false} />);
     expect(inactiveHtml).toBe("");
@@ -97,7 +223,7 @@ describe("AgentAccessSection rendering states & helpers", () => {
       <KillSwitchBanner active={true} onDisable={() => undefined} />,
     );
     expect(activeHtml.includes("agent-kill-switch-banner")).toBe(true);
-    expect(activeHtml.includes("紧急全局暂停（Kill Switch）已激活")).toBe(true);
+    expect(activeHtml.includes("全部 Agent 访问已紧急暂停")).toBe(true);
     expect(activeHtml.includes("解除暂停")).toBe(true);
   });
 
@@ -119,8 +245,10 @@ describe("AgentAccessSection rendering states & helpers", () => {
       />,
     );
     expect(writableHtml.includes("agent-vault-onboarding")).toBe(true);
-    expect(writableHtml.includes("agent_vault.enc")).toBe(true);
-    expect(writableHtml.includes("Argon2id + AES-256-GCM")).toBe(true);
+    expect(writableHtml.includes("初始化密钥保险箱")).toBe(true);
+    expect(writableHtml.includes("agent_vault.enc")).toBe(false);
+    expect(writableHtml.includes("安全详情")).toBe(true);
+    expect(writableHtml.replace(/<details[\s\S]*?<\/details>/g, "").includes("Argon2id")).toBe(false);
     expect(writableHtml.includes("创建加密保险箱并启用")).toBe(true);
 
     const readOnlyHtml = renderToStaticMarkup(

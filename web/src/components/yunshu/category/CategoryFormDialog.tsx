@@ -1,19 +1,19 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  AlertCircle,
-  ArrowDownLeft,
-  ArrowLeftRight,
   ArrowUpRight,
   Car,
   Clock,
-  Gamepad2,
   House,
   Laptop,
   Search,
   ShieldCheck,
   ShoppingBag,
   Wallet,
-} from "lucide-react";
+  AlertCircle,
+  ArrowDownLeft,
+  ArrowLeftRight,
+} from "@/lib/ink-icons";
+import { Gamepad2 } from "lucide-react";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { resolveCategoryTokens } from "@/lib/category-palette";
 import {

@@ -1,14 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  AlertTriangle,
-  Check,
-  Copy,
-  Globe,
-  KeyRound,
-  Lock,
-  ShieldCheck,
-  Terminal,
-} from "lucide-react";
+import { Check, KeyRound, ShieldCheck, AlertTriangle, Copy, Globe, Lock, Terminal } from "@/lib/ink-icons";
 import {
   AgentAuth,
   type AccountSnapshot,
@@ -693,14 +684,14 @@ export function AgentKeyDialog({
                 签发新的 Agent Key
               </DialogTitle>
               <DialogDescription className="text-xs">
-                先选择一键场景预设，再按需微调渠道、权限级别、工具白名单、账户范围与脱敏边界。
+                先选择场景预设，再按需调整渠道、权限级别、工具白名单、账户范围与脱敏边界。
               </DialogDescription>
             </DialogHeader>
 
             <div className="flex flex-col gap-4">
-              {/* 1. 一键场景预设 */}
+              {/* 1. 场景预设 */}
               <div className="flex flex-col gap-2">
-                <span className="text-xs font-medium text-muted-foreground">一键场景预设</span>
+                <span className="text-xs font-medium text-muted-foreground">场景预设</span>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {AGENT_KEY_PRESETS.map((preset) => {
                     const active = draft.presetId === preset.id;

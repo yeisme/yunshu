@@ -1,0 +1,104 @@
+/* 当月结余按账本结算口径展示，区间流向另按原币、正额收支列示。 */
+.ys-statement {
+  container: monthly-statement / inline-size;
+  background: var(--ledger-quiet);
+  color: var(--ledger-ink);
+  border-radius: var(--radius-lg);
+  padding-inline: clamp(16px, 2vw, 24px);
+  font-variant-numeric: tabular-nums;
+}
+/* 总收支与支出明细上下相接，金额共用一条右边线。 */
+.ys-statement-main {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-areas: "balance totals" "balance expenses";
+  align-items: center;
+  gap: 6px clamp(24px, 5cqi, 64px);
+  padding-block: 16px;
+}
+.ys-statement h2, .ys-statement dt, .ys-statement footer,
+.ys-statement footer > span, .ys-flow-private {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.ys-statement h2 { font-size: 14px; font-weight: 600; }
+.ys-statement-balance { grid-area: balance; }
+.ys-statement-balance strong {
+  display: block;
+  margin: 6px 0;
+  font-size: clamp(24px, 3.4cqi, 30px);
+  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: -.03em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ys-statement-balance p { font-size: 13px; color: var(--ledger-sub); }
+.ys-statement-balance .ys-sketch { display: none; }
+.ys-statement-totals { grid-area: totals; }
+.ys-statement dl { display: grid; gap: 4px; line-height: 1.4; }
+.ys-statement dl > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.ys-statement dt { font-size: 14px; }
+.ys-statement dd {
+  margin-inline-start: auto;
+  max-width: 100%;
+  text-align: end;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.ys-statement-expenses {
+  grid-area: expenses;
+  border-top: 1px solid var(--border-hairline);
+  padding-top: 6px;
+  --expense-fixed: var(--ledger-green);
+  --expense-daily: color-mix(in srgb, var(--ledger-blue) 44%, var(--ledger-quiet));
+}
+.ys-statement-expenses dt { font-size: 13px; color: var(--ledger-sub); }
+.ys-statement-expenses dd { font-size: 14px; font-weight: 500; }
+.ys-expense-paper {
+  container-type: inline-size;
+  margin-top: 8px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--expense-daily);
+  overflow: hidden;
+}
+.ys-expense-paper i {
+  position: relative;
+  display: block;
+  height: 100%;
+  background: var(--expense-fixed);
+}
+/* 分隔线以实际份额为中心。任一段为零时宽度也归零，不给数据补最小值。 */
+.ys-expense-paper i::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  right: 0;
+  width: min(2px, 100%, 100cqi - 100%);
+  transform: translateX(50%);
+  background: var(--ledger-quiet);
+}
+.ys-statement footer { padding-block: 10px; border-top: 1px solid var(--border-hairline); gap: 6px 20px; font-size: 13px; }
+.ys-statement footer > span { white-space: normal; overflow-wrap: anywhere; }
+.ys-statement footer > span:first-child { color: var(--ledger-sub); }
+.ys-statement footer b { font-weight: 600; }
+.ys-flow-private { justify-content: space-between; font-size: 14px; color: var(--ledger-sub); }
+@container monthly-statement (max-width: 560px) {
+  .ys-statement-main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "balance" "totals" "expenses";
+  }
+  .ys-statement-balance { margin-bottom: 8px; }
+  .ys-statement footer { font-size: 12px; gap: 5px 12px; }
+  .ys-statement footer span:first-child { width: 100%; }
+}

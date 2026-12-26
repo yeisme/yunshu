@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ArrowDownLeft, ArrowUpRight, Coins } from "lucide-react";
+import { ArrowUpRight, Coins, ArrowDownLeft } from "@/lib/ink-icons";
 import { Investments } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";

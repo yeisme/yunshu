@@ -1,0 +1,400 @@
+/* Calendars share one set of controls, even when rendered in a reader portal. */
+.ys-month-tools, .ys-cal-stats, .ys-calendar-foot, .ys-month-picker header,
+.ys-ledger-calendar > header, .ys-activity-legend, .ys-month-nav, .ys-month-readout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.ys-month-tools, .ys-cal-stats, .ys-calendar-foot, .ys-month-body { position: relative; z-index: 1; }
+.ys-month-nav { justify-content: flex-start; gap: 3px; font-variant-numeric: tabular-nums; }
+.ys-month-nav button, .ys-month-picker button, .ys-month-tools > button,
+.ys-month-readout button, .ys-statement-action {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  min-width: 34px;
+  min-height: 34px;
+  border-radius: 100px;
+  border: 0;
+  cursor: pointer;
+  color: var(--ledger-ink);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.ys-month-nav button svg, .ys-month-picker button svg { width: 17px; height: 17px; }
+.ys-month-nav .ys-month-trigger { font-size: 16px; padding: 0 5px; font-weight: 660; }
+.ys-month-nav .ys-month-trigger svg { width: 14px; opacity: .65; }
+.ys-month-tools > button, .ys-month-nav .ys-month-now { padding-inline: 10px; font-size: 12px; background: var(--ledger-soft); }
+.ys-month-nav button:disabled, .ys-month-picker button:disabled, .ys-statement-action:disabled { opacity: .33; cursor: default; }
+.ys-month-picker {
+  background: var(--card);
+  color: var(--ledger-ink);
+  z-index: 250;
+  border-radius: 24px;
+  box-shadow: 0 10px 34px color-mix(in srgb, var(--ledger-ink) 16%, transparent);
+  border: 1px solid var(--ledger-line);
+  padding: 14px;
+  width: min(292px, calc(100vw - 32px));
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
+}
+.ys-month-picker > div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-block: 8px; }
+.ys-month-picker .ys-month-reset { width: 100%; background: var(--ledger-quiet); }
+.ys-month-picker button[aria-pressed="true"] { background: var(--ledger-action); color: var(--ledger-on-action); }
+.ys-month-calendar { container: overview-month / inline-size; }
+.ys-cal-stats, .ys-calendar-foot, .ys-activity-week, .ys-month-readout { color: var(--ledger-sub); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ys-cal-stats strong { color: var(--ledger-ink); font-size: 16px; margin-left: 4px; }
+.ys-calendar-foot { border-top: 1px solid var(--ledger-line); padding-top: 14px; }
+.ys-calendar-foot > span { text-wrap: pretty; overflow-wrap: anywhere; }
+button.ys-statement-action { color: var(--ledger-on-action); background: var(--ledger-action); padding: 8px 16px; }
+.ys-activity-grid, .ys-activity-week { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 6px; text-align: center; }
+.ys-activity-week { padding-block: 3px 10px; }
+.ys-calendar-swipe { touch-action: pan-y pinch-zoom; min-width: 0; }
+.ys-activity-date, .ys-outside-date {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  position: relative;
+  padding: 10px;
+  text-align: left;
+  align-content: space-between;
+  min-width: 0;
+  height: clamp(58px, min(6.7vw, (100dvh - 454px) / 6), 102px);
+  border-radius: 15px;
+  font-size: 14px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  color: var(--ledger-ink);
+  background: var(--ledger-quiet);
+  border: 0;
+}
+.ys-activity-date:not(:disabled), .ys-month-metrics button { cursor: pointer; }
+.ys-activity-date small { justify-self: end; font-size: 11px; opacity: .78; }
+.ys-activity-date strong { grid-column: 1/-1; font-size: 15px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ys-month-body:where([data-small]) :where(.ys-activity-date,.ys-outside-date) {
+  height: 36px;
+  display: grid;
+  grid-template-columns: auto;
+  place-content: center;
+  border-radius: 12px;
+  padding: 0;
+  font-size: 13px;
+  background: var(--ledger-soft);
+}
+.ys-short-money { display: none; }
+.ys-month-body .ys-outside-date { color: var(--ledger-sub); opacity: .53; background: transparent; }
+.ys-month-body[data-small] .ys-outside-date { background: transparent; }
+.ys-activity-date:disabled { color: var(--ledger-sub); opacity: .6; }
+.ys-activity-legend { gap: 4px; }
+.ys-activity-legend i { width: 10px; height: 10px; border-radius: 4px; }
+/* 日期与图例共用同一色阶。深色总览的零档透出月历底色，保留缺口的斜纹层。 */
+.ys-month-body {
+  --heat-base: var(--ledger-canvas);
+  --heat-color: var(--ledger-mint);
+  --heat-peak: var(--ledger-green);
+}
+.ys-activity-date[data-credit] { --heat-color: var(--ledger-sky); }
+.dark .ys-month-body[data-small] { --heat-base: var(--ledger-quiet); }
+.dark .ys-month-body[data-small] [data-heat-level="0"] { background-color: transparent; }
+.dark .ys-month-body[data-small] [data-credit] { --heat-peak: var(--ledger-blue); }
+.ys-month-body [data-heat-level="1"] { background-color: color-mix(in srgb, var(--heat-color) 55%, var(--heat-base)); }
+.ys-month-body [data-heat-level="2"] { background-color: var(--heat-color); }
+.ys-month-body [data-heat-level="3"] { background-color: color-mix(in srgb, var(--heat-color) 78%, var(--heat-peak)); }
+.ys-month-body [data-heat-level="4"] { background-color: var(--heat-peak); color: var(--ledger-canvas); }
+.ys-activity-date[data-gap] { background-image: repeating-linear-gradient(135deg, transparent 0 5px, var(--ledger-line) 5px 6px); }
+/* A loose pencil circle marks the cutoff. Its surface and the user's
+   selection are separate, so both dates remain legible after scrubbing. */
+.ys-activity-date[data-today] > span:first-child,
+.ys-renewal-month [data-today] .ys-renewal-day > span:first-child {
+  position: relative;
+  justify-self: start;
+  width: fit-content;
+  font-weight: 700;
+}
+.ys-activity-date[data-today] > span:first-child::before,
+.ys-renewal-month [data-today] .ys-renewal-day > span:first-child::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1.84em;
+  height: 1.61em;
+  transform: translate(-50%, -50%) rotate(-12deg);
+  border: 1.6px solid currentColor;
+  border-radius: 55% 48% 52% 50% / 52% 48% 54% 45%;
+  box-shadow: 0 -1px currentColor;
+  pointer-events: none;
+}
+.ys-activity-date[data-selected] {
+  box-shadow: inset 0 0 0 1.7px currentColor, inset 0 3px 3px var(--paper-shadow-near);
+  font-weight: 700;
+}
+.ys-activity-date:not([data-gap]):not([data-heat-level="0"])::before,
+.ys-renewal-month .ys-cal-cell[data-charge]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--grain-url);
+  opacity: .085;
+}
+html[data-paper="off"] :is(.ys-activity-date,.ys-renewal-month .ys-cal-cell)::before { display: none; }
+.dark .ys-month-body[data-small] .ys-activity-date::before { content: none; }
+.ys-activity-date[data-pending]::after, .ys-activity-date[data-unknown]::after {
+  content: ""; position: absolute; width: 6px; height: 6px; border-radius: 50%; right: 5px; bottom: 5px; background: var(--state-warning);
+}
+.ys-month-readout { min-height: 26px; margin-top: 9px; gap: 4px; line-height: 1.5; }
+.ys-month-readout b { flex: none; }
+.ys-month-readout span:last-child { text-align: right; }
+.ys-ledger-calendar { container: account-month / inline-size; background: var(--ledger-canvas); color: var(--ledger-ink); padding: clamp(12px,1.5vw,28px); border-radius: var(--ledger-radius); }
+.ys-ledger-calendar > header { justify-content: flex-start; gap: 12px; flex-wrap: wrap; }
+.ys-ledger-calendar > header > span { font-size: 12px; color: var(--state-warning); }
+.ys-ledger-calendar > header > .ys-statement-action { margin-left: auto; }
+.ys-month-metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; margin-block: 16px; }
+.ys-month-metrics > * { background: var(--ledger-quiet); padding: clamp(10px, 1.2cqi, 20px); border-radius: 16px; text-align: left; }
+.ys-month-metrics [aria-pressed=true] { background: var(--ledger-mint); }
+.ys-month-metrics strong { display: block; font-size: clamp(16px, 1.8cqi, 24px); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ys-month-metrics span { font-size: 12px; }
+/* The calendar and its detachable tickets share the same charge colors. */
+.ys-renewals { container: renewals / inline-size; }
+.ys-renewal-layout { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; align-items: start; }
+.ys-renewal-month { container: renewal / inline-size; color: var(--ledger-ink); }
+.ys-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7,minmax(0,1fr));
+  gap: 6px;
+}
+.ys-renewal-month > .ys-cal-grid:first-child {
+  color: var(--ledger-sub);
+  font-size: 12px;
+  padding-bottom: 12px;
+}
+.ys-cal-cell {
+  display: grid;
+  position: relative;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 14px;
+  min-height: 86px;
+  background-color: var(--ledger-quiet);
+  color: var(--ledger-ink);
+  align-content: start;
+  font-size: 13px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+button.ys-cal-cell { cursor: pointer; }
+.ys-cal-cell[data-out-month] { background: transparent; }
+.ys-renewal-month .ys-renewal-key { margin-top: 14px; }
+.ys-renewal-value { font-weight: 500; }
+.ys-renewal-bills { container: tickets / inline-size; min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); gap: 20px; }
+.ys-renewal-bills .ys-stub-row {
+  cursor: pointer;
+  scroll-margin-block: 84px 100px;
+  /* Reserve room for the perforated end to tilt on hover. */
+  padding-inline-end: 7px;
+}
+.ys-renewal-bills .ys-stub-tear[data-state="paid"] { --ticket-fill: color-mix(in srgb, var(--ledger-mint) 52%, var(--ledger-canvas)); }
+.ys-renewal-bills .ys-stub-tear[data-state="forecast"] { --ticket-fill: color-mix(in srgb, var(--ledger-sky) 54%, var(--ledger-canvas)); }
+.ys-renewal-bills .ys-stub-tear[data-state="pending"] { --ticket-fill: var(--ledger-cream); }
+.ys-renewal-empty { padding: 28px 10px; align-self: center; text-align: center; font-size: 14px; color: var(--ledger-sub); }
+@container renewals (min-width: 1000px) {
+  .ys-renewal-layout { grid-template-columns: minmax(0,1fr) minmax(348px,32%); gap: 28px; }
+  .ys-renewal-bills { max-height: 674px; overflow-y: auto; scrollbar-width: thin; }
+}
+@container tickets (max-width: 430px) {
+  .ys-stub-row .ys-stub-main, .ys-stub-row .ys-stub-tear { padding: 10px; gap: 6px; }
+  .ys-stub-row .ys-stub-tear { gap: 2px; }
+  .ys-stub-row .ys-stub-tear > span:first-child { font-size: 14px; }
+  .ys-stub-row .ys-stub-main > span > span:last-child { font-size: 11px; }
+}
+@container tickets (max-width: 305px) {
+  .ys-stub-main .ys-stamp-wrap { display: none; }
+}
+
+.ys-renewal-month .ys-cal-cell[data-charge="confirmed"] { background: color-mix(in srgb,var(--ledger-mint) 56%,var(--ledger-canvas)); }
+.ys-renewal-month .ys-cal-cell[data-charge="forecast"] { background: color-mix(in srgb,var(--ledger-sky) 55%,var(--ledger-canvas)); }
+.ys-renewal-month .ys-cal-cell[data-charge="pending"] { background: var(--ledger-cream); }
+.ys-renewal-month .ys-cal-cell[data-selected] { box-shadow: inset 0 0 0 1.7px var(--ledger-action), inset 0 3px 3px var(--paper-shadow-near); }
+.ys-renewal-month .ys-cal-cell[data-out-month] { opacity: .5; }
+.ys-renewal-day, .ys-renewal-key, .ys-missed-charges { display: flex; gap: 5px; font-size: 12px; align-items: center; flex-wrap: wrap; }
+.ys-renewal-day { justify-content: space-between; min-width: 0; }
+.ys-renewal-key { gap: 16px; color: var(--ledger-sub); }
+.ys-renewal-key span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 4px; margin-right: 6px; background: var(--ledger-mint); }
+.ys-renewal-key span:nth-child(2)::before { background: var(--ledger-sky); }
+.ys-renewal-key span:last-child::before { background: var(--ledger-cream); }
+.ys-missed-charges { color: var(--state-warning); }
+.ys-missed-charges button { text-decoration: underline; cursor: pointer; }
+@container overview-month (max-width: 368px) {
+  .ys-month-tools > button span { display: none; }
+  .ys-month-nav { gap: 0; }
+  .ys-month-nav .ys-month-trigger { font-size: 14px; padding: 0; }
+  .ys-month-nav .ys-month-now { padding-inline: 6px; }
+  .ys-month-tools > button { min-width: 32px; padding-inline: 6px; }
+  .ys-month-body .ys-activity-grid, .ys-month-body .ys-activity-week { gap: 3px; }
+  .ys-month-body[data-small] .ys-activity-date { border-radius: 10px; }
+  .ys-cal-stats { flex-wrap: wrap; }
+}
+@container account-month (max-width: 740px) {
+  .ys-activity-date { display: grid; grid-template-columns: 1fr; place-items: center; padding: 4px 2px; min-height: 48px; height: auto; text-align: center; }
+  .ys-activity-date small { display: none; }
+  .ys-activity-date strong { max-width: 100%; font-size: 11px; }
+  .ys-outside-date { height: auto; text-align: center; padding: 4px; }
+  .ys-month-metrics { grid-template-columns: repeat(2,1fr); }
+}
+@container account-month (max-width: 615px) {
+  .ys-full-money { display: none; }
+  .ys-short-money { display: inline; }
+}
+@container account-month (max-width: 455px) {
+  .ys-activity-grid { gap: 3px; }
+  .ys-activity-date strong { font-size: 10px; }
+  .ys-activity-date { border-radius: 10px; }
+  .ys-ledger-calendar > header { gap: 6px; }
+  .ys-month-body .ys-activity-date:has(strong) { padding: 5px 1px; min-height: 50px; }
+  .ys-activity-date[data-pending]::after, .ys-activity-date[data-unknown]::after { top: 3px; right: 4px; }
+
+  .ys-ledger-calendar > header > .ys-statement-action { padding: 7px 10px; font-size: 12px; }
+}
+@container renewal (max-width: 590px) {
+  .ys-renewal-month .ys-cal-grid { gap: 4px; }
+  .ys-renewal-month .ys-cal-cell { display: grid; place-items: center; align-content: start; font-size: 12px; border-radius: 10px; grid-template-columns: minmax(0,1fr); gap: 2px; padding: 3px 0; min-height: 55px; aspect-ratio: auto; }
+  .ys-renewal-day { font-size: 12px; line-height: 16px; }
+  .ys-renewal-value, .ys-renewal-peak { display: none; }
+  .ys-renewal-month .ys-tile-count { font-size: 9px; line-height: 13px; min-width: 13px; padding-inline: 2px; right: -3px; top: auto; bottom: -1px; }
+}
+@media (hover: hover) {
+  .ys-month-nav button:enabled:hover, .ys-month-picker button:enabled:not([aria-pressed="true"]):hover, .ys-month-tools > button:enabled:hover { background: var(--ledger-line); }
+  .ys-activity-date:enabled:hover, .ys-cal-cell:enabled:hover { box-shadow: inset 0 0 0 1.5px currentColor; }
+}
+@keyframes ys-ticket-select {
+  from { opacity: .5; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion="expressive"] .ys-renewal-bills > div:first-child { animation: ys-ticket-select 240ms var(--ledger-spring); }
+  html:not([data-motion="reduced"]) :is(.ys-cal-cell, .ys-activity-date, .ys-month-nav button, .ys-picker-grid button, .ys-month-metrics button, .ys-month-picker button) {
+    transition: transform 200ms var(--ledger-spring), background-color 150ms ease, box-shadow 150ms ease;
+  }
+  html:not([data-motion="reduced"]) :is(.ys-cal-cell, .ys-activity-date, .ys-month-nav button, .ys-picker-grid button, .ys-month-metrics button, .ys-month-picker button):enabled:active {
+    transform: scale(.94);
+  }
+}
+
+/* Date-filtered ledger: the receipt describes the full day; the table below
+   can be narrowed further by account, tags or evidence. */
+.ys-day-statement {
+  container: day-receipt / inline-size;
+  background: color-mix(in srgb, var(--ledger-cream) 58%, var(--ledger-canvas));
+  color: var(--ledger-ink);
+  padding: 16px clamp(14px, 2.5vw, 30px) 20px;
+  border-radius: 23px 23px 0 0;
+  mask: radial-gradient(circle 6px at 50% 100%, transparent 5.2px, black 6px) bottom/17px 100% repeat-x;
+}
+.ys-day-statement header, .ys-day-statement footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ys-day-statement h2 { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.ys-day-statement h2:focus-visible { outline: 2px solid var(--ledger-green); outline-offset: 3px; border-radius: 4px; }
+.ys-day-statement .ys-month-nav { margin-inline-start: -8px; }
+.ys-day-statement .ys-statement-action { color: var(--ledger-ink); background: var(--ledger-soft); }
+.ys-day-statement footer { color: var(--ledger-sub); font-size: 12px; }
+.ys-day-statement footer > span { flex: 1 0 min(100%, 114px); }
+.ys-day-statement .ys-receipt-open { padding-bottom: 0; }
+.ys-day-statement .ys-receipt-open button {
+  border: 0;
+  box-shadow: none;
+  border-radius: 22px;
+  background: var(--ledger-action);
+  color: var(--ledger-on-action);
+  min-height: 36px;
+}
+.ys-day-sums {
+  margin-block: 14px;
+  padding-block: 17px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  border-block: 1px dashed color-mix(in srgb,var(--ledger-ink) 24%,transparent);
+}
+.ys-day-sums span { display: block; font-size: 13px; }
+.ys-day-sums strong { display: block; font-variant-numeric: tabular-nums; font-size: clamp(14px,3cqi,26px); overflow-wrap: anywhere; }
+@container day-receipt (max-width: 450px) {
+  .ys-day-statement h2 { font-size: 14px; }
+  .ys-day-statement .ys-statement-action { padding-inline: 9px; font-size: 12px; }
+  .ys-day-sums { grid-template-columns: repeat(2,minmax(0,1fr)); padding-block: 10px; }
+  .ys-day-sums > div:first-child { grid-column: 1 / -1; }
+  .ys-day-sums > div:first-child strong { font-size: 26px; }
+}
+
+[data-ledger-view]:not([data-ledger-view="list"]) [data-testid="ledger-review-bar"] {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+[data-ledger-view]:not([data-ledger-view="list"]) [aria-label="切换流水视图"] {
+  border-radius: 28px;
+  padding: 3px;
+  background: var(--ledger-quiet);
+  border-color: var(--ledger-line);
+}
+[data-ledger-view]:not([data-ledger-view="list"]) [aria-label="切换流水视图"] button,
+[data-ledger-view]:not([data-ledger-view="list"]) [data-testid="ledger-open-import-btn"] { border-radius: 24px; }
+[data-ledger-view="day"] #ledger-all-entries {
+  background: var(--ledger-canvas);
+  color: var(--ledger-ink);
+  border: none;
+  border-radius: var(--ledger-radius);
+  box-shadow: none;
+}
+[data-ledger-view="day"] #ledger-all-entries [data-slot="card-header"] > div:first-child { min-width: 0; }
+[data-ledger-view="day"] #ledger-all-entries [data-slot="card-header"] { align-items: center; }
+@media (max-width: 550px) {
+  [data-ledger-view]:not([data-ledger-view="list"]) [data-testid="ledger-review-bar"] { gap: 4px; }
+  [data-ledger-view]:not([data-ledger-view="list"]) [data-testid="ledger-review-bar"] > div { gap: 4px; }
+  [data-ledger-view]:not([data-ledger-view="list"]) :is([data-testid="ledger-open-import-btn"],[data-testid="ledger-agents-link"]) { width: 36px; justify-content: center; padding: 0; }
+  [data-ledger-view]:not([data-ledger-view="list"]) :is([data-testid="ledger-open-import-btn"],[data-testid="ledger-agents-link"]) span { display: none; }
+  [data-ledger-view]:not([data-ledger-view="list"]) [aria-label="切换流水视图"] button { padding-inline: 8px; }
+  [data-ledger-view]:not([data-ledger-view="list"]) [data-testid="ledger-pending-pill"] { padding-inline: 8px; }
+}
+@media (max-width: 375px) {
+  [data-ledger-view]:not([data-ledger-view="list"]) [aria-label="切换流水视图"] svg { display: none; }
+}
+
+/* Keep the shared single-date and range pickers readable above the touch keyboard. */
+:is([data-slot="date-picker-content"], [data-slot="date-range-picker-content"]) {
+  --primary: var(--ledger-action);
+  --primary-foreground: var(--ledger-on-action);
+  --ring: var(--ledger-green);
+  --popover: var(--ledger-canvas);
+  --foreground: var(--ledger-ink);
+  --popover-foreground: var(--ledger-ink);
+  --accent: var(--ledger-quiet);
+  --muted: var(--ledger-quiet);
+  --muted-foreground: var(--ledger-sub);
+  --border: var(--ledger-line);
+  --background: var(--ledger-canvas);
+  border-radius: 22px;
+  max-height: var(--radix-popover-content-available-height);
+  max-width: calc(100vw - 32px);
+  overscroll-behavior: contain;
+  overflow: auto;
+}
+:is([data-slot="date-picker-content"], [data-slot="date-range-picker-content"]) > div { width: min(330px, 100vw - 32px); padding: 14px; }
+:is([data-slot="date-picker-content"], [data-slot="date-range-picker-content"]) button:disabled { opacity: .4; }
+:is([data-slot="date-picker-content"], [data-slot="date-range-picker-content"]) [aria-label="快捷日期预设"] button { min-height: 28px; }
+.ys-picker-grid button { border-radius: 11px; min-height: 34px; font-variant-numeric: tabular-nums; }
+.ys-picker-grid [data-selected] { background-color: var(--ledger-action); color: var(--ledger-on-action); }
+.ys-picker-grid [data-in-range] { background-color: var(--ledger-mint); color: var(--ledger-ink); }
+@media (pointer: coarse) {
+  .ys-picker-grid button { min-height: 36px; }
+  :is([data-slot="date-picker-content"], [data-slot="date-range-picker-content"]) input { font-size: 16px; }
+}

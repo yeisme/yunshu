@@ -1,3 +1,4 @@
+import { RowPrint } from "@/components/yunshu/RowPrint";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type KeyboardEvent } from "react";
 import {
   flexRender,
@@ -9,27 +10,21 @@ import {
   type VisibilityState,
 } from "@tanstack/react-table";
 import {
-  ArrowDown,
-  ArrowDownUp,
-  ArrowRightLeft,
-  ArrowUp,
-  Ban,
   ChevronDown,
   ChevronRight,
   CircleCheck,
   ClockAlert,
-  Columns3,
   Download,
-  Ellipsis,
-  Hash,
-  Layers,
-  List,
-  Paperclip,
   PenLine,
   Plus,
   Search,
-  Split,
-} from "lucide-react";
+  ArrowRightLeft,
+  Ban,
+  Ellipsis,
+  Layers,
+  Paperclip,
+} from "@/lib/ink-icons";
+import { ArrowDown, ArrowDownUp, ArrowUp, Columns3, Hash, List, Split } from "lucide-react";
 import { EMPTY_LEDGER_ROWS, LEDGER_PAGE_SIZE, ledgerTableQuery, sortedLedgerGroups, useLedgerPages, useLedgerRead } from "@/lib/ledger-page";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
@@ -45,7 +40,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
@@ -185,11 +179,12 @@ interface PhoneRowProps {
 function PhoneEntryRow({
   row,
   tabIndex,
-  focused = false,
+  focused,
+  selected,
   onFocus,
   onKeyDown,
   onOpen,
-}: PhoneRowProps & { focused?: boolean; onOpen: () => void }) {
+}: PhoneRowProps & { focused: boolean; selected: boolean; onOpen: () => void }) {
   const r = row.original;
   const voided = r.status === "voided";
   const attachmentCount = r.attachment_count ?? 0;
@@ -199,7 +194,9 @@ function PhoneEntryRow({
         type="button"
         data-row
         data-entry-id={r.entry_id}
-        data-vim-focused={focused ? "true" : undefined}
+        data-vim-focused={focused || undefined}
+        data-selected={selected || undefined}
+        aria-current={selected || undefined}
         data-testid={`entry-card-${r.entry_id}`}
         tabIndex={tabIndex}
         onFocus={onFocus}
@@ -207,11 +204,10 @@ function PhoneEntryRow({
         onKeyDown={onKeyDown}
         className={cn(
           "flex min-h-14 w-full min-w-0 items-center gap-3 px-[var(--card-spacing,1rem)] py-3 text-left transition-colors active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
-          focused && "bg-muted/65 ring-1 ring-inset ring-ring",
+          selected && "ys-selected-row",
         )}
       >
-        <BrandIcon merchant={r.merchant_name} categoryId={r.category_id} size="md" decorative />
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 flex-initial flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-1.5">
             <span className={cn("truncate text-sm font-medium", voided && "text-muted-foreground line-through")}>
               {r.merchant_name ?? "未知商户"}
@@ -256,6 +252,7 @@ function PhoneEntryRow({
             ))}
           </span>
         </span>
+        <RowPrint merchant={r.merchant_name} categoryId={r.category_id} />
         <EntryAmountDisplay row={r} className="text-sm" />
       </button>
     </li>
@@ -268,6 +265,8 @@ function groupSpendLabel(netMinor: number | null) {
 
 export interface EntryLedgerTableProps {
   scope: LedgerPageQuery;
+  /** The day statement can collapse filters while keeping the table and its query mounted. */
+  toolsCollapsed?: boolean;
   version: string;
   summary?: LedgerSummary;
   selectedId?: string;
@@ -291,6 +290,7 @@ export interface EntryLedgerTableProps {
  */
 export function EntryLedgerTable({
   scope, version, summary, selectedId, onInspect,
+  toolsCollapsed = false,
   focusedEntryId = null,
   onVisibleRowsChange,
   onEdit,
@@ -374,7 +374,6 @@ export function EntryLedgerTable({
           const attachmentCount = r.attachment_count ?? 0;
           return (
             <span className="flex min-w-0 items-center gap-2.5">
-              <BrandIcon merchant={r.merchant_name} categoryId={r.category_id} size="sm" />
               <span className={cn("truncate font-medium", r.status === "voided" && "text-muted-foreground line-through")}>
                 {r.merchant_name ?? "未知商户"}
               </span>
@@ -420,6 +419,7 @@ export function EntryLedgerTable({
                   #{t.name}
                 </span>
               ))}
+              <RowPrint merchant={r.merchant_name} categoryId={r.category_id} />
             </span>
           );
         },
@@ -548,13 +548,11 @@ export function EntryLedgerTable({
     const focused = focusedEntryId === entry.entry_id;
     const common = { tabIndex: focusId === entry.entry_id ? 0 : -1, onFocus: () => setActiveId(entry.entry_id), onKeyDown: (e: KeyboardEvent<HTMLElement>) => onRowKey(e, open) };
     const selected = selectedId === entry.entry_id;
-    if (isMobile) return <PhoneEntryRow key={row.id} row={row} focused={focused || selected} {...common} onOpen={open} />;
+    if (isMobile) return <PhoneEntryRow key={row.id} row={row} focused={focused} selected={selected} {...common} onOpen={open} />;
     return <TableRow key={row.id} data-row data-entry-id={entry.entry_id} data-vim-focused={focused || undefined}
       data-selected={selected ? "true" : undefined}
       {...common} onClick={open} aria-selected={selected} data-state={selected ? "selected" : undefined}
-      className={cn("group h-11 cursor-pointer focus-visible:bg-muted/50 [&[data-state=selected]>td:first-child]:shadow-[inset_3px_0_0_var(--primary)]",
-        selected && "ys-selected-table-row",
-        focused && "bg-muted/65 outline-1 -outline-offset-1 outline-ring/70 [&>td:first-child]:shadow-[inset_2px_0_0_var(--ring)]")}>
+      className="group h-11 cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
       {row.getVisibleCells().map(cell => <TableCell key={cell.id} className={cn("py-1.5", (cell.column.columnDef.meta as { align?: string })?.align === "right" && "text-right")}>
         {flexRender(cell.column.columnDef.cell, cell.getContext())}
       </TableCell>)}
@@ -630,7 +628,10 @@ export function EntryLedgerTable({
 
   return (
     <div className="flex flex-col gap-3" ref={container}>
-      {isMobile ? (
+      {toolsCollapsed ? (globalFilter.trim() || status !== "all" || grouped) &&
+        <p className="text-xs text-muted-foreground" role="status">
+          {[globalFilter.trim() && "关键词筛选中", status !== "all" && "已筛选状态", grouped && "按分类分组"].filter(Boolean).join(" · ")}
+        </p> : isMobile ? (
         <div className="flex flex-col gap-2.5" data-testid="entry-mobile-toolbar">
           <div className="relative">
             <Search

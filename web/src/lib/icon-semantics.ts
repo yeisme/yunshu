@@ -1,3 +1,5 @@
+import { matchDailyScene } from "./daily-scene-icons";
+import { Cloud, Coffee, CreditCard, Landmark, Music, ReceiptText, Ticket, Train, Wallet } from "./ink-icons";
 import type { LucideIcon } from "lucide-react";
 import type { SimpleIcon } from "simple-icons";
 import { ICONS } from "@/lib/icons";
@@ -118,4 +120,23 @@ export function assertIconSemanticRegistry(): void {
   const statuses = (["complete", "partial", "error"] as const).map((status) => resolveIcon(("status." + status) as StatusSemantic));
   if (new Set(statuses.map((status) => status.label)).size !== statuses.length) throw new Error("status labels must remain distinct");
   if (new Set(statuses.map((status) => status.kind === "lucide" ? status.icon : status.kind)).size !== statuses.length) throw new Error("status icons must remain distinct");
+}
+
+/** Row prints use a local, non-identifying scene. The separate brand resolver
+ * remains the source of truth in detail views and appearance editors. */
+export function sceneForEntry(merchant?: string | null, categoryId?: string | null, fallback?: LucideIcon): LucideIcon {
+  const text = merchant?.trim() || "";
+  if (/星巴克|瑞幸|咖啡|茶饮|coffee|latte|starbucks/iu.test(text)) return Coffee;
+  if (/地铁|公交|高铁|铁路|出行|打车/iu.test(text)) return Train;
+  if (/音乐|spotify|music/iu.test(text)) return Music;
+  if (/云服务|云计算|阿里云|网盘|icloud|cloud/iu.test(text)) return Cloud;
+  if (/储蓄卡|银行卡|信用卡|借记卡/iu.test(text)) return CreditCard;
+  if (/银行|工资|薪资/iu.test(text)) return Landmark;
+  if (/支付宝|微信支付|零钱|钱包/iu.test(text)) return Wallet;
+  const scene = matchDailyScene(text);
+  if (scene) return scene.icon;
+  const category = categoryFromContext(categoryId);
+  if (category === "subscription") return Ticket;
+  if (category === "other" || category === "uncategorized") return fallback ?? ReceiptText;
+  return CATEGORY_ICONS[category];
 }

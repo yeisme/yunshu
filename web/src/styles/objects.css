@@ -341,13 +341,58 @@ html[data-motion="reduced"] .ys-vision-frame:hover {
   box-shadow: none;
 }
 
-/* —— 卡组画幅：横幅卡（卡包、钥匙卡、还款券、预算信封）旋转圆心更低，扇面更平 —— */
-.ys-deck[data-shape="landscape"] .ys-deck-card {
-  transform-origin: 50% 150%;
+/* 卡组只展示左右紧邻卡的边沿。首帧、拖动和快速滑动的克隆卡使用同一规则。 */
+.ys-deck[data-artifact="deck"] {
+  --deck-h: calc(var(--card-h, 334px) * var(--fan-scale, 1) + 1.5rem + var(--nav-space, 0px));
+  /* 移除透视后仍需把卡片和翻页键的层级限制在舞台内，滚动时不盖住吸顶栏。 */
+  isolation: isolate;
 }
-.ys-deck[data-shape="landscape"] .ys-deck-fan {
-  top: 1.25rem;
+.ys-deck[data-shape="landscape"] {
+  --card-w: 300px;
+  --card-h: 190px;
 }
+.ys-deck .ys-deck-card {
+  border-radius: var(--radius-lg);
+}
+.ys-deck .ys-deck-card[data-peek="true"] {
+  background: color-mix(in srgb, var(--ledger-sub) 14%, var(--ledger-quiet));
+  border: 1px solid var(--border-hairline);
+  filter: none;
+}
+.ys-deck-card[data-peek="true"] > * { visibility: hidden; }
+.ys-deck-card[data-deck-center]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
+/* 切卡行始终在主卡下方。单卡不占用导航高度，全屏查看器独立定位。 */
+.ys-deck[data-nav-placement="below"] {
+  --nav-space: 3.25rem;
+}
+.ys-deck[data-nav-placement="below"] .ys-deck-nav-btn {
+  display: inline-flex;
+  top: auto;
+  bottom: .25rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  transform: none;
+  background: var(--ledger-quiet);
+  border: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition: background-color var(--dur-micro) var(--ease-standard);
+}
+.ys-deck[data-nav-placement="below"] .ys-deck-nav-btn:hover:not(:disabled) {
+  transform: none;
+  background: var(--ledger-selected);
+}
+.ys-deck[data-nav-placement="below"] .ys-deck-nav-btn:active:not(:disabled) {
+  transform: none;
+  background: var(--row-press);
+}
+.ys-deck[data-nav-placement="below"] .ys-deck-nav-prev { right: calc(50% + .25rem); }
+.ys-deck[data-nav-placement="below"] .ys-deck-nav-next { left: calc(50% + .25rem); }
 
 /* —— 主卡空闲光泽：只在主卡内部扫过（外层裁切，内层带位移），不越出卡面 —— */
 .ys-deck-sheen {
@@ -598,52 +643,40 @@ html[data-motion="reduced"] .ys-vision-frame:hover {
   gap: 0.375rem;
 }
 
-/* —— 翻面：正面器物 / 背面来源与口径（WKWebView / Safari + Chromium 3D 零透穿加固） ——
- * 单一 perspective 挂在 .ys-flip，单一 preserve-3d 挂在 .ys-flip-rotor；
- * 正反面以 translateZ(1px) 物理分离 2px 且面本身不设 overflow:hidden（防止 WebKit 破坏子层 backface-visibility），
- * 同时以 visibility 0s linear --dur-flip-half 在 90° 侧身中点确定性裁切隐藏面，彻底杜绝镜像透穿与斜切。 */
+/* 翻面可中断。面保持扁平，在实际越过 90° 时由合成器裁切，避免计时器与回拨竞争。 */
 .ys-flip {
+  position: relative;
+  min-width: 0;
   perspective: 1200px;
-  perspective-origin: 50% 50%;
+  --flip-axis: 0, 1, 0;
+  --flip-position: 0deg;
 }
+.ys-flip[data-axis="X"] { --flip-axis: 1, 0, 0; }
+.ys-flip[data-flipped="true"] { --flip-position: 180deg; }
 .ys-flip-rotor {
   display: grid;
+  height: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   transform-style: preserve-3d;
   -webkit-transform-style: preserve-3d;
-  transition: transform var(--dur-flip, 480ms) var(--ease-flip, cubic-bezier(0.45, 0, 0.55, 1));
+  transform: rotate3d(var(--flip-axis), calc(var(--flip-position) + var(--flip-peek, 0deg)));
+  transition: transform var(--dur-flip) var(--ease-flip);
 }
-.ys-flip[data-flipped="true"] .ys-flip-rotor {
-  transform: rotateY(180deg);
-}
-.ys-flip .ys-flip-face {
+.ys-flip-face {
   position: relative;
-  inset: auto;
   grid-area: 1 / 1;
   min-width: 0;
+  min-height: 0;
   transform-style: flat;
-  -webkit-transform-style: flat;
-  backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  transition: visibility 0s linear var(--dur-flip-half, 240ms);
-}
-.ys-flip .ys-flip-front {
+  backface-visibility: hidden;
   transform: rotateY(0deg) translateZ(1px);
-  visibility: visible;
-  pointer-events: auto;
 }
-.ys-flip .ys-flip-back {
-  transform: rotateY(180deg) translateZ(1px);
-  visibility: hidden;
-  pointer-events: none;
-}
-.ys-flip[data-flipped="true"] .ys-flip-front {
-  visibility: hidden;
-  pointer-events: none;
-}
-.ys-flip[data-flipped="true"] .ys-flip-back {
-  visibility: visible;
-  pointer-events: auto;
-}
+.ys-flip-face[inert] { pointer-events: none; }
+.ys-flip-back { transform: rotateY(180deg) translateZ(1px); }
+.ys-flip[data-axis="X"] .ys-flip-back { transform: rotateX(180deg) translateZ(1px); }
 
 /* —— 总览右栏 · 瓷质日格（UI-SYSTEM-V3 §2：实心色阶 = 金额、/ = 缺口、\ = 未来、今日朱砂下划线） —— */
 .ys-day-grid {
@@ -736,53 +769,10 @@ button.ys-day-cell:focus-visible {
   border-radius: 9999px;
   background-color: var(--seal-ink, var(--state-negative));
 }
-html[data-motion="reduced"] .ys-flip-rotor {
-  transform: none !important;
-  transition: none;
-}
-html[data-motion="reduced"] .ys-flip .ys-flip-face {
-  transform: none;
-  backface-visibility: visible;
-  -webkit-backface-visibility: visible;
-  transition:
-    opacity 100ms linear,
-    visibility 0s linear 0ms;
-}
-html[data-motion="reduced"] .ys-flip[data-flipped="true"] .ys-flip-front,
-html[data-motion="reduced"] .ys-flip[data-flipped="false"] .ys-flip-back {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
-html[data-motion="reduced"] .ys-flip[data-flipped="false"] .ys-flip-front,
-html[data-motion="reduced"] .ys-flip[data-flipped="true"] .ys-flip-back {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-}
+
+html[data-motion="reduced"] :is(.ys-flip-rotor, .ys-flip-face) { transform: none; transition: none; }
+html[data-motion="reduced"] .ys-flip-face[inert] { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
-  .ys-flip-rotor {
-    transform: none !important;
-    transition: none;
-  }
-  .ys-flip .ys-flip-face {
-    transform: none;
-    backface-visibility: visible;
-    -webkit-backface-visibility: visible;
-    transition:
-      opacity 100ms linear,
-      visibility 0s linear 0ms;
-  }
-  .ys-flip[data-flipped="true"] .ys-flip-front,
-  .ys-flip[data-flipped="false"] .ys-flip-back {
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
-  }
-  .ys-flip[data-flipped="false"] .ys-flip-front,
-  .ys-flip[data-flipped="true"] .ys-flip-back {
-    opacity: 1;
-    visibility: visible;
-    pointer-events: auto;
-  }
+  .ys-flip-rotor, .ys-flip-face, .ys-flip[data-axis="X"] .ys-flip-back { transform: none; transition: none; }
+  .ys-flip-face[inert] { visibility: hidden; }
 }

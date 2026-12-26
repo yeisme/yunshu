@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, Check, CheckCircle2, GitMerge } from "lucide-react";
+import { Check, CheckCircle2, AlertTriangle } from "@/lib/ink-icons";
+import { GitMerge } from "lucide-react";
 import { Sync, type SyncConflict } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import {
