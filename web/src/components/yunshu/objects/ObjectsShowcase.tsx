@@ -1,21 +1,10 @@
 import { useLayoutEffect, useMemo, useState } from "react";
-import {
-  BookOpen,
-  Check,
-  ChevronDown,
-  CreditCard,
-  Landmark,
-  Layers,
-  LayoutGrid,
-  Repeat,
-} from "@/lib/ink-icons";
+import { BookOpen, CreditCard, Landmark, LayoutGrid, Repeat, Layers } from "@/lib/ink-icons";
 import { ScrollText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FolioBook, FolioFullscreenDialog } from "@/components/yunshu/folio";
 import { Notice } from "@/components/yunshu/kit/Notice";
 import { SubNav } from "@/components/yunshu/kit/SubNav";
-import { useMotionMode } from "@/lib/motion/use-motion";
-import { cn } from "@/lib/utils";
 import { FlipCard } from "./FlipCard";
 import { GhostDeck } from "./GhostDeck";
 import { ObjectDeck } from "./ObjectDeck";
@@ -26,12 +15,12 @@ import {
 } from "./ObjectSurface";
 import { createScrubChannel } from "./scrub-channel";
 
-// 演示数据：仅用于设置页交互与版式预览，明确标注「演示」，不读写任何真实账本。
+// 演示数据：只用于「动效预览 · 云枢 V4 六材器物馆」，界面上明确标注「演示」，绝不进入任何真实统计。
 const DEMO_FOLIO_MARKDOWN = `---
 title: 二〇二六 · 十二月家庭财务复盘与现金流备忘
-kind: 演示文档
-issue: 演示 · 2026.12
-summary: 演示样本：体验多页翻阅、纸面阅读与表格排版效果（仅作展示，不计入账本统计）。
+kind: 演示样册
+issue: DEMO VOL.12 · 2026.12.18
+summary: 演示样本：展示精装对开书 3D 脊折翻页、电纸书暖前光、宋版三线表与离屏自动分页（仅作展示，不计入账本统计）。
 refs: 招行储蓄卡••2381（演示）, 支付宝账单（演示）, 中信悦卡••7706（演示）
 ---
 
@@ -46,12 +35,12 @@ refs: 招行储蓄卡••2381（演示）, 支付宝账单（演示）, 中信
 :::
 
 :::pullquote
-把账本做得清晰耐看，不是为了粉饰数字，而是让每一次复盘都慢下来——看见钱流向何处，也看见生活留下的节奏。
+把账本做成可翻阅的器物，不是为了粉饰数字，而是让每一次复盘都慢下来——看见钱流向何处，也看见生活留下的纹理。
 :::
 
 从日度分布看，支出高峰集中在周末聚餐与冬季居家采购两天，其余工作日均维持在百元上下。十二月十七日存在一日外部账单尚未导入的缺口，在日格中以斜纹诚实标示，不作补零处理。
 
-## 卷二 · 核心分类结构与明细表
+## 卷二 · 核心分类结构与三线账册表
 
 按大类汇总演示期已确认流水，居住与餐饮两项合计占总支出 58.6%，与年度基准预算偏差控制在 3% 以内：
 
@@ -65,19 +54,19 @@ refs: 招行储蓄卡••2381（演示）, 支付宝账单（演示）, 中信
 | 书籍与展演 | ¥775.00 | 9.3% | ¥225.00 | +4.8% |
 
 :::callout 口径提示 · 演示样本
-上表金额为离线演示数据，仅用于展示表格对齐与分页效果，不读取也不写入真实账本。
+上表金额为 V4 器物馆离线演示数据，仅用于验证 Booktabs 三线表、等宽数值右对齐与自动续表能力，不读取亦不写入真实账本。
 :::
 
 ## 卷三 · 订阅续费窗口与风险备忘
 
 检视未来三十天周期性扣费票根，建议在扣费前七日完成使用频率复核：
 
-- [x] **iCloud+ 2TB 家庭方案**：每月 12 日扣费 ¥68.00，本月已确认。
+- [x] **iCloud+ 2TB 家庭方案**：每月 12 日扣费 ¥68.00，本月已落印确认。
 - [x] **宽带与移动话费套餐**：每月 15 日自动代扣 ¥169.00，口径一致。
 - [ ] **Figma Professional 年付**：预计 01-03 扣费 USD 144，请确认是否继续保留席位。
 - [ ] **音频播客年费会员**：预计 01-09 扣费 ¥248.00，近三月收听时长偏低。
 
-> 经验法则：所有超过 ¥200 的年度订阅，建议提前开启「扣费前 7 日提醒」，并将停用决策记录到备注中。
+> 经验法则：所有超过 ¥200 的年度订阅，建议提前开启「扣费前 7 日提醒」，并将停用决策记录到票根背面。
 
 ---
 
@@ -96,7 +85,7 @@ rules:
 \`\`\`
 
 :::stamp
-已确认 · 2026.12.18 | 云枢演示样本
+已确认 · 2026.12.18 | 云枢 V4 器物馆样册（演示）
 :::
 `;
 
@@ -115,18 +104,6 @@ const DEMO_HOLDINGS = [
   { key: "nasdaq", name: "纳斯达克 100", code: "513100", value: "¥9,870", pnl: "+11.3%", up: true },
 ] as const;
 
-const QUICK_PREVIEW_CARDS = [
-  { key: "checking", title: "常用储蓄卡", meta: "尾号 2381 · 演示", amount: "¥12,480.00" },
-  { key: "credit", title: "日常信用卡", meta: "尾号 7706 · 演示", amount: "−¥2,014.90" },
-  { key: "cash", title: "备用现金", meta: "本地记录 · 演示", amount: "¥860.00" },
-] as const;
-
-const MOTION_STRENGTH_LABEL = {
-  expressive: "弹簧过渡",
-  subtle: "轻微过渡",
-  reduced: "减少动态效果",
-} as const;
-
 const MATERIAL_SPECIMENS: readonly {
   material: ObjectMaterial;
   code: string;
@@ -136,45 +113,45 @@ const MATERIAL_SPECIMENS: readonly {
 }[] = [
   {
     material: "paper",
-    code: "纸面",
-    name: "浅纹纸面",
-    usage: "阅读页面、账单明细与持仓凭证（受票根纸感开关控制）",
-    badge: "默认",
+    code: "01 · PAPER",
+    name: "宣纸",
+    usage: "书册内页、齿孔小票、账页与持仓凭证（受纸感开关控制）",
+    badge: "基础",
   },
   {
     material: "linen",
-    code: "布纹",
-    name: "织布封面",
-    usage: "细密织纹与压框，用于月度复盘封面与目标卡片",
-    badge: "封面",
+    code: "02 · LINEN",
+    name: "麻布精装",
+    usage: "正交经纬织纹与盲压内框，用于精装书封、线装脊边与愿景画框",
+    badge: "V4 新增",
   },
   {
     material: "eink",
-    code: "阅读",
-    name: "柔和阅读面",
-    usage: "低反光哑面与暖光调节，适合长文复盘与抽屉阅读",
-    badge: "阅读",
+    code: "03 · E-INK",
+    name: "墨水屏",
+    usage: "哑光机壳内陷屏面与暖前光调节，窄屏与抽屉天然承接",
+    badge: "V4 新增",
   },
   {
     material: "enamel",
-    code: "卡片",
-    name: "平滑卡片面",
-    usage: "按账户色相区分层次，用于银行卡包与快捷卡片",
-    badge: "卡片",
+    code: "04 · ENAMEL",
+    name: "珐琅",
+    usage: "品牌色相锁明度与斜光釉面，用于账户银行卡包与钥匙卡",
+    badge: "基础",
   },
   {
     material: "porcelain",
-    code: "说明",
-    name: "背面说明面",
-    usage: "总览日格与卡片背面的数据来源与口径说明",
-    badge: "详情",
+    code: "05 · PORCELAIN",
+    name: "瓷釉",
+    usage: "总览日格与全部 FlipCard 背面来源口径层",
+    badge: "基础",
   },
   {
     material: "brass",
-    code: "细节",
-    name: "金属细节",
-    usage: "凭证标签与装订夹等细小金属点缀",
-    badge: "细节",
+    code: "06 · BRASS",
+    name: "拉丝黄铜",
+    usage: "预算信封绕线扣、凭证铭牌与装订夹金属细节",
+    badge: "V4 新增",
   },
 ];
 
@@ -192,21 +169,11 @@ const ENAMEL_HUES: readonly { hue: number; label: string }[] = [
 
 type ShowcaseView = "folio" | "materials" | "decks" | "desk";
 
-export interface ObjectsShowcaseProps {
-  /** 测试或直达查看完整示例时可预展开次级样册，默认收起以保持首屏简洁。 */
-  defaultGalleryOpen?: boolean;
-}
-
 /**
- * 交互预览：首屏优先提供列表展开、卡片切换与按钮反馈三项直观试手，
- * 完整示例（翻页、材质、卡片、拖放与空态）收进次级折叠入口，全部使用演示数据。
+ * 「云枢 V4 六材器物馆」：在设置 → 动效预览里直接体验 UI-SYSTEM-V4 精装书册引擎、
+ * 六材物理标本、器物卡组以及台面与幽灵态（全部使用演示数据）。
  */
-export function ObjectsShowcase({ defaultGalleryOpen = false }: ObjectsShowcaseProps = {}) {
-  const effectiveMotion = useMotionMode();
-  const [rowOpen, setRowOpen] = useState(false);
-  const [quickCardIdx, setQuickCardIdx] = useState(0);
-  const [feedbackCount, setFeedbackCount] = useState(0);
-  const [galleryOpen, setGalleryOpen] = useState(defaultGalleryOpen);
+export function ObjectsShowcase() {
   const [view, setView] = useState<ShowcaseView>("folio");
   const [folioFullscreen, setFolioFullscreen] = useState(false);
   const [linenTone, setLinenTone] = useState<LinenCoverTone>("indigo");
@@ -220,450 +187,311 @@ export function ObjectsShowcase({ defaultGalleryOpen = false }: ObjectsShowcaseP
   useLayoutEffect(() => () => cardChannel.stop(), [cardChannel]);
   useLayoutEffect(() => () => holdChannel.stop(), [holdChannel]);
 
-  const activeQuickCard = QUICK_PREVIEW_CARDS[quickCardIdx] ?? QUICK_PREVIEW_CARDS[0];
-  const transitionClass =
-    effectiveMotion === "reduced"
-      ? ""
-      : effectiveMotion === "subtle"
-        ? "transition-all duration-150 ease-out"
-        : "transition-all duration-300 ease-out";
-
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="objects-showcase">
-      <div
-        className="grid grid-cols-1 gap-3 md:grid-cols-3"
-        data-testid="objects-showcase-quick-preview"
-      >
-        {/* 1. 列表展开 */}
-        <div className="flex flex-col gap-2 rounded-xl border border-border-hairline bg-card/60 p-3">
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>列表展开</span>
-            <span>{MOTION_STRENGTH_LABEL[effectiveMotion]}</span>
-          </div>
-          <button
-            type="button"
-            aria-expanded={rowOpen}
-            aria-controls="objects-preview-row-detail"
-            data-testid="objects-preview-expand"
-            onClick={() => setRowOpen((open) => !open)}
-            className={cn(
-              "flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border-hairline bg-background px-3 py-2 text-left text-xs text-foreground hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-              transitionClass,
-            )}
-          >
-            <span className="truncate font-medium">餐饮支出 · 演示</span>
-            <span className="flex shrink-0 items-center gap-1.5">
-              <span className="num font-medium">−¥48.00</span>
-              <ChevronDown
-                className={cn("size-3.5 text-muted-foreground", transitionClass, rowOpen && "rotate-180")}
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-            </span>
-          </button>
-          <div
-            id="objects-preview-row-detail"
-            hidden={!rowOpen}
-            className="rounded-lg bg-muted/50 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
-          >
-            来源：演示账单 · 展开与收起跟随当前过渡强度。
-          </div>
-        </div>
+      <SubNav
+        ariaLabel="云枢 V4 六材器物馆切换"
+        testId="objects-showcase-nav"
+        value={view}
+        onChange={setView}
+        options={[
+          { value: "folio", label: "精装书册样册", icon: BookOpen },
+          { value: "materials", label: "六材标本台", icon: Layers },
+          { value: "decks", label: "器物卡组", icon: CreditCard },
+          { value: "desk", label: "台面与幽灵态", icon: LayoutGrid },
+        ]}
+      />
 
-        {/* 2. 卡片切换 */}
-        <div className="flex flex-col gap-2 rounded-xl border border-border-hairline bg-card/60 p-3">
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>卡片切换</span>
-            <div role="group" aria-label="切换示例卡片" className="inline-flex items-center gap-1">
-              {QUICK_PREVIEW_CARDS.map((card, idx) => (
-                <button
-                  key={card.key}
-                  type="button"
-                  aria-pressed={quickCardIdx === idx}
-                  data-testid={`objects-preview-card-${idx}`}
-                  onClick={() => setQuickCardIdx(idx)}
-                  className={cn(
-                    "cursor-pointer rounded px-1.5 py-0.5 text-2xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                    transitionClass,
-                    quickCardIdx === idx
-                      ? "bg-primary/12 font-medium text-foreground"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                  )}
-                >
-                  {idx + 1}
-                </button>
-              ))}
+      {view === "folio" && (
+        <div className="flex min-w-0 flex-col gap-3" data-testid="objects-showcase-folio">
+          <p className="text-xs text-muted-foreground">
+            精装对开书 / 墨水屏电纸书 / 长卷三介质实时翻阅（拖拽外侧页缘 3D 脊折翻页、点顶部朱砂丝带展开目录、正文原生可选复制）· 演示
+          </p>
+          <FolioBook
+            content={DEMO_FOLIO_MARKDOWN}
+            allowFullscreen
+            onRequestFullscreen={() => setFolioFullscreen(true)}
+            testId="objects-showcase-folio-book"
+          />
+          <FolioFullscreenDialog
+            open={folioFullscreen}
+            onOpenChange={setFolioFullscreen}
+            content={DEMO_FOLIO_MARKDOWN}
+            meta={{ title: "二〇二六 · 十二月家庭财务复盘与现金流备忘（演示）", kind: "演示样册" }}
+            testId="objects-showcase-folio-dialog"
+          />
+        </div>
+      )}
+
+      {view === "materials" && (
+        <div className="flex min-w-0 flex-col gap-4" data-testid="objects-showcase-materials">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground">
+              UI-SYSTEM-V4 六材物理表面标本（纸 / 麻布 / 墨水屏 / 珐琅 / 瓷 / 拉丝黄铜 · 亮暗双主题校准）· 演示
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <div role="group" aria-label="麻布布封演示色" className="inline-flex items-center gap-1">
+                <span className="text-2xs text-muted-foreground">布封</span>
+                {LINEN_TONES.map((t) => (
+                  <Button
+                    key={t.value}
+                    type="button"
+                    size="xs"
+                    variant={linenTone === t.value ? "default" : "outline"}
+                    aria-pressed={linenTone === t.value}
+                    onClick={() => setLinenTone(t.value)}
+                  >
+                    {t.label}
+                  </Button>
+                ))}
+              </div>
+              <div role="group" aria-label="珐琅色相演示" className="inline-flex items-center gap-1">
+                <span className="text-2xs text-muted-foreground">珐琅</span>
+                {ENAMEL_HUES.map((h) => (
+                  <Button
+                    key={h.hue}
+                    type="button"
+                    size="xs"
+                    variant={enamelHue === h.hue ? "default" : "outline"}
+                    aria-pressed={enamelHue === h.hue}
+                    onClick={() => setEnamelHue(h.hue)}
+                  >
+                    {h.label}
+                  </Button>
+                ))}
+              </div>
             </div>
           </div>
-          <div
-            data-testid="objects-preview-card-stage"
-            className={cn(
-              "flex min-h-[4.25rem] flex-col justify-between rounded-lg border border-border-hairline bg-background px-3 py-2.5",
-              transitionClass,
-            )}
-          >
-            <span className="flex items-center justify-between gap-2 text-xs">
-              <span className="truncate font-medium text-foreground">{activeQuickCard.title}</span>
-              <span className="shrink-0 text-2xs text-muted-foreground">{activeQuickCard.meta}</span>
-            </span>
-            <span className="num text-base font-semibold tracking-tight text-foreground">
-              {activeQuickCard.amount}
-            </span>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {MATERIAL_SPECIMENS.map((spec) => (
+              <ObjectSurface
+                key={spec.material}
+                material={spec.material}
+                coverTone={spec.material === "linen" ? linenTone : undefined}
+                hue={spec.material === "enamel" ? enamelHue : undefined}
+                data-testid={`objects-showcase-mat-${spec.material}`}
+                className="flex min-h-36 flex-col justify-between p-4"
+              >
+                <div className="relative z-1 flex items-center justify-between gap-2">
+                  <span className="num text-2xs font-medium tracking-wider opacity-80">
+                    {spec.code}
+                  </span>
+                  <span className="rounded-sm border border-current/25 px-1.5 py-0.5 text-2xs font-medium">
+                    {spec.badge}
+                  </span>
+                </div>
+                <div className="relative z-1 mt-4 space-y-1">
+                  <p className="text-sm font-semibold">{spec.name}</p>
+                  <p className="text-xs leading-relaxed opacity-85">{spec.usage}</p>
+                </div>
+              </ObjectSurface>
+            ))}
           </div>
         </div>
+      )}
 
-        {/* 3. 按钮反馈 */}
-        <div className="flex flex-col gap-2 rounded-xl border border-border-hairline bg-card/60 p-3">
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>按钮反馈</span>
-            <span className="num">{feedbackCount > 0 ? `已触发 ${feedbackCount} 次` : "点按体验"}</span>
-          </div>
-          <div className="flex flex-1 items-center justify-between gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant={feedbackCount % 2 === 1 ? "default" : "outline"}
-              data-testid="objects-preview-button"
-              onClick={() => setFeedbackCount((n) => n + 1)}
-              className={cn("ys-btn-tactile min-h-9 flex-1", transitionClass)}
-            >
-              {feedbackCount % 2 === 1 ? (
-                <>
-                  <Check className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  已记录演示
-                </>
-              ) : (
-                "点击体验反馈"
+      {view === "decks" && (
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-2">
+            <p className="text-xs text-muted-foreground">
+              卡包 · 横幅珐琅（拖动 / 滚轮 / ←→ 翻卡，静止 1.5 秒后轻浮动）· 演示
+            </p>
+            <ObjectDeck
+              items={DEMO_CARDS}
+              getKey={(c) => c.key}
+              selected={cardSel}
+              channel={cardChannel}
+              onCommit={setCardSel}
+              shape="landscape"
+              centerLabel={(c) => `${c.bank}${c.kind}，演示`}
+              testIds={{ deck: "objects-showcase-wallet" }}
+              navLabels={{ prev: "上一张卡", next: "下一张卡" }}
+              renderFace={(c) => (
+                <ObjectSurface
+                  material="enamel"
+                  hue={c.hue}
+                  className="flex size-full flex-col justify-between p-4 text-left"
+                >
+                  <span className="relative z-1 flex items-center justify-between gap-2">
+                    <span className="truncate text-sm font-semibold">{c.bank}</span>
+                    <span className="shrink-0 text-2xs">{c.kind}</span>
+                  </span>
+                  <span className="num relative z-1 text-xl font-semibold tracking-tight">
+                    {c.amount}
+                  </span>
+                  <span className="relative z-1 flex items-center justify-between text-2xs">
+                    <span className="num tracking-widest">•••• {c.last4}</span>
+                    <span>演示</span>
+                  </span>
+                </ObjectSurface>
               )}
-            </Button>
+            />
+          </div>
+          <div className="flex min-w-0 flex-col gap-2">
+            <p className="text-xs text-muted-foreground">
+              持仓凭证 · 竖幅纸（与订阅票根同一套引擎）· 演示
+            </p>
+            <ObjectDeck
+              items={DEMO_HOLDINGS}
+              getKey={(h) => h.key}
+              selected={holdSel}
+              channel={holdChannel}
+              onCommit={setHoldSel}
+              shape="portrait"
+              centerLabel={(h) => `${h.name}持仓凭证，演示`}
+              testIds={{ deck: "objects-showcase-holdings" }}
+              navLabels={{ prev: "上一张凭证", next: "下一张凭证" }}
+              renderFace={(h) => (
+                <ObjectSurface material="paper" className="flex size-full flex-col p-5 text-left">
+                  <span
+                    className="relative z-1 text-2xs font-medium tracking-widest"
+                    style={{ color: "var(--paper-ink-muted)" }}
+                  >
+                    持仓凭证 · 演示
+                  </span>
+                  <span className="relative z-1 mt-3 text-base font-semibold">{h.name}</span>
+                  <span
+                    className="num relative z-1 text-xs"
+                    style={{ color: "var(--paper-ink-muted)" }}
+                  >
+                    {h.code}
+                  </span>
+                  <span
+                    className="relative z-1 mt-auto flex flex-col gap-1 border-t border-dashed pt-3"
+                    style={{ borderColor: "var(--perf-ink)" }}
+                  >
+                    <span className="num text-3xl font-semibold tracking-tight">{h.value}</span>
+                    <span
+                      className={
+                        h.up
+                          ? "num text-xs font-medium text-positive"
+                          : "num text-xs font-medium text-negative"
+                      }
+                    >
+                      浮动 {h.pnl}
+                    </span>
+                  </span>
+                </ObjectSurface>
+              )}
+            />
           </div>
         </div>
-      </div>
+      )}
 
-      {/* 次级折叠入口：更多交互与版式示例 */}
-      <div className="border-t border-border-hairline pt-2">
-        <button
-          type="button"
-          aria-expanded={galleryOpen}
-          aria-controls="objects-showcase-gallery"
-          data-testid="objects-showcase-gallery-toggle"
-          onClick={() => setGalleryOpen((open) => !open)}
-          className="flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-md text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-        >
-          <span>{galleryOpen ? "收起更多示例（翻页、材质、卡片、拖放）" : "更多示例：翻页、材质、卡片与拖放"}</span>
-          <ChevronDown
-            className={cn("size-4 shrink-0", transitionClass, galleryOpen && "rotate-180")}
-            strokeWidth={1.75}
-            aria-hidden="true"
+      {view === "desk" && (
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <GhostDeck
+              shape="portrait"
+              icon={Repeat}
+              objectLabel="订阅票根"
+              title="还没有订阅"
+              description="连续两期扣费后自动识别，也可以手动新建。"
+              actions={<Button size="sm">新建订阅</Button>}
+              testId="objects-showcase-ghost-portrait"
+            />
+            <GhostDeck
+              shape="landscape"
+              icon={CreditCard}
+              objectLabel="银行卡"
+              title="还没有账户"
+              description="添加第一张卡后，这里会变成可翻动的卡包。"
+              actions={
+                <Button size="sm" variant="outline">
+                  添加账户
+                </Button>
+              }
+              testId="objects-showcase-ghost-landscape"
+            />
+          </div>
+
+          <Notice
+            tone="warning"
+            title="本月 17 天中 1 天未覆盖"
+            points={[
+              "12-17 未覆盖",
+              "上月同期 11-01–11-17 未覆盖",
+              "手工记账 20 天",
+              "支付宝至 12-10",
+            ]}
+            action={
+              <Button size="xs" variant="ghost">
+                看来源
+              </Button>
+            }
+            detail={
+              <ul className="flex flex-col gap-1 text-xs text-muted-foreground">
+                <li>本月合计只算已覆盖的 16 天，缺口日不补 0。</li>
+                <li>上月同期 11-01–11-17 没有来源覆盖，所以「比上月同期」暂不可比。</li>
+                <li>手工记账按天建源，已合并为一个来源，不算滞后。</li>
+              </ul>
+            }
+            testId="objects-showcase-notice"
           />
-        </button>
 
-        <div id="objects-showcase-gallery" hidden={!galleryOpen} className="mt-3 flex min-w-0 flex-col gap-4">
-          {galleryOpen && (
-            <>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="flex flex-col items-start gap-3">
+              <p className="text-xs text-muted-foreground">翻面 · 正面器物 / 背面口径</p>
+              <FlipCard
+                flipped={flipped}
+                className="w-full max-w-xs"
+                front={
+                  <ObjectSurface material="paper" className="flex h-44 flex-col p-4">
+                    <span className="relative z-1 flex items-center gap-2 text-sm font-semibold">
+                      <ScrollText className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                      楼下面馆
+                    </span>
+                    <span className="num relative z-1 mt-auto text-3xl font-semibold">−¥28.50</span>
+                    <span
+                      className="relative z-1 text-2xs"
+                      style={{ color: "var(--paper-ink-muted)" }}
+                    >
+                      11-27 15:50 · 餐饮 · 演示
+                    </span>
+                  </ObjectSurface>
+                }
+                back={
+                  <ObjectSurface material="porcelain" className="flex h-44 flex-col gap-1.5 p-4 text-xs">
+                    <span className="flex items-center gap-2 text-sm font-semibold">
+                      <Landmark className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                      来源与口径
+                    </span>
+                    <span>来源：招商银行储蓄卡 CSV（11-01 至 11-30）</span>
+                    <span>状态：已确认，计入本月支出</span>
+                    <span>业务日按北京时间切分</span>
+                  </ObjectSurface>
+                }
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-pressed={flipped}
+                onClick={() => setFlipped((v) => !v)}
+              >
+                {flipped ? "翻回正面" : "翻面看口径"}
+              </Button>
+            </div>
+            <div className="flex flex-col gap-3">
+              <p className="text-xs text-muted-foreground">
+                二级切换 · SubNav（顶栏与页内同一个控件）
+              </p>
               <SubNav
-                ariaLabel="更多交互示例切换"
-                testId="objects-showcase-nav"
+                ariaLabel="演示二级切换"
                 value={view}
                 onChange={setView}
                 options={[
-                  { value: "folio", label: "翻页", icon: BookOpen },
-                  { value: "materials", label: "材质", icon: Layers },
-                  { value: "decks", label: "卡片", icon: CreditCard },
-                  { value: "desk", label: "拖放与面板", icon: LayoutGrid },
+                  { value: "folio", label: "精装书册样册" },
+                  { value: "materials", label: "六材标本台" },
+                  { value: "decks", label: "器物卡组" },
+                  { value: "desk", label: "台面与幽灵态", badge: 3 },
                 ]}
               />
-
-              {view === "folio" && (
-                <div className="flex min-w-0 flex-col gap-3" data-testid="objects-showcase-folio">
-                  <p className="text-xs text-muted-foreground">
-                    双页翻阅、柔和阅读与长文三种版式（可拖拽页缘翻页、展开目录与选中复制）· 演示
-                  </p>
-                  <FolioBook
-                    content={DEMO_FOLIO_MARKDOWN}
-                    allowFullscreen
-                    onRequestFullscreen={() => setFolioFullscreen(true)}
-                    testId="objects-showcase-folio-book"
-                  />
-                  <FolioFullscreenDialog
-                    open={folioFullscreen}
-                    onOpenChange={setFolioFullscreen}
-                    content={DEMO_FOLIO_MARKDOWN}
-                    meta={{ title: "二〇二六 · 十二月家庭财务复盘与现金流备忘（演示）", kind: "演示文档" }}
-                    testId="objects-showcase-folio-dialog"
-                  />
-                </div>
-              )}
-
-              {view === "materials" && (
-                <div className="flex min-w-0 flex-col gap-4" data-testid="objects-showcase-materials">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs text-muted-foreground">
-                      六种常用表面材质在浅色与深色模式下的呈现效果 · 演示
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div role="group" aria-label="布纹封面色" className="inline-flex items-center gap-1">
-                        <span className="text-2xs text-muted-foreground">封面</span>
-                        {LINEN_TONES.map((t) => (
-                          <Button
-                            key={t.value}
-                            type="button"
-                            size="xs"
-                            variant={linenTone === t.value ? "default" : "outline"}
-                            aria-pressed={linenTone === t.value}
-                            onClick={() => setLinenTone(t.value)}
-                          >
-                            {t.label}
-                          </Button>
-                        ))}
-                      </div>
-                      <div role="group" aria-label="卡片色相" className="inline-flex items-center gap-1">
-                        <span className="text-2xs text-muted-foreground">卡片</span>
-                        {ENAMEL_HUES.map((h) => (
-                          <Button
-                            key={h.hue}
-                            type="button"
-                            size="xs"
-                            variant={enamelHue === h.hue ? "default" : "outline"}
-                            aria-pressed={enamelHue === h.hue}
-                            onClick={() => setEnamelHue(h.hue)}
-                          >
-                            {h.label}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                    {MATERIAL_SPECIMENS.map((spec) => (
-                      <ObjectSurface
-                        key={spec.material}
-                        material={spec.material}
-                        coverTone={spec.material === "linen" ? linenTone : undefined}
-                        hue={spec.material === "enamel" ? enamelHue : undefined}
-                        data-testid={`objects-showcase-mat-${spec.material}`}
-                        className="flex min-h-36 flex-col justify-between p-4"
-                      >
-                        <div className="relative z-1 flex items-center justify-between gap-2">
-                          <span className="text-2xs font-medium opacity-80">{spec.code}</span>
-                          <span className="rounded-sm border border-current/25 px-1.5 py-0.5 text-2xs font-medium">
-                            {spec.badge}
-                          </span>
-                        </div>
-                        <div className="relative z-1 mt-4 space-y-1">
-                          <p className="text-sm font-semibold">{spec.name}</p>
-                          <p className="text-xs leading-relaxed opacity-85">{spec.usage}</p>
-                        </div>
-                      </ObjectSurface>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {view === "decks" && (
-                <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-                  <div className="flex min-w-0 flex-col gap-2">
-                    <p className="text-xs text-muted-foreground">
-                      账户卡片 · 支持拖放、滚轮或方向键左右切换 · 演示
-                    </p>
-                    <ObjectDeck
-                      items={DEMO_CARDS}
-                      getKey={(c) => c.key}
-                      selected={cardSel}
-                      channel={cardChannel}
-                      onCommit={setCardSel}
-                      shape="landscape"
-                      centerLabel={(c) => `${c.bank}${c.kind}，演示`}
-                      testIds={{ deck: "objects-showcase-wallet" }}
-                      navLabels={{ prev: "上一张卡", next: "下一张卡" }}
-                      renderFace={(c) => (
-                        <ObjectSurface
-                          material="enamel"
-                          hue={c.hue}
-                          className="flex size-full flex-col justify-between p-4 text-left"
-                        >
-                          <span className="relative z-1 flex items-center justify-between gap-2">
-                            <span className="truncate text-sm font-semibold">{c.bank}</span>
-                            <span className="shrink-0 text-2xs">{c.kind}</span>
-                          </span>
-                          <span className="num relative z-1 text-xl font-semibold tracking-tight">
-                            {c.amount}
-                          </span>
-                          <span className="relative z-1 flex items-center justify-between text-2xs">
-                            <span className="num tracking-widest">•••• {c.last4}</span>
-                            <span>演示</span>
-                          </span>
-                        </ObjectSurface>
-                      )}
-                    />
-                  </div>
-                  <div className="flex min-w-0 flex-col gap-2">
-                    <p className="text-xs text-muted-foreground">
-                      持仓卡片 · 左右切换查看估值与涨跌 · 演示
-                    </p>
-                    <ObjectDeck
-                      items={DEMO_HOLDINGS}
-                      getKey={(h) => h.key}
-                      selected={holdSel}
-                      channel={holdChannel}
-                      onCommit={setHoldSel}
-                      shape="portrait"
-                      centerLabel={(h) => `${h.name}持仓凭证，演示`}
-                      testIds={{ deck: "objects-showcase-holdings" }}
-                      navLabels={{ prev: "上一张凭证", next: "下一张凭证" }}
-                      renderFace={(h) => (
-                        <ObjectSurface material="paper" className="flex size-full flex-col p-5 text-left">
-                          <span
-                            className="relative z-1 text-2xs font-medium tracking-widest"
-                            style={{ color: "var(--paper-ink-muted)" }}
-                          >
-                            持仓凭证 · 演示
-                          </span>
-                          <span className="relative z-1 mt-3 text-base font-semibold">{h.name}</span>
-                          <span
-                            className="num relative z-1 text-xs"
-                            style={{ color: "var(--paper-ink-muted)" }}
-                          >
-                            {h.code}
-                          </span>
-                          <span
-                            className="relative z-1 mt-auto flex flex-col gap-1 border-t border-dashed pt-3"
-                            style={{ borderColor: "var(--perf-ink)" }}
-                          >
-                            <span className="num text-3xl font-semibold tracking-tight">{h.value}</span>
-                            <span
-                              className={
-                                h.up
-                                  ? "num text-xs font-medium text-positive"
-                                  : "num text-xs font-medium text-negative"
-                              }
-                            >
-                              浮动 {h.pnl}
-                            </span>
-                          </span>
-                        </ObjectSurface>
-                      )}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {view === "desk" && (
-                <div className="flex flex-col gap-4">
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <GhostDeck
-                      shape="portrait"
-                      icon={Repeat}
-                      objectLabel="订阅票根"
-                      title="还没有订阅"
-                      description="连续两期扣费后自动识别，也可以手动新建。"
-                      actions={<Button size="sm">新建订阅</Button>}
-                      testId="objects-showcase-ghost-portrait"
-                    />
-                    <GhostDeck
-                      shape="landscape"
-                      icon={CreditCard}
-                      objectLabel="银行卡"
-                      title="还没有账户"
-                      description="添加第一张卡后，这里会变成可翻动的卡包。"
-                      actions={
-                        <Button size="sm" variant="outline">
-                          添加账户
-                        </Button>
-                      }
-                      testId="objects-showcase-ghost-landscape"
-                    />
-                  </div>
-
-                  <Notice
-                    tone="warning"
-                    title="本月 17 天中 1 天未覆盖"
-                    points={[
-                      "12-17 未覆盖",
-                      "上月同期 11-01–11-17 未覆盖",
-                      "手工记账 20 天",
-                      "支付宝至 12-10",
-                    ]}
-                    action={
-                      <Button size="xs" variant="ghost">
-                        看来源
-                      </Button>
-                    }
-                    detail={
-                      <ul className="flex flex-col gap-1 text-xs text-muted-foreground">
-                        <li>本月合计只算已覆盖的 16 天，缺口日不补 0。</li>
-                        <li>上月同期 11-01–11-17 没有来源覆盖，所以「比上月同期」暂不可比。</li>
-                        <li>手工记账按天建源，已合并为一个来源，不算滞后。</li>
-                      </ul>
-                    }
-                    testId="objects-showcase-notice"
-                  />
-
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <div className="flex flex-col items-start gap-3">
-                      <p className="text-xs text-muted-foreground">翻面 · 正面金额 / 背面口径</p>
-                      <FlipCard
-                        flipped={flipped}
-                        className="w-full max-w-xs"
-                        front={
-                          <ObjectSurface material="paper" className="flex h-44 flex-col p-4">
-                            <span className="relative z-1 flex items-center gap-2 text-sm font-semibold">
-                              <ScrollText className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                              楼下面馆
-                            </span>
-                            <span className="num relative z-1 mt-auto text-3xl font-semibold">−¥28.50</span>
-                            <span
-                              className="relative z-1 text-2xs"
-                              style={{ color: "var(--paper-ink-muted)" }}
-                            >
-                              11-27 15:50 · 餐饮 · 演示
-                            </span>
-                          </ObjectSurface>
-                        }
-                        back={
-                          <ObjectSurface material="porcelain" className="flex h-44 flex-col gap-1.5 p-4 text-xs">
-                            <span className="flex items-center gap-2 text-sm font-semibold">
-                              <Landmark className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                              来源与口径
-                            </span>
-                            <span>来源：招商银行储蓄卡 CSV（11-01 至 11-30）</span>
-                            <span>状态：已确认，计入本月支出</span>
-                            <span>业务日按北京时间切分</span>
-                          </ObjectSurface>
-                        }
-                      />
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        aria-pressed={flipped}
-                        onClick={() => setFlipped((v) => !v)}
-                      >
-                        {flipped ? "翻回正面" : "翻面看口径"}
-                      </Button>
-                    </div>
-                    <div className="flex flex-col gap-3">
-                      <p className="text-xs text-muted-foreground">分页切换演示</p>
-                      <SubNav
-                        ariaLabel="演示分页切换"
-                        value={view}
-                        onChange={setView}
-                        options={[
-                          { value: "folio", label: "翻页" },
-                          { value: "materials", label: "材质" },
-                          { value: "decks", label: "卡片" },
-                          { value: "desk", label: "拖放与面板", badge: 3 },
-                        ]}
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
+            </div>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

@@ -22,21 +22,3 @@ test("MotionStudioSection renders the 动效预览 header and toggle, collapsed 
   expect(html.includes("lucide-sparkles")).toBe(false);
   expect(html.includes("-gradient(")).toBe(false);
 });
-
-test("MotionStudioSection headless controlled mode renders body only when expanded without duplicate toggle", () => {
-  const collapsed = renderToStaticMarkup(
-    <ThemeProvider>
-      <MotionStudioSection headless expanded={false} />
-    </ThemeProvider>,
-  );
-  expect(collapsed).toBe("");
-
-  const expanded = renderToStaticMarkup(
-    <ThemeProvider>
-      <MotionStudioSection headless expanded={true} />
-    </ThemeProvider>,
-  );
-  expect(expanded.includes('data-testid="motion-studio-tabs"')).toBe(true);
-  expect(expanded.includes('data-testid="motion-studio-toggle"')).toBe(false);
-  expect(expanded.includes('data-testid="motion-studio-section"')).toBe(false);
-});

@@ -5,7 +5,6 @@ import { PrivacyProvider } from "@/lib/privacy";
 import { ThemeProvider } from "@/lib/theme";
 import type { Coverage, LedgerTodayPayload } from "@/mygo";
 import { ReviewNote } from "./SummaryLeaf";
-import { ReviewQueue } from "./ReviewQueue";
 import { TodayOverview, computeDailyAvgMinor, reviewProgress, type OverviewProps, type PendingPreviewRow } from "./TodayOverview";
 
 const coverage: Coverage = {
@@ -68,14 +67,14 @@ describe("overview ledger cards", () => {
     expect(html.match(/class="ys-flip-face ys-flip-back" aria-hidden="true" inert=""/g)?.length).toBe(3);
     expect(html.includes('aria-label="打开本月复盘"')).toBe(true);
     expect(html.includes('查看当日明细"')).toBe(true);
-    expect(html.includes('aria-label="前往核对队列"')).toBe(true);
-    expect(html.includes("待确认构成")).toBe(true);
-    expect(html.includes(">待确认<")).toBe(true);
+    expect(html.includes('aria-controls="today-queue"')).toBe(true);
     expect(html.includes('class="ys-note-heading"')).toBe(false);
     expect(html.includes('data-testid="today-pace-toggle"')).toBe(true);
     expect(html.includes("日均")).toBe(true);
-    expect(html.includes("ys-daily-inspect-chip")).toBe(false);
-    expect(html.match(/aria-label="今日支出，查看当日明细"/g)?.length).toBe(1);
+    expect(html.includes("ys-daily-inspect-chip")).toBe(true);
+    expect(html.includes("ys-sketch-book")).toBe(true);
+    expect(html.includes("ys-sketch-plane")).toBe(true);
+    expect(html.includes("ys-sketch-bank")).toBe(true);
   });
 
   test("the reverse shows complete queue groups as clickable rows in original units and never infers missing totals", () => {
@@ -93,82 +92,36 @@ describe("overview ledger cards", () => {
     expect(note(6).includes("JPY 3,200")).toBe(true);
     expect(note(6).includes('data-interactive="true"')).toBe(true);
     expect(note(6).includes("ys-note-line-trigger")).toBe(true);
-    expect(note(6).includes("待确认构成")).toBe(true);
-    expect(note(6).includes("前往核对队列")).toBe(true);
-    expect(note(6).includes("全账本 · 确认前未计入合计")).toBe(true);
-    expect(note(7).includes("7 笔待确认，分组暂不可用")).toBe(true);
+    expect(note(7).includes("7 笔待核对，分组暂不可用")).toBe(true);
     expect(note(7).includes("¥")).toBe(false);
     expect(note(0).includes("都已核对")).toBe(true);
   });
 
-  test("核对进度以全账本已确认与待确认合计为分母，不受月支出和预览笔数影响", () => {
-    expect(reviewProgress(24, 6)?.ratio).toBe(0.8);
-    expect(reviewProgress(3, 1)?.ratio).toBe(0.75);
+  test("ten capsules use confirmed and pending ledger totals, independent of monthly spending", () => {
+    expect(reviewProgress(24, 6)?.fills).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 0, 0]);
+    expect(reviewProgress(3, 1)?.fills).toEqual([1, 1, 1, 1, 1, 1, 1, .5, 0, 0]);
     expect(reviewProgress(1, 0)?.label).toBe("100%");
     expect(reviewProgress(9000, 1)?.label).toBe(">99.9%");
     expect(reviewProgress(0, 0)).toBe(null);
     expect(reviewProgress(-1, 4)).toBe(null);
     const html = render(data);
     expect(html.includes('aria-valuemax="30" aria-valuenow="24"')).toBe(true);
-    expect(html.includes("全账本已入账 24 / 30 笔")).toBe(true);
-    expect(html.includes("全账本口径")).toBe(false);
-    expect(html.includes('class="sm:hidden!"')).toBe(true);
-    expect(html.includes("width:80%")).toBe(true);
+    expect(html.match(/--fill:/g)?.length).toBe(10);
   });
 
-  test("正面只有待核对笔数、进度和一个展开入口，只有按日支出可滑动", () => {
+  test("review card renders interactive scrubbable bars for pendingRows and keeps compact progressbar", () => {
     const html = render(data, "complete", {
       pendingRows: samplePendingRows,
       onInspectPending: () => {},
       onConfirmPending: () => {},
     });
-    expect(html.match(/type="range"/g)?.length).toBe(1);
-    expect(html.match(/data-testid="today-review-toggle"/g)?.length).toBe(1);
-    expect(html.includes('aria-expanded="false"')).toBe(true);
+    expect(html.includes('data-testid="today-review-preview"')).toBe(true);
+    expect(html.match(/--rbar:/g)?.length).toBe(3);
+    expect(html.includes('aria-label="浏览待核对账目"')).toBe(true);
     expect(html.includes('aria-valuemax="30" aria-valuenow="24"')).toBe(true);
-    expect(html.includes(">6 笔<")).toBe(true);
-    for (const token of ["--rbar:", "today-review-preview", "星巴克臻选", "确认入账"]) {
-      expect(html.includes(token)).toBe(false);
-    }
   });
 
-  test("展开后逐笔提供月日、商户、原单位金额与独立确认按钮，跨年标全年", () => {
-    const html = renderToStaticMarkup(<ThemeProvider><ReviewQueue
-      pending={data.pending} asOfDate="2026-12-09"
-      pendingRows={[...samplePendingRows,
-        { ...samplePendingRows[0]!, entry_id: "past", occurred_on: "2025-12-09", currency: "JPY" }]}
-      onReview={() => {}} onClose={() => {}} onInspectPending={() => {}} onConfirmPending={() => {}}
-      confirmingId="p1"
-    /></ThemeProvider>);
-    expect(html.includes('aria-label="查看 12-09 · 星巴克臻选 · −¥42.00"')).toBe(true);
-    expect(html.includes('aria-label="确认入账 12-07 · 退款入账 · +¥84.20"')).toBe(true);
-    expect(html.includes("2025-12-09 · 星巴克臻选 · −JPY 4,200")).toBe(true);
-    expect(html.includes("查看全部待确认账目")).toBe(true);
-    expect(html.includes("全部待核对")).toBe(false);
-    expect(html.includes("¥20.00 待确认 · 不计入合计")).toBe(true);
-    expect(html.match(/data-review-item=/g)?.length).toBe(4);
-    expect(html.match(/aria-label="确认入账 /g)?.length).toBe(4);
-    expect(html.match(/disabled=""/g)?.length).toBe(4);
-    expect(html.match(/入账中…/g)?.length).toBe(1);
-    expect(html.split("</button>").every(part => (part.match(/<button /g)?.length ?? 0) <= 1)).toBe(true);
-
-    // 混合方向与多币种队列统一沿用「查看全部待确认账目」并保留不合并总额提示
-    for (const [warnings, expectedNote] of [
-      [["pending_mixed_directions"], "含多种方向，不合并总额"],
-      [["pending_mixed_currencies"], "含多种币种，不合并总额"],
-      [["pending_mixed_directions", "pending_mixed_currencies"], "含多种方向与币种，不合并总额"],
-    ] as const) {
-      const mixedHtml = renderToStaticMarkup(<ThemeProvider><ReviewQueue
-        pending={{ ...data.pending, warnings: [...warnings] }} asOfDate="2026-12-09"
-        pendingRows={samplePendingRows} onReview={() => {}} onClose={() => {}}
-      /></ThemeProvider>);
-      expect(mixedHtml.includes("查看全部待确认账目")).toBe(true);
-      expect(mixedHtml.includes("全部待核对")).toBe(false);
-      expect(mixedHtml.includes(expectedNote)).toBe(true);
-    }
-  });
-
-  test("只有分组时转到流水核对，不用分组伪造逐笔预览", () => {
+  test("review card falls back to pending.groups interactive bars when pendingRows is omitted", () => {
     const withGroups: LedgerTodayPayload = {
       ...data,
       pending: {
@@ -180,19 +133,17 @@ describe("overview ledger cards", () => {
       },
     };
     const html = render(withGroups);
-    expect(html.includes('aria-label="前往核对队列"')).toBe(true);
-    expect(html.includes("today-review-preview")).toBe(false);
-    expect(html.includes("--rbar:")).toBe(false);
+    expect(html.includes('data-testid="today-review-preview"')).toBe(true);
+    expect(html.match(/--rbar:/g)?.length).toBe(2);
   });
 
-  test("核对完成不再展示操作按钮或过期的预览行", () => {
+  test("reconciled review card hides scrubbable bars when zero entries are waiting", () => {
     const caughtUp: LedgerTodayPayload = {
       ...data,
       pending: { count: 0, amount_minor: 0, items: [], cleared: true, groups: [] },
     };
     const html = render(caughtUp, "complete", { pendingRows: samplePendingRows });
     expect(html.includes('data-testid="today-review-preview"')).toBe(false);
-    expect(html.includes("today-review-toggle")).toBe(false);
     expect(html.includes("已全部核对")).toBe(true);
     expect(html.includes("100%")).toBe(true);
   });
@@ -236,7 +187,7 @@ describe("overview ledger cards", () => {
     expect(computeDailyAvgMinor(null, "2026-12-09")).toBe(null);
   });
 
-  test("privacy masks daily values and every visible or accessible amount in the review list", () => {
+  test("privacy removes monetary text, daily bar heights, review bar heights, and accessible amounts together", () => {
     const global = globalThis as Record<string, unknown>;
     const before = global.window;
     try {
@@ -245,12 +196,7 @@ describe("overview ledger cards", () => {
       expect(html.includes("¥")).toBe(false);
       expect(html.includes('aria-valuetext="12-09 · ••••"')).toBe(true);
       expect(html.match(/--bar:0"/g)?.length).toBe(7);
-      const queue = renderToStaticMarkup(<ThemeProvider><PrivacyProvider><ReviewQueue
-        pending={data.pending} asOfDate="2026-12-09" pendingRows={samplePendingRows}
-        onReview={() => {}} onClose={() => {}} onConfirmPending={() => {}}
-      /></PrivacyProvider></ThemeProvider>);
-      expect(queue.includes("¥")).toBe(false);
-      expect(queue.includes("确认入账 12-09 · 星巴克臻选 · ••••")).toBe(true);
+      expect(html.match(/--rbar:0"/g)?.length).toBe(3);
     } finally {
       if (before === undefined) delete global.window;
       else global.window = before;

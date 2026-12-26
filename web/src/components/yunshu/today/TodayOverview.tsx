@@ -1,6 +1,6 @@
 import { DailyNote, MonthNote, ReviewNote, SummaryLeaf, type SummaryIssue } from "./SummaryLeaf";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { ArrowUpRight, ChevronDown, ChevronRight, ChevronUp, Eye, EyeOff, Minus, TrendingDown, TrendingUp } from "@/lib/ink-icons";
+import { useEffect, useState, type CSSProperties } from "react";
+import { ArrowUpRight, Check, ChevronRight, Eye, EyeOff, Minus, TrendingDown, TrendingUp, X } from "@/lib/ink-icons";
 import { AnimatedAmount } from "@/components/yunshu/motion";
 import type { CoverageSummary } from "@/lib/coverage-summary";
 import { mmdd, percent } from "@/lib/format";
@@ -10,11 +10,17 @@ import { paceVerdict } from "@/lib/today-pace";
 import { formatDailyAmount, formatKpiAmount, isBusinessDateCovered, type TodayAmountState } from "@/lib/today-zero";
 import type { Coverage, DailyPoint, LedgerTodayPayload } from "@/mygo";
 
-import { ReviewQueue, type ReviewActions } from "./ReviewQueue";
+export interface PendingPreviewRow {
+  entry_id: string;
+  merchant_name?: string | null;
+  category_name?: string | null;
+  amount_minor: number;
+  currency?: string;
+  direction?: string;
+  occurred_on?: string;
+}
 
-export type { PendingPreviewRow } from "./ReviewQueue";
-
-export interface OverviewProps extends ReviewActions {
+export interface OverviewProps {
   data: LedgerTodayPayload | null;
   issue?: SummaryIssue;
   state: TodayAmountState;
@@ -22,7 +28,21 @@ export interface OverviewProps extends ReviewActions {
   coverageSummary: CoverageSummary;
   onOpenFolio: () => void;
   onSelectDate: (date: string, point?: DailyPoint) => void;
+  onReview: () => void;
+  pendingRows?: PendingPreviewRow[];
+  onInspectPending?: (entryId: string) => void;
+  onConfirmPending?: (entryId: string) => Promise<void> | void;
+  confirmingId?: string | null;
+  receiptStatus?: (entryId: string) => string | undefined;
 }
+
+const segments = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+const directionLabel: Record<string, string> = {
+  expense: "支出",
+  income: "收入",
+  refund: "退款",
+  transfer: "转账",
+};
 
 /** Average daily spending across elapsed business days of the current month. */
 export function computeDailyAvgMinor(totalMinor: number | null | undefined, asOfDate: string | null | undefined) {
@@ -38,69 +58,203 @@ export function reviewProgress(confirmed: number, pending: number) {
   return {
     // Do not advertise completion while even one entry is still waiting.
     label: pending > 0 && ratio >= 0.9995 ? ">99.9%" : percent(ratio, 1).replace(".0%", "%"),
-    ratio,
+    fills: segments.map(i => Math.max(0, Math.min(1, ratio * 10 - i))),
   };
 }
 
-function ReviewCard({ data, state, asOfDate, ...actions }: Pick<OverviewProps, "data" | "state"> & ReviewActions & {
-  asOfDate: string;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const face = useRef<HTMLElement>(null);
+interface ReviewBarItem {
+  key: string;
+  label: string;
+  caption: string;
+  amountMinor: number;
+  currency?: string;
+  entryId?: string;
+}
+
+function ReviewCard({
+  data,
+  state,
+  onReview,
+  pendingRows,
+  onInspectPending,
+  onConfirmPending,
+  confirmingId,
+}: Pick<
+  OverviewProps,
+  "data" | "state" | "onReview" | "pendingRows" | "onInspectPending" | "onConfirmPending" | "confirmingId"
+>) {
+  const { masked } = usePrivacy();
+  const [activeIdx, setActiveIdx] = useState<number | null>(null);
   const waiting = data?.pending.count;
   const progress = data && reviewProgress(data.confirmed_count, data.pending.count);
   const headline = waiting == null ? "—" : waiting + " 笔";
-  const available = Boolean(waiting && actions.pendingRows?.length);
-  const open = expanded && available;
 
-  function close() {
-    setExpanded(false);
-    const target = trigger.current && !trigger.current.closest("[inert]") ? trigger.current
-      : face.current?.closest(".ys-summary-leaf")?.querySelector<HTMLButtonElement>(".ys-fold");
-    target?.focus({ preventScroll: true });
-  }
+  const bars: ReviewBarItem[] = (() => {
+    if (!waiting) return [];
+    if (pendingRows && pendingRows.length > 0) {
+      return pendingRows.slice(0, 7).map((row, idx) => {
+        const day = row.occurred_on ? String(Number(row.occurred_on.slice(8, 10)) || idx + 1) : String(idx + 1);
+        const name = row.merchant_name?.trim() || row.category_name || "待核对账目";
+        const amt = masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(Math.abs(row.amount_minor), row.currency);
+        return {
+          key: row.entry_id,
+          label: day,
+          caption: `${name} · ${amt}`,
+          amountMinor: Math.abs(row.amount_minor),
+          currency: row.currency,
+          entryId: row.entry_id,
+        };
+      });
+    }
+    const groups = data?.pending.groups ?? [];
+    if (groups.length > 0) {
+      return groups.slice(0, 7).map((g, idx) => {
+        const dir = directionLabel[g.direction] ?? "其他";
+        const amt = masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(Math.abs(g.amount_minor), g.currency);
+        return {
+          key: `${g.direction}:${g.currency}:${idx}`,
+          label: `${g.count}笔`,
+          caption: `${dir} · ${g.count} 笔 · ${amt}`,
+          amountMinor: Math.abs(g.amount_minor),
+          currency: g.currency,
+        };
+      });
+    }
+    return [];
+  })();
 
   useEffect(() => {
-    if (expanded && !available) close();
-  }, [available, expanded]);
+    if (activeIdx != null && activeIdx >= bars.length) {
+      setActiveIdx(null);
+    }
+  }, [activeIdx, bars.length]);
+
+  const activeBar = activeIdx != null ? bars[activeIdx] ?? null : null;
+  const peak = Math.max(1, ...bars.map(b => b.amountMinor));
+  const caption = activeBar
+    ? activeBar.caption
+    : waiting
+      ? "待核对"
+      : state === "error"
+        ? "读取失败"
+        : progress
+          ? "已全部核对"
+          : "暂无账目";
 
   return (
-    <>
-      <SummaryLeaf kind="review" label="待确认构成" disabled={!data}
-        reverse={data && <ReviewNote pending={data.pending} onClick={() => available ? setExpanded(true) : actions.onReview()} />}>
-        <section ref={face} className="ys-summary-card ys-review-card" data-long={headline.length > 7} data-wide={headline.length > 10}>
-          {waiting ? (
-            <button type="button" ref={trigger} className="ys-card-link" data-testid="today-review-toggle"
-              aria-controls={open ? "today-queue" : undefined} aria-expanded={available ? open : undefined}
-              aria-label={available ? (open ? "收起待确认账目" : "展开待确认账目") : "前往核对队列"}
-              onClick={() => available ? setExpanded(!open) : actions.onReview()}>
-              待确认
-              {available ? open ? <ChevronUp aria-hidden /> : <ChevronDown aria-hidden /> : <ArrowUpRight aria-hidden />}
-            </button>
-          ) : <h2 className="min-h-7 text-base font-semibold">账目核对</h2>}
-          <div className="ys-card-number num" aria-live="polite">{headline}</div>
-          {!waiting && <p className="ys-card-caption">{state === "error" ? "读取失败" : progress ? "已全部核对" : "暂无账目"}</p>}
-
-          {progress && data && (
-            <div className="ys-review-meter border-t border-border-hairline" role="progressbar" aria-label="全账本账目核对进度" aria-valuemin={0}
-              aria-valuemax={data.pending.count + data.confirmed_count} aria-valuenow={data.confirmed_count}
-              aria-valuetext={`全账本已入账 ${data.confirmed_count} / ${data.pending.count + data.confirmed_count} 笔，完成 ${progress.label}`}>
-              <div className="ys-meter-label num">
-                <span>全账本已入账 {data.confirmed_count} / {data.pending.count + data.confirmed_count} 笔</span>
-                <strong>{progress.label}</strong>
-              </div>
-              <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                <div className="h-full rounded-full bg-[var(--ledger-green)]" style={{ width: `${progress.ratio * 100}%` }} />
-              </div>
+    <SummaryLeaf kind="review" label="待核对构成" disabled={!data}
+      reverse={data && <ReviewNote pending={data.pending} onClick={onReview} />}>
+      <section className="ys-summary-card ys-review-card" data-long={headline.length > 7} data-wide={headline.length > 10}>
+        <span className="ys-sketch ys-sketch-bank" aria-hidden />
+        <button type="button" className="ys-card-link" aria-controls="today-queue" onClick={onReview} aria-label="账目核对，前往待核对队列">
+          账目核对
+          <ArrowUpRight aria-hidden />
+        </button>
+        <div className="ys-card-number num" aria-live="polite">{headline}</div>
+        <div className="ys-review-caption-row">
+          <p className="ys-card-caption truncate" title={activeIdx != null ? caption : undefined}>
+            {caption}
+          </p>
+          {activeBar && (
+            <div className="ys-review-inline-actions">
+              {activeBar.entryId && onConfirmPending && (
+                <button
+                  type="button"
+                  className="ys-review-chip ys-review-chip-confirm"
+                  disabled={confirmingId === activeBar.entryId}
+                  onClick={() => void onConfirmPending(activeBar.entryId!)}
+                  aria-label={`确认入账 ${activeBar.caption}`}
+                >
+                  <Check className="size-3" aria-hidden="true" />
+                  {confirmingId === activeBar.entryId ? "入账中" : "确认入账"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="ys-review-chip"
+                onClick={() => (activeBar.entryId && onInspectPending ? onInspectPending(activeBar.entryId) : onReview())}
+                aria-label={`查看 ${activeBar.caption}`}
+              >
+                查看
+              </button>
+              <button
+                type="button"
+                className="ys-review-chip-clear"
+                onClick={() => setActiveIdx(null)}
+                aria-label="取消选中"
+              >
+                <X className="size-3" aria-hidden="true" />
+              </button>
             </div>
           )}
-        </section>
-      </SummaryLeaf>
-      {open && data && (
-        <ReviewQueue {...actions} pending={data.pending} asOfDate={asOfDate} onClose={close} />
-      )}
-    </>
+        </div>
+
+        {bars.length > 0 && (
+          <div className="ys-review-preview" data-testid="today-review-preview">
+            {bars.map((bar, i) => (
+              <span key={bar.key} aria-hidden="true" data-active={i === activeIdx}>
+                <i style={{ "--rbar": masked ? 0 : bar.amountMinor / peak } as CSSProperties} />
+                <b>{bar.label}</b>
+              </span>
+            ))}
+            <input
+              type="range"
+              aria-label="浏览待核对账目"
+              aria-valuetext={activeBar ? activeBar.caption : `${waiting ?? 0} 笔待核对`}
+              min={0}
+              max={Math.max(0, bars.length - 1)}
+              step={1}
+              value={activeIdx ?? 0}
+              disabled={bars.length === 1}
+              onChange={(e) => setActiveIdx(e.currentTarget.valueAsNumber)}
+              onClick={(e) => {
+                const box = e.currentTarget.getBoundingClientRect();
+                if (box.width <= 0) return;
+                const clickedIdx = Math.max(0, Math.min(bars.length - 1, Math.floor(((e.clientX - box.left) / box.width) * bars.length)));
+                const target = bars[clickedIdx];
+                if (!target) return;
+                if (clickedIdx === activeIdx) {
+                  if (target.entryId && onInspectPending) onInspectPending(target.entryId);
+                  else onReview();
+                } else {
+                  setActiveIdx(clickedIdx);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && activeBar) {
+                  if (activeBar.entryId && onInspectPending) onInspectPending(activeBar.entryId);
+                  else onReview();
+                }
+              }}
+              onPointerMove={(e) => {
+                if (e.pointerType !== "mouse" || e.buttons) return;
+                const box = e.currentTarget.getBoundingClientRect();
+                if (box.width <= 0) return;
+                const next = Math.max(0, Math.min(bars.length - 1, Math.floor(((e.clientX - box.left) / box.width) * bars.length)));
+                if (next !== activeIdx) setActiveIdx(next);
+              }}
+              onPointerLeave={() => setActiveIdx(null)}
+            />
+          </div>
+        )}
+
+        {progress && data && (
+          <div className="ys-review-meter" role="progressbar" aria-label="账目核对进度" aria-valuemin={0}
+            aria-valuemax={data.pending.count + data.confirmed_count} aria-valuenow={data.confirmed_count}
+            aria-valuetext={`已入账 ${data.confirmed_count} 笔，完成 ${progress.label}`}>
+            <div className="ys-meter-label num">
+              <span>已入账 {data.confirmed_count} 笔</span>
+              <strong>{progress.label}</strong>
+            </div>
+            <div className="ys-meter-track" aria-hidden="true">
+              {progress.fills.map((fill, i) => (
+                <i key={i} style={{ "--fill": fill } as CSSProperties} />
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+    </SummaryLeaf>
   );
 }
 
@@ -131,12 +285,26 @@ function DailyCard({ data, issue, state, coverage, coverageSummary: summary, onS
     <SummaryLeaf kind="daily" label="当日明细" disabled={!selected}
       reverse={<DailyNote {...issue} covered={covered} date={date} onClick={inspect} />}>
       <section className="ys-summary-card ys-daily-card" data-long={display.length > 7} data-wide={display.length > 10}>
+        <span key={date} className="ys-sketch ys-sketch-plane" aria-hidden />
         <button type="button" disabled={!selected} className="ys-card-link" onClick={inspect} aria-label={label + "，查看当日明细"}>
           {label}
           {selected && <ArrowUpRight aria-hidden />}
         </button>
         <div className="ys-card-number num" aria-live="polite">{display}</div>
-        <p className="ys-card-caption">{caption}</p>
+        <div className="ys-daily-caption-row">
+          <p className="ys-card-caption">{caption}</p>
+          {selected && (
+            <button
+              type="button"
+              className="ys-daily-inspect-chip"
+              onClick={inspect}
+              aria-label={`查看 ${mmdd(date)} 小票`}
+            >
+              小票
+              <ArrowUpRight className="size-3" aria-hidden="true" />
+            </button>
+          )}
+        </div>
         {days.length > 0 && (
           <div className="ys-day-preview" data-testid="today-day-preview">
             {days.map((p, i) => {
@@ -192,7 +360,6 @@ export function TodayOverview({
   onInspectPending,
   onConfirmPending,
   confirmingId,
-  receiptStatus,
 }: OverviewProps) {
   const { masked, toggle } = usePrivacy();
   const [paceMode, setPaceMode] = useState<"compare" | "dailyAvg">("compare");
@@ -224,7 +391,7 @@ export function TodayOverview({
           <span className="ys-sketch ys-sketch-book" aria-hidden />
           <h2>
             本月支出
-            <button type="button" className="sm:hidden!" onClick={toggle} aria-label={masked ? "显示金额" : "隐藏金额"} aria-pressed={masked}>
+            <button type="button" onClick={toggle} aria-label={masked ? "显示金额" : "隐藏金额"} aria-pressed={masked}>
               {masked ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
             </button>
           </h2>
@@ -273,8 +440,6 @@ export function TodayOverview({
         onInspectPending={onInspectPending}
         onConfirmPending={onConfirmPending}
         confirmingId={confirmingId}
-        asOfDate={asOf}
-        receiptStatus={receiptStatus}
       />
     </div>
   );

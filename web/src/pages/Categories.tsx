@@ -4,16 +4,19 @@ import {
   CalendarDays,
   CheckCircle2,
   Compass,
+  Layers,
   PieChart,
   Plus,
+  ShieldCheck,
   TrendingUp,
+  Wallet,
   X,
   AlertCircle,
   BarChart3,
   Tags,
 } from "@/lib/ink-icons";
 import { Activity, Store } from "lucide-react";
-import { Cashflow, Categories, Ledger, type EntryRow, type WriteResult } from "@/mygo";
+import { Categories, Ledger, type EntryRow, type WriteResult } from "@/mygo";
 import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import {
@@ -32,7 +35,7 @@ import {
   type WeekdayHeatmapCell,
   type WeekdayHeatmapRow,
 } from "@/lib/derive/category-analytics";
-import { addMonths, money, percent } from "@/lib/format";
+import { addMonths, money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -40,7 +43,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { Section } from "@/components/yunshu/Section";
 import { BudgetManagementSection } from "@/components/yunshu/budget/BudgetManagementSection";
-import { CategoryRangeSummary, reconcileMonthlyFlow } from "@/components/yunshu/category/CategoryRangeSummary";
+import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
+import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
 import { LoadError } from "@/components/yunshu/EmptyState";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
@@ -79,27 +83,6 @@ export interface CategoriesPageProps {
   controlledTab?: CategoriesTab;
   onTabChange?: (next: CategoriesTab) => void;
   embeddedInHub?: boolean;
-}
-
-export function formatFlowPeriod(from: string, to: string, sharedCount: number | null) {
-  const crossYear = from.slice(0, 4) !== to.slice(0, 4);
-  const monthDay = (date: string) => (crossYear ? date.slice(0, 4) + " 年 " : "")
-    + Number(date.slice(5, 7)) + " 月 " + Number(date.slice(8, 10));
-  const range = from === to ? monthDay(from) + " 日"
-    : from.slice(0, 7) === to.slice(0, 7) ? monthDay(from) + "–" + Number(to.slice(8, 10)) + " 日"
-    : monthDay(from) + " 日–" + monthDay(to) + " 日";
-  return sharedCount == null ? range : range + " · 已确认收支 " + sharedCount + " 笔";
-}
-
-export function FlowEquation({ equation }: { equation: string }) {
-  const [terms, result] = equation.split(" = ");
-  return (
-    <p data-testid="category-flow-equation"
-      className="num flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-sm leading-relaxed text-(--ledger-sub)">
-      <span>{terms}</span>
-      {result && <span className="max-sm:basis-full">= <strong className="font-semibold text-foreground">{result}</strong></span>}
-    </p>
-  );
 }
 
 const AUTO_ANALYTICS_ROW_LIMIT = 2000;
@@ -222,13 +205,6 @@ export default function CategoriesPage({
   const cutoff = todayRes.data?.meta.as_of;
   const asOf = cutoff?.slice(0, 10) ?? "2026-11-30";
   const activeMonth = asOf.slice(0, 7);
-  // 与 PlanningHub 共用月结的请求和缓存。独立分类页不展示月结，保留图表的区间总额。
-  const statementMonth = embeddedInHub ? info?.as_of?.slice(0, 7) : undefined;
-  const statement = useGo(
-    () => statementMonth ? Cashflow.monthlyCenter(statementMonth).catch(() => null) : Promise.resolve(null),
-    [version, statementMonth],
-    { cacheKey: "planning.cashflow", revalidateOnMount: false },
-  );
   const fastMonthlySummary = useGo(
     () => (cutoff ? Categories.monthlySummaryFast(activeMonth) : Promise.resolve(null)),
     [version, activeMonth, cutoff],
@@ -288,10 +264,7 @@ export default function CategoriesPage({
     currency: scope.currency,
   }), [scope, sources, asOf, rangeKey, direction, loadedFrom]);
 
-  const { sharedCount, equation } = useMemo(
-    () => reconcileMonthlyFlow(suite, scope.inRange, statement.data, masked),
-    [suite, scope.inRange, statement.data, masked],
-  );
+  const topCategory = suite.breakdown.find((b) => b.amountMinor > 0) ?? null;
 
   const announce = (tone: "success" | "error", text: string) => {
     setFeedback({ tone, text });
@@ -396,8 +369,6 @@ export default function CategoriesPage({
     setDrillCategoryId(null);
   };
 
-  const flowPeriod = formatFlowPeriod(suite.from, suite.to, sharedCount);
-
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="categories-page">
       <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="categories-live-region">
@@ -496,12 +467,6 @@ export default function CategoriesPage({
                 </ToggleGroupItem>
               </ToggleGroup>
 
-              <span
-                aria-hidden="true"
-                data-testid="cat-filter-group-divider"
-                className="mx-1 hidden h-4 w-px shrink-0 bg-border md:inline-block"
-              />
-
               <ToggleGroup
                 type="single"
                 size="sm"
@@ -522,17 +487,6 @@ export default function CategoriesPage({
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
-              {embeddedInHub && uncategorizedCount > 0 && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setActiveTab("rules")}
-                  className="ml-auto text-xs text-muted-foreground max-md:order-4 max-md:min-h-9"
-                >
-                  归类规则 · 全账本 {uncategorizedCount} 笔待归类
-                </Button>
-              )}
             </>
           )}
 
@@ -541,12 +495,9 @@ export default function CategoriesPage({
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => openCreateCategory(activeTab === "analytics" ? direction : "expense")}
+              onClick={() => openCreateCategory("expense")}
               data-testid="categories-toolbar-new-cat-btn"
-              className={cn(
-                "max-md:order-2 max-md:ml-auto max-md:h-9",
-                !(activeTab === "analytics" && embeddedInHub && uncategorizedCount > 0) && "ml-auto",
-              )}
+              className="ml-auto max-md:order-2 max-md:ml-auto max-md:h-9"
             >
               <Plus className="size-3.5" aria-hidden="true" />
               新建分类
@@ -608,22 +559,127 @@ export default function CategoriesPage({
           data-testid="categories-panel-analytics"
           className="flex min-w-0 flex-col gap-4"
         >
-          <CategoryRangeSummary suite={suite} masked={masked} onDrill={setDrillCategoryId} />
+          {/* 顶部 4 格发丝线 KPI 条 */}
+          <div id="cat-overview" className="scroll-mt-28 max-md:scroll-mt-24">
+            <KpiStrip columns={4} data-testid="category-kpi-strip">
+              <KpiCell
+                className="border-b sm:border-r xl:border-b-0"
+                label={direction === "expense" ? "区间已确认支出" : "区间已确认收入"}
+                icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                value={suite.totalConfirmedMinor > 0 ? money(suite.totalConfirmedMinor, suite.currency) : "—"}
+                unknown={suite.totalConfirmedMinor === 0}
+                badge={
+                  suite.totalDeltaRatio != null && suite.totalDeltaMinor != null ? (
+                    <DeltaBadge
+                      state={
+                        suite.totalDeltaMinor > 0
+                          ? "up"
+                          : suite.totalDeltaMinor < 0
+                            ? "down"
+                            : "flat"
+                      }
+                      ratio={suite.totalDeltaRatio}
+                    />
+                  ) : (
+                    <DeltaBadge state="not_comparable" reason="不可比" />
+                  )
+                }
+                conclusion={
+                  suite.confirmedCount > 0
+                    ? `${suite.confirmedCount} 笔已确认${suite.pendingCount > 0 ? ` · 另有 ${suite.pendingCount} 笔待确认` : ""}`
+                    : "本区间暂无已确认记录"
+                }
+                footnote={`${suite.rangeLabel} · ${suite.currency ?? "CNY"} · 待确认不计入`}
+              />
 
-          <section
-            id="cat-flow"
-            aria-label="资金流向 · 区间收支"
-            className={cn(
-              "scroll-mt-28 max-md:scroll-mt-24",
-              // 同口径时，图题只报区间与笔数，月结对账单独成行。
-              sharedCount != null && "[&_.ys-flow-sums]:hidden!",
-              equation && "[&_.ys-flow-paper]:pt-2!",
-            )}
-          >
-            {equation && <FlowEquation equation={equation} />}
-            <CashFlowSankeyChart entries={scope.inRange} currency={scope.currency} onCurrencyChange={switchCurrency} period={flowPeriod}
+              <KpiCell
+                className="border-b xl:border-r xl:border-b-0"
+                label={direction === "expense" ? "第一大支出分类" : "第一大收入分类"}
+                icon={<BarChart3 className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                compactValue
+                value={topCategory ? topCategory.name : "—"}
+                unknown={!topCategory}
+                unit={topCategory ? percent(topCategory.share, 1) : undefined}
+                conclusion={
+                  topCategory
+                    ? `${money(topCategory.amountMinor, suite.currency)} · ${topCategory.entryCount} 笔`
+                    : "暂无活跃分类"
+                }
+                footnote={
+                  topCategory ? (
+                    <button
+                      type="button"
+                      onClick={() => setDrillCategoryId(topCategory.categoryId)}
+                      className="rounded-sm font-medium text-info-text hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:inline-flex max-md:min-h-9 max-md:items-center"
+                    >
+                      笔均 {topCategory.avgTicketMinor != null ? moneyCompact(topCategory.avgTicketMinor) : "—"} · 查看明细 →
+                    </button>
+                  ) : (
+                    "确认账目后自动计算"
+                  )
+                }
+              />
+
+              <KpiCell
+                className="border-b sm:border-r sm:border-b-0"
+                label="归类覆盖率"
+                icon={<ShieldCheck className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                compactValue
+                value={suite.categorizedRatio != null ? percent(suite.categorizedRatio, 1) : "—"}
+                unknown={suite.categorizedRatio == null}
+                conclusion={
+                  suite.uncategorizedCount > 0
+                    ? `未归类 ${money(suite.uncategorizedMinor, suite.currency)}（${suite.uncategorizedCount} 笔）`
+                    : suite.totalConfirmedMinor > 0
+                      ? `全部已确认${direction === "expense" ? "支出" : "收入"}均已归类`
+                      : "暂无待覆盖记录"
+                }
+                footnote={
+                  uncategorizedCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("rules")}
+                      className="rounded-sm font-medium text-warning hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:inline-flex max-md:min-h-9 max-md:items-center"
+                    >
+                      {suite.uncategorizedCount > 0
+                        ? `去清理 ${uncategorizedCount} 笔未归类 →`
+                        : `另有 ${uncategorizedCount} 笔${direction === "expense" ? "收入/待确认" : "支出/待确认"}待归类 →`}
+                    </button>
+                  ) : (
+                    "归类覆盖完整 · 统计无盲区"
+                  )
+                }
+              />
+
+              <KpiCell
+                label="前三类占比"
+                icon={<Layers className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                compactValue
+                value={suite.top3Share != null ? percent(suite.top3Share, 1) : "—"}
+                unknown={suite.top3Share == null}
+                conclusion={
+                  suite.activeCategoryCount > 0
+                    ? `${suite.activeCategoryCount} / ${Math.max(suite.activeCategoryCount, suite.totalManagedCount)} 个分类有记录`
+                    : "暂无记录分类"
+                }
+                footnote={
+                  suite.pareto80Count != null
+                    ? `前 ${suite.pareto80Count} 类构成 80% 总额`
+                    : "按已确认金额计算集中度"
+                }
+              />
+            </KpiStrip>
+          </div>
+
+          <section id="cat-flow" aria-label="资金流向" className="scroll-mt-28 max-md:scroll-mt-24">
+            <CashFlowSankeyChart
+              entries={scope.inRange}
+              currency={scope.currency}
+              onCurrencyChange={switchCurrency}
+              period={`${suite.from} 至 ${suite.to}`}
               onSelectCategoryId={(id, side) => { setDirection(side); setDrillCategoryId(id); }}
-              onSelectEntry={setInspectEntry} />
+              onSelectEntry={setInspectEntry}
+            />
           </section>
 
           {!masked && scope.rows.length > 0 && <>

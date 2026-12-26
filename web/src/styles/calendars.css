@@ -55,6 +55,7 @@ button.ys-statement-action { color: var(--ledger-on-action); background: var(--l
 .ys-activity-week { padding-block: 3px 10px; }
 .ys-calendar-swipe { touch-action: pan-y pinch-zoom; min-width: 0; }
 .ys-activity-date, .ys-outside-date {
+  --heat-color: var(--ledger-mint);
   display: grid;
   grid-template-columns: minmax(0,1fr) auto;
   position: relative;
@@ -72,6 +73,7 @@ button.ys-statement-action { color: var(--ledger-on-action); background: var(--l
   border: 0;
 }
 .ys-activity-date:not(:disabled), .ys-month-metrics button { cursor: pointer; }
+.ys-activity-date[data-credit] { --heat-color: var(--ledger-sky); }
 .ys-activity-date small { justify-self: end; font-size: 11px; opacity: .78; }
 .ys-activity-date strong { grid-column: 1/-1; font-size: 15px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ys-month-body:where([data-small]) :where(.ys-activity-date,.ys-outside-date) {
@@ -90,20 +92,10 @@ button.ys-statement-action { color: var(--ledger-on-action); background: var(--l
 .ys-activity-date:disabled { color: var(--ledger-sub); opacity: .6; }
 .ys-activity-legend { gap: 4px; }
 .ys-activity-legend i { width: 10px; height: 10px; border-radius: 4px; }
-/* 日期与图例共用同一色阶。深色总览的零档透出月历底色，保留缺口的斜纹层。 */
-.ys-month-body {
-  --heat-base: var(--ledger-canvas);
-  --heat-color: var(--ledger-mint);
-  --heat-peak: var(--ledger-green);
-}
-.ys-activity-date[data-credit] { --heat-color: var(--ledger-sky); }
-.dark .ys-month-body[data-small] { --heat-base: var(--ledger-quiet); }
-.dark .ys-month-body[data-small] [data-heat-level="0"] { background-color: transparent; }
-.dark .ys-month-body[data-small] [data-credit] { --heat-peak: var(--ledger-blue); }
-.ys-month-body [data-heat-level="1"] { background-color: color-mix(in srgb, var(--heat-color) 55%, var(--heat-base)); }
-.ys-month-body [data-heat-level="2"] { background-color: var(--heat-color); }
-.ys-month-body [data-heat-level="3"] { background-color: color-mix(in srgb, var(--heat-color) 78%, var(--heat-peak)); }
-.ys-month-body [data-heat-level="4"] { background-color: var(--heat-peak); color: var(--ledger-canvas); }
+.ys-month-body [data-heat-level="1"] { background-color: color-mix(in srgb, var(--heat-color,var(--ledger-mint)) 55%, var(--ledger-canvas)); }
+.ys-month-body [data-heat-level="2"] { background-color: var(--heat-color,var(--ledger-mint)); }
+.ys-month-body [data-heat-level="3"] { background-color: color-mix(in srgb, var(--heat-color,var(--ledger-mint)) 78%, var(--ledger-green)); }
+.ys-month-body [data-heat-level="4"] { background-color: var(--ledger-green); color: var(--ledger-canvas); }
 .ys-activity-date[data-gap] { background-image: repeating-linear-gradient(135deg, transparent 0 5px, var(--ledger-line) 5px 6px); }
 /* A loose pencil circle marks the cutoff. Its surface and the user's
    selection are separate, so both dates remain legible after scrubbing. */
@@ -143,7 +135,6 @@ button.ys-statement-action { color: var(--ledger-on-action); background: var(--l
   opacity: .085;
 }
 html[data-paper="off"] :is(.ys-activity-date,.ys-renewal-month .ys-cal-cell)::before { display: none; }
-.dark .ys-month-body[data-small] .ys-activity-date::before { content: none; }
 .ys-activity-date[data-pending]::after, .ys-activity-date[data-unknown]::after {
   content: ""; position: absolute; width: 6px; height: 6px; border-radius: 50%; right: 5px; bottom: 5px; background: var(--state-warning);
 }

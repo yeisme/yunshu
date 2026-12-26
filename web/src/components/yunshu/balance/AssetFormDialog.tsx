@@ -15,9 +15,8 @@ import {
   type AssetValuation,
 } from "@/mygo";
 import { useGo } from "@/lib/go";
-import { SUPPORTED_FX_CURRENCIES, formatCurrencyAmount } from "@/lib/fx";
+import { SUPPORTED_FX_CURRENCIES } from "@/lib/fx";
 import { isPreview } from "@/lib/go-rpc";
-import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -69,9 +68,6 @@ export interface AssetFormDialogProps {
   mode: "create" | "edit";
   open: boolean;
   asset?: AssetValuation | null;
-  initialFocus?: "name" | "cost";
-  /** 可选覆盖初始展开状态（供单测验证折叠与展开两种状态）。 */
-  initialAdvancedOpen?: boolean;
   dataset?: string | null;
   asOfDate?: string;
   onClose: () => void;
@@ -86,276 +82,10 @@ interface AssetFieldErrors {
   liquidity?: string;
 }
 
-const CURRENCY_SHORT_NAME: Record<string, string> = {
-  CNY: "人民币",
-  USD: "美元",
-  HKD: "港币",
-  EUR: "欧元",
-  GBP: "英镑",
-  JPY: "日元",
-  SGD: "新币",
-  AUD: "澳元",
-  CAD: "加元",
-};
-
-function currencyShortName(code: string) {
-  return CURRENCY_SHORT_NAME[code.toUpperCase()] ?? code.toUpperCase();
-}
-
-// 编辑表单始终按原币回填，判断是否修改估值时也使用同一口径。
-// 严格区分「未估值（unavailable -> null）」与「真实零估值（fresh/stale -> 0）」。
-export function assetInputAmounts(asset: AssetValuation) {
-  const currency = (asset.currency || "CNY").toUpperCase();
-  const unavailable = asset.valuation_status === "unavailable";
-  return {
-    currency,
-    unavailable,
-    marketValueMinor: unavailable
-      ? null
-      : currency !== "CNY" && asset.original_value_minor != null
-        ? asset.original_value_minor
-        : asset.market_value_minor,
-    costMinor: currency !== "CNY" && asset.original_cost_minor != null
-      ? asset.original_cost_minor
-      : asset.cost_minor,
-  };
-}
-
-export interface AssetValuationEditState {
-  kind: "keep_unavailable" | "unchanged" | "updated" | "missing_required" | "invalid";
-  willUpdateValuation: boolean;
-  canSubmit: boolean;
-  marketValueMinor: number | null;
-  summaryValue: string;
-  hint: string;
-  submitLabel: string;
-  inlineError: string | null;
-}
-
-/**
- * 单一真相：统一计算补成本/编辑模式下的估值状态、摘要展示、按钮文案、就地错误与是否写入估值。
- * - 区分「未估值」「真实零估值」「主动输入」；
- * - 未估值仅补成本时省略 market_value_minor；
- * - 换币后估值留空或格式无效时进入独立无效状态，绝不回退展示旧币种市值或提交 0。
- */
-export function evaluateAssetValuationState({
-  focusCost,
-  asset,
-  currency,
-  marketValueStr,
-  masked,
-  valuationMaskedHidden = false,
-}: {
-  focusCost: boolean;
-  asset: AssetValuation;
-  currency: string;
-  marketValueStr: string;
-  masked: boolean;
-  valuationMaskedHidden?: boolean;
-}): AssetValuationEditState {
-  const original = assetInputAmounts(asset);
-  const targetCurrency = currency.toUpperCase();
-  const targetName = currencyShortName(targetCurrency);
-  const currencyChanged = targetCurrency !== original.currency;
-  const trimmed = marketValueStr.trim();
-
-  if (valuationMaskedHidden && !currencyChanged) {
-    if (original.unavailable) {
-      return {
-        kind: "keep_unavailable",
-        willUpdateValuation: false,
-        canSubmit: true,
-        marketValueMinor: null,
-        summaryValue: "待估值",
-        hint: "保存时保留当前估值不变",
-        submitLabel: "保存成本",
-        inlineError: null,
-      };
-    }
-    return {
-      kind: "unchanged",
-      willUpdateValuation: false,
-      canSubmit: true,
-      marketValueMinor: original.marketValueMinor,
-      summaryValue: PRIVACY_MASK_TEXT,
-      hint: "保存时保留当前估值不变",
-      submitLabel: "保存成本",
-      inlineError: null,
-    };
-  }
-
-  if (trimmed === "") {
-    if (original.unavailable && !currencyChanged) {
-      return {
-        kind: "keep_unavailable",
-        willUpdateValuation: false,
-        canSubmit: true,
-        marketValueMinor: null,
-        summaryValue: "待估值",
-        hint: "保存时保留当前估值不变",
-        submitLabel: "保存成本",
-        inlineError: null,
-      };
-    }
-    return {
-      kind: "missing_required",
-      willUpdateValuation: true,
-      canSubmit: false,
-      marketValueMinor: null,
-      summaryValue: `待填写${targetName}估值`,
-      hint: currencyChanged ? `切换为${targetName}后请先填写当前估值` : "请填写当前估值后保存",
-      submitLabel: "保存成本与估值",
-      inlineError: currencyChanged ? `切换为${targetName}后请填写当前估值` : "请输入当前估值",
-    };
-  }
-
-  const parsed = parseDisplayAmountToMinor(marketValueStr, targetCurrency, {
-    allowZero: true,
-    optional: false,
-    fieldLabel: "当前估值",
-  });
-  if (!parsed.ok || parsed.minor == null) {
-    return {
-      kind: "invalid",
-      willUpdateValuation: true,
-      canSubmit: false,
-      marketValueMinor: null,
-      summaryValue: `待填写${targetName}估值`,
-      hint: "当前估值格式无效，请修正后再保存",
-      submitLabel: "保存成本与估值",
-      inlineError: parsed.ok ? "请输入有效的当前估值" : parsed.error,
-    };
-  }
-
-  const changed = !focusCost || currencyChanged || original.unavailable || parsed.minor !== original.marketValueMinor;
-  if (!changed) {
-    return {
-      kind: "unchanged",
-      willUpdateValuation: false,
-      canSubmit: true,
-      marketValueMinor: parsed.minor,
-      summaryValue: masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(parsed.minor, targetCurrency),
-      hint: "保存时保留当前估值不变",
-      submitLabel: "保存成本",
-      inlineError: null,
-    };
-  }
-
-  return {
-    kind: "updated",
-    willUpdateValuation: true,
-    canSubmit: true,
-    marketValueMinor: parsed.minor,
-    summaryValue: masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(parsed.minor, targetCurrency),
-    hint: "保存时将同时更新当前估值",
-    submitLabel: "保存成本与估值",
-    inlineError: null,
-  };
-}
-
-/** 单一真相：补成本模式下是否会同时更新当前估值（修改原币种或主动填写新估值时为 true）。 */
-export function shouldUpdateAssetValuation({
-  focusCost,
-  asset,
-  currency,
-  marketValueMinor,
-}: {
-  focusCost: boolean;
-  asset: AssetValuation;
-  currency: string;
-  marketValueMinor: number | null;
-}): boolean {
-  const original = assetInputAmounts(asset);
-  const currencyChanged = currency.toUpperCase() !== original.currency;
-  if (original.unavailable) {
-    return currencyChanged || marketValueMinor != null;
-  }
-  if (!focusCost) return true;
-  return currencyChanged || (marketValueMinor != null && marketValueMinor !== original.marketValueMinor);
-}
-
-/** 构造资产更新请求载荷，确保未估值且未主动输入时不写入占位 0。 */
-export function buildAssetUpdateRequest({
-  asset,
-  idempotencyKey,
-  name,
-  assetClass,
-  assetType,
-  liquidity,
-  currency,
-  valuationSource,
-  note,
-  updateValue,
-  marketValueMinor,
-  costMinor,
-  staleAfterDays,
-  accountId,
-  goalId,
-  clearFields,
-}: {
-  asset: AssetValuation;
-  idempotencyKey: string;
-  name: string;
-  assetClass: string;
-  assetType: string;
-  liquidity: string;
-  currency: string;
-  valuationSource: string;
-  note: string;
-  updateValue: boolean;
-  marketValueMinor: number | null;
-  costMinor: number | null | undefined;
-  staleAfterDays: number | null | undefined;
-  accountId: string;
-  goalId: string;
-  clearFields: string[];
-}): AssetUpdateRequest {
-  return {
-    asset_id: asset.asset_id,
-    idempotency_key: idempotencyKey,
-    name: name.trim(),
-    asset_class: assetClass,
-    asset_type: assetType,
-    liquidity: liquidity.trim(),
-    currency,
-    ...(updateValue && marketValueMinor != null ? { market_value_minor: marketValueMinor } : {}),
-    valuation_source: valuationSource,
-    note: note.trim(),
-    ...(costMinor != null ? { cost_minor: costMinor } : {}),
-    ...(staleAfterDays != null
-      ? { stale_after_days: staleAfterDays }
-      : asset.stale_after_days != null
-        ? { clear_stale_days: true }
-        : {}),
-    ...(accountId ? { account_id: accountId } : {}),
-    ...(goalId ? { goal_id: goalId } : asset.goal_id ? { clear_goal_id: true } : {}),
-    ...(clearFields.length > 0 ? { clear_fields: clearFields } : {}),
-  };
-}
-
-/** 补成本快捷摘要市值展示：未估值显示「待估值」，全局隐私遮罩开启时绝不泄露明文市值。 */
-export function formatQuickCostSummaryValue(
-  asset: Pick<AssetValuation, "valuation_status" | "currency" | "original_value_minor" | "market_value_minor">,
-  masked: boolean,
-  override?: { currency: string; marketValueMinor: number | null } | null,
-): string {
-  if (override) {
-    if (override.marketValueMinor == null) return `待填写${currencyShortName(override.currency)}估值`;
-    if (masked) return PRIVACY_MASK_TEXT;
-    return formatCurrencyAmount(override.marketValueMinor, override.currency);
-  }
-  if (asset.valuation_status === "unavailable") return "待估值";
-  if (masked) return PRIVACY_MASK_TEXT;
-  const { currency, marketValueMinor } = assetInputAmounts(asset as AssetValuation);
-  return marketValueMinor == null ? "待估值" : formatCurrencyAmount(marketValueMinor, currency);
-}
-
 export function AssetFormDialog({
   mode,
   open,
   asset,
-  initialFocus = "name",
-  initialAdvancedOpen,
   dataset,
   asOfDate,
   onClose,
@@ -363,15 +93,11 @@ export function AssetFormDialog({
 }: AssetFormDialogProps) {
   const idPrefix = useId();
   const nameInputRef = useRef<HTMLInputElement | null>(null);
-  const costInputRef = useRef<HTMLInputElement | null>(null);
   const wasOpenRef = useRef(false);
   const busyRef = useRef(false);
   const idempotencyKeyRef = useRef("");
 
   const isEdit = mode === "edit";
-  const focusCost = isEdit && initialFocus === "cost" && !!asset;
-  const needsCost = focusCost && asset.cost_minor == null && asset.original_cost_minor == null;
-  const { masked } = usePrivacy();
   const previewMode = isPreview();
   const writeNotice = getBalanceWriteNotice(dataset, previewMode);
   const writeBlocked = Boolean(writeNotice?.readOnly);
@@ -390,34 +116,22 @@ export function AssetFormDialog({
   );
   const goalsList = goalsQuery.data ?? [];
 
-  const initialAmounts = isEdit && asset ? assetInputAmounts(asset) : null;
   const [preset, setPreset] = useState<(typeof ASSET_QUICK_PRESETS)[number] | null>(null);
-  const [advancedOverride, setAdvancedOverride] = useState<boolean | null>(() => initialAdvancedOpen ?? null);
-  const [revealMaskedValuation, setRevealMaskedValuation] = useState(false);
-  const [name, setName] = useState(() => (isEdit && asset ? asset.name : ""));
-  const [assetClass, setAssetClass] = useState(() => (isEdit && asset ? asset.asset_class || "cash" : "cash"));
-  const [assetType, setAssetType] = useState(() =>
-    isEdit && asset ? asset.asset_type || defaultAssetTypeForClass(asset.asset_class || "cash") : "cash",
-  );
-  const [liquidity, setLiquidity] = useState(() =>
-    isEdit && asset ? asset.liquidity || defaultLiquidityForClass(asset.asset_class || "cash") : "T+0",
-  );
-  const [liquidityTouched, setLiquidityTouched] = useState(() => Boolean(isEdit && asset));
-  const [assetTypeTouched, setAssetTypeTouched] = useState(() => Boolean(isEdit && asset));
-  const [currency, setCurrency] = useState(() => initialAmounts?.currency ?? "CNY");
-  const [marketValueStr, setMarketValueStr] = useState(() =>
-    initialAmounts ? formatMinorForBalanceInput(initialAmounts.marketValueMinor, initialAmounts.currency) : "",
-  );
-  const [costStr, setCostStr] = useState(() =>
-    initialAmounts ? formatMinorForBalanceInput(initialAmounts.costMinor, initialAmounts.currency) : "",
-  );
-  const [valuationSource, setValuationSource] = useState(() => (isEdit && asset ? asset.valuation_source || "statement" : "statement"));
-  const [staleAfterDaysStr, setStaleAfterDaysStr] = useState(() =>
-    isEdit && asset ? (asset.stale_after_days != null ? String(asset.stale_after_days) : "") : "7",
-  );
-  const [accountId, setAccountId] = useState(() => (isEdit && asset ? asset.account_id ?? "" : ""));
-  const [goalId, setGoalId] = useState(() => (isEdit && asset ? asset.goal_id ?? "" : ""));
-  const [note, setNote] = useState(() => (isEdit && asset ? asset.note ?? "" : ""));
+  const [advancedOverride, setAdvancedOverride] = useState<boolean | null>(null);
+  const [name, setName] = useState("");
+  const [assetClass, setAssetClass] = useState("cash");
+  const [assetType, setAssetType] = useState("cash");
+  const [liquidity, setLiquidity] = useState("T+0");
+  const [liquidityTouched, setLiquidityTouched] = useState(false);
+  const [assetTypeTouched, setAssetTypeTouched] = useState(false);
+  const [currency, setCurrency] = useState("CNY");
+  const [marketValueStr, setMarketValueStr] = useState("");
+  const [costStr, setCostStr] = useState("");
+  const [valuationSource, setValuationSource] = useState("statement");
+  const [staleAfterDaysStr, setStaleAfterDaysStr] = useState("7");
+  const [accountId, setAccountId] = useState("");
+  const [goalId, setGoalId] = useState("");
+  const [note, setNote] = useState("");
   const [appearance, setAppearance] = useState<AppearanceDraft>({ ...DEFAULT_APPEARANCE_DRAFT });
   const [appearanceTouched, setAppearanceTouched] = useState(false);
 
@@ -427,43 +141,13 @@ export function AssetFormDialog({
   const [busy, setBusy] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
 
-  const advancedOpen = advancedOverride ?? (
-    needsCost
-      ? false
-      : Boolean(isEdit && asset && (
-          focusCost || asset.cost_minor != null || asset.original_cost_minor != null || asset.account_id || asset.goal_id || asset.note ||
-          appearance.icon_mode !== "auto" || appearance.icon_value || appearance.card_style !== "auto"
-        ))
-  );
+  const advancedOpen = advancedOverride ?? Boolean(isEdit && asset && (
+    asset.cost_minor != null || asset.original_cost_minor != null || asset.account_id || asset.goal_id || asset.note ||
+    appearance.icon_mode !== "auto" || appearance.icon_value || appearance.card_style !== "auto"
+  ));
   const activePreset = preset && preset.asset_class === assetClass && preset.asset_type === assetType &&
     preset.liquidity === liquidity && preset.stale_after_days === staleAfterDaysStr ? preset : null;
-  const costSummaryOriginal = isEdit && asset ? assetInputAmounts(asset) : null;
-  const currencyChangedFromOriginal = Boolean(costSummaryOriginal && currency.toUpperCase() !== costSummaryOriginal.currency);
-  const valuationInputMasked = Boolean(
-    isEdit &&
-      asset &&
-      masked &&
-      !revealMaskedValuation &&
-      !costSummaryOriginal?.unavailable &&
-      !currencyChangedFromOriginal,
-  );
-  const magnitudeHint = valuationInputMasked ? null : formatChineseMagnitudeHint(marketValueStr, currency);
-  const costMagnitudeHint = formatChineseMagnitudeHint(costStr, currency);
-  const valuationState = isEdit && asset
-    ? evaluateAssetValuationState({
-        focusCost,
-        asset,
-        currency,
-        marketValueStr,
-        masked,
-        valuationMaskedHidden: valuationInputMasked,
-      })
-    : null;
-  const valuationPaused = Boolean(valuationState && !valuationState.canSubmit);
-
-  useEffect(() => {
-    setRevealMaskedValuation(false);
-  }, [masked, open, asset?.asset_id]);
+  const magnitudeHint = formatChineseMagnitudeHint(marketValueStr, currency);
 
   const resetIdempotency = () => {
     idempotencyKeyRef.current = generateDomainIdempotencyKey("account", isEdit ? "asset_edit" : "asset_create");
@@ -478,12 +162,19 @@ export function AssetFormDialog({
       setBusy(false);
       busyRef.current = false;
       setConfirmArchive(false);
-      setAdvancedOverride(initialAdvancedOpen ?? null);
-      setRevealMaskedValuation(false);
+      setAdvancedOverride(null);
       setPreset(null);
 
       if (mode === "edit" && asset) {
-        const { currency: cur, marketValueMinor, costMinor } = assetInputAmounts(asset);
+        const cur = (asset.currency || "CNY").toUpperCase();
+        const rawMarketMinor =
+          cur !== "CNY" && asset.original_value_minor != null
+            ? asset.original_value_minor
+            : asset.market_value_minor;
+        const rawCostMinor =
+          cur !== "CNY" && asset.original_cost_minor != null
+            ? asset.original_cost_minor
+            : asset.cost_minor;
         setName(asset.name);
         setAssetClass(asset.asset_class || "cash");
         setAssetType(asset.asset_type || defaultAssetTypeForClass(asset.asset_class || "cash"));
@@ -491,8 +182,8 @@ export function AssetFormDialog({
         setLiquidityTouched(true);
         setAssetTypeTouched(true);
         setCurrency(cur);
-        setMarketValueStr(formatMinorForBalanceInput(marketValueMinor, cur));
-        setCostStr(formatMinorForBalanceInput(costMinor, cur));
+        setMarketValueStr(formatMinorForBalanceInput(rawMarketMinor, cur));
+        setCostStr(rawCostMinor != null ? formatMinorForBalanceInput(rawCostMinor, cur) : "");
         setValuationSource(asset.valuation_source || "statement");
         setStaleAfterDaysStr(asset.stale_after_days != null ? String(asset.stale_after_days) : "");
         setAccountId(asset.account_id ?? "");
@@ -519,6 +210,7 @@ export function AssetFormDialog({
         setAppearance({ ...DEFAULT_APPEARANCE_DRAFT });
         setAppearanceTouched(false);
       }
+      setTimeout(() => nameInputRef.current?.focus(), 40);
     }
     wasOpenRef.current = open;
   }, [open, mode, asset]);
@@ -546,8 +238,7 @@ export function AssetFormDialog({
 
   const validate = (): {
     ok: boolean;
-    marketValueMinor?: number | null;
-    updateValue?: boolean;
+    marketValueMinor?: number;
     costMinor?: number | null;
     staleAfterDays?: number | null;
   } => {
@@ -560,32 +251,19 @@ export function AssetFormDialog({
       errs.liquidity = "请填写或选择流动性说明（如 T+0、T+1）";
     }
 
-    let resolvedMarketValueMinor: number | null = null;
-    let resolvedUpdateValue = true;
-    if (isEdit && asset && valuationState) {
-      resolvedUpdateValue = valuationState.willUpdateValuation;
-      if (!valuationState.canSubmit) {
-        errs.marketValue = valuationState.inlineError ?? "请输入当前估值";
-      } else {
-        resolvedMarketValueMinor = valuationState.marketValueMinor;
-      }
-    } else {
-      const mvRes = parseDisplayAmountToMinor(marketValueStr, currency, {
-        allowZero: true,
-        optional: false,
-        fieldLabel: "当前估值",
-      });
-      if (!mvRes.ok || mvRes.minor == null) {
-        errs.marketValue = mvRes.ok ? "请输入当前估值" : mvRes.error;
-      } else {
-        resolvedMarketValueMinor = mvRes.minor;
-      }
+    const mvRes = parseDisplayAmountToMinor(marketValueStr, currency, {
+      allowZero: true,
+      optional: false,
+      fieldLabel: "当前估值",
+    });
+    if (!mvRes.ok) {
+      errs.marketValue = mvRes.error;
     }
 
     const costRes = parseDisplayAmountToMinor(costStr, currency, {
       allowZero: true,
-      optional: !needsCost,
-      fieldLabel: "投入成本",
+      optional: true,
+      fieldLabel: "成本基准",
     });
     if (!costRes.ok) {
       errs.cost = costRes.error;
@@ -605,19 +283,14 @@ export function AssetFormDialog({
     }
 
     setFieldErrors(errs);
-    if (needsCost) {
-      if (errs.name || errs.marketValue || errs.liquidity || errs.staleAfterDays) setAdvancedOverride(true);
-    } else if (errs.cost || errs.staleAfterDays) {
-      setAdvancedOverride(true);
-    }
-    if (Object.keys(errs).length > 0 || !costRes.ok) {
+    if (errs.cost || errs.staleAfterDays) setAdvancedOverride(true);
+    if (Object.keys(errs).length > 0 || !mvRes.ok || mvRes.minor == null || !costRes.ok) {
       setLiveStatus("表单有未通过校验的字段，请修正后重试");
       return { ok: false };
     }
     return {
       ok: true,
-      marketValueMinor: resolvedMarketValueMinor,
-      updateValue: resolvedUpdateValue,
+      marketValueMinor: mvRes.minor,
       costMinor: costRes.minor,
       staleAfterDays: staleDays,
     };
@@ -628,7 +301,7 @@ export function AssetFormDialog({
     if (busyRef.current || writeBlocked) return;
     setApiError(null);
     const v = validate();
-    if (!v.ok) return;
+    if (!v.ok || v.marketValueMinor == null) return;
 
     busyRef.current = true;
     setBusy(true);
@@ -639,25 +312,27 @@ export function AssetFormDialog({
         if (costStr.trim() === "" && (asset.cost_minor != null || asset.original_cost_minor != null)) {
           clearFields.push("cost_minor");
         }
-        const updateValue = Boolean(v.updateValue);
-        const req = buildAssetUpdateRequest({
-          asset,
-          idempotencyKey: idempotencyKeyRef.current,
-          name,
-          assetClass,
-          assetType,
-          liquidity,
+        const req: AssetUpdateRequest = {
+          asset_id: asset.asset_id,
+          idempotency_key: idempotencyKeyRef.current,
+          name: name.trim(),
+          asset_class: assetClass,
+          asset_type: assetType,
+          liquidity: liquidity.trim(),
           currency,
-          valuationSource,
-          note,
-          updateValue,
-          marketValueMinor: v.marketValueMinor ?? null,
-          costMinor: v.costMinor,
-          staleAfterDays: v.staleAfterDays,
-          accountId,
-          goalId,
-          clearFields,
-        });
+          market_value_minor: v.marketValueMinor,
+          valuation_source: valuationSource,
+          note: note.trim(),
+          ...(v.costMinor != null ? { cost_minor: v.costMinor } : {}),
+          ...(v.staleAfterDays != null
+            ? { stale_after_days: v.staleAfterDays }
+            : asset.stale_after_days != null
+              ? { clear_stale_days: true }
+              : {}),
+          ...(accountId ? { account_id: accountId } : {}),
+          ...(goalId ? { goal_id: goalId } : asset.goal_id ? { clear_goal_id: true } : {}),
+          ...(clearFields.length > 0 ? { clear_fields: clearFields } : {}),
+        };
         const res = await BalanceSheet.updateAsset(req);
         if (appearanceTouched) {
           await upsertAppearance({
@@ -668,14 +343,11 @@ export function AssetFormDialog({
             card_style: appearance.card_style,
           });
         }
-        const msg = needsCost
-          ? (updateValue ? `已保存「${res.asset.name}」的投入成本与当前估值` : `已录入「${res.asset.name}」的投入成本`)
-          : `已更新资产「${res.asset.name}」`;
+        const msg = `已更新资产「${res.asset.name}」`;
         setLiveStatus(msg);
         onSuccess(msg);
         onClose();
       } else {
-        if (v.marketValueMinor == null) return;
         const req: AssetCreateRequest = {
           idempotency_key: idempotencyKeyRef.current,
           name: name.trim(),
@@ -753,273 +425,12 @@ export function AssetFormDialog({
   const goalFieldId = `${idPrefix}-asset-goal`;
   const noteId = `${idPrefix}-asset-note`;
 
-  const baseAssetFields = (
-    <>
-      {/* 资产名称 */}
-      <div className="flex flex-col gap-1">
-        <label htmlFor={nameId} className="text-xs font-medium text-foreground">
-          资产名称 <span className="text-negative">*</span>
-        </label>
-        <Input
-          ref={nameInputRef}
-          id={nameId}
-          type="text"
-          value={name}
-          disabled={busy || writeBlocked}
-          placeholder={activePreset?.placeholder ?? "如 招行活期、沪深300 ETF、美元现金账户"}
-          aria-invalid={Boolean(fieldErrors.name)}
-          aria-describedby={fieldErrors.name ? `${nameId}-err` : undefined}
-          data-testid="asset-form-name"
-          className="h-11 text-base sm:h-9 sm:text-xs"
-          onChange={(e) => {
-            setName(e.target.value);
-            resetIdempotency();
-          }}
-        />
-        {fieldErrors.name && (
-          <p id={`${nameId}-err`} className="text-xs text-negative">
-            {fieldErrors.name}
-          </p>
-        )}
-      </div>
-
-      {/* 类别 + 资产形态 */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div className="flex flex-col gap-1">
-          <label htmlFor={classId} className="text-xs font-medium text-foreground">
-            资产类别
-          </label>
-          <Select
-            value={assetClass}
-            onValueChange={handleClassChange}
-            disabled={busy || writeBlocked}
-          >
-            <SelectTrigger
-              id={classId}
-              data-testid="asset-form-class"
-              className="h-11 w-full text-base sm:h-9 sm:text-xs"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {ASSET_CLASS_OPTIONS.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value} className="text-xs">
-                  {opt.label}
-                  {opt.note ? ` · ${opt.note}` : ""}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="flex flex-col gap-1">
-          <label htmlFor={typeId} className="text-xs font-medium text-foreground">
-            资产类型
-          </label>
-          <Select
-            value={assetType}
-            onValueChange={(val) => {
-              setAssetType(val);
-              setAssetTypeTouched(true);
-              resetIdempotency();
-            }}
-            disabled={busy || writeBlocked}
-          >
-            <SelectTrigger
-              id={typeId}
-              data-testid="asset-form-type"
-              className="h-11 w-full text-base sm:h-9 sm:text-xs"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {ASSET_TYPE_OPTIONS.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value} className="text-xs">
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-
-      {/* 币种 + 当前估值 */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div className="flex flex-col gap-1">
-          <label htmlFor={currencyId} className="text-xs font-medium text-foreground">
-            原币种
-          </label>
-          <Select
-            value={currency}
-            onValueChange={(val) => {
-              const nextCurrency = val.toUpperCase();
-              setCurrency(nextCurrency);
-              if (costSummaryOriginal) {
-                if (nextCurrency !== costSummaryOriginal.currency && valuationInputMasked) {
-                  setMarketValueStr("");
-                  setRevealMaskedValuation(true);
-                } else if (nextCurrency === costSummaryOriginal.currency && costSummaryOriginal.unavailable && marketValueStr.trim() === "") {
-                  setFieldErrors((prev) => ({ ...prev, marketValue: undefined }));
-                }
-              }
-              resetIdempotency();
-            }}
-            disabled={busy || writeBlocked}
-          >
-            <SelectTrigger
-              id={currencyId}
-              data-testid="asset-form-currency"
-              className="h-11 w-full text-base sm:h-9 sm:text-xs"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {SUPPORTED_FX_CURRENCIES.map((c) => (
-                <SelectItem key={c.code} value={c.code} className="text-xs">
-                  {c.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="flex flex-col gap-1">
-          <label htmlFor={valuationInputMasked ? undefined : valueId} className="text-xs font-medium text-foreground">
-            当前估值（{currency}）{(!costSummaryOriginal?.unavailable || currencyChangedFromOriginal) && <span className="text-negative"> *</span>}
-          </label>
-          {valuationInputMasked ? (
-            <div
-              data-testid="asset-form-market-value-masked"
-              className="flex min-h-11 items-center justify-between gap-2 rounded-md border border-input bg-muted/35 px-2.5 sm:min-h-9"
-            >
-              <span className="num text-xs font-medium text-muted-foreground" aria-label="当前估值已隐藏">
-                {PRIVACY_MASK_TEXT}
-              </span>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                disabled={busy || writeBlocked}
-                data-testid="asset-form-reveal-valuation-btn"
-                onClick={() => setRevealMaskedValuation(true)}
-              >
-                显示并编辑估值
-              </Button>
-            </div>
-          ) : (
-            <>
-              <Input
-                id={valueId}
-                type="text"
-                inputMode="decimal"
-                value={marketValueStr}
-                disabled={busy || writeBlocked}
-                placeholder={
-                  costSummaryOriginal?.unavailable && !currencyChangedFromOriginal
-                    ? "暂未估值（留空保持未估值）"
-                    : currency === "JPY" || currency === "KRW"
-                      ? "如 50000"
-                      : "如 12500.50"
-                }
-                aria-invalid={Boolean(fieldErrors.marketValue || valuationState?.inlineError)}
-                aria-describedby={
-                  fieldErrors.marketValue || valuationState?.inlineError
-                    ? `${valueId}-err`
-                    : magnitudeHint
-                      ? `${valueId}-hint`
-                      : undefined
-                }
-                data-testid="asset-form-market-value"
-                className="num h-11 text-left text-base sm:h-9 sm:text-xs"
-                onChange={(e) => {
-                  setMarketValueStr(e.target.value);
-                  resetIdempotency();
-                }}
-              />
-              {magnitudeHint && (
-                <p id={`${valueId}-hint`} data-testid="asset-amount-magnitude-hint" className="num text-xs text-muted-foreground">
-                  {magnitudeHint}
-                </p>
-              )}
-              {(fieldErrors.marketValue || valuationState?.inlineError) && (
-                <p id={`${valueId}-err`} data-testid="asset-form-market-value-error" className="text-xs text-negative">
-                  {fieldErrors.marketValue ?? valuationState?.inlineError}
-                </p>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <label htmlFor={liquidityId} className="text-xs font-medium text-foreground">
-          流动性说明 <span className="text-negative">*</span>
-        </label>
-        <Input
-          id={liquidityId}
-          type="text"
-          value={liquidity}
-          disabled={busy || writeBlocked}
-          placeholder="如 T+0、T+1、定期/锁定"
-          aria-invalid={Boolean(fieldErrors.liquidity)}
-          aria-describedby={fieldErrors.liquidity ? `${liquidityId}-err` : undefined}
-          data-testid="asset-form-liquidity"
-          className="h-11 text-base sm:h-9 sm:text-xs"
-          onChange={(e) => {
-            setLiquidity(e.target.value);
-            setLiquidityTouched(true);
-            resetIdempotency();
-          }}
-        />
-        {fieldErrors.liquidity && (
-          <p id={`${liquidityId}-err`} className="text-xs text-negative">
-            {fieldErrors.liquidity}
-          </p>
-        )}
-      </div>
-
-      {/* 流动性快捷预设 */}
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="流动性快捷选择">
-        {LIQUIDITY_PRESETS.map((preset) => (
-          <button
-            key={preset}
-            type="button"
-            disabled={busy || writeBlocked}
-            onClick={() => {
-              setLiquidity(preset);
-              setLiquidityTouched(true);
-              resetIdempotency();
-            }}
-            className={cn(
-              "min-h-11 rounded-md border px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-7",
-              liquidity === preset
-                ? "border-primary bg-primary/10 font-medium text-primary"
-                : "border-border bg-background text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {preset}
-          </button>
-        ))}
-      </div>
-    </>
-  );
-
   return (
     <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
       <DialogContent
         size="md"
         preventOutsideClose={busy}
         data-testid="asset-form-dialog"
-        onOpenAutoFocus={(event) => {
-          const field = focusCost ? costInputRef.current : nameInputRef.current;
-          if (!field || field.disabled) return;
-          event.preventDefault();
-          field.focus();
-          // 手机的表单比可视区长，给软键盘留出下半屏。桌面保留可见的资产与估值信息。
-          if (focusCost && window.matchMedia("(width < 40rem)").matches) {
-            field.scrollIntoView({ block: "center" });
-          }
-        }}
         className="max-sm:max-h-[92svh]"
       >
         <DialogHeader>
@@ -1029,10 +440,10 @@ export function AssetFormDialog({
             ) : (
               <Landmark className="size-4 text-muted-foreground" aria-hidden="true" />
             )}
-            {needsCost ? `录入成本 · ${asset.name}` : isEdit ? `编辑资产 · ${asset?.name ?? ""}` : "新建资产"}
+            {isEdit ? `编辑资产 · ${asset?.name ?? ""}` : "新建资产"}
           </DialogTitle>
           <DialogDescription className="text-xs">
-            {needsCost ? "按持仓原币填写投入成本，保存后更新投资汇总。" : isEdit
+            {isEdit
               ? "修改资产分类、币种、最新估值与新鲜度阈值；所有变更均记入审计轨迹。"
               : "录入一项资产及其初始估值，多币种资产将按最新汇率快照自动折算为人民币净值。"}
           </DialogDescription>
@@ -1064,70 +475,8 @@ export function AssetFormDialog({
               </div>
             )}
 
-            {isEdit && !needsCost && !writeNotice?.readOnly && <AuditEditNotice entityLabel="资产" />}
+            {isEdit && !writeNotice?.readOnly && <AuditEditNotice entityLabel="资产" />}
             <DomainApiErrorAlert error={apiError} />
-
-            {needsCost && asset && valuationState && (
-              <>
-                <div
-                  data-testid="asset-cost-summary"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-hairline bg-muted/35 px-3 py-2.5 text-xs"
-                >
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="truncate font-medium text-foreground">{asset.name}</span>
-                    <span
-                      className={cn(valuationPaused ? "text-negative" : "text-muted-foreground")}
-                      data-testid="asset-cost-valuation-hint"
-                    >
-                      原币 {currency} · {valuationState.hint}
-                    </span>
-                  </div>
-                  <div className="num text-right">
-                    <span className="block text-2xs text-muted-foreground">当前市值</span>
-                    <span
-                      className={cn("font-semibold", valuationPaused ? "text-negative" : "text-foreground")}
-                      data-testid="asset-cost-summary-value"
-                    >
-                      {valuationState.summaryValue}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-1">
-                  <label htmlFor={costId} className="text-xs font-medium text-foreground">
-                    投入成本（{currency}）<span className="text-negative" aria-hidden="true"> *</span>
-                  </label>
-                  <Input
-                    ref={costInputRef}
-                    id={costId}
-                    aria-required={true}
-                    type="text"
-                    inputMode="decimal"
-                    value={costStr}
-                    disabled={busy || writeBlocked}
-                    placeholder="请输入投入成本"
-                    aria-invalid={Boolean(fieldErrors.cost)}
-                    aria-describedby={fieldErrors.cost ? `${costId}-err` : costMagnitudeHint ? `${costId}-hint` : undefined}
-                    data-testid="asset-form-cost"
-                    className="num h-11 text-left text-base sm:h-9 sm:text-xs"
-                    onChange={(e) => {
-                      setCostStr(e.target.value);
-                      resetIdempotency();
-                    }}
-                  />
-                  {costMagnitudeHint && (
-                    <p id={`${costId}-hint`} className="num text-xs text-muted-foreground">
-                      {costMagnitudeHint}
-                    </p>
-                  )}
-                  {fieldErrors.cost && (
-                    <p id={`${costId}-err`} className="text-xs text-negative">
-                      {fieldErrors.cost}
-                    </p>
-                  )}
-                </div>
-              </>
-            )}
 
             {!isEdit && (
               <div role="group" aria-label="常用资产预设" className="flex flex-wrap gap-1.5">
@@ -1158,7 +507,208 @@ export function AssetFormDialog({
               </div>
             )}
 
-            {!needsCost && baseAssetFields}
+            {/* 资产名称 */}
+            <div className="flex flex-col gap-1">
+              <label htmlFor={nameId} className="text-xs font-medium text-foreground">
+                资产名称 <span className="text-negative">*</span>
+              </label>
+              <Input
+                ref={nameInputRef}
+                id={nameId}
+                type="text"
+                value={name}
+                disabled={busy || writeBlocked}
+                placeholder={activePreset?.placeholder ?? "如 招行活期、沪深300 ETF、美元现金账户"}
+                aria-invalid={Boolean(fieldErrors.name)}
+                aria-describedby={fieldErrors.name ? `${nameId}-err` : undefined}
+                data-testid="asset-form-name"
+                className="h-11 text-base sm:h-9 sm:text-xs"
+                onChange={(e) => {
+                  setName(e.target.value);
+                  resetIdempotency();
+                }}
+              />
+              {fieldErrors.name && (
+                <p id={`${nameId}-err`} className="text-xs text-negative">
+                  {fieldErrors.name}
+                </p>
+              )}
+            </div>
+
+            {/* 类别 + 资产形态 */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <label htmlFor={classId} className="text-xs font-medium text-foreground">
+                  资产类别
+                </label>
+                <Select
+                  value={assetClass}
+                  onValueChange={handleClassChange}
+                  disabled={busy || writeBlocked}
+                >
+                  <SelectTrigger
+                    id={classId}
+                    data-testid="asset-form-class"
+                    className="h-11 w-full text-base sm:h-9 sm:text-xs"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ASSET_CLASS_OPTIONS.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                        {opt.label}
+                        {opt.note ? ` · ${opt.note}` : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label htmlFor={typeId} className="text-xs font-medium text-foreground">
+                  资产类型
+                </label>
+                <Select
+                  value={assetType}
+                  onValueChange={(val) => {
+                    setAssetType(val);
+                    setAssetTypeTouched(true);
+                    resetIdempotency();
+                  }}
+                  disabled={busy || writeBlocked}
+                >
+                  <SelectTrigger
+                    id={typeId}
+                    data-testid="asset-form-type"
+                    className="h-11 w-full text-base sm:h-9 sm:text-xs"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ASSET_TYPE_OPTIONS.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {/* 币种 + 当前估值 */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <label htmlFor={currencyId} className="text-xs font-medium text-foreground">
+                  原币种
+                </label>
+                <Select
+                  value={currency}
+                  onValueChange={(val) => {
+                    setCurrency(val);
+                    resetIdempotency();
+                  }}
+                  disabled={busy || writeBlocked}
+                >
+                  <SelectTrigger
+                    id={currencyId}
+                    data-testid="asset-form-currency"
+                    className="h-11 w-full text-base sm:h-9 sm:text-xs"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SUPPORTED_FX_CURRENCIES.map((c) => (
+                      <SelectItem key={c.code} value={c.code} className="text-xs">
+                        {c.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label htmlFor={valueId} className="text-xs font-medium text-foreground">
+                  当前估值（{currency}） <span className="text-negative">*</span>
+                </label>
+                <Input
+                  id={valueId}
+                  type="text"
+                  inputMode="decimal"
+                  value={marketValueStr}
+                  disabled={busy || writeBlocked}
+                  placeholder={currency === "JPY" || currency === "KRW" ? "如 50000" : "如 12500.50"}
+                  aria-invalid={Boolean(fieldErrors.marketValue)}
+                  aria-describedby={fieldErrors.marketValue ? `${valueId}-err` : magnitudeHint ? `${valueId}-hint` : undefined}
+                  data-testid="asset-form-market-value"
+                  className="num h-11 text-left text-base sm:h-9 sm:text-xs"
+                  onChange={(e) => {
+                    setMarketValueStr(e.target.value);
+                    resetIdempotency();
+                  }}
+                />
+                {magnitudeHint && (
+                  <p id={`${valueId}-hint`} data-testid="asset-amount-magnitude-hint" className="num text-xs text-muted-foreground">
+                    {magnitudeHint}
+                  </p>
+                )}
+                {fieldErrors.marketValue && (
+                  <p id={`${valueId}-err`} className="text-xs text-negative">
+                    {fieldErrors.marketValue}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor={liquidityId} className="text-xs font-medium text-foreground">
+                流动性说明 <span className="text-negative">*</span>
+              </label>
+              <Input
+                id={liquidityId}
+                type="text"
+                value={liquidity}
+                disabled={busy || writeBlocked}
+                placeholder="如 T+0、T+1、定期/锁定"
+                aria-invalid={Boolean(fieldErrors.liquidity)}
+                aria-describedby={fieldErrors.liquidity ? `${liquidityId}-err` : undefined}
+                data-testid="asset-form-liquidity"
+                className="h-11 text-base sm:h-9 sm:text-xs"
+                onChange={(e) => {
+                  setLiquidity(e.target.value);
+                  setLiquidityTouched(true);
+                  resetIdempotency();
+                }}
+              />
+              {fieldErrors.liquidity && (
+                <p id={`${liquidityId}-err`} className="text-xs text-negative">
+                  {fieldErrors.liquidity}
+                </p>
+              )}
+            </div>
+
+            {/* 流动性快捷预设 */}
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="流动性快捷选择">
+              {LIQUIDITY_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  disabled={busy || writeBlocked}
+                  onClick={() => {
+                    setLiquidity(preset);
+                    setLiquidityTouched(true);
+                    resetIdempotency();
+                  }}
+                  className={cn(
+                    "min-h-11 rounded-md border px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-7",
+                    liquidity === preset
+                      ? "border-primary bg-primary/10 font-medium text-primary"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
 
             <Button
               type="button"
@@ -1171,44 +721,38 @@ export function AssetFormDialog({
               onClick={() => setAdvancedOverride(!advancedOpen)}
             >
               <ChevronDown aria-hidden="true" className={cn("size-4 shrink-0", advancedOpen && "rotate-180")} />
-              {needsCost
-                ? "编辑资产基础信息与更多选项"
-                : "更多选项（投入成本 / 估值提醒 / 关联账户 / 目标划拨 / 图标 / 备注）"}
+              更多选项（投入成本 / 估值提醒 / 关联账户 / 目标划拨 / 图标 / 备注）
             </Button>
             {advancedOpen && (
               <div id={`${idPrefix}-advanced`} className="flex min-w-0 flex-col gap-3">
-                {needsCost && baseAssetFields}
                 {/* 成本 + 过期阈值 */}
-                <div className={cn("grid grid-cols-1 gap-3", !needsCost && "sm:grid-cols-2")}>
-                  {!needsCost && (
-                    <div className="flex flex-col gap-1">
-                      <label htmlFor={costId} className="text-xs font-medium text-foreground">
-                        投入成本（可选 · {currency}）
-                      </label>
-                      <Input
-                        ref={costInputRef}
-                        id={costId}
-                        type="text"
-                        inputMode="decimal"
-                        value={costStr}
-                        disabled={busy || writeBlocked}
-                        placeholder="留空表示不记录成本"
-                        aria-invalid={Boolean(fieldErrors.cost)}
-                        aria-describedby={fieldErrors.cost ? `${costId}-err` : undefined}
-                        data-testid="asset-form-cost"
-                        className="num h-11 text-left text-base sm:h-9 sm:text-xs"
-                        onChange={(e) => {
-                          setCostStr(e.target.value);
-                          resetIdempotency();
-                        }}
-                      />
-                      {fieldErrors.cost && (
-                        <p id={`${costId}-err`} className="text-xs text-negative">
-                          {fieldErrors.cost}
-                        </p>
-                      )}
-                    </div>
-                  )}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={costId} className="text-xs font-medium text-foreground">
+                      投入成本（可选 · {currency}）
+                    </label>
+                    <Input
+                      id={costId}
+                      type="text"
+                      inputMode="decimal"
+                      value={costStr}
+                      disabled={busy || writeBlocked}
+                      placeholder="留空表示不记录成本"
+                      aria-invalid={Boolean(fieldErrors.cost)}
+                      aria-describedby={fieldErrors.cost ? `${costId}-err` : undefined}
+                      data-testid="asset-form-cost"
+                      className="num h-11 text-left text-base sm:h-9 sm:text-xs"
+                      onChange={(e) => {
+                        setCostStr(e.target.value);
+                        resetIdempotency();
+                      }}
+                    />
+                    {fieldErrors.cost && (
+                      <p id={`${costId}-err`} className="text-xs text-negative">
+                        {fieldErrors.cost}
+                      </p>
+                    )}
+                  </div>
 
                   <div className="flex flex-col gap-1">
                     <label htmlFor={staleId} className="text-xs font-medium text-foreground">
@@ -1361,8 +905,8 @@ export function AssetFormDialog({
               </div>
             )}
 
-            {/* 编辑模式软归档区（补成本模式不干扰） */}
-            {isEdit && !needsCost && asset && (
+            {/* 编辑模式软归档区 */}
+            {isEdit && asset && (
               <div className="rounded-lg border border-border bg-muted/20 p-3">
                 {!confirmArchive ? (
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1433,11 +977,11 @@ export function AssetFormDialog({
             <Button
               size="default"
               type="submit"
-              disabled={busy || writeBlocked || valuationPaused}
+              disabled={busy || writeBlocked}
               data-testid="asset-form-submit"
               className="min-h-11 sm:min-h-9"
             >
-              {busy ? "保存中…" : needsCost ? (valuationState?.submitLabel ?? "保存成本") : isEdit ? "保存修改" : "确认新建资产"}
+              {busy ? "保存中…" : isEdit ? "保存修改" : "确认新建资产"}
             </Button>
           </DialogFooter>
         </form>

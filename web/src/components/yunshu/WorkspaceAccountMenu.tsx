@@ -49,31 +49,6 @@ export function writeDefaultAccountId(accountId: string): void {
   }
 }
 
-export function formatWorkspaceTriggerSubline({
-  syncing,
-  conflictsCount,
-  paired,
-  hosting,
-  syncCompactLabel,
-  hostDeviceCount,
-  asOf,
-}: {
-  syncing: boolean;
-  conflictsCount: number;
-  paired: boolean;
-  hosting: boolean;
-  syncCompactLabel: string;
-  hostDeviceCount?: number;
-  asOf?: string | null;
-}): string {
-  if (syncing) return "同步中…";
-  if (conflictsCount > 0) return `${conflictsCount} 条同步冲突`;
-  if (paired) return syncCompactLabel;
-  if (hosting) return `宿主机 · ${hostDeviceCount ?? 0} 台设备`;
-  if (asOf) return `账本截至 ${mmdd(asOf)}`;
-  return "本地档案";
-}
-
 function profileIconFor(iconKey?: string) {
   if (iconKey === "home") return House;
   if (iconKey === "briefcase") return BriefcaseBusiness;
@@ -211,7 +186,6 @@ export function WorkspaceAccountMenu({
   const hosting = Boolean(hostStatus?.running);
   const conflictsCount = syncStatus?.open_conflicts_count ?? 0;
   const syncCompact = formatSyncCompactLabel(syncStatus, hostStatus, syncing);
-  const hasActiveStatus = syncing || conflictsCount > 0 || paired || hosting;
 
   const statusDotClass =
     syncCompact.tone === "warning"
@@ -220,17 +194,20 @@ export function WorkspaceAccountMenu({
         ? "bg-positive"
         : syncCompact.tone === "primary"
           ? "bg-primary"
-          : "";
+          : "bg-muted-foreground/55";
 
-  const statusSubline = formatWorkspaceTriggerSubline({
-    syncing,
-    conflictsCount,
-    paired,
-    hosting,
-    syncCompactLabel: syncCompact.label,
-    hostDeviceCount: hostStatus?.device_count,
-    asOf: info?.as_of,
-  });
+  const statusSubline =
+    syncing
+      ? "同步中…"
+      : conflictsCount > 0
+        ? `${conflictsCount} 条同步冲突`
+        : paired
+          ? syncCompact.label
+          : hosting
+            ? `宿主机 · ${hostStatus?.device_count ?? 0} 台设备`
+            : info
+              ? `仅本机 · ${mmdd(info.as_of)}`
+              : "仅本机保存";
 
   const SyncIcon =
     conflictsCount > 0
@@ -253,22 +230,16 @@ export function WorkspaceAccountMenu({
             data-testid={testId ?? "sidebar-runtime-status"}
             aria-label={`账本与同步：${activeProfileName} · ${statusSubline}`}
             title={`${activeProfileName} · ${statusSubline}`}
-            className={cn(
-              "ys-btn-tactile relative grid size-10 cursor-pointer place-items-center rounded-[10px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-              conflictsCount > 0 && "border border-warning/40 bg-warning/10 text-warning hover:bg-warning/15",
-            )}
+            className="ys-btn-tactile relative grid size-10 cursor-pointer place-items-center rounded-[12px] border border-border-hairline bg-card/85 text-foreground transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
-            <ActiveProfileIcon className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
-            {hasActiveStatus && statusDotClass && (
-              <span
-                aria-hidden="true"
-                data-testid="workspace-status-dot"
-                className={cn(
-                  "absolute right-1.5 bottom-1.5 size-2 rounded-full ring-2 ring-background",
-                  statusDotClass,
-                )}
-              />
-            )}
+            <ActiveProfileIcon className="size-[18px] text-primary" strokeWidth={1.75} aria-hidden="true" />
+            <span
+              aria-hidden="true"
+              className={cn(
+                "absolute right-1.5 bottom-1.5 size-2 rounded-full ring-2 ring-card",
+                statusDotClass,
+              )}
+            />
           </button>
         ) : (
           <button
@@ -277,43 +248,32 @@ export function WorkspaceAccountMenu({
             data-testid={testId ?? "sidebar-runtime-status"}
             aria-label={`账本与同步切换：${activeProfileName} · ${statusSubline}${activeSharingLabel ? ` · ${activeSharingLabel}` : ""}`}
             className={cn(
-              "ys-btn-tactile flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-              conflictsCount > 0 && "border border-warning/40 bg-warning/10 hover:bg-warning/15",
-              compact && "min-h-12 rounded-xl px-3",
+              "ys-btn-tactile flex min-h-[3.25rem] w-full cursor-pointer items-center gap-2.5 rounded-[12px] border border-border-hairline bg-card/85 px-2.5 py-2 text-left transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              compact && "min-h-[3.5rem] rounded-xl px-3",
             )}
           >
-            <ActiveProfileIcon
-              className={cn(
-                "size-4 shrink-0",
-                conflictsCount > 0 ? "text-warning" : "text-muted-foreground",
-              )}
-              strokeWidth={1.75}
+            <span
+              className="grid size-8 shrink-0 place-items-center rounded-xl bg-[var(--ledger-selected)] text-[var(--ledger-green)]"
               aria-hidden="true"
-            />
+            >
+              <ActiveProfileIcon className="size-4" strokeWidth={1.8} />
+            </span>
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate text-[13px] leading-tight font-medium text-foreground">
                   {activeProfileName}
                 </span>
                 {activeSharingLabel && (
-                  <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] leading-none font-medium text-primary">
+                  <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] leading-none font-medium text-primary">
                     共享
                   </span>
                 )}
               </span>
-              <span
-                className={cn(
-                  "flex min-w-0 items-center gap-1.5 text-2xs leading-tight",
-                  conflictsCount > 0 ? "font-medium text-warning" : "text-muted-foreground",
-                )}
-              >
-                {hasActiveStatus && statusDotClass && (
-                  <span
-                    aria-hidden="true"
-                    data-testid="workspace-status-dot"
-                    className={cn("size-1.5 shrink-0 rounded-full", statusDotClass)}
-                  />
-                )}
+              <span className="flex min-w-0 items-center gap-1.5 text-2xs leading-tight text-muted-foreground">
+                <span
+                  aria-hidden="true"
+                  className={cn("size-1.5 shrink-0 rounded-full", statusDotClass)}
+                />
                 <span className="num truncate">{statusSubline}</span>
               </span>
             </span>

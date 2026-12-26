@@ -1,13 +1,17 @@
-import { ChevronDown } from "@/lib/ink-icons";
+import { type KeyboardEvent } from "react";
+import { Check } from "@/lib/ink-icons";
 import { cn } from "@/lib/utils";
-import { AppearanceChoice, appearanceGrid, moveRadio } from "./AppearanceChoice";
 
 export type FontPresetId = "source-sans" | "lxgw-wenkai" | "source-serif" | "system";
 
 export interface FontPresetMeta {
   readonly id: FontPresetId;
   readonly title: string;
+  readonly subtitle: string;
+  readonly tag: string;
   readonly license: string;
+  readonly previewChinese: string;
+  readonly previewAmount: string;
   readonly fontFamily: string;
 }
 
@@ -15,28 +19,44 @@ export const FONT_PRESETS: readonly FontPresetMeta[] = [
   {
     id: "source-sans",
     title: "思源黑体 + Inter",
+    subtitle: "现代无衬线 · 报表数字清晰干练",
+    tag: "推荐",
     license: "SIL OFL 1.1",
+    previewChinese: "云枢账本 · 本月结余",
+    previewAmount: "¥12,480.50",
     fontFamily:
       '"Inter", "Yunshu Noto Sans SC", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif',
   },
   {
     id: "lxgw-wenkai",
     title: "霞鹜文楷 + Inter",
+    subtitle: "温润楷意 · 兼顾手账质感与等宽数字",
+    tag: "手账",
     license: "SIL OFL 1.1",
+    previewChinese: "云枢账本 · 本月结余",
+    previewAmount: "¥12,480.50",
     fontFamily:
       '"Inter", "Yunshu WenKai", "LXGW WenKai", "霞鹜文楷", "Kaiti SC", "STKaiti", "PingFang SC", "Microsoft YaHei", serif',
   },
   {
     id: "source-serif",
     title: "思源宋体 + Inter",
+    subtitle: "典雅衬线 · 适合年度复盘与长文阅读",
+    tag: "悦读",
     license: "SIL OFL 1.1",
+    previewChinese: "云枢账本 · 本月结余",
+    previewAmount: "¥12,480.50",
     fontFamily:
       '"Inter", "Yunshu Noto Serif SC", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif',
   },
   {
     id: "system",
     title: "系统原生",
+    subtitle: "零额外字库开销 · 遵循系统默认字体",
+    tag: "原生",
     license: "OS 原生",
+    previewChinese: "云枢账本 · 本月结余",
+    previewAmount: "¥12,480.50",
     fontFamily:
       '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif',
   },
@@ -59,7 +79,11 @@ export interface FontSettingsCardProps {
   "data-testid"?: string;
 }
 
-/** 同一份账本样张，便于直接比较字形和数字。 */
+/**
+ * 离线商用字体切换卡（Settings -> 外观与字体）：
+ * - 顶部淡蓝纸面字体标本预览（.settings-type-sample），直接展示中文与等宽金额 ¥12,480.50
+ * - 下方 2 列圆角单选卡，100% 离线内置 SIL OFL 1.1 字库
+ */
 export function FontSettingsCard({
   value,
   onChange,
@@ -69,53 +93,84 @@ export function FontSettingsCard({
 }: FontSettingsCardProps) {
   const activePreset = FONT_PRESETS.find((p) => p.id === value) ?? FONT_PRESETS[0]!;
 
+  const handleRadioKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    if (disabled) return;
+    let nextIdx: number | null = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+      nextIdx = (idx + 1) % FONT_PRESETS.length;
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      nextIdx = (idx - 1 + FONT_PRESETS.length) % FONT_PRESETS.length;
+    }
+    if (nextIdx != null) {
+      e.preventDefault();
+      onChange(FONT_PRESETS[nextIdx]!.id);
+    }
+  };
+
   return (
-    <section aria-label="字体与排版设置" data-testid={testId} className={cn("min-w-0", className)}>
-      <div className="settings-preference">
-        <div className="min-w-0">
-          <h3 className="text-sm font-medium text-foreground">账本字体</h3>
-          <details data-testid={`${testId}-info`} className="text-xs text-muted-foreground">
-            <summary className="inline-flex min-h-8 cursor-pointer list-none items-center gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-              字体信息
-              <ChevronDown className="size-3.5" aria-hidden="true" />
-            </summary>
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 pb-1">
-              <dt>当前字体</dt><dd>{activePreset.title}</dd>
-              <dt>{activePreset.id === "system" ? "来源" : "许可"}</dt>
-              <dd data-testid={`${testId}-license`}>{activePreset.license}</dd>
-            </dl>
-          </details>
+    <section
+      aria-label="字体与排版设置"
+      data-testid={testId}
+      className={cn("flex min-w-0 flex-col gap-4", className)}
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-sm font-medium text-foreground">账本字体</h3>
+        <span
+          data-testid={`${testId}-license-badge`}
+          className="text-xs text-muted-foreground"
+        >
+          内置字体 · {activePreset.license === "OS 原生" ? "SIL OFL 1.1" : activePreset.license}
+        </span>
+      </div>
+
+      {/* 淡蓝纸面大字标本预览 */}
+      <div
+        data-testid={`${testId}-live-preview`}
+        data-active-font={activePreset.id}
+        style={{ fontFamily: activePreset.fontFamily }}
+        className="settings-type-sample"
+      >
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="text-xs text-muted-foreground">字体预览</span>
+          <span className="text-lg font-medium tracking-tight text-foreground">
+            {activePreset.previewChinese}
+          </span>
         </div>
-        <div className="@container flex min-w-0 flex-col gap-3">
-          <p
-            data-testid={`${testId}-live-preview`}
-            data-active-font={activePreset.id}
-            style={{ fontFamily: activePreset.fontFamily }}
-            className="flex items-baseline gap-4 text-sm text-muted-foreground"
-          >
-            <span>示例 · 云枢账本</span>
-            <span className="tabular-nums">0123456789</span>
-          </p>
-          <div
-            role="radiogroup"
-            aria-label="选择界面字体"
-            aria-disabled={disabled || undefined}
-            className={cn(appearanceGrid, "@min-[340px]:grid-cols-2")}
-          >
-            {FONT_PRESETS.map((preset, idx) => (
-              <AppearanceChoice
-                key={preset.id}
-                testId={`font-preset-${preset.id}`}
-                label={preset.title}
-                fontFamily={preset.fontFamily}
-                selected={activePreset.id === preset.id}
-                disabled={disabled}
-                onSelect={() => onChange(preset.id)}
-                onKeyDown={(event) => moveRadio(event, FONT_PRESETS, idx, (next) => onChange(next.id))}
-              />
-            ))}
-          </div>
-        </div>
+        <span className="num text-2xl leading-none font-semibold tracking-tight text-foreground">
+          {activePreset.previewAmount}
+        </span>
+      </div>
+
+      {/* 2 列圆角字体单选卡 */}
+      <div
+        role="radiogroup"
+        aria-label="选择界面字体"
+        aria-disabled={disabled || undefined}
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+      >
+        {FONT_PRESETS.map((preset, idx) => {
+          const selected = preset.id === activePreset.id;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              disabled={disabled}
+              data-testid={`font-preset-${preset.id}`}
+              data-selected={selected ? "true" : "false"}
+              onClick={() => onChange(preset.id)}
+              onKeyDown={(e) => handleRadioKeyDown(e, idx)}
+              style={{ fontFamily: preset.fontFamily }}
+              className="settings-choice flex min-h-12 cursor-pointer items-center justify-between gap-3 border px-4 py-3 text-left text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <span className="truncate text-foreground">{preset.title}</span>
+              {selected && (
+                <Check className="size-4 shrink-0 text-foreground" strokeWidth={2} aria-hidden="true" />
+              )}
+            </button>
+          );
+        })}
       </div>
     </section>
   );

@@ -3,49 +3,46 @@ import { Maximize2 } from "lucide-react";
 import { AnimatedAmount } from "@/components/yunshu/motion";
 import { AmbientGlow, type AmbientGlowHandle } from "@/components/yunshu/objects/AmbientGlow";
 import { resolveBrandCardTheme, type BrandCardTheme } from "@/lib/brand-cards";
-import type { DeckTicket, MonthSplit } from "@/lib/derive/subscription-deck";
+import type { CoverageResult, DeckTicket, MonthSplit } from "@/lib/derive/subscription-deck";
 import type { Subscription } from "@/lib/derive/subscriptions";
 import { currencyExponent, formatCurrencyAmount } from "@/lib/fx";
 import { money, relDays } from "@/lib/format";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { cn } from "@/lib/utils";
+import { AccountCoverageStrip } from "./AccountCoverageStrip";
 import { DateRulerScrubber } from "./DateRulerScrubber";
 import { SubscriptionFullscreenDeck } from "./SubscriptionFullscreenDeck";
 import { SubscriptionTicketDeck, ticketAmount, type DeckTicketFace } from "./SubscriptionTicketDeck";
 import { clamp, createScrubChannel, dateLabel, type ScrubChannel } from "./scrub-channel";
 
-/** 与 forecastSummary 一致，手动续费和变额项目单列，原币金额不相加。 */
-export function summarizeRenewals(tickets: readonly DeckTicket[], masked: boolean) {
+/** 纯整数分聚合同一天的预计扣费总额；绝不跨币种相加。 */
+export function formatSameDaySummary(sameDay: readonly DeckTicket[], masked: boolean): string {
+  const count = sameDay.length;
+  if (count <= 1) return "";
+  if (masked) return `当日 ${count} 项 · 合计 ${PRIVACY_MASK_TEXT}`;
+
   const totals = new Map<string, number>();
   let variableCount = 0;
-  let manualCount = 0;
-  for (const item of tickets) {
-    if (item.kind === "manual") {
-      manualCount++;
-    } else if (item.kind === "variable" || item.amount_minor == null || !Number.isSafeInteger(item.amount_minor)) {
-      variableCount++;
-    } else {
-      totals.set(item.currency, (totals.get(item.currency) ?? 0) + item.amount_minor);
+  for (const item of sameDay) {
+    if (item.amount_minor == null || !Number.isSafeInteger(item.amount_minor)) {
+      variableCount += 1;
+      continue;
     }
+    totals.set(item.currency, (totals.get(item.currency) ?? 0) + item.amount_minor);
+  }
+  if (totals.size === 0) {
+    return `当日 ${count} 项 · 金额不定`;
   }
   const currencies = [...totals.keys()].sort((a, b) => (a === "CNY" ? -1 : b === "CNY" ? 1 : a.localeCompare(b)));
-  const amounts = currencies.map((cur) => formatCurrencyAmount(totals.get(cur)!, cur));
-  return {
-    amount: masked && amounts.length > 0 ? PRIVACY_MASK_TEXT : amounts.join(" + "),
-    currencyNote: currencies.length <= 1 || masked ? "" : currencies[0] === "CNY" ? "含外币不折算" : "多币种不折算",
-    variableCount,
-    manualCount,
-  };
-}
-
-export function formatSameDaySummary(sameDay: readonly DeckTicket[], masked: boolean): string {
-  if (sameDay.length <= 1) return "";
-  const { amount, currencyNote, variableCount, manualCount } = summarizeRenewals(sameDay, masked);
-  const parts = [`当日 ${sameDay.length} 项`];
-  if (amount) parts.push(`合计 ${amount}${currencyNote ? `（${currencyNote}）` : ""}`);
-  if (variableCount) parts.push(amount ? `另 ${variableCount} 项不定额` : "金额不定");
-  if (manualCount) parts.push(`${manualCount} 项手动续费`);
-  return parts.join(" · ");
+  const parts = currencies.map((cur) => formatCurrencyAmount(totals.get(cur)!, cur));
+  const amountText =
+    currencies.length === 1
+      ? `合计 ${parts[0]}`
+      : currencies[0] === "CNY"
+        ? `合计 ${parts.join(" + ")}（含外币不折算）`
+        : `合计 ${parts.join(" + ")}（多币种不折算）`;
+  const varSuffix = variableCount > 0 ? ` · 另 ${variableCount} 项不定额` : "";
+  return `当日 ${count} 项 · ${amountText}${varSuffix}`;
 }
 
 function sameDayChipAmount(ticket: Pick<DeckTicket, "amount_minor" | "currency">, masked: boolean): string {
@@ -185,6 +182,8 @@ export function SubscriptionTicketHero({
   tickets,
   excludedUnknownCycle,
   month,
+  coverage,
+  coverageStatus,
   subscriptionsById,
   accountNames,
   onOpen,
@@ -196,6 +195,8 @@ export function SubscriptionTicketHero({
   tickets: readonly DeckTicketFace[];
   excludedUnknownCycle: number;
   month: MonthSplit;
+  coverage: CoverageResult;
+  coverageStatus: "ready" | "loading" | "error";
   subscriptionsById?: ReadonlyMap<string, Subscription>;
   accountNames?: ReadonlyMap<string, string>;
   onOpen: (id: string) => void;
@@ -437,6 +438,7 @@ export function SubscriptionTicketHero({
         {month.pending_count > 0 && <p className="text-xs">{month.pending_count} 笔待确认，未计入已扣</p>}
         {variable > 0 && <p className="text-xs">{variable} 笔金额不定，未计入预计金额</p>}
         {excludedUnknownCycle > 0 && <p className="text-xs">另有 {excludedUnknownCycle} 项周期未知，未画入</p>}
+        <AccountCoverageStrip coverage={coverage} status={coverageStatus} />
       </div>
     </section>
   );

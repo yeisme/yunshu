@@ -341,58 +341,13 @@ html[data-motion="reduced"] .ys-vision-frame:hover {
   box-shadow: none;
 }
 
-/* 卡组只展示左右紧邻卡的边沿。首帧、拖动和快速滑动的克隆卡使用同一规则。 */
-.ys-deck[data-artifact="deck"] {
-  --deck-h: calc(var(--card-h, 334px) * var(--fan-scale, 1) + 1.5rem + var(--nav-space, 0px));
-  /* 移除透视后仍需把卡片和翻页键的层级限制在舞台内，滚动时不盖住吸顶栏。 */
-  isolation: isolate;
+/* —— 卡组画幅：横幅卡（卡包、钥匙卡、还款券、预算信封）旋转圆心更低，扇面更平 —— */
+.ys-deck[data-shape="landscape"] .ys-deck-card {
+  transform-origin: 50% 150%;
 }
-.ys-deck[data-shape="landscape"] {
-  --card-w: 300px;
-  --card-h: 190px;
+.ys-deck[data-shape="landscape"] .ys-deck-fan {
+  top: 1.25rem;
 }
-.ys-deck .ys-deck-card {
-  border-radius: var(--radius-lg);
-}
-.ys-deck .ys-deck-card[data-peek="true"] {
-  background: color-mix(in srgb, var(--ledger-sub) 14%, var(--ledger-quiet));
-  border: 1px solid var(--border-hairline);
-  filter: none;
-}
-.ys-deck-card[data-peek="true"] > * { visibility: hidden; }
-.ys-deck-card[data-deck-center]:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 3px;
-}
-
-/* 切卡行始终在主卡下方。单卡不占用导航高度，全屏查看器独立定位。 */
-.ys-deck[data-nav-placement="below"] {
-  --nav-space: 3.25rem;
-}
-.ys-deck[data-nav-placement="below"] .ys-deck-nav-btn {
-  display: inline-flex;
-  top: auto;
-  bottom: .25rem;
-  width: 2.75rem;
-  height: 2.75rem;
-  transform: none;
-  background: var(--ledger-quiet);
-  border: 0;
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  transition: background-color var(--dur-micro) var(--ease-standard);
-}
-.ys-deck[data-nav-placement="below"] .ys-deck-nav-btn:hover:not(:disabled) {
-  transform: none;
-  background: var(--ledger-selected);
-}
-.ys-deck[data-nav-placement="below"] .ys-deck-nav-btn:active:not(:disabled) {
-  transform: none;
-  background: var(--row-press);
-}
-.ys-deck[data-nav-placement="below"] .ys-deck-nav-prev { right: calc(50% + .25rem); }
-.ys-deck[data-nav-placement="below"] .ys-deck-nav-next { left: calc(50% + .25rem); }
 
 /* —— 主卡空闲光泽：只在主卡内部扫过（外层裁切，内层带位移），不越出卡面 —— */
 .ys-deck-sheen {
@@ -769,7 +724,6 @@ button.ys-day-cell:focus-visible {
   border-radius: 9999px;
   background-color: var(--seal-ink, var(--state-negative));
 }
-
 html[data-motion="reduced"] :is(.ys-flip-rotor, .ys-flip-face) { transform: none; transition: none; }
 html[data-motion="reduced"] .ys-flip-face[inert] { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {

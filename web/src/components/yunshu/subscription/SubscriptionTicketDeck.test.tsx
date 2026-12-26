@@ -119,6 +119,8 @@ test("hero replaces heavy opaque ambient sky with restrained radial ambient glow
             },
           ],
         }}
+        coverage={{ rows: [], unlinkedByCurrency: {}, unlinkedCount: 0 }}
+        coverageStatus="ready"
         onOpen={() => {}}
       />
     </ThemeProvider>,
@@ -158,6 +160,8 @@ test("hero replaces heavy opaque ambient sky with restrained radial ambient glow
             },
           ],
         }}
+        coverage={{ rows: [], unlinkedByCurrency: {}, unlinkedCount: 0 }}
+        coverageStatus="ready"
         onOpen={() => {}}
       />
     </ThemeProvider>,
@@ -255,6 +259,8 @@ test("same-day multi-subscription cluster shows summary pill, interactive switch
         tickets={clusterTickets}
         excludedUnknownCycle={0}
         month={{ month: "2026-11", pending_count: 0, byCurrency: [] }}
+        coverage={{ rows: [], unlinkedByCurrency: {}, unlinkedCount: 0 }}
+        coverageStatus="ready"
         onOpen={() => {}}
       />
     </ThemeProvider>,
@@ -282,6 +288,8 @@ test("same-day multi-subscription cluster shows summary pill, interactive switch
         tickets={[clusterTickets[3]!]}
         excludedUnknownCycle={0}
         month={{ month: "2026-11", pending_count: 0, byCurrency: [] }}
+        coverage={{ rows: [], unlinkedByCurrency: {}, unlinkedCount: 0 }}
+        coverageStatus="ready"
         onOpen={() => {}}
       />
     </ThemeProvider>,
@@ -551,6 +559,8 @@ test("3D subscription pass renders cadence pill, annualized & price-delta stub m
         tickets={[monthlyUnicom, priceUpNetflix, yearlyRacknerd]}
         excludedUnknownCycle={0}
         month={{ month: "2026-11", pending_count: 0, byCurrency: [] }}
+        coverage={{ rows: [], unlinkedByCurrency: {}, unlinkedCount: 0 }}
+        coverageStatus="ready"
         onOpen={() => {}}
       />
     </ThemeProvider>,

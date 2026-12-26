@@ -293,32 +293,21 @@
   color: var(--ledger-ink);
   background: var(--ledger-canvas);
   border-color: var(--ledger-line);
-  border-radius: var(--radius-lg);
+  border-radius: 14px;
   transition: background-color var(--dur-micro) ease, border-color var(--dur-micro) ease;
 }
 @media (hover: hover) {
-  .settings-choice:where(:not(:disabled, [aria-checked="true"])):hover { background: var(--row-wash); }
+  .settings-choice:hover, .settings-preference label:hover .settings-choice { background: var(--row-wash); }
 }
-.settings-choice[aria-checked="true"] {
+.settings-choice[aria-checked="true"], .settings-preference input:checked + .settings-choice {
   background: var(--ledger-quiet);
   border-color: color-mix(in srgb, var(--ledger-ink) 42%, transparent);
 }
-/* 外观选项保留同宽透明边框，选中由底色和圆勾标示。缩略图只在窗格内描边。 */
-.settings-preference .settings-choice {
-  min-height: 44px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-}
-#settings-theme-row .settings-choice { border-radius: var(--radius-lg); }
-.settings-preference .settings-choice[aria-checked="true"] { background-color: var(--ledger-selected); }
-.settings-preference .settings-choice:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-.settings-choice-check {
+.settings-choice-check, .settings-panel [data-slot="switch"][data-state="checked"] {
   background: var(--ledger-action);
   color: var(--ledger-on-action);
 }
+.settings-panel [data-slot="switch"][data-state="checked"] > span { background: var(--ledger-on-action); }
 .settings-type-sample {
   display: flex;
   flex-wrap: wrap;
@@ -356,7 +345,8 @@
   .settings-choice .ys-theme-thumb { height: 64px; }
 }
 @media (max-width: 399px) {
-  #settings-theme-row .settings-choice > span > svg { display: none; }
+  .settings-choice:has(.ys-theme-thumb) > span svg:not(.settings-choice-check svg) { display: none; }
+  .settings-choice .ys-theme-thumb-card .ys-sketch-book { width: 16px; }
 }
 
 /* 账本、账户与设备 */

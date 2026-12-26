@@ -15,7 +15,6 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { ASSET_CLASS_LABEL, VALUATION_SOURCE_LABEL } from "@/components/yunshu/balance";
-import { holdingValue } from "./HoldingsTable";
 import {
   FlipCard,
   GhostDeck,
@@ -23,28 +22,6 @@ import {
   ObjectSurface,
   createScrubChannel,
 } from "@/components/yunshu/objects";
-
-const DECK_STORAGE_KEY = "yunshu:investments-deck-expanded";
-
-/** 只有主动展开过凭证的用户才在下次进入时直接看到卡面。 */
-export function useHoldingCertificatePreference() {
-  const [expanded, setExpanded] = useState(() => {
-    try {
-      return typeof window !== "undefined" && window.localStorage.getItem(DECK_STORAGE_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
-  function toggle(next: boolean) {
-    setExpanded(next);
-    try {
-      window.localStorage.setItem(DECK_STORAGE_KEY, next ? "1" : "0");
-    } catch {
-      // 存储受限时仍可在本页切换。
-    }
-  }
-  return [expanded, toggle] as const;
-}
 
 export interface HoldingCertificateItem {
   id: string;
@@ -107,13 +84,8 @@ export function buildHoldingCertificates(
     const pos = posByAssetId.get(h.asset_id) ?? null;
     if (pos) usedPosIds.add(pos.instrument_id);
 
-    // 凭证按原币展示。快照的 market_value_minor / cost_minor 已折算为人民币。
-    const currency = h.currency || pos?.currency || "CNY";
-    const foreign = currency !== "CNY";
-    const marketValueMinor = foreign
-      ? h.original_value_minor ?? pos?.market_value_minor ?? null
-      : holdingValue(h) ?? pos?.market_value_minor ?? null;
-    const costMinor = (foreign ? h.original_cost_minor : h.cost_minor) ?? pos?.total_cost_minor ?? null;
+    const marketValueMinor = h.market_value_minor ?? pos?.market_value_minor ?? null;
+    const costMinor = h.cost_minor ?? (pos ? pos.total_cost_minor : null);
     const unrealizedPnlMinor =
       pos?.unrealized_pnl_minor ??
       (marketValueMinor != null && costMinor != null ? marketValueMinor - costMinor : null);
@@ -127,7 +99,7 @@ export function buildHoldingCertificates(
       id: h.asset_id,
       name: h.name,
       assetClass: h.asset_class || pos?.asset_class || "equity",
-      currency,
+      currency: h.currency || pos?.currency || "CNY",
       marketValueMinor,
       costMinor,
       unrealizedPnlMinor,
@@ -181,17 +153,19 @@ export function buildHoldingCertificates(
     return a.name.localeCompare(b.name, "zh-CN");
   });
 
-  // 只使用与明细表相同的人民币快照作为占比分母，交易标的可能尚未关联资产。
-  const totalValue = holdings.reduce((sum, asset) => sum + (holdingValue(asset) ?? 0), 0);
+  const totalValue = raw.reduce(
+    (sum, item) => sum + (item.marketValueMinor != null && item.marketValueMinor > 0 ? item.marketValueMinor : 0),
+    0,
+  );
 
-  return raw.map((item, idx) => {
-    const value = item.assetRef && holdingValue(item.assetRef);
-    return {
-      ...item,
-      serialNo: `NO. ${String(idx + 1).padStart(2, "0")}`,
-      weightRatio: totalValue > 0 && value != null ? value / totalValue : null,
-    };
-  });
+  return raw.map((item, idx) => ({
+    ...item,
+    serialNo: `NO. ${String(idx + 1).padStart(2, "0")}`,
+    weightRatio:
+      totalValue > 0 && item.marketValueMinor != null && item.marketValueMinor > 0
+        ? item.marketValueMinor / totalValue
+        : null,
+  }));
 }
 
 function HoldingCertificateFace({
@@ -211,7 +185,7 @@ function HoldingCertificateFace({
   const classLabel = ASSET_CLASS_LABEL[item.assetClass] ?? item.assetClass;
   const pnl = item.unrealizedPnlMinor;
   const pnlRatio = item.unrealizedPnlRatio;
-  const isGain = pnl != null && pnl > 0;
+  const isGain = pnl != null && pnl >= 0;
 
   const frontFace = (
     <ObjectSurface
@@ -260,19 +234,17 @@ function HoldingCertificateFace({
               <span
                 className={cn(
                   "num inline-flex w-fit items-center gap-0.5 rounded-full px-2 py-0.5 text-2xs font-semibold",
-                  pnl === 0 ? "bg-muted text-muted-foreground" : isGain ? "bg-positive-bg text-positive" : "bg-negative-bg text-negative",
+                  isGain ? "bg-positive-bg text-positive" : "bg-negative-bg text-negative",
                 )}
               >
-                {pnl === 0 ? "持平" : isGain ? (
+                {isGain ? (
                   <ArrowUpRight className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 ) : (
                   <ArrowDownRight className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 )}
-                {pnl !== 0 && formatCurrencyAmount(pnl, item.currency, { sign: true })}
-                {pnl !== 0 && pnlRatio != null ? ` (${percent(pnlRatio, 1)})` : ""}
+                {formatCurrencyAmount(pnl, item.currency, { sign: true })}
+                {pnlRatio != null ? ` (${percent(pnlRatio, 1)})` : ""}
               </span>
-            ) : item.marketValueMinor == null ? (
-              <span className="text-2xs text-muted-foreground">市值待更新</span>
             ) : (
               <span className="text-2xs text-muted-foreground">投入成本待录入</span>
             )}
@@ -293,7 +265,7 @@ function HoldingCertificateFace({
                 ? "估值待更新"
                 : item.valuationAt
                   ? `盘点 ${mmdd(item.valuationAt.slice(0, 10))}`
-                  : "暂无估值日期"}
+                  : "最新快照"}
             </span>
           </span>
         </span>
@@ -507,17 +479,12 @@ export function HoldingCertificateDeck({
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <div className="flex items-center gap-2">
           <ScrollText className="size-4 text-primary" strokeWidth={1.75} aria-hidden="true" />
-          <h3 className="text-sm font-semibold text-foreground">持仓凭证</h3>
+          <h2 className="text-sm font-semibold text-foreground">持仓凭证叠</h2>
           <span className="num text-2xs text-muted-foreground">
-            第 {clampedSelected + 1} / {items.length} 份
+            按市值排序 · 第 {clampedSelected + 1} / {items.length} 份
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {onAddHolding && (
-            <Button type="button" size="sm" variant="ghost" onClick={onAddHolding}>
-              手动登记资产
-            </Button>
-          )}
           {onCreateInstrument && (
             <Button
               type="button"

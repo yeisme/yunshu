@@ -177,13 +177,13 @@ export function ReviewNote({ pending, onClick }: { pending: ReviewPayload; onCli
   const Mark = pending.count ? ClockAlert : CircleCheck;
   const complete = groups.reduce((n, group) => n + group.count, 0) === pending.count;
   return <>
-    <NoteHeading action="前往核对队列" onClick={onClick}>待确认构成</NoteHeading>
+    <NoteHeading action="前往待核对队列" onClick={onClick}>待核对构成</NoteHeading>
     {!pending.count ? <p>都已核对</p> : complete ?
       <dl className="ys-note-body">{groups.map(g => <NoteLine key={g.direction + ":" + g.currency}
         label={(directions.get(g.direction) || "其他") + " · " + g.count + " 笔"} amount={g.amount_minor} currency={g.currency}
-        onClick={onClick} title="点击前往核对队列" />)}</dl>
-      : <p>{pending.count} 笔待确认，分组暂不可用</p>}
+        onClick={onClick} title="点击前往待核对队列" />)}</dl>
+      : <p>{pending.count} 笔待核对，分组暂不可用</p>}
     {groups.length < 2 && <Mark className="ys-note-stamp" size={58} strokeWidth={1.25} aria-hidden />}
-    <p className="ys-note-caption">{pending.count ? "全账本 · 确认前未计入合计" : "全账本"}</p>
+    <p className="ys-note-caption">{pending.count ? "全账本 · 未入账" : "全账本"}</p>
   </>;
 }

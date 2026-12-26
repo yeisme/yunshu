@@ -124,7 +124,7 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
   filter: drop-shadow(0 2px 3px var(--paper-shadow-near)) drop-shadow(0 12px 18px var(--paper-shadow-far));
 }
 
-/* ── 总览三卡的交互层（TodayOverview / SummaryLeaf） ── */
+/* ── 总览三卡深度交互与精工打磨（TodayOverview / SummaryLeaf） ── */
 
 /* 保持卡片内交互控件位于 .ys-card-link::after 之上，同时让位于右下角 .ys-fold (z-index: 2) */
 .ys-summary-card :is(.ys-month-link, .ys-month-pace-btn, .ys-daily-inspect-chip, .ys-day-preview, .ys-review-actions, .ys-review-preview) {
@@ -149,8 +149,8 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
   font-weight: 600;
   line-height: 1.2;
   color: var(--ledger-ink);
-  background: var(--ledger-canvas);
-  border: 1px solid var(--border-hairline);
+  background: var(--ledger-soft);
+  box-shadow: inset 0 0 0 1px var(--ledger-line);
   white-space: nowrap;
 }
 .ys-month-pace-btn:hover {
@@ -159,7 +159,7 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
 .ys-month-pace-btn[aria-pressed="true"] {
   background: var(--ledger-ink);
   color: var(--ledger-canvas);
-  border-color: transparent;
+  box-shadow: none;
 }
 
 /* 中卡：当日明细行内小票速览按钮 */
@@ -184,12 +184,17 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
   font-size: 11px;
   font-weight: 600;
   color: var(--ledger-ink);
-  background: var(--ledger-quiet);
+  background: var(--ledger-soft);
+  box-shadow: inset 0 0 0 1px var(--ledger-line);
+  opacity: .82;
 }
 .ys-daily-inspect-chip svg {
   width: 11px;
   height: 11px;
   flex-shrink: 0;
+}
+.ys-daily-card:is(:hover, :focus-within) .ys-daily-inspect-chip {
+  opacity: 1;
 }
 .ys-daily-inspect-chip:hover {
   background: var(--ledger-ink);
@@ -249,8 +254,9 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
   cursor: wait;
 }
 .ys-review-inspect-btn {
-  background: var(--ledger-quiet);
+  background: var(--ledger-soft);
   color: var(--ledger-ink);
+  box-shadow: inset 0 0 0 1px var(--ledger-line);
 }
 .ys-review-inspect-btn:hover {
   background: color-mix(in srgb, var(--ledger-ink) 12%, transparent);
@@ -262,7 +268,7 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
   color: var(--caption);
 }
 .ys-review-clear-btn:hover {
-  background: var(--row-wash);
+  background: var(--ledger-soft);
   color: var(--ledger-ink);
 }
 
@@ -280,7 +286,7 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
   gap: 4px;
 }
 .ys-review-preview i {
-  height: 24px;
+  height: 32px;
   width: clamp(9px, 1.2cqi, 16px);
   border-radius: 999px;
   transform-origin: bottom;
@@ -317,8 +323,7 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
 .ys-review-preview [data-pinned="true"] b {
   background: var(--ledger-ink);
   color: var(--ledger-canvas);
-  outline: 1px solid var(--ledger-ink);
-  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--ledger-peach), 0 0 0 3.5px var(--ledger-ink);
 }
 .ys-review-preview input {
   position: absolute;
@@ -358,10 +363,19 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
   background: transparent;
   border: 0;
 }
-/* 有预览时收紧进度条，右侧留白与翻面按钮共用摘要布局。 */
+/* 焦点环仅在键盘导航 (:focus-visible) 显示，避免 :has() 样式重算开销 */
+.ys-summary .ys-review-preview > input:focus-visible {
+  outline: 2px solid var(--ledger-ink);
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+
+/* 有滑选柱时进度条收束为贴底 10 段细胶囊条，给右下角 44×44 折角留足安全区 */
 .ys-review-meter[data-compact="true"] {
-  margin-top: 6px;
-  padding-top: 4px;
+  margin-top: 8px;
+  padding-top: 8px;
+  padding-right: 26px;
+  border-top: 1px solid var(--ledger-line);
 }
 .ys-review-meter[data-compact="true"] .ys-meter-label {
   font-size: 11.5px;
@@ -380,7 +394,7 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
   border-radius: 8px;
 }
 .ys-note-line[data-interactive="true"]:is(:hover, :focus-within) {
-  background: var(--row-wash);
+  background: var(--ledger-soft);
 }
 .ys-note-line-trigger {
   display: block;
@@ -418,6 +432,9 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
   .ys-note-line[data-interactive="true"] {
     transition: transform 160ms var(--ledger-spring), opacity 140ms ease, background-color 140ms ease, color 140ms ease;
   }
+  .ys-day-preview [data-selected="true"] i {
+    transform: scaleY(max(.18, var(--bar))) scaleX(1.1);
+  }
   .ys-review-quick-btn:active:not(:disabled),
   .ys-month-pace-btn:active,
   .ys-daily-inspect-chip:active {
@@ -425,32 +442,14 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
   }
 }
 
-/* 全站开关统一沿用强调色令牌，并为可用关闭态轨道补足轮廓对比度与独立焦点环。 */
-[data-slot="switch"][data-state="unchecked"]:not([data-disabled]) {
-  background-color: color-mix(in srgb, var(--ledger-sub) 36%, var(--ledger-canvas));
-}
-[data-slot="switch"][data-state="unchecked"]:not([data-disabled]):not(:focus-visible) {
-  border-color: color-mix(in srgb, var(--ledger-sub) 74%, transparent);
-}
-[data-slot="switch"][data-state="unchecked"]:not([data-disabled]) > [data-slot="switch-thumb"] {
-  background-color: var(--ledger-canvas);
-}
-.dark [data-slot="switch"][data-state="unchecked"]:not([data-disabled]) > [data-slot="switch-thumb"] {
-  background-color: var(--ledger-ink);
-}
-[data-slot="switch"][data-disabled] {
-  border-color: var(--border-hairline);
-}
-[data-slot="switch"]:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-  border-color: var(--ring);
-}
-
 @container today (max-width: 520px) {
+  .ys-summary-leaf .ys-review-preview {
+    margin-right: 8px;
+    width: calc(100% - 8px);
+  }
   .ys-review-preview i {
     width: 9px;
-    height: 20px;
+    height: 26px;
   }
   .ys-review-preview b {
     min-width: 18px;

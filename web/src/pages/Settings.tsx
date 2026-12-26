@@ -98,8 +98,9 @@ function AppearanceSettings({ onAnnounce }: AnnounceProps) {
   const theme = useTheme();
   return (
     <>
-      <AppearanceSection onAnnounce={onAnnounce} motionPreview={<MotionStudioSection />} />
+      <AppearanceSection onAnnounce={onAnnounce} />
       <FontSettingsCard value={theme.fontFamily} onChange={theme.setFontFamily} className="settings-section" />
+      <MotionStudioSection />
     </>
   );
 }

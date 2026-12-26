@@ -48,11 +48,6 @@ const PILL_DEMO_OPTIONS = [
 ] as const;
 
 export interface MotionStudioSectionProps {
-  /** 可选受控展开状态，便于与 AppearanceSection 共用单一开关。 */
-  expanded?: boolean;
-  onExpandedChange?: (next: boolean) => void;
-  /** 嵌入 AppearanceSection 时仅渲染内容区，由外层承载单一折叠入口。 */
-  headless?: boolean;
   extraTextDemo?: React.ReactNode;
   extraListDemo?: React.ReactNode;
   extraNavDemo?: React.ReactNode;
@@ -63,21 +58,12 @@ export interface MotionStudioSectionProps {
  * 集中展示并交互验证保留下来的动效原语，实时响应 expressive / subtle / reduced 三档设置。默认折叠。
  */
 export function MotionStudioSection({
-  expanded: controlledExpanded,
-  onExpandedChange,
-  headless = false,
   extraTextDemo,
   extraListDemo,
   extraNavDemo,
 }: MotionStudioSectionProps) {
   const mode = useMotionMode();
-  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(false);
-  const expanded = controlledExpanded ?? uncontrolledExpanded;
-  const setExpanded = (updater: boolean | ((prev: boolean) => boolean)) => {
-    const next = typeof updater === "function" ? updater(expanded) : updater;
-    if (controlledExpanded === undefined) setUncontrolledExpanded(next);
-    onExpandedChange?.(next);
-  };
+  const [expanded, setExpanded] = useState(false);
   const [tab, setTab] = useState<StudioCategory>("objects");
 
   // Surface demos
@@ -102,15 +88,36 @@ export function MotionStudioSection({
   const [tipOpen, setTipOpen] = useState(false);
   const [routeStep, setRouteStep] = useState(0);
 
-  const previewBody = (
-    <div className="flex flex-col gap-4 border-t border-border pt-4">
-      <SpatialSegmentedControl
-        ariaLabel="动效分类"
-        value={tab}
-        onChange={(v) => setTab(v as StudioCategory)}
-        options={STUDIO_TABS}
-        data-testid="motion-studio-tabs"
-      />
+  return (
+    <section className="settings-section" data-testid="motion-studio-section">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-foreground">动效预览</h3>
+          <p className="text-xs text-muted-foreground">
+            {mode === "reduced" ? "已减少动态效果" : mode === "subtle" ? "轻微过渡" : "弹簧过渡"}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          data-testid="motion-studio-toggle"
+        >
+          {expanded ? "收起预览" : "查看预览"}
+        </Button>
+      </div>
+
+      <AnimatedCollapseRow open={expanded} className={expanded ? "mt-4" : undefined}>
+        <div className="flex flex-col gap-4 border-t border-border pt-4">
+          <SpatialSegmentedControl
+            ariaLabel="动效分类"
+            value={tab}
+            onChange={(v) => setTab(v as StudioCategory)}
+            options={STUDIO_TABS}
+            data-testid="motion-studio-tabs"
+          />
 
           {tab === "objects" && <ObjectsShowcase />}
 
@@ -364,35 +371,6 @@ export function MotionStudioSection({
             </div>
           )}
         </div>
-  );
-
-  if (headless) {
-    return expanded ? previewBody : null;
-  }
-
-  return (
-    <section className="settings-section" data-testid="motion-studio-section">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold text-foreground">动效预览</h3>
-          <p className="text-xs text-muted-foreground">
-            {mode === "reduced" ? "已减少动态效果" : mode === "subtle" ? "轻微过渡" : "弹簧过渡"}
-          </p>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => setExpanded((v) => !v)}
-          aria-expanded={expanded}
-          data-testid="motion-studio-toggle"
-        >
-          {expanded ? "收起预览" : "查看预览"}
-        </Button>
-      </div>
-
-      <AnimatedCollapseRow open={expanded} className={expanded ? "mt-4" : undefined}>
-        {previewBody}
       </AnimatedCollapseRow>
     </section>
   );

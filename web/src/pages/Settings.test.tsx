@@ -3,41 +3,19 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { renderToStaticMarkup } from "react-dom/server";
-import { WorkspaceProvider } from "@/lib/go";
-import { ThemeProvider } from "@/lib/theme";
 import { readSettingsLocation, resolveSettingsTarget, SETTINGS_SECTIONS, settingsPath, sectionSuffix } from "@/lib/settings-navigation";
 import { SettingsNavigation } from "@/components/yunshu/settings/SettingsNavigation";
-import SettingsPage from "./Settings";
 
 describe("Settings and shell", () => {
-  test("the single collapsed preview immediately follows the motion radios, before paper and fonts", () => {
-    const html = renderToStaticMarkup(
-      <WorkspaceProvider><ThemeProvider><SettingsPage /></ThemeProvider></WorkspaceProvider>,
-    );
-    const order = ["motion-option-group", "motion-studio-section", "motion-studio-toggle", "paper-texture-switch", "font-settings-card"];
-    const positions = order.map((id) => html.indexOf(`data-testid="${id}"`));
-    expect(positions.every((pos, i) => pos > (positions[i - 1] ?? -1))).toBe(true);
-    expect(html.match(/data-testid="motion-studio-section"/g)?.length).toBe(1);
-    expect(/<button[^>]*aria-expanded="false"[^>]*data-testid="motion-studio-toggle"/.test(html)).toBe(true);
-    expect(html.includes("motion-studio-tabs")).toBe(false);
-    expect(html.includes("grid-cols-subgrid")).toBe(true);
-    expect(html.includes("div:first-child]:max-w-[520px]")).toBe(true);
-  });
-
-  test("settings hides the sidebar indicator and keeps the running version in the update center", () => {
+  test("App.tsx removes sidebar indicator ghost on settings route and syncs 1.1.0 version badge", () => {
     const appSrc = readFileSync(fileURLToPath(new URL("../App.tsx", import.meta.url)), "utf8");
 
     expect(appSrc.includes('route !== "settings"')).toBe(true);
     expect(appSrc.includes('data-testid="sidebar-nav-indicator"')).toBe(true);
     expect(appSrc.includes("if (!active)")).toBe(true);
     expect(appSrc.includes("indicator.hidden = true")).toBe(true);
-    expect(appSrc.includes('data-testid="sidebar-version-badge"')).toBe(false);
-    expect(appSrc.includes("1.1.0")).toBe(false);
-    const settings = readFileSync(fileURLToPath(new URL("./Settings.tsx", import.meta.url)), "utf8");
-    const updates = readFileSync(fileURLToPath(new URL("../components/yunshu/settings/UpdateCenterCard.tsx", import.meta.url)), "utf8");
-    expect(settings.match(/<UpdateCenterCard\b/g)?.length).toBe(1);
-    expect(updates.includes('data-testid="update-engine-version"')).toBe(true);
-    expect(updates.includes("{status.engine_version}")).toBe(true);
+    expect(appSrc.includes('data-testid="sidebar-version-badge"')).toBe(true);
+    expect(appSrc.includes("1.1.0")).toBe(true);
 
     expect(/#[0-9a-f]{3,8}\b/i.test(appSrc)).toBe(false);
     expect(/\brgba?\s*\(/i.test(appSrc)).toBe(false);

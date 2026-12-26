@@ -5,7 +5,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ArtifactRecord } from "@/mygo";
 import { FolioBook, FolioFullscreenDialog } from "@/components/yunshu/folio";
 import { ObjectsShowcase } from "@/components/yunshu/objects/ObjectsShowcase";
-import { ThemeProvider } from "@/lib/theme";
 import { ArtifactInspectorSheet } from "./ArtifactInspectorSheet";
 
 const SAMPLE_ARTIFACT: ArtifactRecord = {
@@ -156,27 +155,15 @@ describe("ArtifactInspectorSheet V4 FolioBook integration", () => {
   });
 });
 
-describe("ObjectsShowcase interactive preview and sample gallery", () => {
-  test("renders concise preview by default, plain-label 4-tab samples when expanded, and preserves legacy testIds", () => {
-    const collapsedHtml = renderToStaticMarkup(
-      <ThemeProvider>
-        <ObjectsShowcase />
-      </ThemeProvider>,
-    );
-    expect(collapsedHtml.includes('data-testid="objects-showcase"')).toBe(true);
-    expect(collapsedHtml.includes('data-testid="objects-showcase-quick-preview"')).toBe(true);
-    expect(collapsedHtml.includes('data-testid="objects-showcase-gallery-toggle"')).toBe(true);
-
-    const html = renderToStaticMarkup(
-      <ThemeProvider>
-        <ObjectsShowcase defaultGalleryOpen />
-      </ThemeProvider>,
-    );
+describe("ObjectsShowcase V4 Six-Material Folio Gallery", () => {
+  test("renders 4-tab V4 gallery with live demo FolioBook and preserves legacy testIds", () => {
+    const html = renderToStaticMarkup(<ObjectsShowcase />);
+    expect(html.includes('data-testid="objects-showcase"')).toBe(true);
     expect(html.includes('data-testid="objects-showcase-nav"')).toBe(true);
-    expect(html.includes("翻页")).toBe(true);
-    expect(html.includes("材质")).toBe(true);
-    expect(html.includes("卡片")).toBe(true);
-    expect(html.includes("拖放与面板")).toBe(true);
+    expect(html.includes("精装书册样册")).toBe(true);
+    expect(html.includes("六材标本台")).toBe(true);
+    expect(html.includes("器物卡组")).toBe(true);
+    expect(html.includes("台面与幽灵态")).toBe(true);
     expect(html.includes('data-testid="objects-showcase-folio-book"')).toBe(true);
     expect(html.includes("二〇二六 · 十二月家庭财务复盘与现金流备忘")).toBe(true);
     expect(html.includes("演示")).toBe(true);

@@ -17,7 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { FxSnapshotDialog } from "@/components/yunshu/FxSnapshotDialog";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
-import { TodayAlerts, sourceSettingsHref } from "@/components/yunshu/today/TodayAlerts";
+import { Notice } from "@/components/yunshu/kit/Notice";
 import { FlipCard, ObjectSurface } from "@/components/yunshu/objects";
 import { TodayOverview, type PendingPreviewRow } from "@/components/yunshu/today/TodayOverview";
 import { MonthControl } from "@/components/ui/month-control";
@@ -62,6 +62,7 @@ import {
   type WriteResult,
 } from "@/mygo";
 import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
+import { useIsMobile } from "@/lib/use-mobile";
 import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { EVENT_OPEN_QUICK_ENTRY } from "@/lib/shortcuts";
@@ -489,7 +490,7 @@ export function TodayLedgerCalendarCard({ calendar, today, onSelectDate, onOpenF
                   本月 {summary.month.covered}/{summary.month.elapsed} 天
                 </span>
                 <a
-                  href={sourceSettingsHref}
+                  href="#/settings?section=accounts"
                   className="inline-flex min-h-7 items-center gap-0.5 rounded-md px-1.5 text-xs font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   管理来源
@@ -1119,7 +1120,37 @@ export default function TodayPage({ quickEntryVersion = 0 }: { quickEntryVersion
     });
   };
 
-  const alertScope = JSON.stringify([profileId, info?.dataset]);
+  const mobile = useIsMobile();
+  const pendingCount = mergedData?.pending.count ?? 0;
+  const staleValuationCount = valuations.data?.length ?? 0;
+  const syncGap = hasFullGap && coverageSummary.groups.some(group => group.kind === "feed");
+  const showTopNotice = !onboarding.visible && state !== "error" && state !== "empty" &&
+    (pendingCount > 0 || staleValuationCount > 0 || hasPartialLag || syncGap);
+  const noticeTitle = pendingCount > 0
+    ? `有 ${pendingCount} 笔账目待核对`
+    : staleValuationCount > 0
+      ? `${staleValuationCount} 项资产估值已过期`
+      : hasPartialLag
+        ? `${coverageSummary.lagging.length} 个来源同步滞后`
+        : coverageSummary.headline;
+  const noticePoints: string[] = [];
+  if (pendingCount > 0 && staleValuationCount > 0) {
+    noticePoints.push(`${staleValuationCount} 项估值待更新`);
+  }
+  if (hasPartialLag) {
+    for (const group of coverageSummary.lagging.slice(0, 2)) {
+      noticePoints.push(group.until ? `${group.name}至 ${mmdd(group.until)}` : `${group.name}待同步`);
+    }
+  } else if (syncGap) {
+    for (const span of coverageSummary.currentGaps.slice(0, 2)) {
+      noticePoints.push(`${spanLabel(span)} 未覆盖`);
+    }
+  }
+  const noticeAction = pendingCount > 0
+    ? { href: "#/ledger?pending=1", label: "去核对" }
+    : staleValuationCount > 0
+      ? { href: "#/accounts", label: "查看资产" }
+      : { href: "#/settings?section=accounts", label: "看来源" };
 
   if (today.loading && !today.data) {
     return (
@@ -1211,6 +1242,29 @@ export default function TodayPage({ quickEntryVersion = 0 }: { quickEntryVersion
           confirmingId={confirmingPendingId}
         />
         <div className="ys-today-tools">
+          {showTopNotice && (
+            <Notice
+              tone="warning"
+              title={noticeTitle}
+              points={mobile ? undefined : noticePoints}
+              testId="today-personal-brief-strip"
+              dismissible
+              dismissKey={`today-brief:${info?.dataset ?? "default"}`}
+              detail={mobile && (
+                <div className="grid gap-1 text-xs">
+                  {noticePoints.map((point, i) => <p key={i}>{point}</p>)}
+                  <a className="inline-flex min-h-11 items-center font-medium text-primary" href={noticeAction.href}>
+                    {noticeAction.label}<ChevronRight className="size-3" aria-hidden="true" />
+                  </a>
+                </div>
+              )}
+              action={!mobile && (
+                <a href={noticeAction.href} className="inline-flex shrink-0 items-center gap-0.5 rounded-sm px-1.5 text-xs font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+                  {noticeAction.label}<ChevronRight className="size-3" aria-hidden="true" />
+                </a>
+              )}
+            />
+          )}
           {budget.error ? <div role="alert" className="flex items-center gap-2 text-xs text-muted-foreground">
             {formatUserError(budget.error, "读取本月预算").title}<Button variant="outline" size="xs" onClick={budget.reload}>重试</Button>
           </div> : month && !budget.loading && <BudgetProgressStrip report={budget.data} onConfigure={() => {
@@ -1218,16 +1272,6 @@ export default function TodayPage({ quickEntryVersion = 0 }: { quickEntryVersion
             sessionStorage.setItem("yunshu.openBudget", "1");
             location.hash = "/categories";
           }} />}
-          {!onboarding.visible && state !== "error" && state !== "empty" && todayYmd && (
-            <TodayAlerts key={alertScope + todayYmd} scope={alertScope} dataset={info?.dataset}
-              summary={coverageSummary} stale={valuations.data ?? []}
-              onUpdated={() => {
-                invalidateQueryCache();
-                valuations.reload();
-                cashflow.reload();
-              }}
-            />
-          )}
         </div>
         <div className="today-main">
           <RecentEntries rows={recentRows} state={state} selectedEntryId={inspectTarget?.entry_id ?? null} onSelect={openEntryDetail} />

@@ -1,31 +1,23 @@
-import { StationeryPrint } from "../StationeryPrint";
 import "@/styles/remote-v3.css";
 import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from "react";
 import {
-  KeyRound,
-  RefreshCw,
-  ShieldCheck,
-  Ticket,
   Ban,
   Copy,
   Globe,
+  Inbox,
+  KeyRound,
+  Pause,
+  Play,
   Plug,
-  ChevronDown,
+  Plus,
+  RefreshCw,
+  RotateCw,
+  ShieldCheck,
   Terminal,
-} from "@/lib/ink-icons";
-import { Inbox, Pause, Play, type LucideIcon } from "lucide-react";
+  Ticket,
+  type LucideIcon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-} from "@/components/ui/dialog";
 import { SubNav, formatList, type SubNavOption } from "@/components/yunshu/kit";
 import {
   FlipCard,
@@ -63,7 +55,7 @@ export interface AgentDeckCardItem {
   /** 脱敏前缀或尾号，例如 "ys_mcp_…7a9c" */
   keyPrefix?: string;
   status: AgentDeckCardStatus;
-  /** 仅包含已授予的权限 */
+  /** R / D / C 权限级别 */
   scopes: readonly AgentPermissionScope[];
   /** 远端在线心跳（静态实心/空心点，绝不呼吸发光） */
   online?: boolean;
@@ -72,8 +64,6 @@ export interface AgentDeckCardItem {
   /** 今日已用与上限配额（用于细进度刻度） */
   quotaUsed?: number;
   quotaLimit?: number | null;
-  /** 本地密钥仅提供累计次数，不能当作今日用量。 */
-  totalUses?: number;
   /** 到期时间 ISO 字符串；null / undefined 表示永不过期 */
   expiresAt?: string | null;
   /** 访客通行证访问次数与上限（可选） */
@@ -84,8 +74,6 @@ export interface AgentDeckCardItem {
   allowedCommands?: readonly string[];
   allowedAccounts?: readonly string[];
   allowedZones?: readonly NetworkZoneKind[];
-  allowRender?: boolean;
-  allowSensitive?: boolean;
   /** 最近审计记录（背面最多显示 3 条） */
   recentAudit?: readonly AgentDeckAuditLine[];
   /** 落印上弧事实日期，例如 "12.17" */
@@ -105,6 +93,8 @@ export interface AgentKeyDeckProps {
   defaultFilter?: AgentDeckFilterKind;
   /** 当凭证数 ≥ 2 时展示顶部类型筛选条（默认 true） */
   showFilter?: boolean;
+  onCreateKey?: () => void;
+  onCreateGuestPass?: () => void;
   onToggleEnabled?: (item: AgentDeckCardItem) => void;
   onRotate?: (item: AgentDeckCardItem) => void;
   onRevoke?: (item: AgentDeckCardItem) => void;
@@ -141,18 +131,7 @@ const NETWORK_ZONE_LABEL: Record<NetworkZoneKind, string> = {
   public: "公网",
 };
 
-const SCOPE_LABELS: Record<AgentPermissionScope, string> = {
-  R: "查询",
-  D: "提草稿",
-  C: "确认写入",
-};
-
-export function formatGrantedScopes(scopes: readonly AgentPermissionScope[]): string {
-  return (["R", "D", "C"] as const)
-    .filter((scope) => scopes.includes(scope))
-    .map((scope) => SCOPE_LABELS[scope])
-    .join(" / ") || "暂无授权";
-}
+const ALL_SCOPES: readonly AgentPermissionScope[] = ["R", "D", "C"] as const;
 
 export function sanitizeDeckText(raw: string): string {
   return raw.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, "");
@@ -197,7 +176,12 @@ export function formatPermissionBoundary(item: AgentDeckCardItem): { label: stri
     return { label: "可见账户", value: acc };
   }
   if (item.kind === "ingress") {
-    return { label: "收件权限", value: formatGrantedScopes(item.scopes) };
+    return {
+      label: "写入边界",
+      value: item.allowedAccounts?.length
+        ? `仅草稿 · ${formatList(item.allowedAccounts, { max: 2, unit: "个账户" })}`
+        : "仅待确认草稿",
+    };
   }
   if (item.kind === "cli") {
     return {
@@ -240,24 +224,33 @@ export function formatExpiryNote(expiresAt?: string | null, now: Date = new Date
 }
 
 export function computeQuotaScale(item: AgentDeckCardItem): {
-  ratio: number | null;
+  ratio: number;
   label: string;
   tone: "normal" | "warning" | "negative";
 } {
-  const guest = item.kind === "guest_pass";
-  const usageCount = guest ? item.usesUsed : item.quotaUsed;
-  const used = usageCount != null && Number.isFinite(usageCount) ? Math.max(0, Math.round(usageCount)) : 0;
-  const limit = guest ? item.maxUses : item.quotaLimit;
-  if (limit == null || !Number.isSafeInteger(limit) || limit <= 0) {
-    const usage = guest ? `访问 ${used} 次`
-      : item.quotaUsed != null ? `今日 ${used} 次`
-      : item.totalUses != null ? `累计 ${item.totalUses} 次` : "";
-    return { ratio: null, label: usage ? `${usage} · 不限额` : "不限额", tone: "normal" };
+  if (item.kind === "guest_pass" && item.maxUses != null && item.maxUses > 0) {
+    const used = Math.max(0, Math.round(item.usesUsed ?? 0));
+    const limit = Math.max(1, Math.round(item.maxUses));
+    const ratio = Math.min(1, used / limit);
+    return {
+      ratio,
+      label: `访问 ${used} / ${limit} 次`,
+      tone: ratio >= 1 ? "negative" : ratio >= 0.8 ? "warning" : "normal",
+    };
   }
+  const used = Math.max(0, Math.round(item.quotaUsed ?? 0));
+  if (item.quotaLimit == null || item.quotaLimit <= 0) {
+    return {
+      ratio: used > 0 ? 0.16 : 0,
+      label: used > 0 ? `今日 ${used} 次 · 不限额` : "今日 0 次 · 不限额",
+      tone: "normal",
+    };
+  }
+  const limit = Math.max(1, Math.round(item.quotaLimit));
   const ratio = Math.min(1, used / limit);
   return {
     ratio,
-    label: guest ? `访问 ${used} / ${limit} 次` : `今日 ${used} / ${limit}`,
+    label: `今日 ${used} / ${limit}`,
     tone: ratio >= 1 ? "negative" : ratio >= 0.8 ? "warning" : "normal",
   };
 }
@@ -275,7 +268,7 @@ export interface AgentKeyCardFrontProps {
   now?: Date;
 }
 
-/** 卡面只列出已获准的操作。没有上限时，用文字表达调用次数。 */
+/** 珐琅钥匙卡正面：名称、类型标签、R/D/C 刻度、静态心跳、今日配额细刻度、到期注记与朱砂落印 */
 export function AgentKeyCardFront({ item, center, now }: AgentKeyCardFrontProps) {
   const kindMeta = CREDENTIAL_KIND_META[item.kind];
   const KindIcon = kindMeta.icon;
@@ -297,7 +290,6 @@ export function AgentKeyCardFront({ item, center, now }: AgentKeyCardFrontProps)
       data-inactive={inactive ? "true" : undefined}
       className="ys-key-card flex size-full flex-col justify-between p-4 text-left"
     >
-      <StationeryPrint className="ys-key-print" subject="key" />
       <span className="ys-key-card-body relative z-1 flex size-full flex-col justify-between gap-2">
         {/* 顶行：图标 + 简洁名称 + 渠道徽标 + 静态心跳 */}
         <span className="flex min-w-0 items-start justify-between gap-2">
@@ -318,21 +310,37 @@ export function AgentKeyCardFront({ item, center, now }: AgentKeyCardFrontProps)
           </span>
         </span>
 
-        <span className="text-sm font-medium">
-          {formatGrantedScopes(item.scopes)}
+        {/* 中行：R / D / C 权限刻度 + 脱敏前缀 */}
+        <span className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1" aria-label={`权限 ${formatList(item.scopes, { max: 3 })}`}>
+            {ALL_SCOPES.map((sc) => {
+              const granted = item.scopes.includes(sc);
+              return (
+                <span
+                  key={sc}
+                  className="ys-key-scope-tick"
+                  data-scope={sc}
+                  data-granted={granted ? "true" : "false"}
+                >
+                  {sc}
+                </span>
+              );
+            })}
+          </span>
+          <span className="ys-key-card-muted num truncate font-mono text-2xs">
+            {item.keyPrefix ? <bdi>{sanitizeDeckText(item.keyPrefix)}</bdi> : isOnline ? "在线" : "离线"}
+          </span>
         </span>
 
         {/* 底行：发丝配额进度刻度 + 到期说明 */}
         <span className="flex flex-col gap-1.5">
-          {quota.ratio !== null && (
-            <span className="ys-key-quota-track" aria-hidden="true">
-              <span
-                className="ys-key-quota-fill"
-                data-tone={quota.tone}
-                style={{ "--quota-ratio": quota.ratio.toFixed(3) } as CSSProperties}
-              />
-            </span>
-          )}
+          <span className="ys-key-quota-track" aria-hidden="true">
+            <span
+              className="ys-key-quota-fill"
+              data-tone={quota.tone}
+              style={{ "--quota-ratio": quota.ratio.toFixed(3) } as CSSProperties}
+            />
+          </span>
           <span className="ys-key-card-muted flex items-center justify-between gap-2 text-2xs">
             <span className="num truncate">{quota.label}</span>
             <span className="num shrink-0">{expiryText}</span>
@@ -382,9 +390,7 @@ export function AgentKeyCardBack({ item, center }: AgentKeyCardBackProps) {
             <bdi>{cleanName}</bdi>
           </span>
         </span>
-        <span className="shrink-0 font-mono text-2xs text-muted-foreground">
-          {item.keyPrefix ? <bdi>{sanitizeDeckText(item.keyPrefix)}</bdi> : "权限与审计"}
-        </span>
+        <span className="shrink-0 text-2xs text-muted-foreground">权限与审计</span>
       </span>
 
       {/* 权限范围与来源网段 */}
@@ -395,7 +401,7 @@ export function AgentKeyCardBack({ item, center }: AgentKeyCardBackProps) {
             <bdi>{sanitizeDeckText(boundary.value)}</bdi>
           </span>
         </span>
-        {item.kind !== "guest_pass" && item.kind !== "ingress" && (
+        {item.kind !== "guest_pass" && (
           <span className="flex items-baseline justify-between gap-2">
             <span className="shrink-0 text-muted-foreground">可见账户</span>
             <span className="min-w-0 truncate text-foreground">
@@ -436,157 +442,21 @@ export function AgentKeyCardBack({ item, center }: AgentKeyCardBackProps) {
   );
 }
 
-export type AgentKeyControls = Pick<
-  AgentKeyDeckProps, "onCopyConfig" | "onToggleEnabled" | "onRotate" | "onRevoke" | "busyCardId"
->;
-
-interface AgentKeyActionsProps extends AgentKeyControls {
-  item: AgentDeckCardItem;
-  flip?: { expanded: boolean; onToggle: () => void };
-}
-
-/** 列表与卡组共用同一组操作。本地密钥由保险箱验证主密码，远程凭证在这里二次确认。 */
-export function AgentKeyActions({
-  item, flip, onCopyConfig, onToggleEnabled, onRotate, onRevoke, busyCardId,
-}: AgentKeyActionsProps) {
-  const [confirmRemote, setConfirmRemote] = useState(false);
-  const name = sanitizeDeckText(item.name) || "未命名凭证";
-  const remote = item.kind === "ingress" || item.kind === "guest_pass";
-  const busy = busyCardId === item.id;
-  const disabled = busy || item.readOnly || item.status === "revoked";
-  const paused = item.status === "paused";
-  const canToggle = !remote && onToggleEnabled && item.status !== "expired" && item.status !== "tripped";
-  const canRotate = !remote && onRotate;
-  const ToggleIcon = paused ? Play : Pause;
-
-  return (
-    <div
-      className="flex flex-wrap items-center gap-1.5"
-      data-testid="agent-key-action-bar"
-      role="group"
-      aria-label={`${name} 的操作`}
-    >
-      {flip && (
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          aria-expanded={flip.expanded}
-          data-testid="agent-key-flip-btn"
-          onClick={flip.onToggle}
-        >
-          <ShieldCheck className="size-3.5" aria-hidden="true" />
-          {flip.expanded ? "翻回正面" : "查看权限"}
-        </Button>
-      )}
-      {onCopyConfig && (
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          disabled={item.status === "revoked" || busy}
-          data-testid="agent-key-copy-config-btn"
-          onClick={() => onCopyConfig(item)}
-        >
-          <Copy className="size-3.5" aria-hidden="true" />
-          复制配置
-        </Button>
-      )}
-      {(canToggle || canRotate || onRevoke) && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              size="xs"
-              variant={flip ? "outline" : "ghost"}
-              className={flip ? undefined : "text-muted-foreground"}
-              disabled={disabled}
-              aria-busy={busy || undefined}
-              aria-label={`管理「${name}」`}
-              data-testid="agent-key-manage-btn"
-            >
-              管理
-              <ChevronDown className="size-3.5" aria-hidden="true" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-40">
-            <DropdownMenuLabel className="truncate"><bdi>{name}</bdi></DropdownMenuLabel>
-            {canToggle && (
-              <DropdownMenuItem
-                disabled={disabled}
-                data-testid="agent-key-toggle-btn"
-                onSelect={() => onToggleEnabled(item)}
-              >
-                <ToggleIcon aria-hidden="true" />
-                {paused ? "恢复" : "暂停"}
-              </DropdownMenuItem>
-            )}
-            {canRotate && (
-              <DropdownMenuItem
-                disabled={disabled}
-                data-testid="agent-key-rotate-btn"
-                onSelect={() => onRotate(item)}
-              >
-                <RefreshCw aria-hidden="true" />
-                轮换
-              </DropdownMenuItem>
-            )}
-            {onRevoke && (
-              <>
-                {(canToggle || canRotate) && <DropdownMenuSeparator />}
-                <DropdownMenuItem
-                  disabled={disabled}
-                  variant="destructive"
-                  data-testid="agent-key-revoke-btn"
-                  onSelect={() => remote ? setConfirmRemote(true) : onRevoke(item)}
-                >
-                  <Ban aria-hidden="true" />
-                  吊销
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
-      {remote && onRevoke && (
-        <Dialog open={confirmRemote} onOpenChange={setConfirmRemote}>
-          <DialogContent size="sm" data-testid="agent-remote-revoke-dialog">
-            <DialogHeader>
-              <DialogTitle className="break-words pr-6">
-                吊销{credentialKindLabel(item.kind)}「<bdi>{name}</bdi>」？
-              </DialogTitle>
-              <DialogDescription>
-                {item.keyPrefix && <bdi className="mr-1 font-mono">{sanitizeDeckText(item.keyPrefix)}</bdi>}
-                吊销后立即失效，无法恢复。
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setConfirmRemote(false)}>取消</Button>
-              <Button
-                variant="destructive"
-                disabled={disabled}
-                onClick={() => {
-                  setConfirmRemote(false);
-                  onRevoke(item);
-                }}
-              >
-                确认吊销
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
-    </div>
-  );
-}
-
-/** 按需展开的钥匙卡组，操作放在翻面按钮之外。 */
+/**
+ * UI-SYSTEM-V3 §2 Agent 主角器物：「横幅 · 珐琅钥匙卡组」。
+ *
+ * - 复用 ObjectDeck（shape="landscape"）+ ObjectSurface（material="enamel"）+ FlipCard + GhostDeck + 朱砂 Stamp。
+ * - 点按主卡或下方「翻面看权限」可在 3D 舞台上翻转至瓷面背面查看工具/命令/账户范围、允许网段与近 3 条审计。
+ * - 紧凑操作栏置于卡组下方（避免 ObjectDeck 主卡按钮内嵌套交互按钮），支持复制远程配置、暂停/恢复、轮换与吊销。
+ */
 export function AgentKeyDeck({
   items,
   selectedId,
   onSelectChange,
   defaultFilter = "all",
   showFilter = true,
+  onCreateKey,
+  onCreateGuestPass,
   onToggleEnabled,
   onRotate,
   onRevoke,
@@ -663,7 +533,30 @@ export function AgentKeyDeck({
           icon={KeyRound}
           objectLabel="珐琅钥匙卡"
           title="还没有钥匙卡"
+          description="签发最小权限 MCP、CLI 或访客通行证后，这里会变成可翻阅的钥匙卡组。"
           testId="agent-key-deck-empty"
+          actions={
+            <>
+              {onCreateKey && (
+                <Button type="button" size="sm" data-testid="agent-key-empty-create-btn" onClick={onCreateKey}>
+                  <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  创建钥匙卡
+                </Button>
+              )}
+              {onCreateGuestPass && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid="agent-key-empty-guest-btn"
+                  onClick={onCreateGuestPass}
+                >
+                  <Ticket className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  访客通行证
+                </Button>
+              )}
+            </>
+          }
         />
       </div>
     );
@@ -683,13 +576,20 @@ export function AgentKeyDeck({
     setFlipped(false);
   };
 
+  const activeBusy = activeItem != null && busyCardId === activeItem.id;
+  const activeMutateDisabled =
+    activeItem == null || activeBusy || Boolean(activeItem.readOnly) || activeItem.status === "revoked";
+  const activeToggleDisabled = activeMutateDisabled || activeItem?.status === "expired";
+  const activeCanRotate = activeItem != null && activeItem.kind !== "guest_pass";
+  const isPausedOrTripped = activeItem?.status === "paused" || activeItem?.status === "tripped";
+
   return (
     <div
       className={cn("flex min-w-0 flex-col gap-3", className)}
       data-testid={testId}
       data-card-count={visibleItems.length}
     >
-      {/* 顶栏：类型筛选（仅多类型时出现）与计数 */}
+      {/* 顶栏：类型筛选（仅多类型时出现）+ 计数 + 快速签发动作 */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         {showFilter && filterOptions.length > 2 ? (
           <SubNav
@@ -704,6 +604,33 @@ export function AgentKeyDeck({
           <span className="num text-xs text-muted-foreground" data-testid="agent-key-deck-counter">
             {visibleItems.length > 0 ? `${safeIndex + 1} / ${visibleItems.length} 张钥匙卡` : "0 张钥匙卡"}
           </span>
+        )}
+        {(onCreateKey || onCreateGuestPass) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onCreateGuestPass && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                data-testid="agent-key-deck-guest-btn"
+                onClick={onCreateGuestPass}
+              >
+                <Ticket className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                访客通行证
+              </Button>
+            )}
+            {onCreateKey && (
+              <Button
+                type="button"
+                size="xs"
+                data-testid="agent-key-deck-create-btn"
+                onClick={onCreateKey}
+              >
+                <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                新建钥匙卡
+              </Button>
+            )}
+          </div>
         )}
       </div>
 
@@ -791,16 +718,92 @@ export function AgentKeyDeck({
                 </div>
               )}
 
-              <AgentKeyActions
-                key={activeItem.id}
-                item={activeItem}
-                flip={{ expanded: flipped, onToggle: () => setFlipped((prev) => !prev) }}
-                busyCardId={busyCardId}
-                onCopyConfig={onCopyConfig}
-                onToggleEnabled={onToggleEnabled}
-                onRotate={onRotate}
-                onRevoke={onRevoke}
-              />
+              <div
+                className="flex flex-wrap items-center justify-center gap-1.5"
+                data-testid="agent-key-action-bar"
+                role="toolbar"
+                aria-label={`${sanitizeDeckText(activeItem.name)} 钥匙卡操作`}
+              >
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  aria-pressed={flipped}
+                  data-testid="agent-key-flip-btn"
+                  onClick={() => setFlipped((prev) => !prev)}
+                >
+                  <RotateCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  {flipped ? "翻回正面" : "翻面看权限"}
+                </Button>
+
+                {onCopyConfig && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={activeItem.status === "revoked" || activeBusy}
+                    data-testid="agent-key-copy-config-btn"
+                    onClick={() => onCopyConfig(activeItem)}
+                  >
+                    <Copy className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    复制配置
+                  </Button>
+                )}
+
+                {onToggleEnabled && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={activeToggleDisabled}
+                    aria-busy={activeBusy || undefined}
+                    data-testid="agent-key-toggle-btn"
+                    onClick={() => onToggleEnabled(activeItem)}
+                  >
+                    {isPausedOrTripped ? (
+                      <>
+                        <Play className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                        恢复
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                        暂停
+                      </>
+                    )}
+                  </Button>
+                )}
+
+                {onRotate && activeCanRotate && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={activeMutateDisabled}
+                    aria-busy={activeBusy || undefined}
+                    data-testid="agent-key-rotate-btn"
+                    onClick={() => onRotate(activeItem)}
+                  >
+                    <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    轮换
+                  </Button>
+                )}
+
+                {onRevoke && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="destructive"
+                    disabled={activeMutateDisabled}
+                    aria-busy={activeBusy || undefined}
+                    data-testid="agent-key-revoke-btn"
+                    onClick={() => onRevoke(activeItem)}
+                  >
+                    <Ban className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    吊销
+                  </Button>
+                )}
+              </div>
 
               <span className="sr-only" role="status" aria-live="polite">
                 {flipped

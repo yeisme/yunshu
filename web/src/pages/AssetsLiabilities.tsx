@@ -1,4 +1,3 @@
-import { Popover } from "radix-ui";
 import { RowPrint } from "@/components/yunshu/RowPrint";
 import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -38,10 +37,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { BalanceBasisNote, BalanceOverview } from "@/components/yunshu/balance/BalanceOverview";
-import {
-  AllocationModeSwitch, annualPair, hasSnapshotHistory, SnapshotAllocation, SnapshotBasis, type AllocationMode,
-} from "@/components/yunshu/balance/SnapshotAllocation";
+import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
+import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
+import { StatusBadge } from "@/components/yunshu/StatusBadge";
 import { HealthGauge, type Tier } from "@/components/yunshu/HealthGauge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
@@ -284,7 +282,6 @@ export default function AssetsLiabilitiesPage() {
     evidence?: ReactNode;
     actions?: ReactNode;
   } | null>(null);
-  const [allocationMode, setAllocationMode] = useState<AllocationMode>("class");
   const [highlightedAssetClass, setHighlightedAssetClass] = useState<keyof NetWorthPoint | null>(null);
   const [checkinOpen, setCheckinOpen] = useState(false);
   const [checkinAssetId, setCheckinAssetId] = useState<string | null>(null);
@@ -324,13 +321,12 @@ export default function AssetsLiabilitiesPage() {
   if (sheet.error || !sheet.data) return <LoadError error={sheet.error} onRetry={sheet.reload} />;
 
   const s = sheet.data;
-  const allocationPair = annualPair(s.net_worth_series);
-  const hasHistory = hasSnapshotHistory(s.net_worth_series);
-  const baseline = hasHistory ? null : s.net_worth_series.at(-1);
-  const switchInHeader = !!baseline && !isMobile;
+  const now = s.health[0]?.metrics;
+  const first = s.net_worth_series[0];
+  const unlinked = s.liabilities.filter((l) => l.link_status === "unlinked");
+  const ch = s.net_worth_change;
+  const staleAssets = s.assets.filter((x) => x.valuation_status === "stale");
   const bridge = s.wealth_bridge ?? deriveWealthBridgeFallback(s.net_worth_series, s.net_worth_change);
-  const hasBridgePeriod = hasHistory && bridge &&
-    (bridge.start_date ?? s.net_worth_series[0]?.d) !== (bridge.end_date ?? s.net_worth_series.at(-1)?.d);
   const asOfDate = s.meta.as_of.slice(0, 10);
 
   const gauge = (key: "debt_ratio" | "dti" | "emergency_months" | "liquidity_ratio") =>
@@ -365,12 +361,12 @@ export default function AssetsLiabilitiesPage() {
       className="max-md:min-h-11"
       onClick={() => {
         const point = s.net_worth_series.at(-1);
-        const prev = hasHistory ? s.net_worth_series.at(-2) : null;
+        const prev = s.net_worth_series.at(-2);
         setDrill({
           selectedKey: "snapshot",
           headerLeading: <YunshuIcon icon={Landmark} tone="accent" size="lg" decorative />,
           title: `净值快照 · ${point?.d ?? "未知月份"}`,
-          subtitle: prev && prev.d !== point?.d ? "资产负债快照与上期变化" : "首期资产负债快照",
+          subtitle: "资产负债快照与环比归因",
           body: point ? (
             <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
               <dt>净值</dt>
@@ -379,19 +375,17 @@ export default function AssetsLiabilitiesPage() {
               <dd className="num whitespace-nowrap text-right"><WalletAmount minor={point.assets_minor} /></dd>
               <dt>负债</dt>
               <dd className="num whitespace-nowrap text-right"><WalletAmount minor={point.liabilities_minor} /></dd>
-              {prev && prev.d !== point.d && <>
-                <dt>较上期</dt>
-                <dd className="num whitespace-nowrap text-right">
-                  <MoneyCell minor={Number(BigInt(point.nw_minor) - BigInt(prev.nw_minor))} signed />
-                </dd>
-              </>}
+              <dt>环比</dt>
+              <dd className="num whitespace-nowrap text-right">
+                {prev
+                  ? <MoneyCell minor={Number(BigInt(point.nw_minor) - BigInt(prev.nw_minor))} signed />
+                  : "无数据"}
+              </dd>
             </dl>
           ) : (
             <p className="text-sm text-muted-foreground">无数据</p>
           ),
-          evidence: baseline?.checkin_ids?.length ? (
-            <NetWorthChart points={[baseline]} dataset={dataset} />
-          ) : (
+          evidence: (
             <p className="text-xs text-muted-foreground">
               BalanceSheet.Snapshot · {point?.flags?.length ? point.flags.join("、") : "来源快照"}
             </p>
@@ -644,124 +638,213 @@ export default function AssetsLiabilitiesPage() {
         </div>
       ) : (
         <>
-          {hasSnapshotMetrics && (
-            <BalanceOverview
-              snapshot={s}
-              onCheckin={openCheckin}
-            />
-          )}
-
-          {walletDeckItems.length > 0 && (
-            <WalletCardDeck
-              defaultCollapsed
-              items={walletDeckItems}
-              appearances={accountAppearances.byId}
-              onTransferFrom={(acct) =>
-                setTransferState({
-                  open: true,
-                  kind: "transfer",
-                  fromAccountId: acct.account_id,
-                })
-              }
-              onRepayCard={(card) =>
-                setTransferState({
-                  open: true,
-                  kind: "credit_card_repayment",
-                  toAccountId: card.account_id,
-                  amountMinor:
-                    card.billed_minor ??
-                    (card.computed_balance_minor != null ? Math.abs(card.computed_balance_minor) : null),
-                })
-              }
-              onReconcile={(acct) => setReconcileTarget(acct)}
-              onViewAsset={openAssetDetail}
-              onOpenTransfer={() => setTransferState({ open: true, kind: "transfer" })}
-            />
-          )}
+          <WalletCardDeck
+            items={walletDeckItems}
+            appearances={accountAppearances.byId}
+            onTransferFrom={(acct) =>
+              setTransferState({
+                open: true,
+                kind: "transfer",
+                fromAccountId: acct.account_id,
+              })
+            }
+            onRepayCard={(card) =>
+              setTransferState({
+                open: true,
+                kind: "credit_card_repayment",
+                toAccountId: card.account_id,
+                amountMinor:
+                  card.billed_minor ??
+                  (card.computed_balance_minor != null ? Math.abs(card.computed_balance_minor) : null),
+              })
+            }
+            onReconcile={(acct) => setReconcileTarget(acct)}
+            onViewAsset={openAssetDetail}
+            onAddAccount={() => setWizardState({ open: true, kind: "cash_account", presetId: null })}
+            onOpenTransfer={() => setTransferState({ open: true, kind: "transfer" })}
+          />
 
           {hasSnapshotMetrics && (
             <>
-              <div className={cn("ys-dock-stack-grid grid min-w-0", switchInHeader ? "gap-3" : "gap-4", hasHistory && "xl:grid-cols-3")}>
-                {baseline ? (
-                  <SnapshotBasis key={baseline.d} point={baseline} note={<BalanceBasisNote snapshot={s} />} action={snapshotAction} />
-                ) : hasHistory && (
-                  <Section
-                    anchorId="balance-trend"
-                    size={cardSize}
-                    className="xl:col-span-2"
-                    title="净值曲线"
-                    icon={ChartLine}
-                    action={snapshotAction}
-                  >
-                    <NetWorthChart
-                      points={s.net_worth_series}
-                      dataset={dataset}
-                      highlightedClass={highlightedAssetClass}
+              {now && (
+                <div id="balance-overview" className="scroll-mt-28 max-md:scroll-mt-24">
+                  <KpiStrip columns={4} data-testid="balance-kpi-strip">
+                    <KpiCell
+                      className="border-b sm:border-r xl:border-b-0"
+                      label="净值"
+                      icon={<Landmark className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                      value={money(now.net_worth_minor, "CNY", { whole: true })}
+                      badge={
+                        first && first.nw_minor !== 0 ? (
+                          <DeltaBadge state={ch.delta_minor >= 0 ? "up" : "down"} ratio={ch.delta_minor / Math.abs(first.nw_minor)} upIsGood />
+                        ) : undefined
+                      }
+                      conclusion={
+                        s.net_worth_series.length >= 2 ? (
+                          <span className="leading-snug">
+                            区间变化：
+                            <span className="inline-block whitespace-nowrap">
+                              结余{" "}
+                              <span className="num whitespace-nowrap">
+                                {money(ch.savings_minor, "CNY", { whole: true, sign: true })}
+                              </span>
+                            </span>
+                            {" · "}
+                            <span className="inline-block whitespace-nowrap">
+                              市值{" "}
+                              <span className="num whitespace-nowrap">
+                                {money(ch.market_minor, "CNY", { whole: true, sign: true })}
+                              </span>
+                            </span>
+                          </span>
+                        ) : (
+                          "首期快照基准"
+                        )
+                      }
+                      footnote={
+                        <>
+                          折旧{" "}
+                          <span className="num whitespace-nowrap">
+                            {money(-ch.depreciation_minor, "CNY", { whole: true })}
+                          </span>{" "}
+                          · 资产 − 负债，自用资产计入净值
+                        </>
+                      }
                     />
-                  </Section>
-                )}
+                    <KpiCell
+                      className="border-b xl:border-r xl:border-b-0"
+                      label="资产"
+                      icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                      value={money(now.assets_minor, "CNY", { whole: true })}
+                      badge={
+                        staleAssets.length > 0 ? (
+                          <Badge variant="outline" className="border-warning/50 text-warning">
+                            {staleAssets.length} 项估值过期
+                          </Badge>
+                        ) : undefined
+                      }
+                      conclusion={
+                        <span>
+                          其中可随时动用{" "}
+                          <span className="num whitespace-nowrap">
+                            {money(now.liquid_minor, "CNY", { whole: true })}
+                          </span>
+                        </span>
+                      }
+                      footnote={
+                        staleAssets.length > 0
+                          ? `${staleAssets.map((x) => `${x.name}过期 ${x.stale_days} 天`).join("、")}，按最后一次估值算`
+                          : "每项都标估值来源与时间"
+                      }
+                    />
+                    <KpiCell
+                      className="border-b sm:border-r sm:border-b-0"
+                      label="负债"
+                      icon={<Building2 className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                      value={money(now.liabilities_minor, "CNY", { whole: true })}
+                      badge={unlinked.length ? <StatusBadge status="anomaly" reason={null} /> : undefined}
+                      conclusion={unlinked.length ? `${unlinked.map((l) => l.name).join("、")}未接入：不知道 ≠ 0` : "全部已接入"}
+                      footnote={
+                        <>
+                          短期负债{" "}
+                          <span className="num whitespace-nowrap">
+                            {money(now.short_term_minor, "CNY", { whole: true })}
+                          </span>{" "}
+                          · 月供{" "}
+                          <span className="num whitespace-nowrap">
+                            {money(now.debt_service_minor)}
+                          </span>
+                        </>
+                      }
+                    />
+                    <KpiCell
+                      label="四项健康指标"
+                      icon={<HeartPulse className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                      value={
+                        now.worst === "green"
+                          ? "全绿"
+                          : now.worst === "yellow"
+                            ? "有黄"
+                            : now.worst === "red"
+                              ? "有红"
+                              : "待补充"
+                      }
+                      conclusion={
+                        s.health.length >= 3
+                          ? `买车后 ${s.health[1]?.metrics.worst === "yellow" ? "进黄区" : "仍健康"} · 买房后 ${s.health[2]?.metrics.worst === "yellow" ? "进黄区" : "仍健康"}`
+                          : "按当前资产与负债估算"
+                      }
+                      footnote="按当前顺序估算，不含收益与市值变动"
+                    />
+                  </KpiStrip>
+                </div>
+              )}
+
+              <div className="ys-dock-stack-grid grid gap-4 xl:grid-cols-3">
+                <Section
+                  anchorId="balance-trend"
+                  size={cardSize}
+                  className="xl:col-span-2"
+                  title="净值曲线"
+                  icon={ChartLine}
+                  description="资产按类别叠在 0 上方，负债画在下方；支持时间窗口、扣除自用/锁定口径切换与盘点节点查看"
+                  action={snapshotAction}
+                >
+                  <NetWorthChart
+                    points={s.net_worth_series}
+                    dataset={dataset}
+                    highlightedClass={highlightedAssetClass}
+                  />
+                </Section>
 
                 <Section
-                  size={baseline ? "sm" : cardSize}
+                  size={cardSize}
                   title={<span className="max-md:text-balance">资产构成与币种敞口</span>}
                   icon={ChartNoAxesCombined}
-                  className={switchInHeader ? "gap-2 pb-0 [&>[data-slot=card-header]]:items-center" : undefined}
-                  action={switchInHeader && <AllocationModeSwitch mode={allocationMode} onChange={setAllocationMode} />}
+                  description="可切换「按资产类别」对比 12 个月变化，或「按币种敞口」核对原币余额与折算汇率快照"
+                  action={
+                    s.assets.length > 0 ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="max-md:min-h-11"
+                        onClick={() => {
+                          const asset = s.assets[0];
+                          if (asset) openAssetDetail(asset);
+                        }}
+                      >
+                        看估值
+                      </Button>
+                    ) : undefined
+                  }
                 >
-                  {allocationPair ? (
-                    <AllocationCompare
-                      series={allocationPair}
-                      currencyExposure={s.currency_exposure}
-                      assets={s.assets}
-                      liabilities={s.liabilities}
-                      highlightedClass={highlightedAssetClass}
-                      onHoverClass={setHighlightedAssetClass}
-                    />
-                  ) : (
-                    <SnapshotAllocation
-                      snapshot={s}
-                      mode={allocationMode}
-                      onModeChange={switchInHeader ? undefined : setAllocationMode}
-                      onAsset={openAssetDetail}
-                      onCheckin={openCheckin}
-                    />
-                  )}
+                  <AllocationCompare
+                    series={s.net_worth_series}
+                    currencyExposure={s.currency_exposure}
+                    assets={s.assets}
+                    liabilities={s.liabilities}
+                    highlightedClass={highlightedAssetClass}
+                    onHoverClass={setHighlightedAssetClass}
+                  />
                 </Section>
               </div>
 
-              {hasBridgePeriod && (
-                <Section
-                  anchorId="balance-attribution"
-                  size={cardSize}
-                  title="净值变动归因 · 财富桥"
-                  icon={ArrowRightLeft}
-                >
-                  <NetWorthBridgeChart bridge={bridge} />
-                </Section>
-              )}
+              <Section
+                anchorId="balance-attribution"
+                size={cardSize}
+                title="净值变动归因 · 财富桥"
+                icon={ArrowRightLeft}
+                description="拆解从期初净值到期末净值的驱动因素：储蓄流入、市场估值波动、资产折旧与负债增减"
+              >
+                <NetWorthBridgeChart bridge={bridge} />
+              </Section>
 
               {s.health.some((h) => h.metrics.worst !== "unavailable") && (
                 <Section
-                  size={baseline ? "sm" : cardSize}
-                  title={s.health.length >= 3 ? "健康指标 · 现在 / 买车后 / 买房后" : "健康指标"}
+                  size={cardSize}
+                  title={s.health.length >= 3 ? "健康指标 · 现在 / 买车后 / 买房后" : "健康指标 · 当前状态"}
                   icon={HeartPulse}
-                  className={switchInHeader ? "gap-2 [&>[data-slot=card-header]]:items-center" : undefined}
-                  action={
-                    <Popover.Root>
-                      <Popover.Trigger asChild>
-                        <Button type="button" variant="ghost" size="sm" className="text-xs text-muted-foreground max-md:min-h-10">
-                          阈值说明
-                        </Button>
-                      </Popover.Trigger>
-                      <Popover.Portal>
-                        <Popover.Content align="end" sideOffset={6} collisionPadding={12} aria-label="健康指标阈值说明"
-                          className="z-50 w-64 rounded-lg border border-border bg-popover p-3 text-xs leading-relaxed text-popover-foreground shadow-sm">
-                          刻度标出健康、注意和风险的参考分界，实际目标因人而异。
-                          {!baseline && s.health.length > 1 && "各情景按目标顺序估算，不含收益和市值变动。"}
-                        </Popover.Content>
-                      </Popover.Portal>
-                    </Popover.Root>
-                  }
+                  description="刻度为常见参考阈值与经验上限，按当前资产与负债顺序估算，不含收益与市值变动"
                   contentClassName="grid gap-x-8 gap-y-6 md:grid-cols-2"
                 >
                   <HealthGauge title="负债率" formula="负债 ÷ 资产" format={(v) => percent(v, 1)} green={0.5} red={0.7} max={1} points={gauge("debt_ratio")} />

@@ -1,4 +1,4 @@
-/* 云枢 · 总览与小票。摘要依靠金额与分组区分层级，颜色用于数据和异常。 */
+/* 云枢 · 总览与小票。彩色底区分用途，入账、超支与缺口仍由状态文字和图形表达。 */
 .yunshu-shell[data-route] {
   background: var(--ledger-canvas);
   color: var(--ledger-ink);
@@ -41,7 +41,7 @@
 }
 .yunshu-shell .ys-nav-pill[aria-current="page"] {
   color: var(--ledger-ink);
-  font-weight: 650;
+  font-weight: 720;
 }
 .yunshu-shell .ys-nav-pill[aria-current="page"] > svg { color: var(--ledger-green); }
 .yunshu-topbar :is([data-slot="button"], [data-testid="privacy-toggle-btn"]) {
@@ -78,7 +78,7 @@
 }
 .ys-dock .ys-dock-tab[aria-current="page"], .ys-dock .ys-dock-orb[data-active="true"] {
   color: var(--ledger-green);
-  font-weight: 650;
+  font-weight: 750;
 }
 .ys-dock .ys-dock-orb { display: flex; flex-direction: column; justify-content: center; gap: 4px; }
 .ys-dock-add { display: grid; place-items: center; width: 44px; height: 44px; }
@@ -91,7 +91,6 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
 }
 @media (max-width: 767px) {
   .yunshu-topbar[data-platform] { gap: 8px; }
-  .yunshu-topbar [data-testid="topbar-primary-cta"] { padding-inline: 0; }
   .yunshu-shell[data-route="overview"] .ys-title-swap {
     font-size: 14px;
     color: var(--ledger-sub);
@@ -150,11 +149,12 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
   flex-direction: column;
   align-items: start;
   min-width: 0;
-  padding: clamp(14px, 1.5cqi, 20px);
-  border-radius: var(--radius-lg);
+  padding: clamp(14px, 1.8cqi, 24px);
+  border-radius: 0 0 13px;
+  color: var(--ledger-ink);
   color: var(--ledger-ink);
   font-variant-numeric: tabular-nums;
-  --caption: var(--ledger-sub);
+  --caption: color-mix(in srgb, var(--ledger-ink) 78%, transparent);
 }
 .ys-sketch {
   display: block;
@@ -164,17 +164,18 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
   pointer-events: none;
   user-select: none;
 }
-.ys-month-card .ys-sketch-book { display: none; }
+.ys-summary-card .ys-sketch { position: absolute; }
+.ys-sketch-book { width: min(42%, 168px); right: 3%; top: -4%; }
 .ys-sketch-plane { background-position: 100% 0; }
 .ys-sketch-bank { background-position: 0 100%; }
 .ys-sketch-printer { background-position: 100% 100%; }
-.ys-month-card { background: var(--ledger-quiet); min-height: 196px; }
+.ys-month-card { background: var(--ledger-mint); min-height: 238px; }
 .ys-month-card h2, .ys-card-link {
   display: flex;
   align-items: center;
   gap: 6px;
   min-height: 30px;
-  font-weight: 600;
+  font-weight: 650;
   font-size: 16px;
 }
 .ys-month-card h2 button {
@@ -187,7 +188,7 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
 }
 .ys-month-card h2 svg { width: 18px; height: 18px; }
 .ys-month-amount {
-  margin: 6px 0 10px;
+  margin: 10px 0 16px;
   max-width: 100%;
   font-weight: 650;
   letter-spacing: -.04em;
@@ -202,11 +203,11 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
   align-items: center;
   gap: 6px;
   border-radius: 999px;
-  padding: 5px 10px;
-  background: var(--ledger-canvas);
+  padding: 7px 12px;
+  background: var(--ledger-soft);
   font-size: 13px;
   font-weight: 550;
-  margin-bottom: 12px;
+  margin-bottom: 20px;
 }
 .ys-month-link svg { width: 15px; height: 15px; }
 .ys-month-pace {
@@ -216,7 +217,7 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
   gap: 4px 10px;
   width: 100%;
   margin-top: auto;
-  padding-top: 9px;
+  padding-top: 13px;
   border-top: 1px solid var(--ledger-line);
   font-size: 12px;
   line-height: 1.45;
@@ -224,14 +225,16 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
 }
 .ys-month-pace strong { display: inline-flex; gap: 6px; align-items: center; color: var(--ledger-ink); font-size: 14px; }
 .ys-month-pace svg { width: 17px; height: 17px; }
-.ys-daily-card, .ys-review-card {
-  background: var(--ledger-canvas);
-  border: 1px solid var(--border-hairline);
-}
-.ys-summary-card :is(.ys-sketch-plane, .ys-sketch-bank) { display: none; }
+.ys-daily-card { background: var(--ledger-sky); }
+.ys-review-card { background: var(--ledger-peach); }
 .ys-card-link { justify-content: space-between; width: 100%; }
 .ys-card-link svg { height: 21px; width: 21px; stroke-width: 1.75; }
-.ys-card-link::after { position: absolute; inset: 0; border-radius: var(--radius-lg); content: ""; }
+.ys-card-link::after { position: absolute; inset: 0; border-radius: var(--ledger-radius); content: ""; }
+.ys-sketch-plane, .ys-sketch-bank {
+  width: min(38%, 100px);
+  right: 3%;
+  top: 14%;
+}
 .ys-card-number {
   font-size: 24px;
   font-weight: 650;
@@ -242,11 +245,12 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
   overflow-wrap: anywhere;
 }
 .ys-card-caption { font-size: 13px; margin-top: 5px; color: var(--caption); }
+.ys-daily-card[data-long="true"] .ys-sketch { width: min(30%, 78px); top: 16%; }
+.ys-month-card[data-long="true"] .ys-sketch { width: min(32%, 120px); top: 2%; }
 .ys-month-card[data-long="true"] .num { white-space: normal; overflow-wrap: anywhere; flex-wrap: wrap; }
 .ys-daily-card[data-long="true"] .ys-card-number { font-size: 20px; }
 .ys-daily-card[data-wide="true"] .ys-card-number { font-size: 16px; }
-.ys-day-preview { width: 100%; margin-top: auto; padding-top: 12px; }
-.ys-review-meter { width: 100%; margin-top: 16px; padding-top: 12px; }
+.ys-review-meter, .ys-day-preview { width: 100%; margin-top: auto; padding-top: 22px; }
 .ys-meter-label {
   display: flex;
   align-items: center;
@@ -258,11 +262,11 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
 .ys-meter-track {
   display: grid;
   grid-template-columns: repeat(10, minmax(0, 1fr));
-  height: 12px;
-  gap: 4px;
+  height: clamp(32px, 3.1cqi, 42px);
+  gap: clamp(4px, .55cqi, 8px);
   margin-top: 10px;
 }
-.ys-meter-track i { overflow: hidden; border-radius: 999px; background: var(--ledger-line); }
+.ys-meter-track i { overflow: hidden; border-radius: 999px; background: var(--ledger-soft); }
 .ys-meter-track i::before {
   content: "";
   display: block;
@@ -285,17 +289,9 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
   background: var(--ledger-blue);
   border-radius: 999px;
   transform-origin: bottom;
-  transform: scaleY(max(var(--bar), calc(min(1, var(--bar) * 1000000) * .13), .056));
+  transform: scaleY(max(.13, var(--bar)));
 }
-.ys-day-preview [data-state="no_record"] i {
-  height: 2px;
-  transform: none;
-  background: color-mix(in srgb, var(--ledger-sub) 68%, var(--ledger-canvas));
-  opacity: 1;
-}
-.dark .ys-day-preview [data-state="no_record"] i {
-  background: color-mix(in srgb, var(--ledger-sub) 46%, var(--ledger-canvas));
-}
+.ys-day-preview [data-state="no_record"] i { background: var(--ledger-sub); opacity: .55; }
 .ys-day-preview :is([data-state="gap"], [data-state="unavailable"]) i {
   height: 22px;
   transform: none;
@@ -305,7 +301,7 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
 .ys-day-preview b {
   display: grid;
   place-items: center;
-  min-width: 22px;
+  min-width: 24px;
   height: 24px;
   font-size: 12px;
   font-weight: 500;
@@ -350,8 +346,8 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
   background: transparent;
   border: 0;
 }
-.ys-summary :is(button:focus-visible, input:focus-visible) {
-  outline: 2px solid var(--ring);
+.ys-summary :is(button:focus-visible, .ys-day-preview > input:focus-visible) {
+  outline: 2px solid var(--ledger-ink);
   outline-offset: 3px;
   border-radius: 12px;
 }
@@ -375,7 +371,20 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
   min-height: 40px;
   margin-left: auto;
 }
-.ys-today-tools .ys-notice { flex: 1 1 400px; }
+.ys-today-tools .ys-notice {
+  flex: 1 1 400px;
+  min-width: 0;
+  background: var(--ledger-quiet);
+  box-shadow: none;
+  border: 0;
+  border-radius: 16px;
+}
+.ys-today-tools .ys-notice-row { align-items: center; padding: 8px 12px; }
+.ys-today-tools .ys-notice-chip { border: 0; background: none; color: var(--ledger-sub); padding: 0; }
+.ys-today-tools .ys-notice-points { gap: 4px 12px; }
+.ys-today-tools .ys-notice-main { padding-top: 0; }
+.ys-today-tools .ys-notice-actions { margin-left: auto; }
+.ys-today-tools .ys-notice-actions a { min-height: 32px; }
 .today-split :is(#today-recent, #today-queue) { padding-top: 0; }
 .today-split :is(#today-recent, #today-trend, #today-queue) h2 { font-size: 20px; font-weight: 650; letter-spacing: -.025em; }
 .today-split :is(#today-recent, #today-queue) a { color: var(--ledger-green); font-size: 13px; }
@@ -401,10 +410,10 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
 
 
 .ys-month-calendar .ys-obj-surface {
-  background: var(--ledger-quiet);
+  background: color-mix(in srgb, var(--ledger-cream) 68%, var(--ledger-canvas));
   border: 0;
   box-shadow: none;
-  border-radius: var(--radius-lg);
+  border-radius: var(--ledger-radius);
   padding: clamp(16px, 1.8cqi, 26px);
   color: var(--ledger-ink);
 }
@@ -412,13 +421,20 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
 @container today (max-width: 839px) {
   .today-page .today-split { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .ys-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ys-month-card { min-height: 180px; }
+  .ys-month-card { grid-column: 1 / -1; min-height: 200px; }
+  .ys-sketch-book { width: min(40%, 152px); top: 0; }
+  .ys-sketch-plane, .ys-sketch-bank { width: min(35%, 90px); top: 16%; }
+  .ys-meter-track { height: clamp(32px, 5.6cqi, 44px); gap: 8px; }
   .ys-today-tools > button { margin-left: 0; }
 }
 @container today (max-width: 520px) {
-  .ys-summary-card { padding: 12px; }
-  .ys-month-card { padding: 16px; }
-  .ys-month-pace { gap: 4px; }
+  .ys-summary-card { padding: 14px; border-radius: 21px; }
+  .ys-month-card { padding: 18px 20px; min-height: 192px; }
+  .ys-month-amount { margin: 6px 0 12px; }
+  .ys-month-pace { padding-top: 10px; gap: 4px; }
+  .ys-month-link { margin-bottom: 14px; }
+  .ys-sketch-book { width: min(42%, 148px); right: 2%; top: -2.5%; }
+  .ys-sketch-plane, .ys-sketch-bank { top: 20%; width: min(38%, 68px); right: 0; }
   .ys-card-link { font-size: 14px; min-height: 24px; }
   .ys-card-link svg { width: 18px; height: 18px; }
   .ys-card-number { font-size: 20px; }
@@ -426,10 +442,9 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
   .ys-daily-card[data-wide="true"] .ys-card-number { font-size: 14px; }
   .ys-card-caption { font-size: 12px; margin-top: 3px; }
   .ys-day-preview i { width: 9px; height: 30px; }
-  .ys-day-preview [data-state="no_record"] i { height: 2px; }
   .ys-day-preview b { min-width: 18px; font-size: 11px; height: 18px; }
   .ys-meter-label { font-size: 11px; flex-wrap: wrap; }
-  .ys-meter-track { height: 9px; margin-top: 8px; gap: 3px; }
+  .ys-meter-track { height: 23px; margin-top: 8px; gap: 4px; }
   .ys-today-tools { gap: 8px; }
   .today-split .today-entry-row { padding: 10px 12px; gap: 10px; }
   .today-split .today-block { padding: 16px; }
@@ -460,9 +475,11 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
 
 @media (max-width: 767px) {
   .ys-today-tools { align-items: start; }
-  .ys-today-tools .ys-notice { flex-basis: 100%; }
-  .ys-today-tools .ys-notice-actions > :is(a, button) { min-height: 44px; }
+  .ys-today-tools .ys-notice { flex: 1 1 120px; }
+  .ys-today-tools .ys-notice-row { flex-wrap: nowrap; padding: 0 10px; gap: 4px; }
+  .ys-today-tools .ys-notice-toggle { min-height: 44px; color: var(--ledger-green); }
   .ys-today-tools > button { min-height: 44px; padding-inline: 10px; font-size: 12px; }
+  .ys-today-tools .ys-notice:has([aria-expanded="true"]) { flex-basis: 100%; }
   .ys-today-tools .ys-notice-detail-inner { overflow-wrap: anywhere; }
   [data-testid="mobile-quick-entry-sheet"] .ys-amount-hero-wrap input { font-size: 30px; }
 }
@@ -657,15 +674,24 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
   background: var(--ledger-action);
 }
 
-/* 翻面沿用正面尺寸，长明细在背面单独滚动。 */
-.ys-summary-leaf {
-  --fold-clearance: 32px;
-  position: relative;
-  min-width: 0;
-  isolation: isolate;
-}
+/* 总览折角。整张卡片维持正面尺寸，背页在自己的纸幅内排版。 */
+.ys-summary-leaf { position: relative; min-width: 0; isolation: isolate; }
 .ys-summary-leaf > .ys-flip,
 .ys-summary-leaf .ys-summary-card { height: 100%; }
+.ys-summary-leaf .ys-summary-card {
+  box-shadow: inset 0 -1px var(--ledger-line), inset 0 1px var(--ledger-soft);
+  border-bottom-right-radius: 13px;
+}
+.ys-summary-leaf .ys-summary-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image: var(--grain-url);
+  opacity: .075;
+  pointer-events: none;
+}
+html[data-paper="off"] .ys-summary-card::before { display: none; }
 .ys-summary-leaf .ys-summary-note {
   position: absolute;
   inset: 0;
@@ -674,10 +700,8 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
   font-size: 14px;
   gap: 10px;
 }
-.ys-summary-leaf :is(.ys-month-pace, .ys-note-caption, .ys-review-meter) { padding-right: var(--fold-clearance); }
-/* 日期滑杆的实际点击范围也要让出翻面按钮，不能只给柱子加内边距。 */
-.ys-summary-leaf .ys-day-preview { width: calc(100% - var(--fold-clearance)); }
-.ys-summary-leaf .ys-flip-front :is(.ys-daily-card, .ys-review-card) { padding-bottom: 24px; }
+.ys-summary-leaf .ys-month-pace { padding-right: 24px; }
+.ys-summary-leaf :is(.ys-daily-card, .ys-review-card) { padding-bottom: max(32px, 2cqi); }
 .ys-note-heading {
   display: flex;
   align-items: center;
@@ -706,49 +730,48 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
 .ys-note-line dt { flex: 1 1 auto; width: min(40%, 9em); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .ys-note-line dd { font-weight: 650; margin-left: auto; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .ys-note-line[data-total] { font-weight: 650; border-top-style: solid; }
-.ys-note-caption { color: var(--caption); font-size: 12px; margin-top: auto; }
+.ys-note-caption { color: var(--caption); font-size: 12px; margin-top: auto; padding-right: 18px; }
 button.ys-note-caption { text-decoration: underline; text-underline-offset: 3px; }
 .ys-fold {
   position: absolute;
   z-index: 2;
   right: 0;
   bottom: 0;
-  display: grid;
-  place-items: center;
   width: 44px;
   height: 44px;
   border-radius: var(--radius-lg);
-  color: var(--ledger-sub);
   user-select: none;
   touch-action: manipulation;
 }
-/* 按钮位于翻转层外，拖动时图标和命中区留在原位。 */
-.ys-fold-print { display: none; }
-.ys-fold::before {
-  content: "";
-  width: 16px;
-  height: 16px;
+.ys-fold-print {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 44px;
+  height: 44px;
+  transform-origin: 100% 100%;
   pointer-events: none;
-  background: currentColor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 7V6a2 2 0 0 1 2-2H14m-2.75-2.75L14 4l-2.75 2.75M14.5 9v1a2 2 0 0 1-2 2H2m2.75 2.75L2 12l2.75-2.75'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-.ys-fold[aria-pressed="true"]::before { transform: scaleX(-1); }
-.ys-fold:is(:hover, :focus-visible) {
-  background: var(--row-wash);
   color: var(--ledger-ink);
 }
-.ys-summary .ys-fold:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-@media (forced-colors: active) {
-  .ys-fold::before { forced-color-adjust: none; background: ButtonText; }
+.ys-fold-print .ys-curl {
+  fill: color-mix(in srgb, var(--paper-fold) 44%, var(--ledger-canvas));
+  filter: drop-shadow(-2px -3px 2px var(--paper-shadow-far));
 }
 .ys-note-empty { margin: auto; display: grid; justify-items: center; text-align: center; gap: 6px; color: var(--caption); }
 .ys-note-stamp { margin: auto; opacity: .17; transform: rotate(-12deg); }
 .ys-month-pace > span { text-wrap: pretty; }
+.ys-summary-leaf[data-leaf="month"] { --paper-fold: var(--ledger-mint); }
+.ys-summary-leaf[data-leaf="daily"] { --paper-fold: var(--ledger-sky); }
+.ys-summary-leaf[data-leaf="review"] { --paper-fold: var(--ledger-peach); }
 @media (prefers-reduced-motion: no-preference) {
+  .ys-fold-print { transition: transform 140ms var(--ledger-spring); }
+  .ys-summary-leaf:has(.ys-fold:is(:hover, :focus-visible)) .ys-fold-print { transform: scale(1.14); }
+  .ys-summary-leaf:has(.ys-fold:active) .ys-fold-print { transform: scale(.93); transition-duration: 90ms; }
   .ys-summary-leaf[data-dragging] .ys-flip-rotor { transition-duration: 60ms; }
+  html[data-motion="expressive"] .ys-summary-leaf .ys-summary-card { transition: box-shadow 120ms ease; }
+  html[data-motion="expressive"] .ys-summary-leaf:has(.ys-fold:hover) .ys-summary-card {
+    box-shadow: inset 0 -1px var(--ledger-line), 0 4px 7px var(--paper-shadow-near);
+  }
 }
 @container today (max-width: 839px) {
   .ys-summary-leaf[data-leaf="month"] { grid-column: 1 / -1; }
@@ -756,10 +779,6 @@ button.ys-note-caption { text-decoration: underline; text-underline-offset: 3px;
   .ys-note-line { padding: 3px 0; }
 }
 @container today (max-width: 520px) {
-  /* 窄卡让两个图表占满一行，翻面按钮独占下方的触控空间。 */
-  .ys-summary-leaf .ys-day-preview { width: 100%; }
-  .ys-summary-leaf .ys-review-meter { padding-right: 0; }
-  .ys-summary-leaf .ys-flip-front :is(.ys-daily-card, .ys-review-card) { padding-bottom: 44px; }
   .ys-summary-leaf .ys-summary-note { gap: 5px; padding: 12px 14px 20px; font-size: 12px; }
   .ys-summary-leaf .ys-month-card.ys-summary-note { padding: 12px 20px; font-size: 13px; }
   .ys-note-heading { font-size: 14px; }
@@ -768,20 +787,47 @@ button.ys-note-caption { text-decoration: underline; text-underline-offset: 3px;
   .ys-note-caption { font-size: 11px; }
   .ys-summary-leaf:not([data-leaf="month"]) .ys-note-line { padding: 3px 0; gap: 1px 4px; line-height: 1.25; }
   .ys-summary-leaf:not([data-leaf="month"]) .ys-note-line dt { width: 100%; }
-  .ys-summary-leaf:not([data-leaf="month"]) .ys-flip-front .ys-summary-card { min-height: 176px; }
-  .ys-summary-leaf:not([data-leaf="month"]) .ys-note-caption { text-wrap: balance; }
+  .ys-summary-leaf:not([data-leaf="month"]) .ys-flip-front .ys-summary-card { min-height: 200px; }
+  .ys-summary-leaf:not([data-leaf="month"]) .ys-note-caption { text-wrap: balance; padding-right: 12px; }
+  .ys-summary-leaf .ys-flip-front :is(.ys-daily-card, .ys-review-card) { padding-bottom: 31px; }
+  .ys-summary-leaf .ys-day-preview { margin-right: 8px; width: calc(100% - 8px); }
 }
 
-/* 保留商户与金额之间的弹性空白，不绘制行内水印。 */
+/* 页边速写只占文字与金额之间的空白。长商户名和窄列优先。 */
 .ys-row-print {
+  position: relative;
   align-self: center;
   display: block;
   min-width: 0;
   flex: 1 1 0;
   height: 0;
+  container: sketch / inline-size;
+  color: var(--ledger-ink);
   pointer-events: none;
   user-select: none;
 }
-.ys-row-engraving { display: none; }
+.ys-row-engraving {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: none;
+  width: 72px;
+  height: 34px;
+  max-width: 100%;
+  transform: translate(-50%, -50%);
+  opacity: .105;
+}
+@container sketch (min-width: 64px) {
+  .ys-row-print > .ys-row-engraving { display: block; }
+}
+@container sketch (min-width: 160px) {
+  .today-entry-row .ys-row-print > .ys-row-engraving { width: 96px; height: 45px; }
+}
+@media (hover: hover) {
+  :where(button, li, [role="option"], [data-slot="table-row"]):hover .ys-row-engraving { opacity: .2; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ys-row-engraving { transition: opacity 160ms ease; }
+}
 .ys-ink { flex-shrink: 0; vertical-align: middle; }
 .yunshu-sidebar .ys-nav-pill > .ys-ink { width: 20px; height: 20px; }

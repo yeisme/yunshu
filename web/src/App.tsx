@@ -1,7 +1,6 @@
 import { navigateSettingsSection } from "@/lib/settings-navigation";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
-  AlertTriangle,
   KeyRound,
   CalendarClock,
   Check,
@@ -33,7 +32,7 @@ import { GlobalDropImportOverlay } from "@/components/yunshu/GlobalDropImportOve
 import { WorkspaceAccountMenu } from "@/components/yunshu/WorkspaceAccountMenu";
 import { YunshuMark } from "@/components/yunshu/YunshuMark";
 import { TopbarSubnavProvider, TopbarSubnavSlot } from "@/lib/topbar-slot";
-import { readMotionMode, useMotionMode } from "@/lib/motion/use-motion";
+import { readMotionMode } from "@/lib/motion/use-motion";
 import {
   ACCENT_PRESETS,
   DEFAULT_CUSTOM_ACCENT_HEX,
@@ -42,7 +41,6 @@ import {
   THEME_OPTIONS,
   normalizeHexColor,
   useTheme,
-  type MotionChoice,
   type ThemeChoice,
 } from "@/lib/theme";
 import { PrivacyProvider, usePrivacy } from "@/lib/privacy";
@@ -99,7 +97,7 @@ import {
   FALLBACK_BROWSER_UPDATE_STATUS,
   hasActionableUpdate,
 } from "@/lib/updates";
-import { Updates, type SyncStatus, type UpdateStatusSnapshot } from "@/mygo";
+import { Updates, type UpdateStatusSnapshot } from "@/mygo";
 import { Notice } from "@/components/yunshu/kit";
 import {
   beginPasskeyStepUp,
@@ -277,34 +275,8 @@ export function formatSearchShortcutPill(
   return platform === "macos" ? tokens.join("") : tokens.join(" ");
 }
 
-/** 顶栏只提示需要处理的同步异常，正常状态由账本菜单呈现。 */
-export function topbarSyncWarning(
-  sync: Pick<SyncStatus, "mode" | "status" | "open_conflicts_count" | "last_error"> | null,
-): string | null {
-  if (!sync) return null;
-  if (sync.open_conflicts_count > 0) return `${sync.open_conflicts_count} 条同步冲突`;
-  if (sync.status === "revoked") return "同步授权已撤销";
-  if (sync.status === "error" || sync.status === "failed") return "同步失败";
-  if (sync.mode === "paired" && sync.status !== "disconnected" && sync.last_error?.trim()) return "同步待重试";
-  return null;
-}
-
-/** 顶栏外观面板与设置页保持同一套动效命名与系统降级说明。 */
-export const APPEARANCE_MOTION_LABELS: Record<MotionChoice, string> = {
-  expressive: "弹簧过渡",
-  subtle: "轻微过渡",
-  reduced: "减少动态效果",
-};
-
-export const APPEARANCE_REDUCED_MOTION_NOTICE = "已按系统设置减少动态效果";
-
-/** 与设置页一致：仅当系统减弱动态覆盖了用户所选档位时提示。 */
-export function shouldShowReducedMotionOverride(preference: MotionChoice, effective: MotionChoice): boolean {
-  return effective !== preference;
-}
-
 /** 顶栏外观控制中心，与设置页共用外观偏好。 */
-export function AppearanceMenu({
+function AppearanceMenu({
   open: controlledOpen,
   onOpenChange,
   themeShortcutLabel = "⌘⇧L",
@@ -331,8 +303,6 @@ export function AppearanceMenu({
   } = useTheme();
   const [internalOpen, setInternalOpen] = useState(false);
   const [hexDraft, setHexDraft] = useState(customAccentHex);
-  const effectiveMotion = useMotionMode();
-  const systemOverridesMotion = shouldShowReducedMotionOverride(motion, effectiveMotion);
   const open = controlledOpen ?? internalOpen;
   const setOpen = (next: boolean) => {
     setInternalOpen(next);
@@ -634,24 +604,19 @@ export function AppearanceMenu({
                     onClick={() => setMotion(opt.value)}
                     onKeyDown={(e) => handleRadioGroupKeyDown(e, motionValues, opt.value, setMotion)}
                     className={cn(
-                      "min-h-9 whitespace-nowrap rounded-lg border px-1 text-xs transition-colors",
+                      "min-h-9 rounded-lg border px-1 text-xs transition-colors",
                       motion === opt.value
                         ? "border-primary/60 bg-primary/10 font-medium text-foreground"
                         : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
                     )}
                   >
-                    {APPEARANCE_MOTION_LABELS[opt.value]}
+                    {opt.label}
                   </button>
                 ))}
               </div>
-              {systemOverridesMotion && (
-                <p
-                  className="text-xs text-muted-foreground"
-                  data-testid="appearance-motion-system-override-note"
-                >
-                  {APPEARANCE_REDUCED_MOTION_NOTICE}
-                </p>
-              )}
+              <p className="hidden text-xs text-muted-foreground motion-reduce:block">
+                系统已开启减弱动态，当前按「无动效」运行
+              </p>
             </div>
             <div className="flex min-h-9 items-center justify-between gap-2">
               <label htmlFor="appearance-paper" className="text-xs font-medium">票根纸感</label>
@@ -740,7 +705,7 @@ function PrivacyToggleButton({ shortcutLabel = "⌘⇧P" }: { shortcutLabel?: st
       aria-label={masked ? `关闭隐私遮罩 (${shortcutLabel})` : `开启隐私遮罩 (${shortcutLabel})`}
       title={masked ? `关闭隐私遮罩 (${shortcutLabel})` : `开启隐私遮罩 (${shortcutLabel})`}
       data-testid="privacy-toggle-btn"
-      className="ml-auto hidden h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:inline-flex"
+      className="hidden h-8 w-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:inline-flex"
     >
       {masked ? (
         <EyeOff className="size-4 text-primary" strokeWidth={1.75} aria-hidden="true" />
@@ -780,7 +745,6 @@ export default function App() {
 
   const { info, scopeKey } = useWorkspace();
   const { syncStatus, hostStatus, openConflictsCount, syncing, triggerPushPull } = useSyncOverview();
-  const syncWarning = topbarSyncWarning(syncStatus);
   const { resolved: resolvedTheme } = useTheme();
   const [layoutPrefs, updateLayoutPrefs] = useWorkspaceLayoutPrefs();
   const { platform: keymapPlatform, config: keymapConfig, bindings: keyBindings } = useKeymapConfig();
@@ -1383,6 +1347,17 @@ export default function App() {
               )}
             </div>
             <div className="app-titlebar-no-drag flex items-center gap-1">
+              {!sidebarCollapsed && (
+                <button
+                  type="button"
+                  data-testid="sidebar-version-badge"
+                  onClick={() => navigateSettingsSection("settings-updates")}
+                  title="查看版本与应用更新"
+                  className="num cursor-pointer rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-2xs font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.1] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  {updateStatus.engine_version || "1.1.0"}
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="sidebar-collapse-toggle"
@@ -1528,7 +1503,7 @@ export default function App() {
         <header
           data-platform={shellPlatform}
           className={cn(
-            "yunshu-topbar ys-glass-topbar @container/topbar sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-3 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] md:z-20 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6",
+            "yunshu-topbar ys-glass-topbar sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-3 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] md:z-20 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6",
             isMac && "app-titlebar-drag",
             scrolled && "ys-topbar-scrolled",
           )}
@@ -1541,35 +1516,27 @@ export default function App() {
               opacity: scrollState.scrollProgress > 0.005 ? 1 : 0,
             }}
           />
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
             {route === "overview" && (
               <span className="flex shrink-0 items-center gap-2 text-xl font-semibold md:hidden">
                 <YunshuMark />云枢
               </span>
             )}
-            <h1 key={route} className="ys-title-swap truncate text-base leading-tight font-semibold tracking-tight md:shrink-0 md:text-xl">
+            <h1 key={route} className="ys-title-swap truncate text-base leading-tight font-semibold tracking-tight md:text-xl">
               {TITLE[route]}
             </h1>
             <div className="app-titlebar-no-drag hidden min-w-0 lg:flex">
               <TopbarSubnavSlot />
             </div>
           </div>
-          {syncWarning && (
-            <button
-              type="button"
-              data-testid="topbar-sync-pill"
-              aria-label={`${syncWarning}，打开同步中心`}
-              title={syncWarning}
-              onClick={() => navigateSettingsSection("sync")}
-              className="app-titlebar-no-drag inline-flex size-11 shrink-0 items-center justify-center gap-1.5 rounded-md text-xs font-medium text-warning hover:bg-muted md:size-9 @min-[68rem]/topbar:w-auto @min-[68rem]/topbar:px-2"
-            >
-              <AlertTriangle className="size-4" aria-hidden="true" />
-              <span className="num hidden @min-[68rem]/topbar:inline">{syncWarning}</span>
-            </button>
-          )}
 
-          {/* 右侧固定宽度不受子标签及主操作文案影响。检视器占用空间时按顶栏本身的宽度收起搜索框。 */}
-          <div className="app-titlebar-no-drag flex shrink-0 items-center gap-1.5 md:w-[16.75rem] md:gap-2 @min-[64rem]/topbar:w-[32rem]">
+          {/* 居中全局命令与搜索触发器（右侧并排检视打开时自动收窄为图标触发，防止挤压顶部二级页签） */}
+          <div
+            className={cn(
+              "app-titlebar-no-drag hidden min-w-0 justify-center md:flex",
+              dockedReservePx > 0 ? "shrink-0" : "flex-1",
+            )}
+          >
             <button
               type="button"
               data-testid="global-search-trigger"
@@ -1577,17 +1544,31 @@ export default function App() {
               aria-haspopup="dialog"
               title={`全局搜索 (${searchShortcutLabel})`}
               onClick={() => setSearchOpen(true)}
-              className="ys-spatial-command-pill hidden size-9 min-w-0 shrink-0 items-center justify-center gap-2 rounded-full text-xs text-muted-foreground md:inline-flex @min-[64rem]/topbar:flex-1 @min-[64rem]/topbar:justify-start @min-[64rem]/topbar:px-3"
+              className={cn(
+                "ys-spatial-command-pill flex h-9 cursor-pointer items-center rounded-full text-xs text-muted-foreground",
+                dockedReservePx > 0
+                  ? "w-9 justify-center px-0"
+                  : "w-full min-w-0 max-w-sm justify-between gap-2 px-3.5",
+              )}
             >
-              <Search className="size-4 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-              <span className="hidden truncate @min-[64rem]/topbar:inline">搜索账目、账户、Agent 或命令…</span>
-              <kbd
-                data-testid="topbar-search-kbd"
-                className="ys-kbd ml-auto hidden shrink-0 rounded px-1.5 py-0.5 font-mono text-2xs @min-[64rem]/topbar:inline-flex"
-              >
-                {searchShortcutLabel}
-              </kbd>
+              <span className="flex min-w-0 items-center gap-2 truncate">
+                <Search className="size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+                {dockedReservePx <= 0 && (
+                  <span className="truncate">搜索账目、账户、Agent 或命令…</span>
+                )}
+              </span>
+              {dockedReservePx <= 0 && (
+                <kbd
+                  data-testid="topbar-search-kbd"
+                  className="ys-kbd hidden shrink-0 rounded px-1.5 py-0.5 font-mono text-2xs lg:inline-flex"
+                >
+                  {searchShortcutLabel}
+                </kbd>
+              )}
             </button>
+          </div>
+
+          <div className="app-titlebar-no-drag ml-auto flex shrink-0 items-center gap-1.5 md:ml-0 md:gap-2">
             <button
               type="button"
               data-testid="mobile-search-orb"
@@ -1604,12 +1585,12 @@ export default function App() {
                 type="button"
                 size="sm"
                 data-testid="topbar-primary-cta"
-                className={cn("max-md:size-11 md:w-28", route === "overview" && "max-md:hidden")}
+                className={route === "overview" ? "max-md:hidden" : undefined}
                 aria-label={topbarCta.label}
                 onClick={topbarCta.onClick}
               >
                 <Plus className="size-3.5" strokeWidth={2} aria-hidden="true" />
-                <span className="max-md:hidden">{topbarCta.label}</span>
+                <span className="max-sm:hidden">{topbarCta.label}</span>
               </Button>
             ) : (
               <Button
@@ -1621,11 +1602,20 @@ export default function App() {
                   setMobileQuickPrefill(null);
                   setMobileQuickEntryOpen(true);
                 }}
-                className="size-11 md:hidden"
+                className="md:hidden"
               >
                 <Plus className="size-3.5" strokeWidth={2} aria-hidden="true" />
               </Button>
             )}
+            <span className="hidden xl:inline-flex">
+              <SyncStatusPill
+                syncStatus={syncStatus}
+                hostStatus={hostStatus}
+                syncing={syncing}
+                variant="topbar"
+                onOpenSyncSettings={() => navigateSettingsSection("sync")}
+              />
+            </span>
             <PrivacyToggleButton shortcutLabel={privacyShortcutLabel} />
             <AppearanceMenu
               open={appearanceOpen}

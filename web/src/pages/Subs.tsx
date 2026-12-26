@@ -1,32 +1,32 @@
 import { RowPrint } from "@/components/yunshu/RowPrint";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { flushSync } from "react-dom";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  CalendarClock,
-  ChevronDown,
-  ChevronUp,
-  CircleCheck,
-  PenLine,
-  Plus,
-  Receipt,
-  Repeat,
-  Search,
-  X,
   Ban,
-  CircleHelp,
-  Ellipsis,
-} from "@/lib/ink-icons";
-import {
+  BellRing,
+  CalendarClock,
   CalendarRange,
   ChartGantt,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  CircleCheck,
+  CircleHelp,
+  Ellipsis,
   Hourglass,
   ListChecks,
   OctagonAlert,
   PauseCircle,
+  PenLine,
+  Plus,
+  Receipt,
+  Repeat,
   Rows3,
+  Search,
   ImagePlus,
+  TrendingUp,
+  X,
 } from "lucide-react";
-import { BalanceSheet, FX, Ledger, type EntryRow, type SubscriptionSnapshot } from "@/mygo";
+import { BalanceSheet, FX, Ledger, Subscriptions, type EntryRow, type SubscriptionSnapshot } from "@/mygo";
 import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import { addDays, addMonths, money, mmdd, relDays, daysBetween } from "@/lib/format";
@@ -39,6 +39,7 @@ import {
   type Subscription,
 } from "@/lib/derive/subscriptions";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -50,8 +51,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Section } from "@/components/yunshu/Section";
 import { Panel, formatList } from "@/components/yunshu/kit";
-import { GhostDeck } from "@/components/yunshu/objects";
+import { GhostDeck, ObjectSurface } from "@/components/yunshu/objects";
+import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import {
   Dialog,
@@ -76,18 +79,14 @@ import { ForecastBars, ForecastLegend, hasForecastBarChart } from "@/components/
 import { SubscriptionCalendarView } from "@/components/yunshu/charts/SubscriptionCalendarView";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { Sparkline } from "@/components/yunshu/charts/Sparkline";
-import { SvgChartTooltip } from "@/components/yunshu/charts/InteractiveSvgPrimitives";
-import { ChartFloatingTooltip, useContainerWidth } from "@/components/yunshu/charts/shared";
+import { SvgStackedRatioBar, type SvgStackedSegment } from "@/components/yunshu/charts/InteractiveSvgPrimitives";
 import { SubscriptionChargeCharts } from "@/components/yunshu/charts/SubscriptionChargeCharts";
 import {
   SubscriptionTicketHero,
-  SubscriptionFullscreenDeck,
   SubscriptionActionDialog,
   SubscriptionFormDialog,
   useSubscriptionSnapshots,
 } from "@/components/yunshu/subscription";
-import { SubscriptionRenewals } from "@/components/yunshu/subscription/SubscriptionRenewals";
-import { createScrubChannel } from "@/components/yunshu/subscription/scrub-channel";
 import { SubscriptionBookDialog } from "@/components/yunshu/subscription/SubscriptionBookDialog";
 import { extractDateOnly } from "@/components/yunshu/shared/form-utils";
 import { EVENT_OPEN_CREATE_SUB } from "@/lib/shortcuts";
@@ -96,7 +95,6 @@ import { useIsMobile } from "@/lib/use-mobile";
 import { buildAccountCoverage, buildDeckTickets, buildMonthSplit, knownCycle, snapshotForecasts } from "@/lib/derive/subscription-deck";
 import { useAccounts } from "@/components/yunshu/account/account-service";
 import { formatCurrencyAmount } from "@/lib/fx";
-import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { cn } from "@/lib/utils";
 
 type Kind = "subscription" | "bill" | "all";
@@ -104,179 +102,6 @@ type Flag = "any" | "trial" | "after_cancel" | "price_up" | "manual" | "unknown"
 type CadenceFilter = "all" | "monthly" | "quarterly" | "yearly" | "weekly" | "half_yearly";
 type SubStatusFilter = "all" | "active" | "trial" | "cancelled_pending_end" | "stopped";
 type SubSortBy = "next_renewal" | "monthly" | "merchant";
-
-interface CadenceBucket {
-  id: Exclude<CadenceFilter, "all">;
-  label: string;
-  color: string;
-  monthlyMinor: number;
-  count: number;
-}
-
-/** 最大余数法只分配整数标签。用分做整数除法，余数相同时沿用图例顺序。 */
-export function cadenceShares(buckets: readonly CadenceBucket[]) {
-  const positive = buckets.filter(({ monthlyMinor }) => Number.isSafeInteger(monthlyMinor) && monthlyMinor > 0);
-  const total = positive.reduce((sum, bucket) => sum + BigInt(bucket.monthlyMinor), 0n);
-  let left = 0;
-  let missing = 100;
-  const segments = positive.map((bucket) => {
-    const scaled = BigInt(bucket.monthlyMinor) * 100n;
-    const percent = Number(scaled / total);
-    const start = left;
-    left += bucket.monthlyMinor;
-    missing -= percent;
-    return {
-      ...bucket,
-      percent,
-      remainder: scaled % total,
-      x: start / Number(total) * 100,
-      width: bucket.monthlyMinor / Number(total) * 100,
-    };
-  });
-  const byRemainder = [...segments].sort((a, b) => Number(b.remainder - a.remainder));
-  for (const segment of byRemainder.slice(0, missing)) segment.percent++;
-  return segments;
-}
-
-export function CadenceBreakdown({
-  buckets, selected, onSelect,
-}: {
-  buckets: readonly CadenceBucket[];
-  selected: CadenceFilter;
-  onSelect: (id: CadenceBucket["id"]) => void;
-}) {
-  const { masked } = usePrivacy();
-  const [hovered, setHovered] = useState<CadenceBucket["id"] | null>(null);
-  const [barRef, measuredWidth] = useContainerWidth();
-  const segments = cadenceShares(buckets).map((segment) => ({
-    ...segment,
-    caption: `${segment.label} (${segment.count})`,
-    share: `${segment.percent}%`,
-    amount: masked ? PRIVACY_MASK_TEXT : `${money(segment.monthlyMinor)}/月`,
-  }));
-  if (!segments.length) return null;
-  const current = segments.find((segment) => segment.id === hovered);
-  const highlight = current?.id ?? selected;
-  return (
-    <div className="min-w-0 space-y-2.5" role="group" aria-label="按计费周期筛选下方订阅清单">
-      <div ref={barRef} className="relative">
-        {current && (
-          <ChartFloatingTooltip
-            xPct={current.x + current.width / 2}
-            aboveContainer
-            edgePadding={0}
-            data-testid="stacked-ratio-bar-tooltip"
-          >
-            <SvgChartTooltip title={current.caption} value={current.share} subtitle={current.amount} live={false} />
-          </ChartFloatingTooltip>
-        )}
-        <svg
-          viewBox="0 0 100 10"
-          preserveAspectRatio="none"
-          className="block h-2.5 w-full overflow-hidden rounded-full"
-          aria-hidden="true"
-          onMouseLeave={() => setHovered(null)}
-        >
-          {segments.map((segment) => (
-            <rect
-              key={segment.id}
-              x={segment.x}
-              width={segment.width}
-              height={10}
-              fill={segment.color}
-              opacity={highlight === "all" || highlight === segment.id ? 1 : 0.42}
-              className="ys-svg-transition cursor-pointer"
-              onMouseEnter={() => setHovered(segment.id)}
-              onClick={() => onSelect(segment.id)}
-            />
-          ))}
-          {segments.slice(1).map((segment, index) => {
-            // 接缝居中覆盖真实交界，两侧都有接缝的窄段仍至少保留一半颜色。
-            const narrowerPx = Math.min(segments[index]!.width, segment.width) / 100 * (measuredWidth || 280);
-            return (
-              <line
-                key={`seam-${segment.id}`}
-                x1={segment.x}
-                x2={segment.x}
-                y1={0}
-                y2={10}
-                stroke="var(--ledger-canvas)"
-                strokeWidth={Math.min(2, narrowerPx / 2)}
-                vectorEffect="non-scaling-stroke"
-                pointerEvents="none"
-              />
-            );
-          })}
-        </svg>
-      </div>
-      <div className="flex flex-col gap-0.5" data-testid="subs-cadence-legend">
-        {segments.map((segment) => (
-          <button
-            key={segment.id}
-            type="button"
-            data-testid={`subs-cadence-${segment.id}`}
-            aria-label={`按${segment.label}筛选下方订阅清单，${segment.count} 项，${segment.amount}，占比 ${segment.share}`}
-            aria-pressed={selected === segment.id}
-            onClick={() => onSelect(segment.id)}
-            onMouseEnter={() => setHovered(segment.id)}
-            onMouseLeave={() => setHovered(null)}
-            onFocus={() => setHovered(segment.id)}
-            onBlur={() => setHovered(null)}
-            className="grid min-h-8 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto_3rem] items-center gap-x-3 rounded-md px-2 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:bg-[var(--ledger-selected)] aria-pressed:text-foreground max-md:min-h-9"
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: segment.color }} />
-              <span className="truncate font-medium text-foreground">{segment.caption}</span>
-            </span>
-            <span className="num whitespace-nowrap text-right text-muted-foreground">{segment.amount}</span>
-            <span className="num text-right font-medium text-foreground">{segment.share}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function filterLifecycleSubscriptions(
-  subs: readonly Subscription[],
-  filters: {
-    flag: Flag;
-    cadence: CadenceFilter;
-    status: SubStatusFilter;
-    search: string;
-  },
-): Subscription[] {
-  const normalizedSearch = filters.search.trim().toLowerCase();
-  return subs.filter((s) => {
-    if (!hasFlag(s, filters.flag)) return false;
-    if (filters.cadence !== "all" && s.billing_period !== filters.cadence) return false;
-    if (filters.status === "active" && s.lifecycle_status !== "active") return false;
-    if (filters.status === "trial" && s.lifecycle_status !== "trial") return false;
-    if (filters.status === "cancelled_pending_end" && s.lifecycle_status !== "cancelled_pending_end") return false;
-    if (filters.status === "stopped" && s.lifecycle_status !== "ended" && s.lifecycle_status !== "suspected_stopped") return false;
-    if (!normalizedSearch) return true;
-    const haystack = [s.merchant_name, s.plan_name ?? "", s.note ?? ""].join(" ").toLowerCase();
-    return haystack.includes(normalizedSearch);
-  });
-}
-
-export function focusSubscriptionsList(
-  doc: Document | null = typeof document !== "undefined" ? document : null,
-  win: Window | null = typeof window !== "undefined" ? window : null,
-): HTMLElement | null {
-  if (!doc) return null;
-  const target = doc.getElementById("subs-all-heading") ?? doc.getElementById("subs-all");
-  if (!target) return null;
-  const reduceMotion =
-    typeof win?.matchMedia === "function" &&
-    win.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  target.scrollIntoView?.({
-    behavior: reduceMotion ? "auto" : "smooth",
-    block: "start",
-  });
-  target.focus?.({ preventScroll: true });
-  return target;
-}
 
 const PER_YEAR: Partial<Record<BillingPeriod, number>> = {
   weekly: 52,
@@ -293,6 +118,30 @@ const PERIOD_DAYS: Partial<Record<BillingPeriod, number>> = {
   half_yearly: 182,
   yearly: 365,
 };
+
+const CADENCE_SHORT: Record<BillingPeriod, string> = {
+  weekly: "周付",
+  monthly: "月付",
+  quarterly: "季付",
+  half_yearly: "半年付",
+  yearly: "年付",
+  irregular: "不规律",
+  unknown: "周期未知",
+};
+
+const CADENCE_UNIT: Partial<Record<BillingPeriod, string>> = {
+  weekly: "周",
+  monthly: "月",
+  quarterly: "季",
+  half_yearly: "半年",
+  yearly: "年",
+};
+
+function compactAmount(minor: number | null, currency: string): string {
+  if (minor == null || !Number.isSafeInteger(minor)) return "—";
+  if (currency === "CNY" && minor % 100 === 0) return money(minor, "CNY", { whole: true });
+  return formatCurrencyAmount(minor, currency);
+}
 
 function normalizeBillingPeriod(p: string): BillingPeriod {
   if (["weekly", "monthly", "quarterly", "half_yearly", "yearly", "irregular", "unknown"].includes(p)) {
@@ -480,13 +329,20 @@ function SubListRow({
         className="flex min-h-14 min-w-0 flex-1 flex-col gap-1.5 rounded-lg py-3 text-left transition-colors active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
       >
         <span className="flex w-full items-start gap-3">
-          <span className="flex min-w-0 flex-initial flex-col gap-0.5">
+          <EntityAvatar
+            entityType="subscription"
+            entityId={s.subscription_id}
+            fallbackQuery={s.merchant_name}
+            categoryId={s.category_id}
+            size="md"
+            decorative
+          />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
               <span className={cn("min-w-0 truncate text-sm font-medium", isEnded && "text-muted-foreground line-through")}>{s.merchant_name}</span>
             </span>
             <span className="truncate text-xs text-muted-foreground">{[s.plan_name, cadenceText(s)].filter(Boolean).join(" · ")}</span>
           </span>
-          <RowPrint merchant={s.merchant_name} categoryId={s.category_id} />
           <span className="flex shrink-0 flex-col items-end gap-0.5">
             <MoneyCell minor={s.monthly_minor} currency={s.currency} muted={isEnded} className="text-sm font-medium" />
             <span className="text-xs text-muted-foreground">月化</span>
@@ -629,14 +485,21 @@ function SubDetail({
       <div className="flex flex-col gap-3">
         {/* 窄屏：名称整行在上，编辑 / 暂停 / 退订换到下一行并等分、放大到 36px 高，拇指好点 */}
         <div className="flex items-start justify-between gap-2 max-md:flex-wrap">
-          <div className="flex min-w-0 flex-1 items-center gap-3 max-md:basis-full">
+          <div className="flex min-w-0 items-center gap-3 max-md:basis-full">
+            <EntityAvatar
+              entityType="subscription"
+              entityId={s.subscription_id}
+              fallbackQuery={s.merchant_name}
+              categoryId={s.category_id}
+              size="lg"
+              decorative={false}
+            />
             <div className="flex min-w-0 flex-col">
               <span className="truncate text-base font-semibold">{s.merchant_name}</span>
               <span className="truncate text-xs text-muted-foreground">
                 {s.plan_name ? `${s.plan_name} · ${cadenceText(s)}` : cadenceText(s)}
               </span>
             </div>
-            <RowPrint merchant={s.merchant_name} categoryId={s.category_id} />
           </div>
           {!isEnded && (
             <div className="flex shrink-0 flex-wrap items-center gap-1 max-md:w-full max-md:gap-2">
@@ -684,116 +547,8 @@ function SubDetail({
   );
 }
 
-type TicketBookProps = ComponentProps<typeof SubscriptionTicketHero>;
-
-function QuickTicketReader({ asOf, tickets, subscriptionsById, accountNames, onOpen, onBook, onEdit, onPause }: TicketBookProps) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  const [key, setKey] = useState<string | null>(null);
-  const selected = Math.max(0, tickets.findIndex((ticket) => ticket.key === key));
-  const channel = useMemo(() => createScrubChannel(tickets.map((ticket) => ticket.dayOffset)), [tickets]);
-  const commit = useCallback((index: number) => {
-    const ticket = tickets[index];
-    // 只在切卡落定时同步提交，让卡组先完成正面复位，再接收下一次翻面。
-    if (ticket) flushSync(() => setKey(ticket.key));
-  }, [tickets]);
-  const close = useCallback(() => {
-    setOpen(false);
-    trigger.current?.focus({ preventScroll: true });
-  }, []);
-  useLayoutEffect(() => {
-    if (open) channel.index(selected, true);
-  }, [open, channel, selected]);
-
-  return (
-    <>
-      <button
-        ref={trigger}
-        type="button"
-        data-testid="subs-fullscreen-trigger"
-        aria-haspopup="dialog"
-        aria-label="全屏翻阅订阅票根"
-        className="min-h-[44px] shrink-0 cursor-pointer rounded-md px-2 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-        onClick={() => setOpen(true)}
-      >
-        全屏翻阅
-      </button>
-      {open && (
-        <SubscriptionFullscreenDeck
-          open={open}
-          onClose={close}
-          asOf={asOf}
-          tickets={tickets}
-          selected={selected}
-          channel={channel}
-          onCommit={commit}
-          subscriptionsById={subscriptionsById}
-          accountNames={accountNames}
-          onOpenDetail={onOpen}
-          onBook={onBook}
-          onEdit={onEdit}
-          onPause={onPause}
-        />
-      )}
-    </>
-  );
-}
-
-export function SubscriptionTicketBinder({
-  expanded, onToggle, aside, children, ...book
-}: TicketBookProps & {
-  expanded: boolean;
-  onToggle: (next: boolean) => void;
-  aside?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <>
-      <Panel id="subs-overview" data-testid="subs-ticket-desk" className="scroll-mt-28 max-md:scroll-mt-24">
-        <div
-          data-testid="subs-overview-layout"
-          className={cn(
-            "grid items-start gap-6",
-            aside && "min-[1360px]:grid-cols-[minmax(0,46rem)_minmax(20rem,1fr)]",
-          )}
-        >
-          <div className="w-full min-w-0 max-w-[46rem]">
-            {children}
-            <div data-testid="subs-ticket-binder-bar" className="mt-1 flex items-center justify-between gap-3 border-t border-border-hairline pt-2">
-              <button
-                type="button"
-                className="flex min-h-[44px] min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                data-testid="subs-deck-toggle"
-                aria-expanded={expanded}
-                aria-controls="subs-ticket-book"
-                onClick={() => onToggle(!expanded)}
-              >
-                订阅票根簿
-                {expanded ? <ChevronUp className="size-4" aria-hidden="true" /> : <ChevronDown className="size-4" aria-hidden="true" />}
-              </button>
-              {!expanded && book.tickets.length > 0 && <QuickTicketReader {...book} />}
-            </div>
-          </div>
-          {aside && (
-            <aside
-              data-testid="subs-cadence-aside"
-              className="w-full min-w-0 max-w-[46rem] border-t border-border-hairline pt-4 min-[1360px]:max-w-none min-[1360px]:border-t-0 min-[1360px]:border-l min-[1360px]:pt-0 min-[1360px]:pl-6"
-            >
-              {aside}
-            </aside>
-          )}
-        </div>
-      </Panel>
-      <div id="subs-ticket-book" hidden={!expanded}>
-        {expanded && <SubscriptionTicketHero {...book} />}
-      </div>
-    </>
-  );
-}
-
 export default function SubsPage() {
   const { info, version, scopeKey } = useWorkspace();
-  const { masked } = usePrivacy();
   const today = useGo(() => Ledger.today(), [version], { cacheKey: "ledger.today" });
   const cutoff = today.data?.meta.as_of ?? (today.error ? info?.as_of : undefined);
   const asOf = cutoff?.slice(0, 10) ?? "";
@@ -808,6 +563,11 @@ export default function SubsPage() {
     return [...confirmed, ...pending];
   });
   const persisted = useSubscriptionSnapshots(info?.dataset, version);
+  const fastForecast = useGo(
+    () => (asOf ? Subscriptions.forecastFast(asOf) : Promise.resolve(null)),
+    [version, asOf],
+    { cacheKey: "subs.forecast-fast" },
+  );
   const accounts = useAccounts(info?.dataset, version);
   const balance = useGo(() => BalanceSheet.snapshot(), [version], { cacheKey: "balance.snapshot" });
   useEntityAppearances("account", version);
@@ -888,6 +648,7 @@ export default function SubsPage() {
     return () => window.removeEventListener(EVENT_OPEN_CREATE_SUB, onOpenCreate);
   }, [openCreate]);
 
+
   const earliest = today.data?.data.source_coverage.sources.map((s) => s.coverage_start).filter((d): d is string => !!d).sort()[0] ?? null;
   const derived = useMemo(
     () => (entries.data ? deriveByCurrency(entries.data, asOf, earliest) : null),
@@ -927,7 +688,6 @@ export default function SubsPage() {
   }, [derived, persisted.items, asOf]);
 
   const ofKind = useMemo(() => mergedSubs.filter(s => kind === "all" || s.kind === kind), [mergedSubs, kind]);
-  const subscriptionsById = useMemo(() => new Map(ofKind.map((sub) => [sub.subscription_id, sub])), [ofKind]);
   const deck = useMemo(() => buildDeckTickets(ofKind, asOf, snapshotById), [ofKind, asOf, snapshotById]);
   const month = useMemo(() => buildMonthSplit(ofKind, asOf), [ofKind, asOf]);
   const needsFx = deck.tickets.some(t => t.account_id && t.currency !== "CNY" && t.amount_minor != null);
@@ -951,6 +711,20 @@ export default function SubsPage() {
     }
     return linked;
   }, [snapshotById, accounts.items]);
+  const decisionAccountNames = useMemo(() => {
+    const resolved = new Map<string, string>();
+    for (const sub of mergedSubs) {
+      const explicit = accountNames.get(sub.subscription_id);
+      if (explicit) {
+        resolved.set(sub.subscription_id, explicit);
+        continue;
+      }
+      const observed = sub.last_account_name?.trim();
+      if (observed) resolved.set(sub.subscription_id, observed);
+    }
+    return resolved;
+  }, [mergedSubs, accountNames]);
+
   const openEdit = (sub: Subscription) => {
     const snap = toSnapshotFromSub(sub, snapshotById.get(sub.subscription_id));
     pendingMerchant.current = null;
@@ -994,10 +768,10 @@ export default function SubsPage() {
     persisted.reload();
   };
 
-  if ((!cutoff && !today.error) || entries.loading || (persisted.loading && persisted.items.length === 0)) {
+  if ((!cutoff && !today.error) || entries.loading) {
     return (
       <div className="grid gap-4" aria-busy="true">
-        <Skeleton className="h-16 w-56" />
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-40" />)}</div>
         <Skeleton className="h-96" />
       </div>
     );
@@ -1040,20 +814,26 @@ export default function SubsPage() {
 
   const chargeLabel = "实际扣费";
 
-  const rows = filterLifecycleSubscriptions(ofKind, {
-    flag,
-    cadence: cadenceFilter,
-    status: statusFilter,
-    search: "",
-  });
+  const matchesCadence = (s: Subscription) =>
+    cadenceFilter === "all" || s.billing_period === cadenceFilter;
+  const matchesStatus = (s: Subscription) => {
+    if (statusFilter === "all") return true;
+    if (statusFilter === "active") return s.lifecycle_status === "active";
+    if (statusFilter === "trial") return s.lifecycle_status === "trial";
+    if (statusFilter === "cancelled_pending_end") return s.lifecycle_status === "cancelled_pending_end";
+    return s.lifecycle_status === "ended" || s.lifecycle_status === "suspected_stopped";
+  };
+
+  const rows = ofKind.filter((s) => hasFlag(s, flag) && matchesCadence(s) && matchesStatus(s));
 
   const normalizedSearch = searchQuery.trim().toLowerCase();
-  const lifecycleRows = filterLifecycleSubscriptions(ofKind, {
-    flag,
-    cadence: cadenceFilter,
-    status: statusFilter,
-    search: searchQuery,
-  })
+  const lifecycleRows = ofKind
+    .filter((s) => {
+      if (!hasFlag(s, flag) || !matchesCadence(s) || !matchesStatus(s)) return false;
+      if (!normalizedSearch) return true;
+      const haystack = [s.merchant_name, s.plan_name ?? "", s.note ?? ""].join(" ").toLowerCase();
+      return haystack.includes(normalizedSearch);
+    })
     .slice()
     .sort((a, b) => {
       if (sortBy === "monthly") {
@@ -1072,7 +852,7 @@ export default function SubsPage() {
   const activeRecurring = ofKind.filter(
     (s) => s.lifecycle_status !== "ended" && s.lifecycle_status !== "suspected_stopped",
   );
-  const cadenceBuckets: CadenceBucket[] = [
+  const cadenceBuckets: Array<{ id: Exclude<CadenceFilter, "all">; label: string; color: string; monthlyMinor: number; count: number }> = [
     { id: "monthly", label: "月付", color: "var(--chart-1)", monthlyMinor: 0, count: 0 },
     { id: "quarterly", label: "季付", color: "var(--chart-2)", monthlyMinor: 0, count: 0 },
     { id: "yearly", label: "年付", color: "var(--chart-3)", monthlyMinor: 0, count: 0 },
@@ -1096,6 +876,16 @@ export default function SubsPage() {
     bucket.monthlyMinor += mMinor;
     bucket.count += 1;
   }
+  const cadenceSegments: SvgStackedSegment[] = cadenceBuckets
+    .filter((b) => b.monthlyMinor > 0)
+    .map((b) => ({
+      id: b.id,
+      label: `${b.label} (${b.count})`,
+      value: b.monthlyMinor,
+      displayValue: Number.isSafeInteger(b.monthlyMinor) ? `${money(b.monthlyMinor)}/月` : "—",
+      color: b.color,
+    }));
+
   const statusChipCounts = {
     all: ofKind.length,
     active: ofKind.filter((s) => s.lifecycle_status === "active").length,
@@ -1106,13 +896,15 @@ export default function SubsPage() {
 
   const subsOnly = mergedSubs.filter((s) => s.kind === "subscription");
   const bills = mergedSubs.filter((s) => s.kind === "bill");
-  // 图表使用人民币坐标。首屏清单和总额均来自同一份 30 天排期，按原币展示。
-  const fc = forecastSummary(
-    ofKind.filter((s) => s.currency === "CNY").map((s) => knownCycle(s) ? s : { ...s, forecasts: [] }),
-    asOf,
-  );
-  const afterCancelCount = ofKind.reduce((total, sub) => total + sub.charges.filter((charge) => charge.after_cancel).length, 0);
-  const priceRiseCount = ofKind.filter((s) => s.price_changes.some((p) => p.to_minor > p.from_minor)).length;
+  // ForecastBars and the legacy KPI use CNY axes. Foreign forecasts are shown in native currency on the desk.
+  const cnySummary = (list: Subscription[]) => forecastSummary(list.filter(s => s.currency === "CNY").map(s => knownCycle(s) ? s : { ...s, forecasts: [] }), asOf);
+  const fc = cnySummary(ofKind);
+  const fcSubs = cnySummary(subsOnly);
+  const trials = subsOnly.filter((s) => s.lifecycle_status === "trial");
+  const afterCancel = mergedSubs.flatMap((s) => s.charges.filter((c) => c.after_cancel).map((c) => ({ s, c })));
+  const ups = mergedSubs.flatMap((s) => s.price_changes.filter((p) => p.to_minor > p.from_minor).map((p) => ({ s, p })));
+  const cnyUps = ups.filter(({ s }) => s.currency === "CNY");
+  const yearlyMore = cnyUps.reduce((t, { s, p }) => t + (p.to_minor - p.from_minor) * (s.billing_period === "monthly" ? 12 : s.billing_period === "weekly" ? 52 : 1), 0);
   const count = (f: Flag) => ofKind.filter((s) => hasFlag(s, f)).length;
   const monthStart = `${asOf.slice(0, 7)}-01`;
   const from = addMonths(monthStart, -5, 1);
@@ -1121,7 +913,6 @@ export default function SubsPage() {
   const showForecastChart = hasForecastBarChart(fc.days);
   const showKindToggle = bills.length > 0 || kind !== "subscription";
   const hasActiveFilter = flag !== "any" || cadenceFilter !== "all" || statusFilter !== "all";
-  const hasAnyListFilter = hasActiveFilter || normalizedSearch.length > 0;
 
   // 合并状态与关注点为单一克制筛选条：仅展示能真正划分列表的非零项（不出现计数为 0 或与全量等价的冗余胶囊，且绝不重复「试用中」）
   type UnifiedChip =
@@ -1199,7 +990,91 @@ export default function SubsPage() {
     });
   };
 
-  const ticketDeckExpanded = ticketDeckPref ?? false;
+  const sameDayForecastCounts = new Map<string, number>();
+  for (const sub of ofKind) {
+    for (const forecast of sub.forecasts) {
+      sameDayForecastCounts.set(forecast.date, (sameDayForecastCounts.get(forecast.date) ?? 0) + 1);
+    }
+  }
+  const reminderPriority = (f: Subscription["forecasts"][number], sameDayCount: number) =>
+    f.kind === "after_cancel" ? 0
+    : f.kind === "trial_convert" ? 1
+    : f.price_up ? 2
+    : f.kind === "manual" ? 3
+    : sameDayCount >= 2 ? 4
+    : f.kind === "variable" ? 5
+    : 6;
+  const reminders = ofKind
+    .flatMap((s) => s.forecasts.map((f) => ({ s, f, sameDayCount: sameDayForecastCounts.get(f.date) ?? 1 })))
+    .filter(({ f, sameDayCount }) => {
+      const d = daysBetween(asOf, f.date);
+      return f.kind !== "renewal" || f.price_up || d <= 7 || (sameDayCount >= 2 && d <= 14);
+    })
+    .sort(
+      (a, b) =>
+        reminderPriority(a.f, a.sameDayCount) - reminderPriority(b.f, b.sameDayCount) ||
+        a.f.date.localeCompare(b.f.date) ||
+        (b.f.amount_minor ?? 0) - (a.f.amount_minor ?? 0) ||
+        a.s.merchant_name.localeCompare(b.s.merchant_name, "zh-CN"),
+    );
+  const urgentDecisionCount = reminders.filter(
+    ({ f }) => f.kind === "after_cancel" || f.kind === "trial_convert" || f.price_up || f.kind === "manual",
+  ).length;
+
+  const effectiveDue30dMinor =
+    fcSubs.predicted_minor > 0 ? fcSubs.predicted_minor : (fastForecast.data?.due_in_30d_minor ?? 0);
+  const compactKpis = [
+    {
+      label: subsOnly.some(s => s.currency !== "CNY") ? "30 天预计扣费 · CNY" : "30 天预计扣费",
+      icon: CalendarClock,
+      value: effectiveDue30dMinor > 0 ? money(effectiveDue30dMinor) : "—",
+      unit: undefined as string | undefined,
+      unknown: effectiveDue30dMinor === 0,
+      primary: true,
+      badge: <Badge variant="outline" className="h-5 px-1.5 text-xs text-muted-foreground">不计入合计</Badge>,
+      summary: fcSubs.prev_actual_minor > 0
+        ? `实扣 ${money(fcSubs.prev_actual_minor)}`
+        : fastForecast.data && fastForecast.data.due_in_30d_count > 0
+          ? `30 天内 ${fastForecast.data.due_in_30d_count} 笔续费`
+          : "近 30 天无扣费",
+    },
+    {
+      label: "试用将转正",
+      icon: Hourglass,
+      value: `${trials.length}`,
+      unit: "个",
+      unknown: false,
+      primary: false,
+      badge: trials[0]?.next_renewal_at
+        ? <Badge variant="outline" className="h-5 border-info/40 px-1.5 text-xs text-info">{relDays(daysBetween(asOf, trials[0].next_renewal_at))}</Badge>
+        : undefined,
+      summary: trials[0] ? `${trials[0].merchant_name} · ${mmdd(trials[0].next_renewal_at ?? "")}` : "无试用中订阅",
+    },
+    {
+      label: "已退订，仍在扣",
+      icon: OctagonAlert,
+      value: `${afterCancel.length}`,
+      unit: "笔",
+      unknown: false,
+      primary: false,
+      badge: afterCancel.length
+        ? <span className="inline-flex h-5 items-center gap-1 rounded-full bg-negative-bg px-1.5 text-xs font-medium text-negative"><OctagonAlert className="size-3" strokeWidth={1.75} aria-hidden="true" />紧急</span>
+        : undefined,
+      summary: afterCancel[0] ? `${afterCancel[0].s.merchant_name} ${mmdd(afterCancel[0].c.date)} ${formatCurrencyAmount(afterCancel[0].c.amount_minor, afterCancel[0].s.currency)}` : "无退订后扣费",
+    },
+    {
+      label: "涨价",
+      icon: TrendingUp,
+      value: `${ups.length}`,
+      unit: "项",
+      unknown: false,
+      primary: false,
+      badge: cnyUps.length ? <span className="num text-xs font-medium text-negative">人民币每年多 {money(yearlyMore, "CNY", { whole: true })}</span> : undefined,
+      summary: ups[0] ? `${ups[0].s.merchant_name} ${mmdd(ups[0].p.date)} +${(((ups[0].p.to_minor - ups[0].p.from_minor) / ups[0].p.from_minor) * 100).toFixed(1)}%` : "未观察到涨价",
+    },
+  ];
+
+  const ticketDeckExpanded = ticketDeckPref !== null ? ticketDeckPref : deck.tickets.length > 0;
   const toggleTicketDeck = (next: boolean) => {
     setTicketDeckPref(next);
     try {
@@ -1237,165 +1112,397 @@ export default function SubsPage() {
         )}
       </div>
 
-      <SubscriptionTicketBinder
-        expanded={ticketDeckExpanded}
-        onToggle={toggleTicketDeck}
-        asOf={asOf}
-        {...deck}
-        month={month}
-        subscriptionsById={subscriptionsById}
-        accountNames={accountNames}
-        onOpen={(id) => {
-          const sub = subscriptionsById.get(id);
-          if (sub) openSubDrill(sub, { select: false });
-        }}
-        onBook={(id) => {
-          const sub = subscriptionsById.get(id);
-          if (sub) setBookTarget(sub);
-        }}
-        onEdit={(id) => {
-          const sub = subscriptionsById.get(id);
-          if (sub) openEdit(sub);
-        }}
-        onPause={(id) => {
-          const sub = subscriptionsById.get(id);
-          if (sub) openAction(sub, "pause");
-        }}
-        aside={
-          <section
-            data-testid="subs-cadence-strip"
-            className="flex flex-col gap-3.5"
+      <div id="subs-overview" data-testid="subs-ticket-desk" className="grid scroll-mt-28 items-start gap-4 xl:grid-cols-[7fr_5fr] max-md:scroll-mt-24">
+        <div className="flex min-w-0 flex-col gap-2">
+          <div
+            data-testid="subs-ticket-binder-bar"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--folio-rule)] pb-1.5"
           >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-foreground">周期与支出结构</h2>
+            <div className="flex min-w-0 items-center gap-2">
+              <ObjectSurface
+                material="brass"
+                aria-hidden="true"
+                className="inline-flex h-5 shrink-0 items-center rounded-sm px-2 text-2xs font-semibold tracking-wider shadow-none"
+              >
+                票根
+              </ObjectSurface>
+              <span className="truncate font-[family-name:var(--font-folio-serif)] text-xs font-semibold text-foreground">
+                订阅票根簿
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="num text-2xs text-muted-foreground">
+                {deck.tickets.length > 0
+                  ? `${deck.tickets.length} 张票根 · 30 天标尺联动`
+                  : "暂无待续票根"}
+              </span>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                data-testid="subs-deck-toggle"
+                aria-expanded={ticketDeckExpanded}
+                onClick={() => toggleTicketDeck(!ticketDeckExpanded)}
+                className="h-6 px-1.5 text-2xs text-muted-foreground hover:text-foreground"
+              >
+                {ticketDeckExpanded ? "收起票根" : "展开票根"}
+                {ticketDeckExpanded ? (
+                  <ChevronUp className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </Button>
+            </div>
+          </div>
+          {ticketDeckExpanded ? (
+            <SubscriptionTicketHero
+              asOf={asOf}
+              {...deck}
+              month={month}
+              coverage={coverage}
+              coverageStatus={
+                accounts.error || balance.error || (needsFx && fx.error)
+                  ? "error"
+                  : accounts.loading || balance.loading || persisted.loading || (needsFx && fx.loading)
+                    ? "loading"
+                    : "ready"
+              }
+              subscriptionsById={new Map(ofKind.map((s) => [s.subscription_id, s]))}
+              accountNames={accountNames}
+              onOpen={(id) => {
+                const sub = ofKind.find((s) => s.subscription_id === id);
+                if (sub) openSubDrill(sub, { select: false });
+              }}
+              onBook={(id) => {
+                const sub = ofKind.find((s) => s.subscription_id === id);
+                if (sub) setBookTarget(sub);
+              }}
+              onEdit={(id) => {
+                const sub = ofKind.find((s) => s.subscription_id === id);
+                if (sub) openEdit(sub);
+              }}
+              onPause={(id) => {
+                const sub = ofKind.find((s) => s.subscription_id === id);
+                if (sub) openAction(sub, "pause");
+              }}
+            />
+          ) : (
+            <div
+              data-testid="subs-deck-collapsed-bar"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-hairline bg-card px-4 py-3 text-xs text-muted-foreground"
+            >
+              <span className="num">
+                {deck.tickets.length > 0
+                  ? `已收起 ${deck.tickets.length} 张订阅票根，随时展开翻阅或快速记账`
+                  : "暂无待续订阅票根，添加订阅后将在此归档"}
+              </span>
               <Button
                 type="button"
                 size="xs"
                 variant="outline"
-                className="shrink-0 max-md:min-h-9"
+                onClick={() => toggleTicketDeck(true)}
+              >
+                展开票根
+              </Button>
+            </div>
+          )}
+        </div>
+        <div data-testid="subs-top-hero" className="grid min-w-0 gap-4">
+          <KpiStrip columns={2} data-testid="subs-kpi-grid">
+            {compactKpis.map((k, idx) => {
+              const Icon = k.icon;
+              const dividerCls =
+                idx === 0
+                  ? "border-b sm:border-r"
+                  : idx === 1
+                    ? "border-b"
+                    : idx === 2
+                      ? "border-b sm:border-r sm:border-b-0"
+                      : "";
+              return (
+                <KpiCell
+                  key={k.label}
+                  className={dividerCls}
+                  label={k.label}
+                  icon={<Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />}
+                  value={k.value}
+                  unit={k.unit}
+                  unknown={k.unknown}
+                  compactValue={!k.primary}
+                  badge={k.badge}
+                  footnote={k.summary}
+                />
+              );
+            })}
+          </KpiStrip>
+
+          <Section
+            size="sm"
+            title="这几天要你决定的"
+            icon={BellRing}
+            contentClassName="flex flex-col gap-2"
+            action={
+              <span className="flex flex-wrap items-center justify-end gap-1.5">
+                {urgentDecisionCount > 0 && (
+                  <span className="num inline-flex items-center rounded-full bg-[var(--state-warning-bg)] px-2 py-0.5 text-2xs font-medium text-warning">
+                    {urgentDecisionCount} 项待处理
+                  </span>
+                )}
+                <span className="num text-xs text-muted-foreground">共 {reminders.length} 项</span>
+              </span>
+            }
+          >
+            {reminders.length === 0 ? (
+              <EmptyState
+                variant="zero"
+                layout="compact"
+                title="近期无需处理"
+                description="暂无待处理的试用转正、涨价或手动续费。"
+              />
+            ) : (
+              <ul
+                id="subs-reminders-list"
+                data-testid="subs-decisions-feed"
+                className="flex max-h-[340px] flex-col divide-y divide-border/80 overflow-y-auto overscroll-contain pr-1 lg:max-h-[380px] xl:max-h-[420px]"
+              >
+                {reminders.map(({ s, f, sameDayCount }) => {
+                  const d = daysBetween(asOf, f.date);
+                  const cadenceShort = CADENCE_SHORT[s.billing_period];
+                  const cadenceUnit = CADENCE_UNIT[s.billing_period];
+                  const perYear = PER_YEAR[s.billing_period];
+                  const linkedAccount = decisionAccountNames.get(s.subscription_id) ?? null;
+
+                  const kindBadge =
+                    f.kind === "after_cancel"
+                      ? { label: "已退订仍扣", cls: "bg-negative-bg text-negative" }
+                      : f.kind === "trial_convert"
+                        ? { label: "试用将转正", cls: "bg-info-bg text-info-text" }
+                        : f.price_up
+                          ? { label: "涨价预警", cls: "bg-negative-bg text-negative" }
+                          : f.kind === "manual"
+                            ? { label: "需手动续费", cls: "bg-[var(--state-warning-bg)] text-warning" }
+                            : sameDayCount >= 2
+                              ? { label: "同日合扣", cls: "bg-primary/10 text-primary" }
+                              : f.kind === "variable"
+                                ? { label: "变额账单", cls: "bg-muted text-muted-foreground" }
+                                : { label: "即将续费", cls: "bg-muted text-muted-foreground" };
+
+                  const upChange = f.price_up
+                    ? s.price_changes.find((p) => p.to_minor > p.from_minor && p.date === f.date) ??
+                      s.price_changes.filter((p) => p.to_minor > p.from_minor).at(-1)
+                    : undefined;
+                  const annualizedMinor =
+                    s.annualized_minor != null && Number.isSafeInteger(s.annualized_minor)
+                      ? s.annualized_minor
+                      : perYear != null && f.amount_minor != null && Number.isSafeInteger(f.amount_minor)
+                        ? f.amount_minor * perYear
+                        : null;
+
+                  const impactLine = (() => {
+                    if (f.kind === "after_cancel") {
+                      return `退订后仍预计扣 ${compactAmount(f.amount_minor, s.currency)} · 建议核查代扣`;
+                    }
+                    if (f.kind === "trial_convert") {
+                      const base = `${mmdd(s.trial_until ?? "")} 前可退 · 转正 ${compactAmount(f.amount_minor, s.currency)}${cadenceUnit ? `/${cadenceUnit}` : ""}`;
+                      return annualizedMinor != null
+                        ? `${base} · 年化 ${compactAmount(annualizedMinor, s.currency)}`
+                        : base;
+                    }
+                    if (f.price_up && upChange) {
+                      const yearlyDelta =
+                        perYear != null ? (upChange.to_minor - upChange.from_minor) * perYear : null;
+                      const base = `原 ${compactAmount(upChange.from_minor, s.currency)} → ${compactAmount(upChange.to_minor, s.currency)}`;
+                      return yearlyDelta != null && Number.isSafeInteger(yearlyDelta)
+                        ? `${base} · 年多 ${compactAmount(yearlyDelta, s.currency)}`
+                        : base;
+                    }
+                    if (f.kind === "manual") {
+                      const base = `到期手动续 ${compactAmount(f.amount_minor, s.currency)}`;
+                      const parts = [base];
+                      if (annualizedMinor != null) parts.push(`年化 ${compactAmount(annualizedMinor, s.currency)}`);
+                      if (sameDayCount >= 2) parts.push(`当日共 ${sameDayCount} 项`);
+                      return parts.join(" · ");
+                    }
+                    if (f.kind === "variable") {
+                      return s.variable
+                        ? `金额不定（近几期 ${compactAmount(s.variable.min, s.currency)}–${compactAmount(s.variable.max, s.currency)}）`
+                        : "固定账单 · 金额不定";
+                    }
+                    const parts = [`扣费 ${compactAmount(f.amount_minor, s.currency)}`];
+                    if (annualizedMinor != null) parts.push(`年化 ${compactAmount(annualizedMinor, s.currency)}`);
+                    if (sameDayCount >= 2) parts.push(`当日共 ${sameDayCount} 项`);
+                    return parts.join(" · ");
+                  })();
+
+                  const subtitleText = s.plan_name
+                    ? s.plan_name.includes(cadenceShort)
+                      ? s.plan_name
+                      : `${s.plan_name} · ${cadenceShort}`
+                    : cadenceShort;
+
+                  const urgencyCls =
+                    f.kind === "after_cancel"
+                      ? "bg-negative-bg text-negative"
+                      : d <= 3 || f.kind === "trial_convert" || f.price_up
+                        ? "bg-[var(--state-warning-bg)] text-warning"
+                        : "bg-muted text-muted-foreground";
+
+                  const isDecisionSelected = selected === s.subscription_id || drill?.subId === s.subscription_id;
+                  return (
+                    <li key={`${s.subscription_id}-${f.date}`} className="first:pt-0 last:pb-0">
+                      <button
+                        type="button"
+                        data-testid={`subs-decision-row-${s.subscription_id}-${f.date}`}
+                        data-selected={isDecisionSelected ? "true" : undefined}
+                        aria-current={isDecisionSelected ? "true" : undefined}
+                        onClick={() => openSubDrill(s)}
+                        className={cn(
+                          "today-entry-row group flex min-h-14 w-full cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2.5 text-left transition-all hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                          isDecisionSelected && "ys-selected-row",
+                        )}
+                      >
+                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="max-w-full truncate text-sm leading-tight font-medium text-foreground">
+                              {s.merchant_name}
+                            </span>
+                            <span
+                              className={cn(
+                                "inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-2xs leading-none font-medium whitespace-nowrap",
+                                kindBadge.cls,
+                              )}
+                            >
+                              {kindBadge.label}
+                            </span>
+                          </span>
+                          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-4 text-muted-foreground">
+                            <span className="truncate">{subtitleText}</span>
+                            <span
+                              className={cn(
+                                "inline-flex shrink-0 items-center rounded border px-1.5 py-0 text-2xs leading-4 whitespace-nowrap",
+                                linkedAccount
+                                  ? "border-border-hairline bg-muted/50 text-foreground/80"
+                                  : "border-dashed border-border-hairline text-muted-foreground",
+                              )}
+                            >
+                              {linkedAccount ?? "未关联扣款账户"}
+                            </span>
+                          </span>
+                          <span className="num text-xs leading-4 text-muted-foreground">
+                            {impactLine}
+                          </span>
+                        </div>
+                        <RowPrint merchant={s.merchant_name} categoryId={s.category_id} />
+                        <div className="flex shrink-0 flex-col items-end gap-1 pt-0.5">
+                          <span className="inline-flex items-center gap-0.5 text-xs font-medium text-foreground">
+                            <span className="num">{mmdd(f.date)}</span>
+                            <ChevronRight
+                              className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
+                              aria-hidden="true"
+                            />
+                          </span>
+                          <span
+                            className={cn(
+                              "num inline-flex items-center rounded-full px-2 py-0.5 text-2xs leading-none font-medium whitespace-nowrap",
+                              urgencyCls,
+                            )}
+                          >
+                            {relDays(d)}
+                          </span>
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Section>
+        </div>
+      </div>
+
+      {/* 台面 1：支出结构 + 生命周期（发丝线合并为单一 Panel，消除堆叠白卡墙与重复筛选胶囊） */}
+      <Panel padding="none" className="divide-y divide-border">
+        <section
+          data-testid="subs-cadence-strip"
+          className="flex flex-col gap-3 p-5 max-md:p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+              <h2 className="text-sm font-semibold text-foreground">周期与支出结构</h2>
+              {totalMonthlyNormalizedMinor > 0 ? (
+                <>
+                  <span className="num text-xs text-muted-foreground">
+                    有效月均{" "}
+                    <strong className="font-semibold text-foreground">
+                      {money(totalMonthlyNormalizedMinor)}
+                    </strong>
+                  </span>
+                  <span className="num text-xs text-muted-foreground">
+                    · 年化预计 {money(totalAnnualizedNormalizedMinor)}
+                  </span>
+                  {excludedFromMonthlyCount > 0 && (
+                    <span data-testid="subs-cadence-excluded-note" className="num text-xs text-muted-foreground">
+                      · 另 {excludedFromMonthlyCount} 项未计入人民币月均
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="num text-xs text-muted-foreground">
+                  暂无可月化人民币订阅
+                  {excludedFromMonthlyCount > 0 && (
+                    <span data-testid="subs-cadence-excluded-note">
+                      {" "}· {excludedFromMonthlyCount} 项周期、金额不定或为外币
+                    </span>
+                  )}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {hasActiveFilter && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  className="max-md:min-h-9"
+                  data-testid="subs-clear-cadence-status-btn"
+                  onClick={() => {
+                    setFlag("any");
+                    setCadenceFilter("all");
+                    setStatusFilter("all");
+                    setSelected(null);
+                  }}
+                >
+                  重置筛选
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="max-md:min-h-9"
                 data-testid="subs-open-timeline-btn"
                 onClick={() => navigateToPlanningTimeline()}
               >
                 <CalendarRange className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                查看目标时间轴
+                在时间轴查看
               </Button>
             </div>
+          </div>
 
-            {totalMonthlyNormalizedMinor > 0 ? (
-              <div className="flex flex-col gap-1">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="whitespace-nowrap text-xs text-muted-foreground">有效月均</span>
-                  <strong className="num text-xl font-semibold tracking-tight text-foreground">
-                    {masked ? PRIVACY_MASK_TEXT : money(totalMonthlyNormalizedMinor)}
-                  </strong>
-                </div>
-                <div className="flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
-                  <span className="whitespace-nowrap">年化预计</span>
-                  <span className="num font-medium text-foreground">
-                    {masked ? PRIVACY_MASK_TEXT : money(totalAnnualizedNormalizedMinor)}
-                  </span>
-                </div>
-                {excludedFromMonthlyCount > 0 && (
-                  <p data-testid="subs-cadence-excluded-note" className="num text-xs text-muted-foreground">
-                    另 {excludedFromMonthlyCount} 项未计入人民币月均
-                  </p>
-                )}
-              </div>
-            ) : (
-              <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-                <p>暂无可月化人民币订阅</p>
-                {excludedFromMonthlyCount > 0 && (
-                  <p data-testid="subs-cadence-excluded-note" className="num">
-                    另 {excludedFromMonthlyCount} 项周期、金额不定或为外币
-                  </p>
-                )}
-              </div>
-            )}
-
-            {totalMonthlyNormalizedMinor > 0 && (
-              <div className="flex flex-col gap-1.5">
-                <p className="text-2xs text-muted-foreground" data-testid="subs-cadence-scope-note">
-                  筛选图表和清单，30 天总额不变
-                </p>
-                <CadenceBreakdown
-                  buckets={cadenceBuckets}
-                  selected={cadenceFilter}
-                  onSelect={(id) => {
-                    setCadenceFilter((cur) => (cur === id ? "all" : id));
-                    setSelected(null);
-                  }}
-                />
-              </div>
-            )}
-
-            {hasAnyListFilter && (
-              <div
-                data-testid="subs-cadence-filter-status"
-                className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-2.5 text-xs"
-              >
-                <span className="num text-muted-foreground">
-                  下方清单匹配 <strong className="font-medium text-foreground">{lifecycleRows.length}</strong> 项
-                  {cadenceFilter !== "all"
-                    ? `（${cadenceBuckets.find((b) => b.id === cadenceFilter)?.label ?? cadenceFilter}${normalizedSearch ? " · 含搜索" : ""}）`
-                    : normalizedSearch
-                      ? "（含搜索）"
-                      : ""}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    data-testid="subs-jump-lifecycle-btn"
-                    onClick={() => focusSubscriptionsList()}
-                    className="inline-flex min-h-7 cursor-pointer items-center rounded-md px-2 text-xs font-medium text-foreground underline decoration-border underline-offset-4 hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-9"
-                  >
-                    查看下方清单
-                  </button>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    className="max-md:min-h-9"
-                    data-testid="subs-clear-cadence-status-btn"
-                    onClick={() => {
-                      setFlag("any");
-                      setCadenceFilter("all");
-                      setStatusFilter("all");
-                      setSearchQuery("");
-                      setSelected(null);
-                    }}
-                  >
-                    清除筛选
-                  </Button>
-                </div>
-              </div>
-            )}
-          </section>
-        }
-      >
-        <SubscriptionRenewals
-          key={kind}
-          tickets={deck.tickets}
-          selectedId={drill?.subId ?? selected}
-          afterCancelCount={afterCancelCount}
-          priceRiseCount={priceRiseCount}
-          activeTrialCount={statusChipCounts.trial}
-          coverage={coverage}
-          coverageStatus={
-            accounts.error || balance.error || (needsFx && fx.error)
-              ? "error"
-              : accounts.loading || balance.loading || persisted.loading || (needsFx && fx.loading)
-                ? "loading"
-                : "ready"
-          }
-          onOpen={(id) => {
-            const sub = subscriptionsById.get(id);
-            if (sub) openSubDrill(sub, { select: !isMobile });
-          }}
-        />
-      </SubscriptionTicketBinder>
-
-      {/* 台面 1：生命周期 / 扣费日历 */}
-      <Panel padding="none">
+          {totalMonthlyNormalizedMinor > 0 && cadenceSegments.length > 0 && (
+            <SvgStackedRatioBar
+              segments={cadenceSegments}
+              height={10}
+              ariaLabel="按计费周期归一化的月度订阅支出分布"
+              selectedId={cadenceFilter === "all" ? null : cadenceFilter}
+              onSelectSegment={(seg) => {
+                setCadenceFilter((cur) => (cur === seg.id ? "all" : (seg.id as CadenceFilter)));
+                setSelected(null);
+              }}
+            />
+          )}
+        </section>
 
         <section
           id="subs-lifecycle"
@@ -1404,14 +1511,12 @@ export default function SubsPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
               <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
-                {viewMode === "calendar"
-                  ? <CalendarRange className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                  : <ChartGantt className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />}
-                {viewMode === "calendar" ? "扣费日历" : "生命周期"}
+                <ChartGantt className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                生命周期
               </h2>
-              {viewMode !== "calendar" && <span className="num text-xs text-muted-foreground">
+              <span className="num text-xs text-muted-foreground">
                 {from.slice(0, 7)} 至 {rangeEnd.slice(0, 7)}
-              </span>}
+              </span>
             </div>
 
             {!isMobile && (
@@ -1650,11 +1755,7 @@ export default function SubsPage() {
         <section id="subs-all" className="flex scroll-mt-28 flex-col gap-3 p-5 max-md:scroll-mt-24 max-md:p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <h2
-                id="subs-all-heading"
-                tabIndex={-1}
-                className="flex scroll-mt-28 items-center gap-2 rounded-sm text-base font-semibold text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:scroll-mt-24"
-              >
+              <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
                 <ListChecks className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                 生命周期清单
               </h2>
@@ -1833,12 +1934,20 @@ export default function SubsPage() {
                       data-selected={selected === s.subscription_id || drill?.subId === s.subscription_id ? "true" : undefined}
                       data-testid={`sub-row-${s.subscription_id}`}
                       className={cn(
-                        "group h-12 cursor-pointer transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+                        "group h-12 cursor-pointer transition-all hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
                         (selected === s.subscription_id || drill?.subId === s.subscription_id) && "ys-selected-table-row",
                       )}
                     >
                       <TableCell>
                         <span className="flex min-w-0 items-center gap-2.5">
+                          <EntityAvatar
+                        entityType="subscription"
+                        entityId={s.subscription_id}
+                        fallbackQuery={s.merchant_name}
+                        categoryId={s.category_id}
+                        size="sm"
+                        decorative
+                      />
                           <span className="flex min-w-0 flex-col gap-0.5">
                             <span className="flex flex-wrap items-center gap-1.5">
                               <span className={cn("truncate font-medium", isEnded && "text-muted-foreground line-through")}>
@@ -1847,7 +1956,6 @@ export default function SubsPage() {
                             </span>
                             <span className="truncate text-xs text-muted-foreground">{s.plan_name ?? cadenceText(s)}</span>
                           </span>
-                          <RowPrint merchant={s.merchant_name} categoryId={s.category_id} />
                         </span>
                       </TableCell>
                       <TableCell><StatusChip s={s} asOf={asOf} /></TableCell>
@@ -2001,7 +2109,7 @@ export default function SubsPage() {
               自定义订阅图标 · {iconTarget?.merchant_name ?? ""}
             </DialogTitle>
             <DialogDescription className="text-xs">
-              支持自动识别、内置品牌库、HTTPS 外链（可缓存离线）、本地上传或留空。
+              支持自动识别、内置订阅品牌库、HTTPS 外链（可一键缓存离线）、本地上传或留空极简模式。
             </DialogDescription>
           </DialogHeader>
           {iconTarget && (

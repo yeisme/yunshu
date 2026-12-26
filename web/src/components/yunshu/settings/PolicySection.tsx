@@ -1,22 +1,19 @@
-import { useSettingsDisclosure } from "./SettingsNavigation";
-import { cloneElement, isValidElement, useEffect, useRef, useState, type ReactNode } from "react";
-import { AppearanceChoice, appearanceGrid, moveRadio } from "./AppearanceChoice";
-import { MotionStudioSection, type MotionStudioSectionProps } from "@/components/yunshu/motion/MotionStudioSection";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import {
   Check,
   ChevronDown,
   CircleCheck,
+  CircleHelp,
   Clock,
   Coins,
+  Layers,
   Monitor,
   Moon,
   RotateCcw,
-  Sun,
-  CircleHelp,
-  Layers,
   Scale,
-} from "@/lib/ink-icons";
-import { Timer } from "lucide-react";
+  Sun,
+  Timer,
+} from "lucide-react";
 import type { TodayData } from "@/mygo";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -26,11 +23,9 @@ import {
   normalizeHexColor,
   useTheme,
   type FontFamilyChoice,
-  type MotionChoice,
   type ThemeChoice,
 } from "@/lib/theme";
 import { money, timeHM } from "@/lib/format";
-import { useMotionMode } from "@/lib/motion/use-motion";
 import { cn } from "@/lib/utils";
 
 export type DensityChoice = "comfortable" | "compact";
@@ -60,16 +55,10 @@ export const ACCENT_OPTIONS: readonly AccentOption[] = ACCENT_PRESETS.map((prese
 
 const DEFAULT_ACCENT: AccentOption = ACCENT_OPTIONS[0]!;
 
-export const DENSITY_OPTIONS: readonly { key: DensityChoice; label: string }[] = [
-  { key: "comfortable", label: "舒适" },
-  { key: "compact", label: "紧凑" },
+export const DENSITY_OPTIONS: readonly { key: DensityChoice; label: string; hint: string }[] = [
+  { key: "comfortable", label: "舒适", hint: "24px · 标准" },
+  { key: "compact", label: "紧凑", hint: "16px · 高密" },
 ] as const;
-
-const motionLabels: Record<MotionChoice, string> = {
-  expressive: "弹簧过渡",
-  subtle: "轻微过渡",
-  reduced: "减少动态效果",
-};
 
 export const THEME_OPTIONS: readonly { key: ThemeChoice; label: string; icon: typeof Sun }[] = [
   { key: "system", label: "跟随系统", icon: Monitor },
@@ -230,9 +219,9 @@ export function useResolvedThemeMode(fallbackResolved: "light" | "dark"): "light
 }
 
 /**
- * 云枢总览的主题缩略图。
+ * macOS System Settings 风格主题缩略窗预览：
  * - 全部色彩来自 web/src/style.css 的 `.ys-theme-thumb-light` / `.ys-theme-thumb-dark` / `.ys-theme-thumb-split` 作用域令牌；
- * - 完全隔离宿主 `<html class="dark">`，确保浅色与深色各自独立、跟随系统恒 50/50 浅深对半切分。
+ * - 完全隔离宿主 `<html class="dark">`，确保浅色恒亮宣纸、深色恒深黑曜、跟随系统恒 50/50 浅深对半切分。
  */
 export function ThemeMiniPreview({ mode }: { mode: ThemeChoice }) {
   const renderPane = (tone: "light" | "dark", halfOnly: boolean) => {
@@ -324,10 +313,10 @@ function DensityMiniPreview({ mode }: { mode: DensityChoice }) {
 }
 
 /**
- * 核算口径默认收起，按需查看六项计算规则。
+ * 口径六条：高级区默认收起，显示「口径六条 · 点此展开」；展开后以 1px 发丝线紧凑列表呈现（非 6 张卡片）。
  */
 export function PolicySection({ d, asOf }: { d: TodayData | null; asOf: string }) {
-  const [expanded, setExpanded] = useSettingsDisclosure("settings-policy-anchor");
+  const [expanded, setExpanded] = useState(false);
   const asOfTime = timeHM(asOf);
   const rules = [
     {
@@ -335,8 +324,8 @@ export function PolicySection({ d, asOf }: { d: TodayData | null; asOf: string }
       title: "只算已确认",
       body: `待确认${d && d.pending.count ? (d.pending.amount_minor != null ? ` ${money(d.pending.amount_minor)}（${d.pending.count} 笔）` : ` ${d.pending.count} 笔`) : ""}、不计入、未来日期的账，一律不进合计`,
     },
-    { icon: Coins, title: "金额精确到分", body: "按分保存，显示时换算成元。" },
-    { icon: Clock, title: "按北京时间切日、切月", body: "账目按北京时间归入对应的日期和月份。" },
+    { icon: Coins, title: "金额用整数「分」存", body: "只在显示时转元；浮点会毁账本" },
+    { icon: Clock, title: "按北京时间切日、切月", body: "不按 UTC，也不按文件里的字符串前缀" },
     {
       icon: Timer,
       title: "合计不含未来",
@@ -347,40 +336,56 @@ export function PolicySection({ d, asOf }: { d: TodayData | null; asOf: string }
     },
     {
       icon: Layers,
-      title: "合计口径一致",
-      body: `总览、流水和订阅中的本月已确认金额${d?.mtd.total_minor != null ? ` ${money(d.mtd.total_minor)}` : ""}采用相同的计算方式。`,
+      title: "一个指标只有一个算法",
+      body: `今日、账本、订阅里的本月已确认${d?.mtd.total_minor != null ? ` ${money(d.mtd.total_minor)}` : ""} 是同一次计算（Go 侧 Ledger）`,
     },
     {
       icon: CircleHelp,
-      title: "数据不完整时",
+      title: "不确定就显示不确定",
       body:
         d?.comparison.state === "not_comparable"
-          ? `暂无可比较的上月数据（${d.comparison.reason}）。`
-          : "数据缺失的日期留空。记录不足两期时，周期显示为未知。",
+          ? `上月同期 0 条 → 「${d.comparison.reason}」，不编环比`
+          : "缺来源的日子画缺口、不画 0；周期没凑齐两期就写「周期未知」",
     },
   ];
 
   return (
-    <section id="settings-policy" data-testid="policy-section">
-      <h3>
+    <section id="settings-policy" className="py-2" data-testid="policy-section">
+      <h2 className="m-0">
         <button
           type="button"
           aria-expanded={expanded}
           aria-controls="settings-policy-list"
           data-testid="toggle-policy-section"
           onClick={() => setExpanded((v) => !v)}
-          className="settings-disclosure"
+          className="-mx-2 flex min-h-12 w-[calc(100%+1rem)] items-center justify-between gap-4 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-muted/50"
         >
-          <Scale size={18} aria-hidden />
-          <span>
-            <strong>核算口径</strong>
-            <small className="num" data-testid="policy-collapsed-summary">
-              本月已确认 {d?.mtd.total_minor != null ? money(d.mtd.total_minor) : "—"} · 待确认 {d?.pending.count ?? 0} 笔未计入
-            </small>
+          <span className="flex min-w-0 flex-1 items-start gap-2.5">
+            <Scale className="mt-0.5 size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-sm font-semibold text-foreground">
+                {expanded ? "口径六条" : "口径六条 · 点此展开"}
+              </span>
+              <span
+                className="num truncate text-xs font-normal text-muted-foreground max-md:line-clamp-2 max-md:whitespace-normal"
+                data-testid="policy-collapsed-summary"
+              >
+                {expanded
+                  ? "界面上每个数字都按这六条计算，只读不可改"
+                  : `只算已确认（本月 ${d?.mtd.total_minor != null ? money(d.mtd.total_minor) : "—"}） · 待确认 ${d?.pending.count ?? 0} 笔不计入 · 整数分 · 北京时间截至 ${asOfTime}`}
+              </span>
+            </span>
           </span>
-          <ChevronDown size={17} aria-hidden />
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
+            {expanded ? "收起" : `展开（${rules.length} 条）`}
+            <ChevronDown
+              className={cn("size-4 transition-transform duration-150", expanded && "rotate-180")}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+          </span>
         </button>
-      </h3>
+      </h2>
 
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {expanded ? `已展开全部 ${rules.length} 条口径说明` : `口径六条已收起，共 ${rules.length} 条规则`}
@@ -413,16 +418,18 @@ export function PolicySection({ d, asOf }: { d: TodayData | null; asOf: string }
   );
 }
 
-export function shouldShowMotionSystemOverride(selected: MotionChoice, effective: MotionChoice): boolean {
-  return effective !== selected;
-}
-
+/**
+ * 外观设置：水平键值对行布局（左 label 右控件），包含：
+ * 1) 主题可视化预览块（跟随系统 / 浅色 / 深色）
+ * 2) 强调色圆点与自定义颜色（选中带勾，调用 useTheme().setAccent / setCustomAccentHex）
+ * 3) 界面密度两档（舒适 / 紧凑，带示意，调用 useTheme().setDensity）
+ * 4–5) 动效风格与票根纸感
+ * 全部变更立即生效并经由 aria-live="polite" 播报。
+ */
 export function AppearanceSection({
-  onAnnounce, motionPreview, defaultMotionPreviewOpen = false,
+  onAnnounce,
 }: {
   onAnnounce?: (message: string) => void;
-  motionPreview?: ReactNode;
-  defaultMotionPreviewOpen?: boolean;
 }) {
   const rawTheme = useTheme();
   const { motion, setMotion, paper, setPaper, fontFamily } = rawTheme;
@@ -441,33 +448,17 @@ export function AppearanceSection({
     resetAppearance,
   } = readExtendedTheme(rawTheme);
   const effectiveResolved = useResolvedThemeMode(resolved);
-  const effectiveMotion = useMotionMode();
-  const systemOverridesMotion = shouldShowMotionSystemOverride(motion, effectiveMotion);
-  const [motionPreviewOpen, setMotionPreviewOpen] = useState(defaultMotionPreviewOpen);
   const [localLiveMessage, setLocalLiveMessage] = useState("");
   const [hexDraft, setHexDraft] = useState(customAccentHex);
 
-  const defaultAccentRef = useRef<HTMLButtonElement>(null);
-  const previewToggleRef = useRef<HTMLButtonElement>(null);
-  const accentChoices = setCustomAccentHex
-    ? [...ACCENT_OPTIONS, resolveAccentOption("custom")]
-    : ACCENT_OPTIONS;
-
   useEffect(() => {
     setHexDraft(customAccentHex);
-  }, [customAccentHex, accent]);
-
-  const controlledMotionPreview =
-    motionPreview && isValidElement<MotionStudioSectionProps>(motionPreview) && motionPreview.type === MotionStudioSection
-      ? cloneElement(motionPreview, {
-          expanded: motionPreviewOpen,
-          onExpandedChange: setMotionPreviewOpen,
-          headless: true,
-        })
-      : motionPreview;
+  }, [customAccentHex]);
 
   const validDraftHex = normalizeHexColor(hexDraft);
   const previewHex = validDraftHex ?? customAccentHex;
+  const accentDisplayLabel =
+    accent === "custom" ? `自定义 ${customAccentHex}` : accentOption.label;
 
   const announce = (msg: string) => {
     if (onAnnounce) onAnnounce(msg);
@@ -486,10 +477,38 @@ export function AppearanceSection({
     announce(`已切换外观主题为${label}`);
   };
 
+  const handleThemeKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    const delta = e.key === "ArrowRight" ? 1 : -1;
+    const nextIdx = (index + delta + THEME_OPTIONS.length) % THEME_OPTIONS.length;
+    const nextOption = THEME_OPTIONS[nextIdx];
+    if (!nextOption) return;
+    handleThemeSelect(nextOption.key);
+    const nextEl = document.querySelector<HTMLButtonElement>(
+      `[data-testid="settings-theme-option-${nextOption.key}"]`,
+    );
+    nextEl?.focus();
+  };
+
   const handleAccentSelect = (opt: AccentOption) => {
     if (!setAccent || opt.key === accent) return;
     setAccent(opt.key);
     announce(`已切换强调色为${opt.label}`);
+  };
+
+  const handleAccentKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (!setAccent || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
+    e.preventDefault();
+    const delta = e.key === "ArrowRight" ? 1 : -1;
+    const nextIdx = (index + delta + ACCENT_OPTIONS.length) % ACCENT_OPTIONS.length;
+    const nextOpt = ACCENT_OPTIONS[nextIdx];
+    if (!nextOpt) return;
+    handleAccentSelect(nextOpt);
+    const nextEl = document.querySelector<HTMLButtonElement>(
+      `[data-testid="settings-accent-option-${nextOpt.key}"]`,
+    );
+    nextEl?.focus();
   };
 
   const handleDensitySelect = (next: DensityChoice) => {
@@ -498,17 +517,18 @@ export function AppearanceSection({
     announce(`已切换到${next === "compact" ? "紧凑" : "舒适"}密度`);
   };
 
-  const handleMotionSelect = (opt: (typeof MOTION_OPTIONS)[number]) => {
-    if (motion === opt.value) return;
-    setMotion(opt.value);
-    announce(`动效已切换为${motionLabels[opt.value]}`);
-  };
-
-  const applyCustomAccent = () => {
-    if (!validDraftHex || !setCustomAccentHex) return;
-    setCustomAccentHex(validDraftHex);
-    setHexDraft(validDraftHex);
-    announce(`已应用自定义强调色 ${validDraftHex}`);
+  const handleDensityKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (!setDensity || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
+    e.preventDefault();
+    const delta = e.key === "ArrowRight" ? 1 : -1;
+    const nextIdx = (index + delta + DENSITY_OPTIONS.length) % DENSITY_OPTIONS.length;
+    const nextOpt = DENSITY_OPTIONS[nextIdx];
+    if (!nextOpt) return;
+    handleDensitySelect(nextOpt.key);
+    const nextEl = document.querySelector<HTMLButtonElement>(
+      `[data-testid="settings-density-option-${nextOpt.key}"]`,
+    );
+    nextEl?.focus();
   };
 
   const isCustomized =
@@ -519,9 +539,10 @@ export function AppearanceSection({
     paper !== "on" ||
     fontFamily !== "source-sans";
 
-  const themeModeSummary = choice === "system"
-    ? `跟随系统 · 当前${effectiveResolved === "dark" ? "深色" : "浅色"}`
-    : `当前${effectiveResolved === "dark" ? "深色" : "浅色"}`;
+  const themeModeSummary =
+    choice === "system"
+      ? `跟随系统 · 当前${effectiveResolved === "dark" ? "深色" : "浅色"}`
+      : `当前${effectiveResolved === "dark" ? "深色" : "浅色"}`;
 
   return (
     <section id="settings-appearance" className="settings-section" data-testid="appearance-section">
@@ -543,10 +564,10 @@ export function AppearanceSection({
               <button
                 type="button"
                 data-testid="settings-appearance-reset"
-                aria-label={`恢复默认外观设置（跟随系统、系统蓝、舒适密度、${motionLabels.expressive}、开启纸感）`}
+                aria-label="恢复默认外观设置（跟随系统、系统蓝、舒适密度、弹簧灵动、开启纸感）"
                 onClick={() => {
                   resetAppearance();
-                  announce(`已恢复默认外观设置，动效为${motionLabels.expressive}`);
+                  announce("已恢复默认外观设置");
                 }}
                 className="inline-flex w-fit min-h-9 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
@@ -559,21 +580,42 @@ export function AppearanceSection({
           <div
             role="radiogroup"
             aria-labelledby="settings-theme-label"
-            className={cn(appearanceGrid, "grid-cols-3")}
+            className="grid max-w-[520px] grid-cols-3 gap-3 max-md:gap-2"
             data-testid="theme-preview-group"
           >
-            {THEME_OPTIONS.map((opt, idx) => (
-              <AppearanceChoice
-                key={opt.key}
-                selected={choice === opt.key}
-                label={opt.label}
-                testId={`settings-theme-option-${opt.key}`}
-                onSelect={() => handleThemeSelect(opt.key)}
-                onKeyDown={(e) => moveRadio(e, THEME_OPTIONS, idx, (next) => handleThemeSelect(next.key))}
-                preview={<ThemeMiniPreview mode={opt.key} />}
-                leading={<opt.icon className="size-3.5 shrink-0 max-sm:hidden" strokeWidth={1.75} aria-hidden="true" />}
-              />
-            ))}
+            {THEME_OPTIONS.map((opt, idx) => {
+              const selected = choice === opt.key;
+              const Icon = opt.icon;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  aria-label={`主题模式：${opt.label}${selected ? "（当前选中）" : ""}`}
+                  data-testid={`settings-theme-option-${opt.key}`}
+                  onClick={() => handleThemeSelect(opt.key)}
+                  onKeyDown={(e) => handleThemeKeyDown(e, idx)}
+                  className="settings-choice group flex min-h-11 flex-col gap-2 border p-2 text-left max-md:p-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                >
+                  <ThemeMiniPreview mode={opt.key} />
+                  <span className="flex items-center justify-between gap-1 px-0.5">
+                    <span className="flex items-center gap-1.5 text-xs font-medium text-foreground max-md:gap-1 max-md:whitespace-nowrap">
+                      <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                      {opt.label}
+                    </span>
+                    {selected && (
+                      <span
+                        className="settings-choice-check grid size-4 shrink-0 place-items-center rounded-full"
+                        aria-hidden="true"
+                      >
+                        <Check className="size-2.5" strokeWidth={2.5} aria-hidden="true" />
+                      </span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -600,54 +642,48 @@ export function AppearanceSection({
                 role="radiogroup"
                 aria-labelledby="settings-accent-label"
                 aria-disabled={!setAccent || undefined}
-                className="settings-swatches"
+                className="flex flex-wrap items-center gap-1.5"
                 data-testid="accent-swatch-group"
               >
-                {accentChoices.map((opt, idx) => {
+                {ACCENT_OPTIONS.map((opt, idx) => {
                   const selected = accent === opt.key;
-                  const custom = opt.key === "custom";
                   return (
                     <button
                       key={opt.key}
-                      ref={idx === 0 ? defaultAccentRef : undefined}
                       type="button"
                       role="radio"
                       aria-checked={selected}
-                      tabIndex={selected ? 0 : -1}
-                      aria-label={custom ? "自定义颜色" : opt.label}
+                      aria-label={`强调色：${opt.label}${selected ? "（当前选中）" : ""}${!setAccent ? "（暂未开放）" : ""}`}
                       disabled={!setAccent}
                       data-testid={`settings-accent-option-${opt.key}`}
                       onClick={() => handleAccentSelect(opt)}
-                      onKeyDown={(e) => moveRadio(e, accentChoices, idx, handleAccentSelect)}
+                      onKeyDown={(e) => handleAccentKeyDown(e, idx)}
                       className={cn(
-                        "inline-flex h-9 items-center justify-center gap-1 border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                        custom ? "col-span-2 rounded-md px-2 text-xs font-medium" : "w-9 rounded-full",
-                        selected ? "border-ring bg-muted/40" : custom ? "border-border hover:bg-muted" : "border-transparent hover:bg-muted/50",
+                        "grid size-9 place-items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                        selected ? "border-ring bg-muted/40" : "border-transparent hover:bg-muted/50",
                         !setAccent && "cursor-not-allowed opacity-70",
                       )}
                     >
-                      {custom ? (
-                        <>
-                          {selected && <Check className="size-3.5" strokeWidth={2.5} aria-hidden="true" />}
-                          自定义
-                        </>
-                      ) : (
-                        <span
-                          className="grid size-6 place-items-center rounded-full border border-border/60"
-                          style={{ backgroundColor: opt.token }}
-                          aria-hidden="true"
-                        >
-                          {selected && <Check className="size-3.5 text-primary-foreground" strokeWidth={2.5} aria-hidden="true" />}
-                        </span>
-                      )}
+                      <span
+                        className="grid size-6 place-items-center rounded-full border border-border/60"
+                        style={{ backgroundColor: opt.token }}
+                        aria-hidden="true"
+                      >
+                        {selected && (
+                          <Check className="size-3.5 text-primary-foreground" strokeWidth={2.5} aria-hidden="true" />
+                        )}
+                      </span>
                     </button>
                   );
                 })}
               </div>
-              {accent !== "custom" && <span className="text-xs font-medium text-foreground">{accentOption.label}</span>}
+              <span className="text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">{accentDisplayLabel}</span>
+                {!setAccent && " · 暂未接入"}
+              </span>
             </div>
 
-            {accent === "custom" && setCustomAccentHex && (
+            {setCustomAccentHex && (
               <div
                 className="flex max-w-[468px] flex-wrap items-center gap-2"
                 data-testid="settings-custom-accent-row"
@@ -659,7 +695,10 @@ export function AppearanceSection({
                   自定义颜色
                 </label>
                 <label
-                  className="relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-md border border-border bg-background hover:bg-muted focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring"
+                  className={cn(
+                    "relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-md border border-border bg-background transition-colors hover:bg-muted",
+                    accent === "custom" && "ring-2 ring-ring ring-offset-1 ring-offset-background",
+                  )}
                   title="打开系统取色器"
                 >
                   <span
@@ -693,12 +732,13 @@ export function AppearanceSection({
                   value={hexDraft}
                   onChange={(e) => setHexDraft(e.target.value.toUpperCase())}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") {
+                    if (e.key === "Enter" && validDraftHex) {
                       e.preventDefault();
-                      applyCustomAccent();
+                      setCustomAccentHex(validDraftHex);
+                      setHexDraft(validDraftHex);
+                      announce(`已应用自定义强调色 ${validDraftHex}`);
                     }
                   }}
-                  aria-invalid={!validDraftHex}
                   placeholder="#RRGGBB"
                   aria-label="自定义强调色 HEX 色值"
                   data-testid="settings-custom-hex-input"
@@ -707,18 +747,23 @@ export function AppearanceSection({
                 <button
                   type="button"
                   disabled={!validDraftHex}
-                  onClick={applyCustomAccent}
+                  onClick={() => {
+                    if (!validDraftHex) return;
+                    setCustomAccentHex(validDraftHex);
+                    setHexDraft(validDraftHex);
+                    announce(`已应用自定义强调色 ${validDraftHex}`);
+                  }}
                   data-testid="settings-custom-apply"
                   className="inline-flex h-8 items-center justify-center rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   应用
                 </button>
-                {setAccent && (
+                {accent === "custom" && setAccent && (
                   <button
                     type="button"
                     onClick={() => {
+                      setHexDraft(DEFAULT_CUSTOM_ACCENT_HEX);
                       setAccent("blue");
-                      defaultAccentRef.current?.focus();
                       announce("已重置为系统蓝");
                     }}
                     data-testid="settings-custom-reset"
@@ -743,11 +788,11 @@ export function AppearanceSection({
             <span id="settings-density-label" className="text-sm font-medium text-foreground">
               界面密度
             </span>
-            {!setDensity && (
-              <span className="text-xs leading-5 text-muted-foreground">
-                当前为舒适密度
-              </span>
-            )}
+            <span className="text-xs leading-5 text-muted-foreground">
+              {setDensity
+                ? "调整列表行高和间距"
+                : "当前为舒适密度"}
+            </span>
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -755,21 +800,40 @@ export function AppearanceSection({
               role="radiogroup"
               aria-labelledby="settings-density-label"
               aria-disabled={!setDensity || undefined}
-              className={cn(appearanceGrid, "grid-cols-2")}
+              className="grid max-w-[420px] grid-cols-2 gap-3"
               data-testid="density-option-group"
             >
-              {DENSITY_OPTIONS.map((opt, idx) => (
-                <AppearanceChoice
-                  key={opt.key}
-                  selected={density === opt.key}
-                  label={opt.label}
-                  disabled={!setDensity}
-                  testId={`settings-density-option-${opt.key}`}
-                  onSelect={() => handleDensitySelect(opt.key)}
-                  onKeyDown={(e) => moveRadio(e, DENSITY_OPTIONS, idx, (next) => handleDensitySelect(next.key))}
-                  leading={<DensityMiniPreview mode={opt.key} />}
-                />
-              ))}
+              {DENSITY_OPTIONS.map((opt, idx) => {
+                const selected = density === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-label={`界面密度：${opt.label}（${opt.hint}）${selected ? "（当前选中）" : ""}${!setDensity ? "（暂未开放）" : ""}`}
+                    disabled={!setDensity}
+                    data-testid={`settings-density-option-${opt.key}`}
+                    onClick={() => handleDensitySelect(opt.key)}
+                    onKeyDown={(e) => handleDensityKeyDown(e, idx)}
+                    className={cn(
+                      "settings-choice flex min-h-[58px] items-center gap-2.5 border px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                      !setDensity && "cursor-not-allowed opacity-70",
+                    )}
+                  >
+                    <DensityMiniPreview mode={opt.key} />
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="flex items-center justify-between gap-1 text-xs font-medium text-foreground">
+                        {opt.label}
+                        {selected && (
+                          <Check className="size-3.5 shrink-0 text-foreground" strokeWidth={2.25} aria-hidden="true" />
+                        )}
+                      </span>
+                      <span className="truncate text-xs text-muted-foreground">{opt.hint}</span>
+                    </span>
+                  </button>
+                );
+              })}
             </div>
             {!setDensity && (
               <span className="text-xs text-muted-foreground">
@@ -778,78 +842,30 @@ export function AppearanceSection({
             )}
           </div>
         </div>
-        {/* 预览入口跟随右侧选项列（520px 右缘对齐），展开后的演示使用整行。 */}
-        <div
-          className={cn(
-            "settings-preference gap-y-1.5! pb-2.5!",
-            "[&>.settings-section]:col-span-full [&>.settings-section]:grid [&>.settings-section]:grid-cols-subgrid [&>.settings-section]:py-0!",
-            "md:[&>.settings-section>div:first-child]:col-start-2 [&>.settings-section>div:first-child]:max-w-[520px]",
-            "[&>.settings-section>div:nth-child(2)]:col-span-full",
-          )}
-        >
+        <div className="settings-preference">
           <span id="settings-motion-label" className="text-sm font-medium text-foreground">动效风格</span>
-          <div
-            role="radiogroup"
-            aria-labelledby="settings-motion-label"
-            data-testid="motion-option-group"
-            className={cn(appearanceGrid, "grid-cols-3")}
-          >
-            {MOTION_OPTIONS.map((opt, idx) => (
-              <AppearanceChoice
-                key={opt.value}
-                selected={motion === opt.value}
-                label={motionLabels[opt.value]}
-                testId={`motion-option-${opt.value}`}
-                onSelect={() => handleMotionSelect(opt)}
-                onKeyDown={(e) => moveRadio(e, MOTION_OPTIONS, idx, handleMotionSelect)}
-              />
+          <div role="radiogroup" aria-labelledby="settings-motion-label" data-testid="motion-option-group" className="grid max-w-[520px] grid-cols-3 gap-2.5">
+            {MOTION_OPTIONS.map((opt) => (
+              <label key={opt.value} className="relative flex cursor-pointer">
+                <input
+                  type="radio"
+                  name="settings-motion"
+                  value={opt.value}
+                  data-testid={`motion-option-${opt.value}`}
+                  checked={motion === opt.value}
+                  onChange={() => {
+                    setMotion(opt.value);
+                    announce(`已切换动效风格为${opt.label}`);
+                  }}
+                  className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                />
+                <span className="settings-choice flex min-h-[58px] w-full flex-col justify-center gap-0.5 border px-3 py-2 text-xs peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring">
+                  <span className="font-medium text-foreground">{opt.label}</span>
+                  <span className="text-muted-foreground">{opt.hint}</span>
+                </span>
+              </label>
             ))}
           </div>
-          {motionPreview && (
-            <section className="settings-section" data-testid="motion-studio-section">
-              <div className="flex flex-col gap-1">
-                <button
-                  ref={previewToggleRef}
-                  type="button"
-                  aria-expanded={motionPreviewOpen}
-                  aria-controls="settings-motion-preview-panel"
-                  data-testid="motion-studio-toggle"
-                  onClick={() => {
-                    setMotionPreviewOpen((open) => {
-                      const next = !open;
-                      if (!next) {
-                        previewToggleRef.current?.focus();
-                      }
-                      return next;
-                    });
-                  }}
-                  className="flex min-h-[44px] w-full cursor-pointer items-center justify-between gap-2 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                >
-                  <span>{motionPreviewOpen ? "收起动效预览" : "预览动效"}</span>
-                  <ChevronDown
-                    className={cn(
-                      "size-4 shrink-0 motion-safe:transition-transform motion-safe:duration-150",
-                      motionPreviewOpen && "rotate-180",
-                    )}
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                </button>
-                {systemOverridesMotion && (
-                  <p className="text-xs text-muted-foreground" data-testid="motion-system-override-note">
-                    已按系统设置减少动态效果
-                  </p>
-                )}
-              </div>
-              <div
-                id="settings-motion-preview-panel"
-                hidden={!motionPreviewOpen}
-                className="col-span-full"
-              >
-                {motionPreviewOpen ? controlledMotionPreview : null}
-              </div>
-            </section>
-          )}
         </div>
 
         <div className="settings-preference">
