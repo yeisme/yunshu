@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Maximize2 } from "lucide-react";
+import { Maximize2 } from "@/lib/ink-icons";
 import { AnimatedAmount } from "@/components/yunshu/motion";
 import { AmbientGlow, type AmbientGlowHandle } from "@/components/yunshu/objects/AmbientGlow";
 import { resolveBrandCardTheme, type BrandCardTheme } from "@/lib/brand-cards";

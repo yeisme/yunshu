@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity,
   CalendarClock,
   ChevronDown,
   ChevronUp,
@@ -8,14 +7,13 @@ import {
   Cpu,
   Database,
   FileCheck2,
-  Inbox,
   KeyRound,
   Plus,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
-  ShieldOff,
-} from "lucide-react";
+} from "@/lib/ink-icons";
+import { Activity, Inbox, ShieldOff } from "lucide-react";
 import {
   Accounts,
   AgentAuth,
@@ -231,6 +229,126 @@ function formatStampArc(iso?: string): string | null {
   return `${pad(dt.getMonth() + 1)}.${pad(dt.getDate())}`;
 }
 
+export type AttributedAgentActivityItem = AgentActivityItem & {
+  audit_id?: string | null;
+  key_id?: string | null;
+  actor_id?: string | null;
+};
+
+function normalizeAuditKeyRef(raw?: string | null): string | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("key:")) {
+    const stripped = trimmed.slice(4).trim();
+    return stripped || null;
+  }
+  return trimmed;
+}
+
+function normalizeAuditRefTail(raw?: string | null): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return "";
+  const idx = trimmed.lastIndexOf(":");
+  return idx >= 0 ? trimmed.slice(idx + 1).trim() : trimmed;
+}
+
+function parseAuditTimeMs(iso: string): number {
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * 严格按可验证的钥匙标识（key_id / actor_id）归属单卡审计记录：
+ * 1. 若同条记录同时携带两个相互冲突的钥匙标识（如 key_id=A 且 actor_id=key:B），留在全局核查、绝不归属任一卡；
+ * 2. 合并 recentActivity 与 auditEvents 时按可靠事件 ID / 语义键去重；
+ * 3. 统一按时间倒序排列并截取最近 3 条，绝不按名称猜配或将全局动态串台署给某把钥匙。
+ */
+export function filterKeyAttributedAudit(
+  keyId: string,
+  recentActivity?: readonly AttributedAgentActivityItem[],
+  auditEvents?: readonly AuditEntry[],
+): Array<{ id?: string; action: string; summary: string; occurredAt: string }> {
+  const target = normalizeAuditKeyRef(keyId);
+  if (!target) return [];
+
+  type Candidate = {
+    id?: string;
+    action: string;
+    summary: string;
+    occurredAt: string;
+    timeMs: number;
+    dedupKeys: string[];
+  };
+
+  const merged: Candidate[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (cand: Candidate) => {
+    if (cand.dedupKeys.some((k) => seen.has(k))) return;
+    for (const k of cand.dedupKeys) seen.add(k);
+    merged.push(cand);
+  };
+
+  for (const ev of recentActivity ?? []) {
+    const kId = normalizeAuditKeyRef(ev.key_id);
+    const aId = normalizeAuditKeyRef(ev.actor_id);
+    // 双标识冲突时拒绝归属给任何单卡
+    if (kId && aId && kId !== aId) continue;
+    const owner = kId ?? aId;
+    if (owner !== target) continue;
+
+    const timeMs = parseAuditTimeMs(ev.created_at);
+    const refTail = normalizeAuditRefTail(ev.entity_id);
+    const eventId = (ev.audit_id ?? "").trim() || (ev.entity_id ?? "").trim() || undefined;
+    const dedupKeys: string[] = [];
+    if (ev.audit_id?.trim()) dedupKeys.push(`aid:${ev.audit_id.trim()}`);
+    if (refTail) dedupKeys.push(`sig:${timeMs}|${ev.action}|${refTail}`);
+    else dedupKeys.push(`raw:${timeMs}|${ev.action}|${ev.summary ?? ""}`);
+
+    pushUnique({
+      id: eventId,
+      action: ev.action,
+      summary: ev.summary || ev.action,
+      occurredAt: ev.created_at,
+      timeMs,
+      dedupKeys,
+    });
+  }
+
+  for (const ev of auditEvents ?? []) {
+    const owner = normalizeAuditKeyRef(ev.actor_id);
+    if (owner !== target) continue;
+
+    const timeMs = parseAuditTimeMs(ev.occurred_at);
+    const firstRef = ev.resource_refs?.[0] ?? "";
+    const refTail = normalizeAuditRefTail(firstRef);
+    const dedupKeys: string[] = [];
+    if (ev.audit_id?.trim()) dedupKeys.push(`aid:${ev.audit_id.trim()}`);
+    if (refTail) dedupKeys.push(`sig:${timeMs}|${ev.action}|${refTail}`);
+    else dedupKeys.push(`raw:${timeMs}|${ev.action}|${firstRef}`);
+
+    pushUnique({
+      id: ev.audit_id || undefined,
+      action: ev.action,
+      summary: firstRef
+        ? `${formatAuditActionLabel(ev.action)} · ${firstRef}`
+        : formatAuditActionLabel(ev.action),
+      occurredAt: ev.occurred_at,
+      timeMs,
+      dedupKeys,
+    });
+  }
+
+  merged.sort((a, b) => b.timeMs - a.timeMs || b.occurredAt.localeCompare(a.occurredAt));
+
+  return merged.slice(0, 3).map(({ id, action, summary, occurredAt }) => ({
+    id,
+    action,
+    summary,
+    occurredAt,
+  }));
+}
+
 /**
  * 将本地/远端 Agent Keys、收件令牌（yst_）与限时访客通行证（ysg_）收敛为统一的 V3 珐琅钥匙卡组数据模型。
  */
@@ -240,7 +358,8 @@ export function buildUnifiedDeckItems(params: {
   guestPasses?: readonly GuestPass[];
   nodes?: readonly AgentNode[];
   policies?: readonly SecurityPolicy[];
-  recentActivity?: readonly AgentActivityItem[];
+  recentActivity?: readonly AttributedAgentActivityItem[];
+  auditEvents?: readonly AuditEntry[];
   accountNames?: Readonly<Record<string, string>>;
   readOnly?: boolean;
 }): AgentDeckCardItem[] {
@@ -261,6 +380,7 @@ export function buildUnifiedDeckItems(params: {
 
   for (const key of params.keys ?? []) {
     const pol = policyBySubject.get(key.key_id);
+    const hasDailyQuota = Boolean(pol && pol.daily_quota > 0);
     items.push({
       id: `key:${key.key_id}`,
       name: key.name,
@@ -270,18 +390,15 @@ export function buildUnifiedDeckItems(params: {
       scopes: toDeckScopes(key.scopes),
       online: onlineKeyIds.has(key.key_id),
       lastSeenAt: key.last_used_at ?? null,
-      quotaUsed: pol?.daily_used ?? key.use_count,
-      quotaLimit: pol && pol.daily_quota > 0 ? pol.daily_quota : null,
+      quotaUsed: hasDailyQuota ? pol!.daily_used : undefined,
+      quotaLimit: hasDailyQuota ? pol!.daily_quota : null,
+      totalUses: !hasDailyQuota ? key.use_count : undefined,
       expiresAt: key.expires_at ?? null,
       allowedTools: key.allowed_tools,
       allowedCommands: key.allowed_commands,
       allowedAccounts: resolveAccounts(key.account_ids),
       allowedZones: pol?.allowed_zones ? toNetworkZones(pol.allowed_zones) : ["loopback"],
-      recentAudit: (params.recentActivity ?? []).slice(0, 3).map((ev) => ({
-        action: ev.action,
-        summary: ev.summary || ev.action,
-        occurredAt: ev.created_at,
-      })),
+      recentAudit: filterKeyAttributedAudit(key.key_id, params.recentActivity, params.auditEvents),
       stampedAt: formatStampArc(key.revoked_at || key.expires_at),
       readOnly: params.readOnly,
     });
@@ -989,7 +1106,7 @@ export function AgentsOverviewPanel({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Clock className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-              <h3 className="text-sm font-semibold text-foreground">近期 Agent 写入与操作审计</h3>
+              <h3 className="text-sm font-semibold text-foreground">全局近期动态 · 写入与操作审计</h3>
             </div>
             <span className="num text-2xs text-muted-foreground">
               最近 {stats.recent_activity.length} 条
@@ -1190,6 +1307,7 @@ export default function AgentsHubPage({
   const [guestPasses, setGuestPasses] = useState<GuestPass[]>([]);
   const [securityStatus, setSecurityStatus] = useState<SecurityStatusResponse | null>(null);
   const [securityPolicies, setSecurityPolicies] = useState<SecurityPolicy[]>([]);
+  const [keyAuditEvents, setKeyAuditEvents] = useState<AuditEntry[]>([]);
   const [busyDeckCardId, setBusyDeckCardId] = useState<string | null>(null);
 
   const keysContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1238,7 +1356,7 @@ export default function AgentsHubPage({
 
   const loadRemoteHubState = useCallback(async () => {
     const opts = remoteClientOpts();
-    const [nodesRes, ingressRes, guestsRes, secStatusRes, secPolRes, accRes] =
+    const [nodesRes, ingressRes, guestsRes, secStatusRes, secPolRes, accRes, auditRes] =
       await Promise.allSettled([
         listAgentNodes(opts),
         listIngressTokens(opts),
@@ -1246,6 +1364,7 @@ export default function AgentsHubPage({
         getSecurityStatus(opts),
         listSecurityPolicies(opts),
         Accounts.listAccounts({ limit: 200 }),
+        Audit.listEvents({ limit: 80 }),
       ]);
     if (nodesRes.status === "fulfilled") setRemoteNodes(nodesRes.value.nodes ?? []);
     if (ingressRes.status === "fulfilled") setIngressTokens(ingressRes.value.tokens ?? []);
@@ -1253,6 +1372,7 @@ export default function AgentsHubPage({
     if (secStatusRes.status === "fulfilled") setSecurityStatus(secStatusRes.value);
     if (secPolRes.status === "fulfilled") setSecurityPolicies(secPolRes.value.policies ?? []);
     if (accRes.status === "fulfilled") setAccounts(accRes.value.items ?? []);
+    if (auditRes.status === "fulfilled") setKeyAuditEvents(auditRes.value.items ?? []);
   }, [remoteClientOpts]);
 
   const loadOverview = useCallback(async () => {
@@ -1450,6 +1570,7 @@ export default function AgentsHubPage({
         nodes: remoteNodes,
         policies: securityPolicies,
         recentActivity: usage?.stats.recent_activity,
+        auditEvents: keyAuditEvents,
         accountNames,
         readOnly: usage?.readOnly,
       }),
@@ -1457,6 +1578,7 @@ export default function AgentsHubPage({
       usage?.vaultKeys,
       usage?.stats.recent_activity,
       usage?.readOnly,
+      keyAuditEvents,
       ingressTokens,
       guestPasses,
       remoteNodes,
@@ -1745,17 +1867,30 @@ export default function AgentsHubPage({
             <div className="flex flex-col gap-0.5 px-2 first:pl-0 max-sm:pb-2.5">
               <span className="text-2xs text-muted-foreground">活跃钥匙卡</span>
               <span className="num text-xl font-semibold text-foreground">{activeKeysCount}</span>
+              <span className="text-2xs text-muted-foreground">本机与远端启用</span>
             </div>
             <div className="flex flex-col gap-0.5 px-3 max-sm:pb-2.5">
               <span className="text-2xs text-muted-foreground">近 7 日调用</span>
               <span className="num text-xl font-semibold text-foreground">{calls7d}</span>
+              <span className="text-2xs text-muted-foreground">全通道汇总</span>
             </div>
             <div className="flex flex-col gap-0.5 px-3 max-sm:border-t max-sm:border-border-hairline max-sm:border-l-0 max-sm:pt-2.5 max-sm:pl-0">
               <span className="text-2xs text-muted-foreground">近 7 日写入</span>
               <span className="num text-xl font-semibold text-foreground">{writes7d}</span>
+              <span className="text-2xs text-muted-foreground">全通道汇总</span>
             </div>
-            <div className="flex flex-col gap-0.5 px-3 max-sm:border-t max-sm:border-border-hairline max-sm:pt-2.5">
-              <span className="text-2xs text-muted-foreground">待落印审批</span>
+            <button
+              type="button"
+              data-testid="agents-hero-approvals-btn"
+              onClick={() => handleTabChange("approvals")}
+              className="group flex cursor-pointer flex-col gap-0.5 rounded-md px-3 text-left transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-sm:border-t max-sm:border-border-hairline max-sm:pt-2.5"
+            >
+              <span className="flex items-center justify-between gap-1 text-2xs text-muted-foreground">
+                <span>待落印审批</span>
+                {pendingBadgeCount > 0 && (
+                  <span className="font-medium text-warning group-hover:underline">待落印签 →</span>
+                )}
+              </span>
               <span
                 className={cn(
                   "num text-xl font-semibold",
@@ -1764,7 +1899,8 @@ export default function AgentsHubPage({
               >
                 {pendingBadgeCount}
               </span>
-            </div>
+              <span className="text-2xs text-muted-foreground">确认前不落账</span>
+            </button>
           </div>
         </Panel>
       ) : (

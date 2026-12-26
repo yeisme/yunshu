@@ -93,6 +93,157 @@ html[data-paper="off"] .ys-mat-paper::after {
     0 10px 20px -12px var(--porcelain-drop);
 }
 
+/* —— Art-1 三种实体卡背材质分化（仅限翻转背面，绝不波及日历等其它 .ys-mat-porcelain） —— */
+.ys-flip-back > .ys-mat-porcelain {
+  position: relative;
+  isolation: isolate;
+  background-color: color-mix(in oklab, var(--folio-paper) 78%, var(--porcelain));
+  border-color: color-mix(in oklab, var(--porcelain-rim) 78%, var(--paper-edge));
+}
+.ys-flip-back > .ys-mat-porcelain::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: calc(var(--radius-xl, 16px) - 5px);
+  border: 1px solid color-mix(in oklab, var(--paper-edge) 75%, transparent);
+}
+.ys-flip-back > .ys-mat-porcelain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background-image: var(--grain-url);
+  opacity: 0.045;
+}
+html[data-paper="off"] .ys-flip-back > .ys-mat-porcelain::after {
+  display: none;
+}
+
+/* 1. 账户卡包背面：青釉暖纸细边 + 微温釉光 */
+.ys-flip-back > .ys-mat-porcelain[data-back-kind="wallet"] {
+  background-color: color-mix(in oklab, var(--folio-paper) 84%, var(--ledger-mint));
+  background-image: linear-gradient(
+    165deg,
+    color-mix(in oklab, var(--paper-highlight) 72%, transparent) 0%,
+    color-mix(in oklab, var(--ledger-mint) 14%, transparent) 38%,
+    transparent 74%
+  );
+  border-color: color-mix(in oklab, var(--ledger-green) 28%, var(--porcelain-rim));
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--paper-highlight) 90%, transparent),
+    inset 0 -1px 0 color-mix(in oklab, var(--ledger-green) 18%, transparent),
+    0 1px 2px var(--porcelain-drop),
+    0 12px 24px -12px var(--porcelain-drop);
+}
+.ys-flip-back > .ys-mat-porcelain[data-back-kind="wallet"]::before {
+  border-color: color-mix(in oklab, var(--ledger-green) 24%, transparent);
+}
+.dark .ys-flip-back > .ys-mat-porcelain[data-back-kind="wallet"] {
+  background-color: color-mix(in oklab, var(--porcelain) 80%, var(--ledger-mint));
+  background-image: linear-gradient(
+    165deg,
+    color-mix(in oklab, var(--ledger-green) 16%, transparent) 0%,
+    transparent 42%
+  );
+  border-color: color-mix(in oklab, var(--ledger-green) 36%, var(--porcelain-rim));
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--ledger-green) 34%, transparent),
+    inset 0 -1px 0 var(--paper-bevel-bottom),
+    0 2px 6px var(--porcelain-drop),
+    0 14px 28px -12px var(--porcelain-drop);
+}
+.dark .ys-flip-back > .ys-mat-porcelain[data-back-kind="wallet"]::before {
+  border-color: color-mix(in oklab, var(--ledger-green) 26%, transparent);
+}
+
+/* 2. 持仓凭证背面：暖宣瓷底 + 内嵌黄铜双线框感 */
+.ys-flip-back > .ys-mat-porcelain[data-back-kind="certificate"] {
+  background-color: color-mix(in oklab, var(--folio-paper) 90%, var(--ledger-cream));
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--brass-hi) 18%, transparent) 0%,
+    transparent 34%
+  );
+  border-color: color-mix(in oklab, var(--brass-base) 42%, var(--paper-edge));
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--paper-highlight) 92%, transparent),
+    inset 0 -1px 0 color-mix(in oklab, var(--brass-base) 26%, transparent),
+    0 1px 2px var(--paper-shadow-near),
+    0 12px 24px -12px var(--paper-shadow-far);
+}
+.ys-flip-back > .ys-mat-porcelain[data-back-kind="certificate"]::before {
+  inset: 6px;
+  border: 1px solid color-mix(in oklab, var(--brass-base) 44%, transparent);
+  box-shadow:
+    inset 0 0 0 2px color-mix(in oklab, var(--folio-paper) 82%, transparent),
+    inset 0 0 0 3px color-mix(in oklab, var(--brass-base) 24%, transparent);
+}
+.dark .ys-flip-back > .ys-mat-porcelain[data-back-kind="certificate"] {
+  background-color: color-mix(in oklab, var(--paper) 88%, var(--ledger-cream));
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--brass-hi) 12%, transparent) 0%,
+    transparent 32%
+  );
+  border-color: var(--brass-rim);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--brass-hi) 32%, transparent),
+    inset 0 -1px 0 var(--paper-bevel-bottom),
+    0 2px 6px var(--paper-shadow-near),
+    0 14px 28px -12px var(--paper-shadow-far);
+}
+.dark .ys-flip-back > .ys-mat-porcelain[data-back-kind="certificate"]::before {
+  border-color: color-mix(in oklab, var(--brass-hi) 30%, transparent);
+  box-shadow:
+    inset 0 0 0 2px color-mix(in oklab, var(--paper) 75%, transparent),
+    inset 0 0 0 3px color-mix(in oklab, var(--brass-hi) 18%, transparent);
+}
+
+/* 3. Agent 钥匙卡背面：墨玉/冷釉压边 + 安全通行纹边框 */
+.ys-flip-back > .ys-mat-porcelain[data-back-kind="agent-key"] {
+  background-color: color-mix(in oklab, var(--porcelain) 88%, var(--ledger-sky));
+  background-image: linear-gradient(
+    162deg,
+    color-mix(in oklab, var(--paper-highlight) 78%, transparent) 0%,
+    color-mix(in oklab, var(--ledger-sky) 14%, transparent) 40%,
+    transparent 76%
+  );
+  border-color: color-mix(in oklab, var(--linen-bg) 32%, var(--porcelain-rim));
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--paper-highlight) 90%, transparent),
+    inset 0 -1px 0 color-mix(in oklab, var(--linen-bg) 20%, transparent),
+    0 1px 2px var(--porcelain-drop),
+    0 12px 24px -12px var(--porcelain-drop);
+}
+.ys-flip-back > .ys-mat-porcelain[data-back-kind="agent-key"]::before {
+  inset: 6px;
+  border: 1px solid color-mix(in oklab, var(--linen-bg) 24%, transparent);
+  outline: 1px dashed color-mix(in oklab, var(--ledger-blue) 22%, transparent);
+  outline-offset: -3px;
+}
+.dark .ys-flip-back > .ys-mat-porcelain[data-back-kind="agent-key"] {
+  background-color: color-mix(in oklab, var(--linen-deep) 56%, var(--porcelain));
+  background-image: linear-gradient(
+    162deg,
+    color-mix(in oklab, var(--ledger-blue) 14%, transparent) 0%,
+    transparent 42%
+  );
+  border-color: color-mix(in oklab, var(--ledger-blue) 32%, var(--porcelain-rim));
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--ledger-blue) 34%, transparent),
+    inset 0 -1px 0 var(--paper-bevel-bottom),
+    0 2px 6px var(--porcelain-drop),
+    0 14px 28px -12px var(--porcelain-drop);
+}
+.dark .ys-flip-back > .ys-mat-porcelain[data-back-kind="agent-key"]::before {
+  border-color: color-mix(in oklab, var(--ledger-blue) 28%, transparent);
+  outline-color: color-mix(in oklab, var(--linen-deboss) 72%, transparent);
+}
+
 /* —— UI-SYSTEM-V4 新增三材：麻布精装 Linen / 墨水屏 E-Ink / 拉丝黄铜 Brass —— */
 .ys-mat-linen {
   background-color: var(--linen-bg);

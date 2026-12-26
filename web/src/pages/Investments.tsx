@@ -36,6 +36,7 @@ import { ASSET_CLASS_LABEL, UnifiedAccountWizard } from "@/components/yunshu/bal
 import {
   HoldingCertificateDeck,
   buildHoldingCertificates,
+  type HoldingCertificateItem,
 } from "@/components/yunshu/investment/HoldingCertificateDeck";
 import { InvestmentTradeDialog } from "@/components/yunshu/investment/InvestmentTradeDialog";
 import { InstrumentCreateDialog } from "@/components/yunshu/investment/InstrumentCreateDialog";
@@ -62,6 +63,118 @@ function readInvestmentsDeckPref(): boolean {
     // ignore storage restriction
   }
   return true;
+}
+
+export interface AllocationSegmentInput {
+  cls: string;
+  label: string;
+  minor: number;
+  ratio: number;
+}
+
+export interface AllocationSegmentGeometry extends AllocationSegmentInput {
+  /** Exact proportional width in percentage (0..100), never inflated by an artificial floor. */
+  widthPercent: number;
+  /** True when the segment is real (> 0) yet narrower than 3% so the legend carries primary readability. */
+  isSliver: boolean;
+}
+
+/** Computes honest allocation bar geometry with zero artificial minimum-width distortion. */
+export function computeAllocationSegments(
+  alloc: readonly AllocationSegmentInput[],
+  masked: boolean,
+): AllocationSegmentGeometry[] {
+  return alloc.map((item) => {
+    const clampedRatio = Number.isFinite(item.ratio) ? Math.max(0, Math.min(1, item.ratio)) : 0;
+    const widthPercent = masked ? 0 : clampedRatio * 100;
+    return {
+      ...item,
+      widthPercent,
+      isSliver: !masked && clampedRatio > 0 && clampedRatio < 0.03,
+    };
+  });
+}
+
+export interface CertificatePortfolioSummary {
+  totalValue: number | null;
+  totalCost: number | null;
+  knownCostCount: number;
+  valuedCount: number;
+  totalCount: number;
+  unrealized: number | null;
+  returnRatio: number | null;
+  staleCount: number;
+  alloc: AllocationSegmentInput[];
+}
+
+/**
+ * Computes portfolio totals, PnL, and class allocation from the exact same deduplicated
+ * certificate list rendered in HoldingCertificateDeck so both surfaces share one denominator.
+ * Partial-cost portfolios compute PnL strictly over holdings with known cost (never inflating gain).
+ */
+export function summarizeCertificatesPortfolio(
+  items: readonly HoldingCertificateItem[],
+): CertificatePortfolioSummary {
+  let totalValue = 0;
+  let valuedCount = 0;
+  let totalCost = 0;
+  let knownCostCount = 0;
+  let costedValue = 0;
+  let staleCount = 0;
+  const byClass = new Map<string, number>();
+
+  for (const item of items) {
+    if (item.valuationStatus === "stale") staleCount++;
+    if (item.marketValueMinor != null) {
+      totalValue += item.marketValueMinor;
+      valuedCount++;
+      byClass.set(item.assetClass, (byClass.get(item.assetClass) ?? 0) + item.marketValueMinor);
+    }
+    if (item.costMinor != null) {
+      totalCost += item.costMinor;
+      knownCostCount++;
+      if (item.marketValueMinor != null) {
+        costedValue += item.marketValueMinor;
+      }
+    }
+  }
+
+  const unrealized = knownCostCount > 0 ? costedValue - totalCost : null;
+  const returnRatio =
+    unrealized != null && totalCost > 0 ? unrealized / totalCost : null;
+  const alloc = [...byClass.entries()]
+    .map(([cls, minor]) => ({
+      cls,
+      label: ASSET_CLASS_LABEL[cls] ?? cls,
+      minor,
+      ratio: totalValue > 0 ? minor / totalValue : 0,
+    }))
+    .sort((a, b) => b.minor - a.minor);
+
+  return {
+    totalValue: valuedCount > 0 ? totalValue : null,
+    totalCost: knownCostCount > 0 ? totalCost : null,
+    knownCostCount,
+    valuedCount,
+    totalCount: items.length,
+    unrealized,
+    returnRatio,
+    staleCount,
+    alloc,
+  };
+}
+
+/** Formats the portfolio unrealized PnL + return ratio pill, masking both figures under privacy mode. */
+export function formatPortfolioUnrealizedPill(
+  unrealized: number | null,
+  returnRatio: number | null,
+  masked: boolean,
+): string | null {
+  if (unrealized == null) return null;
+  if (masked) return PRIVACY_MASK_TEXT;
+  const sign = unrealized >= 0 ? "+" : "";
+  const ratioPart = returnRatio != null ? ` (${percent(returnRatio, 1)})` : "";
+  return `${sign}${money(unrealized, "CNY")}${ratioPart}`;
 }
 
 export interface HoldingIconMeta {
@@ -161,45 +274,10 @@ export default function InvestmentsPage() {
     [holdings, portfolioView?.positions],
   );
 
-  const summary = useMemo(() => {
-    let totalValue = 0;
-    let totalCost = 0;
-    let knownCostCount = 0;
-    let staleCount = 0;
-    const byClass = new Map<string, number>();
-
-    for (const h of holdings) {
-      if (h.valuation_status === "stale") staleCount++;
-      if (h.market_value_minor != null) {
-        totalValue += h.market_value_minor;
-        byClass.set(h.asset_class, (byClass.get(h.asset_class) ?? 0) + h.market_value_minor);
-      }
-      if (h.cost_minor != null) {
-        totalCost += h.cost_minor;
-        knownCostCount++;
-      }
-    }
-    const unrealized = knownCostCount > 0 ? totalValue - totalCost : null;
-    const returnRatio =
-      unrealized != null && totalCost > 0 ? unrealized / totalCost : null;
-    const alloc = [...byClass.entries()]
-      .map(([cls, minor]) => ({
-        cls,
-        label: ASSET_CLASS_LABEL[cls] ?? cls,
-        minor,
-        ratio: totalValue > 0 ? minor / totalValue : 0,
-      }))
-      .sort((a, b) => b.minor - a.minor);
-
-    return {
-      totalValue: holdings.length > 0 ? totalValue : null,
-      totalCost: knownCostCount > 0 ? totalCost : null,
-      unrealized,
-      returnRatio,
-      staleCount,
-      alloc,
-    };
-  }, [holdings]);
+  const summary = useMemo(
+    () => summarizeCertificatesPortfolio(certificateItems),
+    [certificateItems],
+  );
 
   if (q.loading) {
     return (
@@ -314,9 +392,14 @@ export default function InvestmentsPage() {
         </div>
       )}
 
-      {/* Hero 总持仓与盈亏驾驶舱 */}
+      {/* Hero 总持仓与盈亏驾驶舱（与上方宣纸双线凭证一脉相承的暖纸账页底） */}
       <div className="grid gap-4 lg:grid-cols-12" data-bento-grid="true">
-        <SpatialCard variant="hero" padding="hero" className="flex flex-col justify-between gap-5 lg:col-span-8">
+        <SpatialCard
+          variant="hero"
+          padding="hero"
+          data-paper-folio="true"
+          className="ys-paper-folio flex flex-col justify-between gap-5 border-border bg-[color-mix(in_oklab,var(--paper)_62%,var(--card))] lg:col-span-8"
+        >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex flex-col gap-1">
               <span className="text-xs font-medium text-muted-foreground">投资组合总市值（折合 CNY）</span>
@@ -326,6 +409,7 @@ export default function InvestmentsPage() {
                 </span>
                 {summary.unrealized != null && (
                   <span
+                    data-testid="investments-unrealized-pill"
                     className={cn(
                       "num inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold",
                       summary.unrealized >= 0
@@ -338,13 +422,15 @@ export default function InvestmentsPage() {
                     ) : (
                       <ArrowDownRight className="size-3.5" aria-hidden="true" />
                     )}
-                    {masked
-                      ? PRIVACY_MASK_TEXT
-                      : `${summary.unrealized >= 0 ? "+" : ""}${money(summary.unrealized, "CNY")}`}
-                    {summary.returnRatio != null && ` (${percent(summary.returnRatio, 1)})`}
+                    {formatPortfolioUnrealizedPill(summary.unrealized, summary.returnRatio, masked)}
                   </span>
                 )}
               </div>
+              {summary.knownCostCount > 0 && summary.knownCostCount < summary.valuedCount && (
+                <span className="text-2xs text-muted-foreground">
+                  盈亏仅统计已知成本的 {summary.knownCostCount} / {summary.valuedCount} 项持仓
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -378,17 +464,21 @@ export default function InvestmentsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 border-t border-border-hairline pt-4 min-[380px]:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 border-t border-dashed border-border pt-4 min-[380px]:grid-cols-3">
             <div className="flex min-w-0 flex-col gap-0.5">
               <span className="text-xs text-muted-foreground">累计投入成本</span>
               <span className="num truncate text-base font-semibold text-foreground">
-                {summary.totalCost != null ? (masked ? PRIVACY_MASK_TEXT : money(summary.totalCost, "CNY")) : "待录入"}
+                {summary.totalCost != null
+                  ? masked
+                    ? PRIVACY_MASK_TEXT
+                    : money(summary.totalCost, "CNY")
+                  : "待录入"}
               </span>
             </div>
             <div className="flex min-w-0 flex-col gap-0.5">
               <span className="text-xs text-muted-foreground">持仓标的数</span>
               <span className="num truncate text-base font-semibold text-foreground">
-                {holdings.length} 项
+                {summary.totalCount} 项
               </span>
             </div>
             <div className="flex min-w-0 flex-col gap-0.5">
@@ -400,47 +490,78 @@ export default function InvestmentsPage() {
           </div>
         </SpatialCard>
 
-        {/* 资产配置分布 */}
-        <SpatialCard variant="default" padding="hero" className="flex flex-col justify-between gap-4 lg:col-span-4">
-          <div className="flex items-center justify-between gap-2">
+        {/* 资产配置分布（真实数学比例，零最小宽度失真） */}
+        <SpatialCard
+          variant="default"
+          padding="hero"
+          data-paper-folio="true"
+          className="ys-paper-folio flex flex-col justify-between gap-4 border-border bg-[color-mix(in_oklab,var(--paper)_62%,var(--card))] lg:col-span-4"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-dashed border-border/80 pb-2">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
               <PieChart className="size-4 text-primary" aria-hidden="true" />
               资产配置结构
             </h2>
-            <span className="text-xs text-muted-foreground">按市值占比</span>
+            <span className="text-xs text-muted-foreground">按真实市值占比</span>
           </div>
 
           {summary.alloc.length === 0 ? (
             <p className="text-xs leading-relaxed text-muted-foreground">
               添加股票、ETF、基金或固收理财后，这里会自动展示你的大类配置分布与偏离状态。
             </p>
-          ) : (
-            <div className="flex flex-col gap-3">
-              <div className="ys-progress-track flex h-3 w-full overflow-hidden rounded-full bg-muted">
-                {summary.alloc.map((b) => (
+          ) : (() => {
+            const segments = computeAllocationSegments(summary.alloc, masked);
+            return (
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-1">
                   <div
-                    key={b.cls}
-                    style={{ width: `${Math.max(4, Math.round(b.ratio * 100))}%` }}
-                    className={cn("ys-progress-fill h-full transition-all", ALLOC_BAR_COLORS[b.cls] ?? "bg-primary")}
-                    title={`${b.label} ${percent(b.ratio, 1)}`}
-                  />
-                ))}
+                    data-testid="investments-allocation-bar"
+                    className="ys-progress-track relative flex h-3 w-full overflow-hidden rounded-full bg-muted"
+                  >
+                    {segments.map((b) => (
+                      <div
+                        key={b.cls}
+                        data-alloc-class={b.cls}
+                        data-sliver={b.isSliver ? "true" : undefined}
+                        style={{ width: `${b.widthPercent}%` }}
+                        className={cn(
+                          "ys-progress-fill h-full transition-all",
+                          ALLOC_BAR_COLORS[b.cls] ?? "bg-primary",
+                        )}
+                        title={masked ? b.label : `${b.label} ${percent(b.ratio, 1)}`}
+                      />
+                    ))}
+                  </div>
+                  <div
+                    className="ys-alloc-ticks num flex justify-between px-0.5 font-mono text-[11px] font-medium text-foreground/80"
+                    aria-hidden="true"
+                  >
+                    <span>0%</span>
+                    <span>25%</span>
+                    <span>50%</span>
+                    <span>75%</span>
+                    <span>100%</span>
+                  </div>
+                </div>
+                <ul className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-3 gap-y-2 text-xs">
+                  {segments.map((b) => (
+                    <li key={b.cls} className="contents">
+                      <span className="flex min-w-0 items-center gap-2 text-foreground">
+                        <span className={cn("size-2.5 shrink-0 rounded-full", ALLOC_BAR_COLORS[b.cls] ?? "bg-primary")} />
+                        <span className="truncate font-medium">{b.label}</span>
+                      </span>
+                      <span className="num text-right font-mono font-semibold text-foreground">
+                        {masked ? PRIVACY_MASK_TEXT : percent(b.ratio, 1)}
+                      </span>
+                      <span className="num text-right font-mono text-muted-foreground">
+                        {masked ? PRIVACY_MASK_TEXT : money(b.minor, "CNY")}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               </div>
-              <ul className="flex flex-col gap-2">
-                {summary.alloc.map((b) => (
-                  <li key={b.cls} className="flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-2 text-foreground">
-                      <span className={cn("size-2.5 rounded-full", ALLOC_BAR_COLORS[b.cls] ?? "bg-primary")} />
-                      {b.label}
-                    </span>
-                    <span className="num font-medium text-muted-foreground">
-                      {percent(b.ratio, 1)} · {masked ? PRIVACY_MASK_TEXT : money(b.minor, "CNY")}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+            );
+          })()}
         </SpatialCard>
       </div>
 

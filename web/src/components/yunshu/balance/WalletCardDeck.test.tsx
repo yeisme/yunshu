@@ -11,6 +11,9 @@ import {
   buildWalletDeckItems,
   computeCreditUtilization,
   formatDueDateMark,
+  formatWalletAnchorSource,
+  resolveWalletBalanceSourceLabel,
+  resolveWalletCalibrationState,
 } from "./WalletCardDeck";
 
 function renderWithProviders(node: ReactNode): string {
@@ -147,6 +150,7 @@ describe("WalletCardDeck helpers & SSR contract", () => {
       "ys-enamel ys-wallet-print",
       'data-print="bridge"',
       "ys-mat-porcelain",
+      'data-back-kind="wallet"',
       "中信悦卡",
       'data-testid="wallet-deck-credit-meter"',
       'data-testid="wallet-deck-due-mark"',
@@ -166,5 +170,116 @@ describe("WalletCardDeck helpers & SSR contract", () => {
     expect(html.includes("ys-ghost-deck")).toBe(true);
     expect(html.includes('data-shape="landscape"')).toBe(true);
     expect(html.includes("银行卡")).toBe(true);
+  });
+
+  test("unifies calibration state across uncalibrated, asset-linked, opening-zero, and snapshot cards with zero contradiction", () => {
+    expect(formatWalletAnchorSource("none")).toBe(null);
+    expect(formatWalletAnchorSource("opening")).toBe("期初余额");
+    expect(formatWalletAnchorSource("snapshot")).toBe("对账快照");
+
+    // 1. Uncalibrated (none + null balance, AND none + 0 balance without assets)
+    const uncalibratedBalance: SpatialAccountBalanceItem = {
+      account_id: "acct_alipay",
+      name: "支付宝余额",
+      account_type: "ewallet",
+      institution: "支付宝",
+      currency: "CNY",
+      status: "active",
+      computed_balance_minor: null,
+      anchor_source: "none",
+    };
+    const uncalItems = buildWalletDeckItems([], [uncalibratedBalance]);
+    expect(resolveWalletBalanceSourceLabel(uncalItems[0]!)).toBe("待校准");
+    expect(resolveWalletCalibrationState(uncalItems[0]!).calibrated).toBe(false);
+
+    const uncalZeroItems = buildWalletDeckItems([], [
+      { ...uncalibratedBalance, account_id: "acct_alipay_zero", computed_balance_minor: 0 },
+    ]);
+    expect(resolveWalletCalibrationState(uncalZeroItems[0]!).calibrated).toBe(false);
+    expect(resolveWalletCalibrationState(uncalZeroItems[0]!).footerLabel.includes("可以对账")).toBe(false);
+
+    const uncalHtml = renderWithProviders(
+      <WalletCardDeck items={uncalItems} appearances={new Map()} initialFlipped onReconcile={() => {}} />,
+    );
+    expect(uncalHtml.includes('data-back-kind="wallet"')).toBe(true);
+    expect(uncalHtml.includes("待校准")).toBe(true);
+    expect(uncalHtml.includes("按核对日填写真实余额")).toBe(true);
+    expect(uncalHtml.includes("锚点校准（none）")).toBe(false);
+    expect(uncalHtml.includes("（none）")).toBe(false);
+    expect(uncalHtml.includes("可以对账")).toBe(false);
+    expect(uncalHtml.includes("¥0")).toBe(false);
+
+    // 2. Asset-linked card even when anchor_source is "none" -> calibrated via linked valuation, never self-contradicts
+    const assetLinkedCard = makeWalletCard({
+      assets: [
+        {
+          asset_id: "ast_cash_1",
+          name: "招行活期存款",
+          asset_class: "cash",
+          asset_type: "cash",
+          liquidity: "T+0",
+          currency: "CNY",
+          market_value_minor: 4862040,
+          cost_minor: null,
+          valuation_source: "manual",
+          valuation_status: "observed",
+          valuation_at: "2026-11-30",
+          stale_days: 0,
+          stale_after_days: null,
+          goal_id: null,
+          auto_inflow_minor: null,
+        },
+      ],
+    });
+    const linkedItems = buildWalletDeckItems(
+      [assetLinkedCard],
+      [
+        {
+          account_id: "acct_cmb",
+          name: "招商银行储蓄卡",
+          account_type: "bank",
+          institution: "招商银行",
+          currency: "CNY",
+          status: "active",
+          computed_balance_minor: 4862040,
+          anchor_source: "none",
+        },
+      ],
+    );
+    expect(resolveWalletCalibrationState(linkedItems[0]!).kind).toBe("asset_linked");
+    const linkedHtml = renderWithProviders(
+      <WalletCardDeck items={linkedItems} appearances={new Map()} initialFlipped onReconcile={() => {}} />,
+    );
+    expect(linkedHtml.includes("关联 1 项估值资产")).toBe(true);
+    expect(linkedHtml.includes("关联估值 · 可以对账")).toBe(true);
+    expect(linkedHtml.includes("待校准")).toBe(false);
+
+    // 3. Opening zero balance
+    const zeroBalance: SpatialAccountBalanceItem = {
+      account_id: "acct_wechat",
+      name: "微信零钱",
+      account_type: "ewallet",
+      institution: "微信支付",
+      currency: "CNY",
+      status: "active",
+      computed_balance_minor: 0,
+      anchor_source: "opening",
+    };
+    const zeroItems = buildWalletDeckItems([], [zeroBalance]);
+    const zeroHtml = renderWithProviders(
+      <WalletCardDeck items={zeroItems} appearances={new Map()} initialFlipped onReconcile={() => {}} />,
+    );
+    expect(zeroHtml.includes("¥0.00")).toBe(true);
+    expect(zeroHtml.includes("期初余额")).toBe(true);
+    expect(zeroHtml.includes("已校准 · 可以对账")).toBe(true);
+
+    // 4. Snapshot anchor
+    const snapshotItems = buildWalletDeckItems([], [
+      { ...zeroBalance, account_id: "acct_snap", computed_balance_minor: 123450, anchor_source: "snapshot" },
+    ]);
+    const snapState = resolveWalletCalibrationState(snapshotItems[0]!);
+    expect(snapState.calibrated).toBe(true);
+    expect(snapState.sourceLabel).toBe("对账快照");
+    expect(snapState.footerLabel).toBe("已校准 · 可以对账");
   });
 });

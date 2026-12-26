@@ -461,3 +461,47 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
     font-size: 11px;
   }
 }
+
+/* Art-2 真实双侧半圆齿孔开孔与撕线工具类（设置页纸样/试印票与总览蓝页共用；纸纹关闭只藏纸纤维，开孔与栏线常在）。 */
+.ys-notched-ticket,
+.ys-ticket-notch-sm {
+  --notch-r: 7px;
+  --notch-y: 50%;
+  position: relative;
+  isolation: isolate;
+  border-radius: 10px;
+  -webkit-mask-image:
+    radial-gradient(circle var(--notch-r) at 0 var(--notch-y), transparent calc(var(--notch-r) - 0.5px), black var(--notch-r)),
+    radial-gradient(circle var(--notch-r) at 100% var(--notch-y), transparent calc(var(--notch-r) - 0.5px), black var(--notch-r));
+  -webkit-mask-position: left top, right top;
+  -webkit-mask-size: 51% 100%, 51% 100%;
+  -webkit-mask-repeat: no-repeat, no-repeat;
+  mask-image:
+    radial-gradient(circle var(--notch-r) at 0 var(--notch-y), transparent calc(var(--notch-r) - 0.5px), black var(--notch-r)),
+    radial-gradient(circle var(--notch-r) at 100% var(--notch-y), transparent calc(var(--notch-r) - 0.5px), black var(--notch-r));
+  mask-position: left top, right top;
+  mask-size: 51% 100%, 51% 100%;
+  mask-repeat: no-repeat, no-repeat;
+}
+.ys-ticket-notch-sm {
+  --notch-r: 5px;
+  border-radius: 8px;
+}
+.ys-notched-ticket::before,
+.ys-ticket-notch-sm::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background-image: var(--grain-url);
+  opacity: 0.065;
+}
+html[data-paper="off"] :is(.ys-notched-ticket, .ys-ticket-notch-sm)::before,
+[data-paper-preview="off"]::before {
+  display: none;
+}
+.ys-ticket-tear {
+  border-top: 1px dashed color-mix(in srgb, currentColor 28%, transparent);
+}

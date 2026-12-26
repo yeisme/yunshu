@@ -91,6 +91,93 @@ export function computeCreditUtilization(
   };
 }
 
+const ANCHOR_SOURCE_LABELS: Record<string, string> = {
+  opening: "期初余额",
+  snapshot: "对账快照",
+  reconcile: "对账校准",
+  reconciliation: "对账校准",
+  computed: "按流水计算",
+  manual: "手工盘点",
+};
+
+/** Maps raw backend anchor_source enum values to human-readable Chinese labels, never leaking "none". */
+export function formatWalletAnchorSource(anchorSource: string | null | undefined): string | null {
+  const normalized = anchorSource?.trim().toLowerCase();
+  if (!normalized || normalized === "none") return null;
+  return ANCHOR_SOURCE_LABELS[normalized] ?? anchorSource!.trim();
+}
+
+export interface WalletCalibrationState {
+  calibrated: boolean;
+  kind: "uncalibrated" | "asset_linked" | "anchored" | "computed";
+  sourceLabel: string;
+  frontTag: string | null;
+  guidance: string;
+  footerLabel: string;
+}
+
+/**
+ * Single source of truth for wallet card calibration across front badge, back source row,
+ * guidance copy, and footer status so front and back can never contradict each other.
+ */
+export function resolveWalletCalibrationState(
+  item: Pick<WalletDeckItem, "anchorSource" | "balanceMode" | "assets" | "balanceMinor">,
+): WalletCalibrationState {
+  const normalized = item.anchorSource?.trim().toLowerCase() ?? "";
+  const mappedAnchor = formatWalletAnchorSource(item.anchorSource);
+
+  if (mappedAnchor) {
+    return {
+      calibrated: true,
+      kind: "anchored",
+      sourceLabel: mappedAnchor,
+      frontTag: null,
+      guidance: "可点下方「校准余额」，按核对日更新真实余额",
+      footerLabel: "已校准 · 可以对账",
+    };
+  }
+  if (item.assets.length > 0) {
+    return {
+      calibrated: true,
+      kind: "asset_linked",
+      sourceLabel: `关联 ${item.assets.length} 项估值资产`,
+      frontTag: null,
+      guidance: "按关联资产估值汇总，也可按核对日校准真实余额",
+      footerLabel: "关联估值 · 可以对账",
+    };
+  }
+  if (item.balanceMode === "computed" && item.balanceMinor != null && normalized !== "none") {
+    return {
+      calibrated: true,
+      kind: "computed",
+      sourceLabel: "按流水计算",
+      frontTag: null,
+      guidance: "可点下方「校准余额」，按核对日核对真实余额",
+      footerLabel: "按流水汇总 · 可以对账",
+    };
+  }
+  return {
+    calibrated: false,
+    kind: "uncalibrated",
+    sourceLabel: "待校准",
+    frontTag: "待校准",
+    guidance: "点下方「校准余额」，按核对日填写真实余额",
+    footerLabel: "尚未校准 · 按核对日填写真实余额",
+  };
+}
+
+export function isWalletUncalibrated(
+  item: Pick<WalletDeckItem, "balanceMinor" | "anchorSource" | "assets" | "balanceMode">,
+): boolean {
+  return !resolveWalletCalibrationState(item).calibrated;
+}
+
+export function resolveWalletBalanceSourceLabel(
+  item: Pick<WalletDeckItem, "anchorSource" | "balanceMode" | "assets" | "balanceMinor">,
+): string {
+  return resolveWalletCalibrationState(item).sourceLabel;
+}
+
 export function formatDueDateMark(
   item: Pick<WalletDeckItem, "daysUntilDue" | "dueDay" | "dueOn">,
 ): string | null {
@@ -234,6 +321,11 @@ function WalletEnamelDeckFace({
   const dueMark = formatDueDateMark(item);
   const isCredit = item.accountType === "card";
   const utilPct = util ? Math.min(100, Math.max(0, Math.round(util.ratio * 100))) : 0;
+  const calibration = resolveWalletCalibrationState(item);
+  const uncalibrated = !calibration.calibrated;
+  const sourceLabel = calibration.sourceLabel;
+  const latestValuationAt = item.assets.find((a) => a.valuation_at)?.valuation_at ?? null;
+  const uncalibratedInkCls = "font-semibold text-[color-mix(in_oklab,var(--state-warning)_58%,var(--foreground))]";
 
   const frontFace = (
     <ObjectSurface
@@ -264,8 +356,18 @@ function WalletEnamelDeckFace({
 
         {/* 主余额 + 信用卡额度刻度与朱砂还款日标 */}
         <span className="flex flex-col gap-1.5">
-          <span className="block text-2xl leading-none font-semibold tracking-tight">
-            <WalletAmount minor={item.balanceMinor} currency={item.currency} />
+          <span className="flex items-baseline gap-2">
+            <span className="block text-2xl leading-none font-semibold tracking-tight">
+              <WalletAmount minor={item.balanceMinor} currency={item.currency} />
+            </span>
+            {calibration.frontTag && (
+              <span
+                data-testid={center ? "wallet-deck-uncalibrated-tag" : undefined}
+                className="ys-enamel-muted rounded-full bg-background/12 px-2 py-0.5 text-2xs font-medium"
+              >
+                {calibration.frontTag}
+              </span>
+            )}
           </span>
 
           {util && !masked && (
@@ -326,28 +428,34 @@ function WalletEnamelDeckFace({
   const backFace = (
     <ObjectSurface
       material="porcelain"
+      data-back-kind="wallet"
       data-testid={center ? "wallet-deck-card-back" : undefined}
-      className="flex size-full flex-col justify-between gap-2 p-3.5 text-left"
+      className="relative flex size-full flex-col justify-between gap-2 p-3.5 text-left"
     >
-      <span className="flex items-center justify-between gap-2 border-b border-border pb-1.5">
+      <StationeryPrint
+        className="pointer-events-none absolute right-2 bottom-7 z-0 w-24 opacity-[0.11]"
+        subject="bridge"
+      />
+      <span className="relative z-1 flex items-center justify-between gap-2 border-b border-dashed border-border pb-1.5">
         <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
           <ShieldCheck className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
           <span className="truncate">{item.name}</span>
         </span>
-        <span className="shrink-0 text-2xs text-muted-foreground">对账明细</span>
+        <span className="num shrink-0 font-mono text-2xs text-muted-foreground">
+          对账底单 · {item.currency}
+        </span>
       </span>
 
-      <span className="grid gap-1 text-2xs">
-        <span className="flex items-baseline justify-between gap-2">
+      <span className="relative z-1 grid gap-1 text-2xs">
+        <span className="flex items-baseline justify-between gap-2 border-b border-border/50 pb-1">
           <span className="shrink-0 text-muted-foreground">余额来源</span>
-          <span className="min-w-0 truncate font-medium text-foreground">
-            {item.anchorSource
-              ? `锚点校准（${item.anchorSource}）`
-              : item.balanceMode === "computed"
-                ? "按流水计算"
-                : item.assets.length > 0
-                  ? `关联 ${item.assets.length} 项估值资产`
-                  : "未关联资产，暂无余额"}
+          <span
+            className={cn(
+              "min-w-0 truncate font-medium",
+              uncalibrated ? uncalibratedInkCls : "text-foreground",
+            )}
+          >
+            {sourceLabel}
           </span>
         </span>
 
@@ -380,28 +488,36 @@ function WalletEnamelDeckFace({
               <span className="min-w-0 truncate text-muted-foreground">{asset.name}</span>
               <span className="num shrink-0 text-foreground">
                 {VALUATION_SOURCE_LABEL[asset.valuation_source] ?? asset.valuation_source}
-                {asset.valuation_at ? ` · ${asset.valuation_at.slice(5)}` : ""}
+                {asset.valuation_at ? ` · ${mmdd(asset.valuation_at.slice(0, 10))}` : ""}
               </span>
             </span>
           ))
         ) : (
           <span className="text-muted-foreground">
             {item.foreignValues[0]
-              ? `原币 ${formatCurrencyAmount(item.foreignValues[0].originalMinor, item.foreignValues[0].currency)}`
-              : "可点下方「校准余额」登记对账锚点"}
+              ? `原币 ${masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(item.foreignValues[0].originalMinor, item.foreignValues[0].currency)}`
+              : calibration.guidance}
           </span>
         )}
       </span>
 
-      <span className="flex items-center justify-between gap-2 border-t border-border pt-1.5 text-2xs text-muted-foreground">
-        <span className="truncate">
-          {item.missingFx
-            ? "部分外币缺汇率快照"
-            : item.stale
-              ? "存在过期估值，建议盘点"
-              : "可以对账"}
+      <span className="relative z-1 flex items-center justify-between gap-2 border-t border-dashed border-border pt-1.5 text-2xs text-muted-foreground">
+        <span className={cn("truncate", uncalibrated && uncalibratedInkCls)}>
+          {uncalibrated
+            ? calibration.footerLabel
+            : item.missingFx
+              ? "部分外币缺汇率快照"
+              : item.stale
+                ? "存在过期估值，建议盘点"
+                : calibration.footerLabel}
         </span>
-        <span className="num shrink-0 font-mono">{item.currency}</span>
+        <span className="num shrink-0 font-mono">
+          {latestValuationAt
+            ? `盘点 ${mmdd(latestValuationAt.slice(0, 10))}`
+            : item.dueOn
+              ? `还款 ${mmdd(item.dueOn.slice(0, 10))}`
+              : accountTypeLabel(item.accountType)}
+        </span>
       </span>
     </ObjectSurface>
   );

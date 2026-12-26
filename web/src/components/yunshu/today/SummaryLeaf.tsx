@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { ArrowUpRight, ReceiptText, ClockAlert, CircleCheck } from "@/lib/ink-icons";
+import { ArrowUpRight, Plane, ClockAlert, CircleCheck } from "@/lib/ink-icons";
 import { FlipCard } from "../objects/FlipCard";
 import { formatCurrencyAmount } from "@/lib/fx";
-import { mmdd } from "@/lib/format";
+import { mmdd, percent } from "@/lib/format";
 import { useLedgerRead } from "@/lib/ledger-page";
 import { hasPricedData, readMonthReview, reviewReadError } from "@/lib/month-review";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
@@ -127,12 +127,14 @@ function NoteLine({ label, amount, currency, total, onClick, title }: {
 }
 
 export function MonthNote({ month, currentReview, revision, cutoff, onClick }: SummaryIssue & { month: string; onClick: () => void }) {
+  const { masked } = usePrivacy();
   const current = currentReview?.month === month ? currentReview : undefined;
   const read = useLedgerRead(!current && month ? JSON.stringify([month, cutoff, revision]) : null,
     signal => readMonthReview(month, signal));
   const review = current ?? read.data;
   const t = review?.totals;
   const priced = t && review && hasPricedData(t, review.coverage.covered_days > 0);
+  const savingsRate = priced && t && t.income_minor > 0 ? t.balance_minor / t.income_minor : null;
   return <>
     <NoteHeading action="打开本月收支复盘" onClick={onClick}>{Number(month.slice(5))} 月收支</NoteHeading>
     {read.error ? <button className="ys-note-caption" type="button" onClick={read.reload}>{reviewReadError(read.error)} · 重试</button>
@@ -143,8 +145,15 @@ export function MonthNote({ month, currentReview, revision, cutoff, onClick }: S
         <NoteLine label="退款" amount={priced ? t.refund_minor : null} />
         <NoteLine label="收支结余" amount={priced ? t.balance_minor : null} total />
       </dl>
-      <p className="ys-note-caption">{t.missing_fx_count ? t.missing_fx_count + " 笔缺汇率，未计入" :
-        review?.coverage.missing_ranges.length ? "部分日期未覆盖" : "截至 " + mmdd(review!.as_of)}</p></>}
+      <div className="ys-note-footer">
+        <p className="ys-note-caption">{t.missing_fx_count ? t.missing_fx_count + " 笔缺汇率，未计入" :
+          review?.coverage.missing_ranges.length ? "部分日期未覆盖" : "截至 " + mmdd(review!.as_of)}</p>
+        {savingsRate != null && (
+          <span className="ys-note-seal num" data-testid="month-note-savings-rate">
+            结余率 {masked ? PRIVACY_MASK_TEXT : percent(savingsRate, 1)}
+          </span>
+        )}
+      </div></>}
   </>;
 }
 
@@ -160,30 +169,56 @@ export function DailyNote({ date, revision, cutoff, onClick, covered }: SummaryI
   return <>
     <NoteHeading action="打开当日小票与完整明细" onClick={onClick}>{mmdd(date)} 明细</NoteHeading>
     {page.error ? <button className="ys-note-caption" type="button" onClick={page.reload}>账单读取失败 · 重试</button>
-      : page.loading ? <p>正在读取账单…</p> : !rows.length ? <div className="ys-note-empty">
-        <ReceiptText aria-hidden size={32} strokeWidth={1.35} />
-        <p>{covered ? "当天没有账目" : "暂无记录，来源待同步"}</p>
+      : page.loading ? <p>正在读取账单…</p> : !rows.length ? <div className="ys-note-ticket" data-testid="daily-note-empty-ticket">
+        <span className="num inline-flex items-center gap-1.5 text-xs font-semibold">
+          <Plane aria-hidden size={15} strokeWidth={1.5} />
+          {mmdd(date)} · 0 笔
+        </span>
+        <p className="text-xs">{covered ? "当天没有账目" : "暂无记录，来源待同步"}</p>
       </div>
       : <dl className="ys-note-body">{rows.slice(0, 3).map(row => <NoteLine key={row.entry_id}
         label={[row.status === "pending" ? "待确认" : row.status === "excluded" ? "不计入" : row.status === "voided" ? "作废" :
           directions.get(row.direction), row.merchant_name || row.category_name].filter(Boolean).join(" · ")}
         currency={row.currency} amount={row.amount_minor} onClick={onClick} title="点击查看当日小票与完整明细" />)}</dl>}
-    {page.data && <button className="ys-note-caption" onClick={onClick} type="button">查看小票 · {page.data.total} 笔</button>}
+    {page.data && (
+      <div className="ys-note-footer">
+        <button className="ys-note-caption" onClick={onClick} type="button">查看小票 · {page.data.total} 笔</button>
+        {!rows.length && (
+          <span className="ys-note-seal">{covered ? "已覆盖" : "来源待同步"}</span>
+        )}
+      </div>
+    )}
   </>;
 }
 
 export function ReviewNote({ pending, onClick }: { pending: ReviewPayload; onClick: () => void }) {
   const groups = pending.groups ?? [];
-  const Mark = pending.count ? ClockAlert : CircleCheck;
   const complete = groups.reduce((n, group) => n + group.count, 0) === pending.count;
   return <>
     <NoteHeading action="前往待核对队列" onClick={onClick}>待核对构成</NoteHeading>
-    {!pending.count ? <p>都已核对</p> : complete ?
+    {!pending.count ? (
+      <div className="ys-note-ticket" data-testid="review-note-cleared">
+        <CircleCheck size={22} strokeWidth={1.5} aria-hidden />
+        <p className="text-xs font-medium">都已核对</p>
+      </div>
+    ) : complete ? (
       <dl className="ys-note-body">{groups.map(g => <NoteLine key={g.direction + ":" + g.currency}
         label={(directions.get(g.direction) || "其他") + " · " + g.count + " 笔"} amount={g.amount_minor} currency={g.currency}
         onClick={onClick} title="点击前往待核对队列" />)}</dl>
-      : <p>{pending.count} 笔待核对，分组暂不可用</p>}
-    {groups.length < 2 && <Mark className="ys-note-stamp" size={58} strokeWidth={1.25} aria-hidden />}
-    <p className="ys-note-caption">{pending.count ? "全账本 · 未入账" : "全账本"}</p>
+    ) : (
+      <p>{pending.count} 笔待核对，分组暂不可用</p>
+    )}
+    {pending.count > 0 && groups.length < 2 && (
+      <div className="ys-note-review-stamp num" data-testid="review-note-stamp">
+        <ClockAlert size={15} strokeWidth={1.6} aria-hidden />
+        <span>待核对 · {pending.count} 笔</span>
+      </div>
+    )}
+    <div className="ys-note-footer">
+      <p className="ys-note-caption">{pending.count ? "全账本 · 未入账" : "全账本"}</p>
+      {pending.count > 0 && (
+        <button className="ys-note-caption" onClick={onClick} type="button">逐笔核对</button>
+      )}
+    </div>
   </>;
 }

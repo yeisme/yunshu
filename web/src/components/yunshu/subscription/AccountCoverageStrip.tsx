@@ -1,4 +1,5 @@
-import { CircleCheck, CircleHelp, Clock3, Landmark, TriangleAlert } from "lucide-react";
+import { CircleCheck, CircleHelp, Landmark, TriangleAlert } from "@/lib/ink-icons";
+import { Clock3 } from "lucide-react";
 import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
 import type { AccountCoverage, CoverageResult } from "@/lib/derive/subscription-deck";
 import { formatCurrencyAmount } from "@/lib/fx";

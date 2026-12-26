@@ -7,6 +7,8 @@ import {
   ChevronDown,
   ChevronUp,
   ClockAlert,
+  Cpu,
+  List,
   Minus,
   Plus,
   ReceiptText,
@@ -21,7 +23,7 @@ import {
   Paperclip,
   Tags,
 } from "@/lib/ink-icons";
-import { BookmarkPlus, ChartColumnBig, Cpu, List, Store, Undo2 } from "lucide-react";
+import { BookmarkPlus, ChartColumnBig, Store, Undo2 } from "lucide-react";
 import {
   Ledger,
   Rules,
@@ -35,7 +37,7 @@ import {
 import { invalidateQueryCache, useWorkspace } from "@/lib/go";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
-import { addDays, money, mmdd } from "@/lib/format";
+import { addDays, money, mmdd, PENDING_REASON } from "@/lib/format";
 import { buildRuleIdempotencyKey } from "@/lib/rules";
 import { useIsMobile } from "@/lib/use-mobile";
 import { deriveAccountAnalytics } from "@/lib/derive/account-analytics";
@@ -61,7 +63,6 @@ import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { ImportWizardDialog } from "@/components/yunshu/ImportWizard";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
-import { StatusBadge } from "@/components/yunshu/StatusBadge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { Button } from "@/components/ui/button";
 import { AccountAnalyticsCharts } from "@/components/yunshu/charts/AccountAnalyticsCharts";
@@ -2084,10 +2085,10 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
 }
 
 const FILTER_REASON_OPTIONS: { key: string; label: string }[] = [
-  { key: "missing_evidence", label: "缺证据" },
-  { key: "amount_inferred", label: "金额推断" },
-  { key: "source_conflict", label: "来源冲突" },
-  { key: "duplicate_candidate", label: "疑似重复" },
+  { key: "missing_evidence", label: pendingReason("missing_evidence") },
+  { key: "amount_inferred", label: pendingReason("amount_inferred") },
+  { key: "source_conflict", label: pendingReason("source_conflict") },
+  { key: "duplicate_candidate", label: pendingReason("duplicate_candidate") },
 ];
 
 /** 默认折叠的待确认摘要：支持每行 checkbox 与全选、键盘分拣（j/k/Enter/e/c/x）。 */
@@ -2290,10 +2291,28 @@ function PendingQueue({
 
   return (
     <Section
-      className={PHONE_CARD}
-      title={`待确认队列（${totalCount} 笔）`}
+      className={cn(
+        PHONE_CARD,
+        "ys-paper-folio border-border bg-[color-mix(in_oklab,var(--paper)_60%,var(--card))] shadow-xs",
+      )}
+      title={
+        <span className="flex flex-wrap items-center gap-2">
+          <span>待确认队列</span>
+          <span className="num inline-flex items-center rounded-full border border-warning/40 bg-warning-bg px-2 py-0.5 text-xs font-semibold text-[color-mix(in_oklab,var(--state-warning)_62%,var(--foreground))]">
+            {totalCount} 笔
+          </span>
+          {amount && (
+            <span
+              data-testid="pending-queue-subtotal"
+              className="num inline-flex items-center rounded-md border border-dashed border-border bg-background/70 px-2 py-0.5 font-mono text-xs font-semibold text-foreground"
+            >
+              合计 {amount}
+            </span>
+          )}
+        </span>
+      }
       icon={ClockAlert}
-      description={`${amount ? "合计 " + amount + "，" : ""}确认后才计入本月统计 · 勾选可批量处理，支持 j/k/Enter/e/c/x 快捷分拣`}
+      description={`全账本待确认 · 确认后按账目日期计入统计 · 当前 ${visible.length} / ${totalCount} 笔`}
       action={
         <div className="flex flex-wrap items-center gap-2">
           {expanded && (
@@ -2338,7 +2357,7 @@ function PendingQueue({
                 />
               ) : null}
             </span>
-            <span>全选（{visible.length}）</span>
+            <span className="num">全选当前 {visible.length} 笔</span>
           </label>
           {canToggle && (
             <Button
@@ -2442,16 +2461,27 @@ function PendingQueue({
                   className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-2.5 rounded-sm text-left focus-visible:-outline-offset-2 max-md:min-h-12 max-md:flex-nowrap max-md:gap-3 max-md:py-1.5"
                 >
                   <div className="min-w-36 flex-initial max-md:min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="truncate text-sm font-medium">{label}</span>
-                      <StatusBadge status="pending" reason={row.pending_reason} compact />
+                      {(() => {
+                        const stamp = pendingReasonBadgeSpec(row.pending_reason);
+                        return (
+                          <span
+                            data-pending-reason={row.pending_reason ?? "other"}
+                            className={cn(
+                              "inline-flex items-center rounded-sm border px-1.5 py-0.5 text-2xs font-medium whitespace-nowrap",
+                              stamp.className,
+                            )}
+                          >
+                            {stamp.label}
+                          </span>
+                        );
+                      })()}
                     </div>
-                    {/* 手机：按「日期 · 分类 ·」/「原因」两段换行，不在原因文字中间断成单字 */}
                     <p className="num mt-0.5 text-xs text-muted-foreground">
                       <span className="max-md:whitespace-nowrap">
-                        {mmdd(row.business_date)} · {row.category_name} ·
-                      </span>{" "}
-                      <span className="max-md:whitespace-nowrap">{pendingReason(row.pending_reason)}</span>
+                        {mmdd(row.business_date)} · {row.category_name}
+                      </span>
                     </p>
                   </div>
                   <RowPrint merchant={row.merchant_name} categoryId={row.category_id} />
@@ -2470,25 +2500,63 @@ function PendingQueue({
           </>
         )}
       </div>
-      {!expanded && hiddenCount > 0 && (
-        <p className="num text-xs text-muted-foreground">
-          当前仅显示前 {visible.length} 笔摘要，其余 {hiddenCount} 笔已折叠。
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-border/80 pt-2 text-xs text-muted-foreground">
+        <p className="num text-foreground/80">
+          {!expanded && hiddenCount > 0
+            ? `当前仅显示前 ${visible.length} 笔摘要，其余 ${hiddenCount} 笔已折叠。`
+            : `共显示 ${visible.length} / ${totalCount} 笔待核对账目。`}
         </p>
-      )}
+        <span className="hidden text-2xs font-medium text-foreground/80 sm:inline">
+          快捷分拣：j/k 移动 · Enter 检视 · c 确认 · e 编辑 · x 排除
+        </span>
+      </div>
     </Section>
   );
 }
 
+export interface PendingReasonBadgeSpec {
+  label: string;
+  className: string;
+}
+
+/** Shares the exact canonical PENDING_REASON copy & warm amber stamp family with EntryReceiptCard. */
+export function pendingReasonBadgeSpec(reason: string | null): PendingReasonBadgeSpec {
+  const warningInk = "text-[color-mix(in_oklab,var(--state-warning)_62%,var(--foreground))]";
+  const label = pendingReason(reason);
+  switch (reason) {
+    case "source_conflict":
+      return {
+        label,
+        className: `border-warning/45 bg-warning-bg ${warningInk}`,
+      };
+    case "amount_inferred":
+      return {
+        label,
+        className: `border-warning/45 bg-warning-bg ${warningInk}`,
+      };
+    case "missing_evidence":
+      return {
+        label,
+        className: `border-dashed border-warning/45 bg-warning-bg/75 ${warningInk}`,
+      };
+    case "duplicate_candidate":
+      return {
+        label,
+        className: `border-dashed border-warning/55 bg-warning-bg/85 ${warningInk}`,
+      };
+    case "invalid_mapping":
+      return {
+        label,
+        className: `border-warning/45 bg-warning-bg ${warningInk}`,
+      };
+    default:
+      return {
+        label,
+        className: "border-dashed border-border bg-muted/60 text-foreground/80",
+      };
+  }
+}
+
 function pendingReason(reason: string | null): string {
-  return (
-    (
-      {
-        missing_evidence: "缺少来源证据",
-        amount_inferred: "金额来自推断",
-        source_conflict: "来源信息冲突",
-        duplicate_candidate: "疑似重复",
-        invalid_mapping: "列映射或分类待修",
-      } as Record<string, string>
-    )[reason ?? ""] ?? "待人工确认"
-  );
+  return PENDING_REASON[reason ?? ""] ?? "待人工确认";
 }

@@ -2055,7 +2055,7 @@ html[data-motion="reduced"] .ys-ticket-print {
 .ys-ruler[data-dragging="true"] { cursor: grabbing; }
 .ys-ruler[data-surface="paper"] {
   --ruler-ink: color-mix(in oklab, var(--foreground) 45%, transparent);
-  --ruler-label: var(--paper-ink-muted);
+  --ruler-label: var(--ledger-ink);
   --ruler-needle: var(--seal-ink);
 }
 .ys-ruler-track {
@@ -2091,7 +2091,91 @@ html[data-motion="reduced"] .ys-ticket-print {
   color: var(--ruler-label);
   font-variant-numeric: tabular-nums;
   transform: translateX(-50%) scale(calc(1 + 0.14 * max(0, 1 - var(--d) / 1.25)));
-  opacity: max(0.3, calc(1 - var(--d) / 5));
+  opacity: max(0.76, calc(1 - var(--d) / 14));
+}
+
+/* 30 天标尺多笔计数胶囊：收紧内距与圆点，确保相邻 ×3 / ×2 / ×12 外框保留 ≥4px 空隙，且浅深双色计数墨色对比 ≥4.5:1。 */
+[data-ruler-multi-slot] {
+  gap: 2px;
+  padding-inline: 3px;
+  max-width: calc(2.25rem - 4px);
+  opacity: 1 !important;
+  color: var(--ledger-ink);
+  background-color: color-mix(in oklab, var(--primary) 14%, var(--folio-paper));
+  border-color: color-mix(in oklab, var(--primary) 42%, var(--border));
+}
+.dark [data-ruler-multi-slot] {
+  background-color: color-mix(in oklab, var(--primary) 22%, var(--folio-paper));
+  border-color: color-mix(in oklab, var(--primary) 48%, var(--border));
+}
+[data-ruler-multi-slot] > span:first-child {
+  gap: 1px;
+  opacity: 0.72;
+}
+[data-ruler-multi-slot] > span:first-child > span {
+  width: 3px;
+  height: 3px;
+}
+[data-ruler-multi-slot][data-count]:not([data-count="2"]):not([data-count="3"]):not([data-count="4"]):not([data-count="5"]):not([data-count="6"]):not([data-count="7"]):not([data-count="8"]):not([data-count="9"]) > span:first-child > span:last-child {
+  display: none;
+}
+
+/* Art-2 账页宣纸底：供投资总账卡与流水核对联衔接器物票纸，保留轻折光、不波及全站普通白卡。 */
+:is([data-paper-folio="true"], .ys-paper-folio) {
+  position: relative;
+  isolation: isolate;
+  background-color: color-mix(in oklab, var(--folio-paper) 78%, var(--card));
+  border-color: color-mix(in oklab, var(--folio-rule) 85%, var(--border-hairline));
+  box-shadow: inset 0 1px 0 var(--paper-highlight);
+}
+:is([data-paper-folio="true"], .ys-paper-folio)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background-image: var(--grain-url);
+  opacity: 0.045;
+}
+html[data-paper="off"] :is([data-paper-folio="true"], .ys-paper-folio)::before {
+  display: none;
+}
+.dark :is([data-paper-folio="true"], .ys-paper-folio) {
+  background-color: color-mix(in oklab, var(--folio-paper-alt) 82%, var(--card));
+  border-color: color-mix(in oklab, var(--folio-rule) 90%, var(--border-hairline));
+}
+
+/* Art-2 投资配置条四分位刻线（≥4.5:1 墨色）与极窄段（<3%）清晰引线标记。 */
+[data-testid="investments-allocation-bar"] + div {
+  color: var(--ledger-sub);
+  padding-top: 2px;
+}
+[data-testid="investments-allocation-bar"] + div > span {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+[data-testid="investments-allocation-bar"] + div > span:first-child {
+  align-items: flex-start;
+}
+[data-testid="investments-allocation-bar"] + div > span:last-child {
+  align-items: flex-end;
+}
+[data-testid="investments-allocation-bar"] + div > span::before {
+  content: "";
+  display: block;
+  width: 1px;
+  height: 5px;
+  background-color: color-mix(in srgb, var(--ledger-sub) 68%, transparent);
+}
+[data-testid="investments-allocation-bar"] [data-sliver="true"] {
+  position: relative;
+  box-shadow:
+    inset 1px 0 0 var(--ledger-ink),
+    inset -1px 0 0 var(--ledger-canvas);
 }
 .ys-ruler-marker {
   bottom: 2.375rem;

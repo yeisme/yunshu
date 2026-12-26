@@ -11,6 +11,8 @@ import {
   Journal,
   Monitor,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   ReceiptText,
   RotateCcw,
@@ -20,7 +22,7 @@ import {
   TrendingUp,
   WalletCards,
 } from "@/lib/ink-icons";
-import { PanelLeftClose, PanelLeftOpen, type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { Popover } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { PageSkeleton } from "@/components/yunshu/kit/PageSkeleton";

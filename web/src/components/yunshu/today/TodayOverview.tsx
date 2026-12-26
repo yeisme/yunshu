@@ -190,51 +190,58 @@ function ReviewCard({
         </div>
 
         {bars.length > 0 && (
-          <div className="ys-review-preview" data-testid="today-review-preview">
-            {bars.map((bar, i) => (
-              <span key={bar.key} aria-hidden="true" data-active={i === activeIdx}>
-                <i style={{ "--rbar": masked ? 0 : bar.amountMinor / peak } as CSSProperties} />
-                <b>{bar.label}</b>
-              </span>
-            ))}
-            <input
-              type="range"
-              aria-label="浏览待核对账目"
-              aria-valuetext={activeBar ? activeBar.caption : `${waiting ?? 0} 笔待核对`}
-              min={0}
-              max={Math.max(0, bars.length - 1)}
-              step={1}
-              value={activeIdx ?? 0}
-              disabled={bars.length === 1}
-              onChange={(e) => setActiveIdx(e.currentTarget.valueAsNumber)}
-              onClick={(e) => {
-                const box = e.currentTarget.getBoundingClientRect();
-                if (box.width <= 0) return;
-                const clickedIdx = Math.max(0, Math.min(bars.length - 1, Math.floor(((e.clientX - box.left) / box.width) * bars.length)));
-                const target = bars[clickedIdx];
-                if (!target) return;
-                if (clickedIdx === activeIdx) {
-                  if (target.entryId && onInspectPending) onInspectPending(target.entryId);
-                  else onReview();
-                } else {
-                  setActiveIdx(clickedIdx);
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && activeBar) {
-                  if (activeBar.entryId && onInspectPending) onInspectPending(activeBar.entryId);
-                  else onReview();
-                }
-              }}
-              onPointerMove={(e) => {
-                if (e.pointerType !== "mouse" || e.buttons) return;
-                const box = e.currentTarget.getBoundingClientRect();
-                if (box.width <= 0) return;
-                const next = Math.max(0, Math.min(bars.length - 1, Math.floor(((e.clientX - box.left) / box.width) * bars.length)));
-                if (next !== activeIdx) setActiveIdx(next);
-              }}
-              onPointerLeave={() => setActiveIdx(null)}
-            />
+          <div className="mt-auto flex w-full flex-col gap-0.5 pt-2">
+            <div className="flex items-center gap-1.5 pr-16 text-[11px] font-semibold text-foreground/90 max-sm:pr-0">
+              <span className="whitespace-nowrap">逐笔预览</span>
+              <span aria-hidden="true" className="max-sm:hidden">·</span>
+              <span className="num whitespace-nowrap max-sm:hidden">前 {bars.length} 笔</span>
+            </div>
+            <div className="ys-review-preview !mt-0 !pt-1" data-testid="today-review-preview">
+              {bars.map((bar, i) => (
+                <span key={bar.key} aria-hidden="true" data-active={i === activeIdx}>
+                  <i style={{ "--rbar": masked ? 0 : bar.amountMinor / peak } as CSSProperties} />
+                  <b>{bar.label}</b>
+                </span>
+              ))}
+              <input
+                type="range"
+                aria-label="浏览待核对账目"
+                aria-valuetext={activeBar ? activeBar.caption : `${waiting ?? 0} 笔待核对`}
+                min={0}
+                max={Math.max(0, bars.length - 1)}
+                step={1}
+                value={activeIdx ?? 0}
+                disabled={bars.length === 1}
+                onChange={(e) => setActiveIdx(e.currentTarget.valueAsNumber)}
+                onClick={(e) => {
+                  const box = e.currentTarget.getBoundingClientRect();
+                  if (box.width <= 0) return;
+                  const clickedIdx = Math.max(0, Math.min(bars.length - 1, Math.floor(((e.clientX - box.left) / box.width) * bars.length)));
+                  const target = bars[clickedIdx];
+                  if (!target) return;
+                  if (clickedIdx === activeIdx) {
+                    if (target.entryId && onInspectPending) onInspectPending(target.entryId);
+                    else onReview();
+                  } else {
+                    setActiveIdx(clickedIdx);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && activeBar) {
+                    if (activeBar.entryId && onInspectPending) onInspectPending(activeBar.entryId);
+                    else onReview();
+                  }
+                }}
+                onPointerMove={(e) => {
+                  if (e.pointerType !== "mouse" || e.buttons) return;
+                  const box = e.currentTarget.getBoundingClientRect();
+                  if (box.width <= 0) return;
+                  const next = Math.max(0, Math.min(bars.length - 1, Math.floor(((e.clientX - box.left) / box.width) * bars.length)));
+                  if (next !== activeIdx) setActiveIdx(next);
+                }}
+                onPointerLeave={() => setActiveIdx(null)}
+              />
+            </div>
           </div>
         )}
 

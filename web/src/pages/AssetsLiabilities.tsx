@@ -2,6 +2,9 @@ import { RowPrint } from "@/components/yunshu/RowPrint";
 import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
+  Building2,
+  ChartLine,
+  ChartNoAxesCombined,
   CircleCheck,
   HeartPulse,
   Landmark,
@@ -13,7 +16,7 @@ import {
   Plug,
   X,
 } from "@/lib/ink-icons";
-import { Building2, Camera, ChartLine, ChartNoAxesCombined, type LucideIcon } from "lucide-react";
+import { Camera, type LucideIcon } from "lucide-react";
 import {
   Accounts,
   BalanceSheet,
@@ -29,7 +32,8 @@ import { useEntityAppearances } from "@/lib/appearance-service";
 import { deriveWallet } from "@/lib/derive/wallet";
 import { useAccounts } from "@/components/yunshu/account/account-service";
 import { ICONS } from "@/lib/icons";
-import { money, percent } from "@/lib/format";
+import { mmdd, money, percent } from "@/lib/format";
+import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { formatRate } from "@/lib/fx";
 import { useIsMobile } from "@/lib/use-mobile";
 import { EVENT_OPEN_CREATE_ASSET } from "@/lib/shortcuts";
@@ -236,8 +240,36 @@ function LiabilityRow({ l, selected = false, onOpen }: { l: Liability; selected?
   );
 }
 
+export type NetWorthBadgeSpec =
+  | { kind: "baseline"; label: string }
+  | { kind: "delta"; state: "up" | "down" | "flat"; ratio: number };
+
+/** Never emits "↗ 多 0.0%" on a single snapshot point; requires >= 2 distinct dates for period delta. */
+export function resolveNetWorthBadgeSpec(
+  series: readonly Pick<NetWorthPoint, "d" | "nw_minor">[],
+  deltaMinor: number,
+): NetWorthBadgeSpec | null {
+  if (series.length === 0) return null;
+  const distinctDates = new Set(series.map((p) => p.d).filter(Boolean));
+  const first = series[0];
+  if (distinctDates.size < 2) {
+    return {
+      kind: "baseline",
+      label: first?.d ? `首期基准 · ${mmdd(first.d)}` : "首期基准",
+    };
+  }
+  if (!first || first.nw_minor === 0) return null;
+  const state = deltaMinor > 0 ? "up" : deltaMinor < 0 ? "down" : "flat";
+  return {
+    kind: "delta",
+    state,
+    ratio: deltaMinor / Math.abs(first.nw_minor),
+  };
+}
+
 export default function AssetsLiabilitiesPage() {
   const { info, version } = useWorkspace();
+  const { masked } = usePrivacy();
   const dataset = info?.dataset;
   const [balanceTick, setBalanceTick] = useState(0);
   const sheetBundle = useGo(async () => {
@@ -322,9 +354,13 @@ export default function AssetsLiabilitiesPage() {
 
   const s = sheet.data;
   const now = s.health[0]?.metrics;
-  const first = s.net_worth_series[0];
   const unlinked = s.liabilities.filter((l) => l.link_status === "unlinked");
   const ch = s.net_worth_change;
+  const nwBadge = resolveNetWorthBadgeSpec(s.net_worth_series, ch.delta_minor);
+  const liquidRatio =
+    now && now.assets_minor > 0
+      ? Math.min(1, Math.max(0, now.liquid_minor / now.assets_minor))
+      : null;
   const staleAssets = s.assets.filter((x) => x.valuation_status === "stale");
   const bridge = s.wealth_bridge ?? deriveWealthBridgeFallback(s.net_worth_series, s.net_worth_change);
   const asOfDate = s.meta.as_of.slice(0, 10);
@@ -668,68 +704,99 @@ export default function AssetsLiabilitiesPage() {
             <>
               {now && (
                 <div id="balance-overview" className="scroll-mt-28 max-md:scroll-mt-24">
-                  <KpiStrip columns={4} data-testid="balance-kpi-strip">
+                  <KpiStrip
+                    columns={4}
+                    data-testid="balance-kpi-strip"
+                    className="border-border bg-[color-mix(in_oklab,var(--paper)_58%,var(--card))] shadow-xs"
+                  >
                     <KpiCell
-                      className="border-b sm:border-r xl:border-b-0"
+                      className="border-b bg-[color-mix(in_oklab,var(--primary)_4%,transparent)] sm:border-r xl:border-b-0 [&>div:first-child]:min-h-6 [&>div:first-child]:items-center"
                       label="净值"
                       icon={<Landmark className="size-4" strokeWidth={1.75} aria-hidden="true" />}
                       value={money(now.net_worth_minor, "CNY", { whole: true })}
                       badge={
-                        first && first.nw_minor !== 0 ? (
-                          <DeltaBadge state={ch.delta_minor >= 0 ? "up" : "down"} ratio={ch.delta_minor / Math.abs(first.nw_minor)} upIsGood />
+                        nwBadge?.kind === "delta" ? (
+                          <DeltaBadge state={nwBadge.state} ratio={nwBadge.ratio} upIsGood />
+                        ) : nwBadge?.kind === "baseline" ? (
+                          <Badge
+                            variant="outline"
+                            data-testid="balance-baseline-stamp"
+                            className="num border-border bg-background/60 font-mono text-2xs font-medium text-muted-foreground"
+                          >
+                            {nwBadge.label}
+                          </Badge>
                         ) : undefined
                       }
                       conclusion={
-                        s.net_worth_series.length >= 2 ? (
+                        nwBadge?.kind === "delta" ? (
                           <span className="leading-snug">
                             区间变化：
                             <span className="inline-block whitespace-nowrap">
                               结余{" "}
                               <span className="num whitespace-nowrap">
-                                {money(ch.savings_minor, "CNY", { whole: true, sign: true })}
+                                {masked ? PRIVACY_MASK_TEXT : money(ch.savings_minor, "CNY", { whole: true, sign: true })}
                               </span>
                             </span>
                             {" · "}
                             <span className="inline-block whitespace-nowrap">
                               市值{" "}
                               <span className="num whitespace-nowrap">
-                                {money(ch.market_minor, "CNY", { whole: true, sign: true })}
+                                {masked ? PRIVACY_MASK_TEXT : money(ch.market_minor, "CNY", { whole: true, sign: true })}
                               </span>
                             </span>
                           </span>
                         ) : (
-                          "首期快照基准"
+                          "首期对账基准 · 跨期后自动计算变化"
                         )
                       }
                       footnote={
                         <>
                           折旧{" "}
                           <span className="num whitespace-nowrap">
-                            {money(-ch.depreciation_minor, "CNY", { whole: true })}
+                            {masked ? PRIVACY_MASK_TEXT : money(-ch.depreciation_minor, "CNY", { whole: true })}
                           </span>{" "}
                           · 资产 − 负债，自用资产计入净值
                         </>
                       }
                     />
                     <KpiCell
-                      className="border-b xl:border-r xl:border-b-0"
+                      className="border-b xl:border-r xl:border-b-0 [&>div:first-child]:min-h-6 [&>div:first-child]:items-center"
                       label="资产"
                       icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />}
                       value={money(now.assets_minor, "CNY", { whole: true })}
                       badge={
                         staleAssets.length > 0 ? (
-                          <Badge variant="outline" className="border-warning/50 text-warning">
+                          <Badge variant="outline" className="border-warning/50 bg-warning-bg/60 text-warning">
                             {staleAssets.length} 项估值过期
                           </Badge>
                         ) : undefined
                       }
                       conclusion={
-                        <span>
-                          其中可随时动用{" "}
-                          <span className="num whitespace-nowrap">
-                            {money(now.liquid_minor, "CNY", { whole: true })}
+                        <div className="flex flex-col gap-1.5">
+                          <span>
+                            其中可随时动用{" "}
+                            <span className="num whitespace-nowrap">
+                              {masked ? PRIVACY_MASK_TEXT : money(now.liquid_minor, "CNY", { whole: true })}
+                            </span>
                           </span>
-                        </span>
+                          {liquidRatio != null && (
+                            <div className="flex flex-col gap-1" data-testid="balance-liquidity-scale">
+                              <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                                <div
+                                  className="h-full rounded-full bg-primary/80 transition-all"
+                                  style={{ width: masked ? "0%" : `${liquidRatio * 100}%` }}
+                                />
+                              </div>
+                              <div className="num flex items-center justify-between font-mono text-[11px] font-normal text-foreground/75">
+                                <span>0%</span>
+                                <span>
+                                  流动占比 {masked ? PRIVACY_MASK_TEXT : percent(liquidRatio, 1)}
+                                </span>
+                                <span>100%</span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       }
                       footnote={
                         staleAssets.length > 0
@@ -738,7 +805,7 @@ export default function AssetsLiabilitiesPage() {
                       }
                     />
                     <KpiCell
-                      className="border-b sm:border-r sm:border-b-0"
+                      className="border-b sm:border-r sm:border-b-0 [&>div:first-child]:min-h-6 [&>div:first-child]:items-center"
                       label="负债"
                       icon={<Building2 className="size-4" strokeWidth={1.75} aria-hidden="true" />}
                       value={money(now.liabilities_minor, "CNY", { whole: true })}
@@ -748,18 +815,42 @@ export default function AssetsLiabilitiesPage() {
                         <>
                           短期负债{" "}
                           <span className="num whitespace-nowrap">
-                            {money(now.short_term_minor, "CNY", { whole: true })}
+                            {masked ? PRIVACY_MASK_TEXT : money(now.short_term_minor, "CNY", { whole: true })}
                           </span>{" "}
                           · 月供{" "}
                           <span className="num whitespace-nowrap">
-                            {money(now.debt_service_minor)}
+                            {masked ? PRIVACY_MASK_TEXT : money(now.debt_service_minor)}
                           </span>
                         </>
                       }
                     />
                     <KpiCell
+                      className="[&>div:first-child]:min-h-6 [&>div:first-child]:items-center"
                       label="四项健康指标"
                       icon={<HeartPulse className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                      badge={
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "text-2xs font-medium",
+                            now.worst === "green"
+                              ? "border-positive/40 bg-positive-bg text-positive"
+                              : now.worst === "yellow"
+                                ? "border-warning/45 bg-warning-bg text-warning"
+                                : now.worst === "red"
+                                  ? "border-negative/45 bg-negative-bg text-negative"
+                                  : "border-border text-muted-foreground",
+                          )}
+                        >
+                          {now.worst === "green"
+                            ? "安全区"
+                            : now.worst === "yellow"
+                              ? "需留意"
+                              : now.worst === "red"
+                                ? "预警区"
+                                : "待补充"}
+                        </Badge>
+                      }
                       value={
                         now.worst === "green"
                           ? "全绿"

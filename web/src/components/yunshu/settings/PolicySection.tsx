@@ -12,10 +12,11 @@ import {
   RotateCcw,
   Scale,
   Sun,
-  Timer,
-} from "lucide-react";
+} from "@/lib/ink-icons";
+import { Timer } from "lucide-react";
 import type { TodayData } from "@/mygo";
 import { Switch } from "@/components/ui/switch";
+import { ObjectSurface } from "@/components/yunshu/objects";
 import {
   ACCENT_PRESETS,
   DEFAULT_CUSTOM_ACCENT_HEX,
@@ -23,6 +24,7 @@ import {
   normalizeHexColor,
   useTheme,
   type FontFamilyChoice,
+  type MotionChoice,
   type ThemeChoice,
 } from "@/lib/theme";
 import { money, timeHM } from "@/lib/format";
@@ -271,6 +273,44 @@ export function ThemeMiniPreview({ mode }: { mode: ThemeChoice }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** 动效三档静态轨迹样张：弹簧过冲 / 轻缓收敛 / 阶跃直线（无动效不自动播放） */
+export function MotionCurvePreview({ mode }: { mode: MotionChoice }) {
+  const curvePath =
+    mode === "expressive"
+      ? "M4 17 C 14 17, 17 2.5, 25 4.5 C 32 6.5, 36 8.5, 42 7.5 C 48 6.8, 54 7.5, 60 7.5"
+      : mode === "subtle"
+        ? "M4 17 C 16 16.5, 24 8.5, 42 7.7 L 60 7.5"
+        : "M4 17 L 28 17 L 28 7.5 L 60 7.5";
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 64 20"
+      data-testid={`motion-curve-${mode}`}
+      className="h-5 w-full text-foreground"
+    >
+      <line
+        x1="4"
+        y1="7.5"
+        x2="60"
+        y2="7.5"
+        stroke="currentColor"
+        strokeOpacity="0.22"
+        strokeWidth="1"
+        strokeDasharray="2 2"
+      />
+      <path
+        d={curvePath}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="60" cy="7.5" r="2" fill="currentColor" />
+    </svg>
   );
 }
 
@@ -845,26 +885,40 @@ export function AppearanceSection({
         <div className="settings-preference">
           <span id="settings-motion-label" className="text-sm font-medium text-foreground">动效风格</span>
           <div role="radiogroup" aria-labelledby="settings-motion-label" data-testid="motion-option-group" className="grid max-w-[520px] grid-cols-3 gap-2.5">
-            {MOTION_OPTIONS.map((opt) => (
-              <label key={opt.value} className="relative flex cursor-pointer">
-                <input
-                  type="radio"
-                  name="settings-motion"
-                  value={opt.value}
-                  data-testid={`motion-option-${opt.value}`}
-                  checked={motion === opt.value}
-                  onChange={() => {
-                    setMotion(opt.value);
-                    announce(`已切换动效风格为${opt.label}`);
-                  }}
-                  className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                />
-                <span className="settings-choice flex min-h-[58px] w-full flex-col justify-center gap-0.5 border px-3 py-2 text-xs peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring">
-                  <span className="font-medium text-foreground">{opt.label}</span>
-                  <span className="text-muted-foreground">{opt.hint}</span>
-                </span>
-              </label>
-            ))}
+            {MOTION_OPTIONS.map((opt) => {
+              const selected = motion === opt.value;
+              return (
+                <label key={opt.value} className="relative flex cursor-pointer">
+                  <input
+                    type="radio"
+                    name="settings-motion"
+                    value={opt.value}
+                    data-testid={`motion-option-${opt.value}`}
+                    checked={selected}
+                    onChange={() => {
+                      setMotion(opt.value);
+                      announce(`已切换动效风格为${opt.label}`);
+                    }}
+                    className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  />
+                  <span className="settings-choice flex min-h-[76px] w-full flex-col justify-between gap-1.5 border px-3 py-2.5 text-xs peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring">
+                    <MotionCurvePreview mode={opt.value} />
+                    <span className="flex items-center justify-between gap-1">
+                      <span className="font-medium text-foreground">{opt.label}</span>
+                      {selected && (
+                        <span
+                          className="settings-choice-check grid size-4 shrink-0 place-items-center rounded-full"
+                          aria-hidden="true"
+                        >
+                          <Check className="size-2.5" strokeWidth={2.5} aria-hidden="true" />
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-muted-foreground">{opt.hint}</span>
+                  </span>
+                </label>
+              );
+            })}
           </div>
         </div>
 
@@ -873,16 +927,37 @@ export function AppearanceSection({
             <label htmlFor="settings-paper" className="text-sm font-medium text-foreground">票根纸感</label>
             <span id="settings-paper-hint" className="text-xs leading-5 text-muted-foreground">在票据表面显示细微纸纹</span>
           </div>
-          <Switch
-            id="settings-paper"
-            data-testid="paper-texture-switch"
-            aria-describedby="settings-paper-hint"
-            checked={paper === "on"}
-            onCheckedChange={(enabled) => {
-              setPaper(enabled ? "on" : "off");
-              announce(enabled ? "已开启票根纸感" : "已关闭票根纸感");
-            }}
-          />
+          <div className="flex flex-wrap items-center gap-4">
+            <Switch
+              id="settings-paper"
+              data-testid="paper-texture-switch"
+              aria-describedby="settings-paper-hint"
+              checked={paper === "on"}
+              onCheckedChange={(enabled) => {
+                setPaper(enabled ? "on" : "off");
+                announce(enabled ? "已开启票根纸感" : "已关闭票根纸感");
+              }}
+            />
+            <ObjectSurface
+              material="paper"
+              data-testid="paper-texture-swatch"
+              data-paper-preview={paper}
+              className="ys-ticket-notch-sm flex min-w-[208px] flex-col gap-1 border border-border-hairline px-3.5 py-2 text-xs"
+            >
+              <span className="flex items-baseline justify-between gap-3">
+                <span className="font-medium text-foreground">
+                  {paper === "on" ? "纸纹已启用" : "素面无纸纹"}
+                </span>
+                <span className="num font-semibold text-foreground">
+                  ¥128.00
+                </span>
+              </span>
+              <span className="ys-ticket-tear flex items-center justify-between gap-3 pt-1 text-2xs text-muted-foreground">
+                <span>齿孔实时纸样</span>
+                <span className="num font-mono">2026-11-30</span>
+              </span>
+            </ObjectSurface>
+          </div>
         </div>
       </div>
 

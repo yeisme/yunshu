@@ -1,7 +1,6 @@
 import { StationeryPrint } from "../StationeryPrint";
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowUpRight, Plus, TrendingUp, ArrowDownRight, RotateCw } from "@/lib/ink-icons";
-import { ScrollText } from "lucide-react";
+import { ArrowUpRight, Plus, TrendingUp, ArrowDownRight, RotateCw, ScrollText } from "@/lib/ink-icons";
 import {
   Investments,
   type AssetValuation,
@@ -168,18 +167,43 @@ export function buildHoldingCertificates(
   }));
 }
 
+export type CertificateTradesViewState =
+  | "loading"
+  | "error"
+  | "trades"
+  | "manual_only"
+  | "empty_instrument";
+
+/** Strictly separates trade-load failure from manual holdings and empty instrument logs. */
+export function resolveCertificateTradesState(args: {
+  instrumentId: string | null;
+  loading: boolean;
+  error: boolean;
+  trades: readonly InvestmentTradeRow[] | undefined;
+}): CertificateTradesViewState {
+  if (args.loading) return "loading";
+  if (args.error) return "error";
+  if (args.trades && args.trades.length > 0) return "trades";
+  if (!args.instrumentId) return "manual_only";
+  return "empty_instrument";
+}
+
 function HoldingCertificateFace({
   item,
   center,
   flipped,
   trades,
   loadingTrades,
+  tradesError,
+  onRetryTrades,
 }: {
   item: HoldingCertificateItem;
   center: boolean;
   flipped: boolean;
   trades: readonly InvestmentTradeRow[] | undefined;
   loadingTrades: boolean;
+  tradesError: boolean;
+  onRetryTrades?: () => void;
 }) {
   const { masked } = usePrivacy();
   const classLabel = ASSET_CLASS_LABEL[item.assetClass] ?? item.assetClass;
@@ -273,79 +297,205 @@ function HoldingCertificateFace({
     </ObjectSurface>
   );
 
+  const weightPct = item.weightRatio != null ? Math.min(100, Math.max(0, item.weightRatio * 100)) : null;
+  const checkInStamp =
+    item.valuationStatus === "stale"
+      ? "估值待更新"
+      : item.valuationAt
+        ? `${mmdd(item.valuationAt.slice(0, 10))} 盘点`
+        : "最新快照";
+
   const backFace = (
     <ObjectSurface
       material="porcelain"
+      data-back-kind="certificate"
       data-testid={center ? "holding-cert-back" : undefined}
-      className="flex size-full flex-col justify-between gap-2 p-3.5 text-left"
+      className="flex size-full flex-col p-2 text-left"
     >
-      <span className="flex items-center justify-between gap-2 border-b border-border pb-1.5">
-        <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
-          <ScrollText className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
-          <span className="truncate">{item.name}</span>
-        </span>
-        <span className="num shrink-0 font-mono text-2xs text-muted-foreground">
-          {item.serialNo}
-        </span>
-      </span>
-
-      <span className="grid gap-1 text-2xs">
-        <span className="flex items-baseline justify-between gap-2">
-          <span className="shrink-0 text-muted-foreground">累计投入成本</span>
-          <span className="num font-medium text-foreground">
-            {masked ? PRIVACY_MASK_TEXT : item.costMinor != null ? formatCurrencyAmount(item.costMinor, item.currency) : "未录入"}
-          </span>
-        </span>
-        {item.shares && (
-          <span className="flex items-baseline justify-between gap-2">
-            <span className="shrink-0 text-muted-foreground">持有份额 / 均价</span>
-            <span className="num text-foreground">
-              {masked ? PRIVACY_MASK_TEXT : item.shares + " 份 · " + formatCurrencyAmount(item.avgCostMinor, item.currency)}
+      <span className="ys-double-frame relative z-1 size-full rounded-xl">
+        <span className="ys-double-frame-inner relative flex size-full flex-col justify-between gap-2 rounded-lg p-3">
+          {/* 顶行：沿用正面拉丝黄铜铭牌号 + 凭证存根标题 */}
+          <span className="flex items-center justify-between gap-2 border-b border-dashed border-border pb-1.5">
+            <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
+              <ScrollText className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate">{item.name}</span>
             </span>
+            <ObjectSurface
+              material="brass"
+              data-testid={center ? "holding-cert-back-brass-badge" : undefined}
+              className="num inline-flex shrink-0 items-center rounded-sm px-1.5 py-0.5 font-mono text-2xs font-semibold tracking-wider"
+            >
+              {item.serialNo}
+            </ObjectSurface>
           </span>
-        )}
-        {item.dividendTotalMinor != null && item.dividendTotalMinor > 0 && (
-          <span className="flex items-baseline justify-between gap-2">
-            <span className="shrink-0 text-muted-foreground">累计分红</span>
-            <span className="num font-medium text-positive">
-              {masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(item.dividendTotalMinor, item.currency)}
-            </span>
-          </span>
-        )}
-        <span className="flex items-baseline justify-between gap-2">
-          <span className="shrink-0 text-muted-foreground">估值来源</span>
-          <span className="truncate text-foreground">
-            {item.valuationSource
-              ? VALUATION_SOURCE_LABEL[item.valuationSource] ?? item.valuationSource
-              : "估值快照"}
-          </span>
-        </span>
-      </span>
 
-      {/* 近期交易流水（最多 3 条） */}
-      <span className="flex flex-1 flex-col gap-1 border-t border-border pt-1.5 text-2xs">
-        <span className="font-medium text-muted-foreground">近期交易记录</span>
-        {loadingTrades ? (
-          <span className="text-muted-foreground">正在读取交易流水…</span>
-        ) : trades && trades.length > 0 ? (
-          trades.slice(0, 3).map((tr) => (
-            <span key={tr.trade_id} className="flex items-baseline justify-between gap-2">
-              <span className="min-w-0 truncate text-foreground">
-                <span className="num mr-1 font-mono text-muted-foreground">{mmdd(tr.trade_date)}</span>
-                {formatTradeTypeLabel(tr.trade_type)}
-              </span>
-              <span className="num shrink-0 font-mono text-foreground">
-                {masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(tr.amount_minor, tr.currency)}
+          {/* 中上区：成本与估值来源存根栏 */}
+          <span className="grid gap-1 text-2xs">
+            <span className="flex items-baseline justify-between gap-2 border-b border-border/50 pb-1">
+              <span className="shrink-0 text-muted-foreground">投入成本</span>
+              <span className="num font-medium text-foreground">
+                {masked
+                  ? PRIVACY_MASK_TEXT
+                  : item.costMinor != null
+                    ? formatCurrencyAmount(item.costMinor, item.currency)
+                    : "成本待录入"}
               </span>
             </span>
-          ))
-        ) : (
-          <span className="text-muted-foreground">
-            {item.instrumentId
-              ? "暂无交易记录，可点下方「记交易」补录"
-              : "手动盘点持仓 · 暂无逐笔成交记录"}
+            {item.shares && (
+              <span className="flex items-baseline justify-between gap-2 border-b border-border/50 pb-1">
+                <span className="shrink-0 text-muted-foreground">持有份额 / 均价</span>
+                <span className="num text-foreground">
+                  {masked
+                    ? PRIVACY_MASK_TEXT
+                    : `${item.shares} 份 · ${formatCurrencyAmount(item.avgCostMinor, item.currency)}`}
+                </span>
+              </span>
+            )}
+            {item.dividendTotalMinor != null && item.dividendTotalMinor > 0 && (
+              <span className="flex items-baseline justify-between gap-2 border-b border-border/50 pb-1">
+                <span className="shrink-0 text-muted-foreground">累计分红</span>
+                <span className="num font-medium text-positive">
+                  {masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(item.dividendTotalMinor, item.currency)}
+                </span>
+              </span>
+            )}
+            <span className="flex items-baseline justify-between gap-2">
+              <span className="shrink-0 text-muted-foreground">估值来源</span>
+              <span className="truncate font-medium text-foreground">
+                {item.valuationSource
+                  ? VALUATION_SOURCE_LABEL[item.valuationSource] ?? item.valuationSource
+                  : "估值快照"}
+              </span>
+            </span>
           </span>
-        )}
+
+          {/* 下半区：四态严格分离（加载中 / 读取失败可重试 / 3 列成交存根 / 手动或空流水存根 + 完整幼苗水印） */}
+          {(() => {
+            const tradesView = resolveCertificateTradesState({
+              instrumentId: item.instrumentId,
+              loading: loadingTrades,
+              error: tradesError,
+              trades,
+            });
+            if (tradesView === "loading") {
+              return (
+                <span className="flex flex-1 flex-col justify-center rounded-md border border-dashed border-border/75 px-2.5 py-2 text-2xs text-muted-foreground">
+                  正在读取交易流水…
+                </span>
+              );
+            }
+            if (tradesView === "error") {
+              return (
+                <span
+                  data-testid={center ? "holding-cert-trades-error" : undefined}
+                  className="flex flex-1 flex-col justify-between gap-2 rounded-md border border-dashed border-negative/40 bg-negative-bg/35 p-2.5 text-2xs"
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-negative">成交记录读取失败</span>
+                    <span className="num font-mono text-muted-foreground">{checkInStamp}</span>
+                  </span>
+                  <span className="leading-relaxed text-muted-foreground">
+                    未能获取该标的近期成交流水，持仓估值仍以最新快照为准。
+                  </span>
+                  {onRetryTrades && (
+                    <button
+                      type="button"
+                      data-testid={center ? "holding-cert-trades-retry-btn" : undefined}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRetryTrades();
+                      }}
+                      className="inline-flex h-7 w-fit cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2.5 text-2xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    >
+                      <RotateCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                      重试读取
+                    </button>
+                  )}
+                </span>
+              );
+            }
+            if (tradesView === "trades" && trades) {
+              return (
+                <span
+                  data-testid={center ? "holding-cert-trade-stub" : undefined}
+                  className="flex flex-1 flex-col gap-1 border-t border-dashed border-border pt-1.5 text-2xs"
+                >
+                  <span className="flex items-center justify-between text-muted-foreground">
+                    <span className="font-medium">近期成交存根</span>
+                    <span className="num font-mono">{checkInStamp}</span>
+                  </span>
+                  <span className="grid grid-cols-[auto_auto_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 pt-0.5">
+                    {trades.slice(0, 3).map((tr) => (
+                      <span key={tr.trade_id} className="contents">
+                        <span className="num font-mono text-muted-foreground">{mmdd(tr.trade_date)}</span>
+                        <span className="font-medium text-foreground">{formatTradeTypeLabel(tr.trade_type)}</span>
+                        <span className="num text-right font-mono font-medium text-foreground">
+                          {masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(tr.amount_minor, tr.currency)}
+                        </span>
+                      </span>
+                    ))}
+                  </span>
+                </span>
+              );
+            }
+            return (
+              <span
+                data-testid={center ? "holding-cert-snapshot-stub" : undefined}
+                className="flex flex-1 flex-col justify-between gap-1.5 rounded-md border border-dashed border-border/80 bg-background/45 p-2.5 text-2xs"
+              >
+                <span className="flex items-center justify-between gap-2">
+                  <span
+                    className={cn(
+                      "num inline-flex items-center rounded-sm border px-1.5 py-0.5 font-mono text-2xs font-medium",
+                      item.valuationStatus === "stale"
+                        ? "border-warning/45 text-warning"
+                        : "border-primary/35 text-primary",
+                    )}
+                  >
+                    {checkInStamp}
+                  </span>
+                  <span className="text-muted-foreground">{item.liquidity || classLabel}</span>
+                </span>
+
+                <span className="leading-relaxed text-muted-foreground">
+                  {tradesView === "empty_instrument"
+                    ? "暂无逐笔成交 · 可点下方「记交易」补录"
+                    : "手动盘点持仓 · 无独立交易流水"}
+                </span>
+
+                {/* 完整幼苗浅印置于中段安全留白内，不裁叶、不穿压下方占比标尺 */}
+                <span className="flex flex-1 items-center justify-center py-0.5">
+                  <StationeryPrint
+                    className="pointer-events-none h-12 w-auto max-w-full opacity-[0.22]"
+                    subject="sapling"
+                  />
+                </span>
+
+                <span className="flex flex-col gap-1 border-t border-border/60 pt-1.5">
+                  <span className="flex items-baseline justify-between gap-2">
+                    <span className="text-muted-foreground">组合市值占比</span>
+                    <span className="num font-mono font-semibold text-foreground">
+                      {masked
+                        ? PRIVACY_MASK_TEXT
+                        : item.weightRatio != null
+                          ? percent(item.weightRatio, 1)
+                          : "—"}
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                  >
+                    <span
+                      className="block h-full rounded-full bg-primary/80 transition-all"
+                      style={{ width: masked || weightPct == null ? "0%" : `${weightPct}%` }}
+                    />
+                  </span>
+                </span>
+              </span>
+            );
+          })()}
+        </span>
       </span>
     </ObjectSurface>
   );
@@ -364,6 +514,8 @@ function HoldingCertificateFace({
 export interface HoldingCertificateDeckProps {
   items: readonly HoldingCertificateItem[];
   tradesByInstrument?: ReadonlyMap<string, readonly InvestmentTradeRow[]>;
+  tradesErrorByInstrument?: ReadonlySet<string>;
+  onRetryTrades?: (instrumentId: string) => void;
   onCheckin?: (asset: AssetValuation) => void;
   onRecordTrade?: (target: {
     instrumentId: string;
@@ -387,6 +539,8 @@ export interface HoldingCertificateDeckProps {
 export function HoldingCertificateDeck({
   items,
   tradesByInstrument,
+  tradesErrorByInstrument,
+  onRetryTrades,
   onCheckin,
   onRecordTrade,
   onAddHolding,
@@ -399,6 +553,8 @@ export function HoldingCertificateDeck({
   const [selected, setSelected] = useState(0);
   const [flipped, setFlipped] = useState(initialFlipped);
   const [loadedTrades, setLoadedTrades] = useState<Record<string, InvestmentTradeRow[]>>({});
+  const [tradesErrorById, setTradesErrorById] = useState<Record<string, boolean>>({});
+  const [retryNonceById, setRetryNonceById] = useState<Record<string, number>>({});
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const clampedSelected = items.length > 0 ? Math.min(selected, items.length - 1) : 0;
   const channel = useMemo(() => createScrubChannel(items.map((_, idx) => idx)), [items]);
@@ -417,6 +573,7 @@ export function HoldingCertificateDeck({
   }, [clampedSelected, initialFlipped]);
 
   const current = items[clampedSelected] ?? null;
+  const currentRetryNonce = current?.instrumentId ? retryNonceById[current.instrumentId] ?? 0 : 0;
 
   useEffect(() => {
     const instId = current?.instrumentId;
@@ -424,14 +581,17 @@ export function HoldingCertificateDeck({
     if (tradesByInstrument?.has(instId) || loadedTrades[instId]) return;
     let alive = true;
     setLoadingId(instId);
+    setTradesErrorById((prev) => (prev[instId] ? { ...prev, [instId]: false } : prev));
     Investments.listTrades(instId, 5)
       .then((rows) => {
         if (!alive) return;
         setLoadedTrades((prev) => ({ ...prev, [instId]: rows ?? [] }));
+        setTradesErrorById((prev) => (prev[instId] ? { ...prev, [instId]: false } : prev));
       })
       .catch(() => {
         if (!alive) return;
-        setLoadedTrades((prev) => ({ ...prev, [instId]: [] }));
+        // Never cache failure as empty trades [] so re-flipping or clicking retry re-fetches honestly.
+        setTradesErrorById((prev) => ({ ...prev, [instId]: true }));
       })
       .finally(() => {
         if (alive) setLoadingId((prev) => (prev === instId ? null : prev));
@@ -439,7 +599,13 @@ export function HoldingCertificateDeck({
     return () => {
       alive = false;
     };
-  }, [flipped, current?.instrumentId, tradesByInstrument, loadedTrades]);
+  }, [flipped, current?.instrumentId, tradesByInstrument, loadedTrades, currentRetryNonce]);
+
+  const handleRetryTrades = (instId: string) => {
+    onRetryTrades?.(instId);
+    setTradesErrorById((prev) => ({ ...prev, [instId]: false }));
+    setRetryNonceById((prev) => ({ ...prev, [instId]: (prev[instId] ?? 0) + 1 }));
+  };
 
   if (items.length === 0) {
     return (
@@ -523,6 +689,11 @@ export function HoldingCertificateDeck({
           const trades = instId
             ? tradesByInstrument?.get(instId) ?? loadedTrades[instId]
             : undefined;
+          const hasError = Boolean(
+            instId &&
+              !trades &&
+              (tradesErrorByInstrument?.has(instId) || tradesErrorById[instId]),
+          );
           return (
             <HoldingCertificateFace
               item={item}
@@ -530,6 +701,8 @@ export function HoldingCertificateDeck({
               flipped={flipped}
               trades={trades}
               loadingTrades={Boolean(center && flipped && instId && loadingId === instId)}
+              tradesError={hasError}
+              onRetryTrades={instId ? () => handleRetryTrades(instId) : undefined}
             />
           );
         }}

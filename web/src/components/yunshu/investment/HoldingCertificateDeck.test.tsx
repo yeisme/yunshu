@@ -8,6 +8,7 @@ import {
   HoldingCertificateDeck,
   buildHoldingCertificates,
   formatTradeTypeLabel,
+  resolveCertificateTradesState,
 } from "./HoldingCertificateDeck";
 
 function renderWithProviders(node: ReactNode): string {
@@ -155,6 +156,9 @@ describe("HoldingCertificateDeck helpers & SSR contract", () => {
       "ys-double-frame-inner",
       "ys-mat-brass",
       "ys-mat-porcelain",
+      'data-back-kind="certificate"',
+      'data-testid="holding-cert-back-brass-badge"',
+      'data-testid="holding-cert-trade-stub"',
       "NO. 01",
       "沪深300 ETF",
       "510300 · CN",
@@ -165,6 +169,143 @@ describe("HoldingCertificateDeck helpers & SSR contract", () => {
       expect(html.includes(token)).toBe(true);
     }
     expect(html.split("</button>").every((part) => (part.match(/<button\b/g)?.length ?? 0) <= 1)).toBe(true);
+  });
+
+  test("manual holding without trades renders archival stub with sapling watermark, check-in stamp, and real portfolio weight bar without fabricating returns", () => {
+    const items = buildHoldingCertificates([
+      makeAsset({
+        asset_id: "ast_manual",
+        name: "易方达沪深300",
+        market_value_minor: 3900000,
+        cost_minor: null,
+        valuation_at: "2026-11-20",
+      }),
+      makeAsset({
+        asset_id: "ast_other",
+        name: "货币基金",
+        asset_class: "fixed_income",
+        market_value_minor: 6100000,
+        cost_minor: null,
+        valuation_at: "2026-11-20",
+      }),
+    ]);
+
+    const html = renderWithProviders(
+      <HoldingCertificateDeck items={items} initialFlipped />,
+    );
+
+    expect(html.includes('data-back-kind="certificate"')).toBe(true);
+    expect(html.includes('data-testid="holding-cert-snapshot-stub"')).toBe(true);
+    expect(html.includes('data-print="sapling"')).toBe(true);
+    expect(html.includes("-right-2 -bottom-2")).toBe(false);
+    expect(html.includes("11-20 盘点")).toBe(true);
+    expect(html.includes("成本待录入")).toBe(true);
+    expect(html.includes("手动盘点持仓 · 无独立交易流水")).toBe(true);
+    expect(html.includes("组合市值占比")).toBe(true);
+    expect(html.includes("61.0%")).toBe(true);
+    expect(html.includes("width:61%")).toBe(true);
+  });
+
+  test("distinguishes trade read failure with retry action from manual holding and empty instrument, and recovers cleanly to 3 trade rows", () => {
+    expect(
+      resolveCertificateTradesState({ instrumentId: "inst_510300", loading: false, error: true, trades: undefined }),
+    ).toBe("error");
+    expect(
+      resolveCertificateTradesState({ instrumentId: null, loading: false, error: false, trades: undefined }),
+    ).toBe("manual_only");
+    expect(
+      resolveCertificateTradesState({ instrumentId: "inst_510300", loading: false, error: false, trades: [] }),
+    ).toBe("empty_instrument");
+
+    const items = buildHoldingCertificates([makeAsset()], [makePosition()]);
+    const failedHtml = renderWithProviders(
+      <HoldingCertificateDeck
+        items={items}
+        initialFlipped
+        tradesErrorByInstrument={new Set(["inst_510300"])}
+      />,
+    );
+    expect(failedHtml.includes('data-testid="holding-cert-trades-error"')).toBe(true);
+    expect(failedHtml.includes("成交记录读取失败")).toBe(true);
+    expect(failedHtml.includes('data-testid="holding-cert-trades-retry-btn"')).toBe(true);
+    expect(failedHtml.includes("暂无逐笔成交")).toBe(false);
+
+    // After retry resolves with 3 trade rows, error clears and all 3 rows print in aligned stub
+    const recoveredTrades = new Map<string, InvestmentTradeRow[]>([
+      [
+        "inst_510300",
+        [
+          {
+            trade_id: "tr_1",
+            instrument_id: "inst_510300",
+            trade_type: "buy",
+            trade_date: "2026-11-10",
+            quantity_decimal: "5000",
+            unit_price_minor: 380,
+            amount_minor: 1900000,
+            fee_minor: 500,
+            currency: "CNY",
+            note: "",
+            voided_at: null,
+            created_at: "2026-11-10T09:30:00Z",
+          },
+          {
+            trade_id: "tr_2",
+            instrument_id: "inst_510300",
+            trade_type: "dividend",
+            trade_date: "2026-11-18",
+            quantity_decimal: "0",
+            unit_price_minor: 0,
+            amount_minor: 45000,
+            fee_minor: 0,
+            currency: "CNY",
+            note: "",
+            voided_at: null,
+            created_at: "2026-11-18T09:30:00Z",
+          },
+          {
+            trade_id: "tr_3",
+            instrument_id: "inst_510300",
+            trade_type: "sell",
+            trade_date: "2026-11-25",
+            quantity_decimal: "1000",
+            unit_price_minor: 420,
+            amount_minor: 420000,
+            fee_minor: 100,
+            currency: "CNY",
+            note: "",
+            voided_at: null,
+            created_at: "2026-11-25T09:30:00Z",
+          },
+        ],
+      ],
+    ]);
+    const recoveredHtml = renderWithProviders(
+      <HoldingCertificateDeck items={items} initialFlipped tradesByInstrument={recoveredTrades} />,
+    );
+    expect(recoveredHtml.includes('data-testid="holding-cert-trade-stub"')).toBe(true);
+    expect(recoveredHtml.includes('data-testid="holding-cert-trades-error"')).toBe(false);
+    expect(recoveredHtml.includes("买入")).toBe(true);
+    expect(recoveredHtml.includes("分红")).toBe(true);
+    expect(recoveredHtml.includes("卖出")).toBe(true);
+  });
+
+  test("privacy mode masks back-face cost, trade amounts, and portfolio weight bar width", () => {
+    const global = globalThis as Record<string, unknown>;
+    const before = global.window;
+    try {
+      global.window = {
+        matchMedia: () => ({ matches: false }),
+        localStorage: { getItem: (key: string) => (key === "yunshu:privacy-mask" ? "1" : null) },
+      };
+      const items = buildHoldingCertificates([makeAsset({ cost_minor: 4500000 })]);
+      const html = renderWithProviders(<HoldingCertificateDeck items={items} initialFlipped />);
+      expect(html.includes("¥")).toBe(false);
+      expect(html.includes("width:0%")).toBe(true);
+    } finally {
+      if (before === undefined) delete global.window;
+      else global.window = before;
+    }
   });
 
   test("renders portrait GhostDeck when there are no holdings", () => {

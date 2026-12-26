@@ -559,11 +559,15 @@ export default function CategoriesPage({
           data-testid="categories-panel-analytics"
           className="flex min-w-0 flex-col gap-4"
         >
-          {/* 顶部 4 格发丝线 KPI 条 */}
+          {/* 顶部 4 格暖纸分类副单条（衔接规划顶卡与资金流向沙盘） */}
           <div id="cat-overview" className="scroll-mt-28 max-md:scroll-mt-24">
-            <KpiStrip columns={4} data-testid="category-kpi-strip">
+            <KpiStrip
+              columns={4}
+              data-testid="category-kpi-strip"
+              className="border-border bg-[color-mix(in_oklab,var(--paper)_60%,var(--card))] shadow-xs"
+            >
               <KpiCell
-                className="border-b sm:border-r xl:border-b-0"
+                className="border-b bg-[color-mix(in_oklab,var(--primary)_4%,transparent)] sm:border-r xl:border-b-0"
                 label={direction === "expense" ? "区间已确认支出" : "区间已确认收入"}
                 icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />}
                 value={suite.totalConfirmedMinor > 0 ? money(suite.totalConfirmedMinor, suite.currency) : "—"}
@@ -579,6 +583,13 @@ export default function CategoriesPage({
                             : "flat"
                       }
                       ratio={suite.totalDeltaRatio}
+                      className={cn(
+                        "font-semibold [&_.opacity-80]:opacity-100",
+                        suite.totalDeltaMinor > 0 &&
+                          "text-[color-mix(in_oklab,var(--state-negative)_74%,var(--foreground))]",
+                        suite.totalDeltaMinor < 0 &&
+                          "text-[color-mix(in_oklab,var(--state-positive)_74%,var(--foreground))]",
+                      )}
                     />
                   ) : (
                     <DeltaBadge state="not_comparable" reason="不可比" />
@@ -589,7 +600,14 @@ export default function CategoriesPage({
                     ? `${suite.confirmedCount} 笔已确认${suite.pendingCount > 0 ? ` · 另有 ${suite.pendingCount} 笔待确认` : ""}`
                     : "本区间暂无已确认记录"
                 }
-                footnote={`${suite.rangeLabel} · ${suite.currency ?? "CNY"} · 待确认不计入`}
+                footnote={
+                  <span className="inline-flex flex-wrap items-center gap-x-1.5">
+                    <span className="num whitespace-nowrap">
+                      {suite.rangeLabel} · {suite.currency ?? "CNY"}
+                    </span>
+                    <span className="whitespace-nowrap">不含待确认</span>
+                  </span>
+                }
               />
 
               <KpiCell
@@ -601,9 +619,29 @@ export default function CategoriesPage({
                 unknown={!topCategory}
                 unit={topCategory ? percent(topCategory.share, 1) : undefined}
                 conclusion={
-                  topCategory
-                    ? `${money(topCategory.amountMinor, suite.currency)} · ${topCategory.entryCount} 笔`
-                    : "暂无活跃分类"
+                  topCategory ? (
+                    <div className="flex flex-col gap-1.5">
+                      <span className="num">
+                        {masked ? "••••" : money(topCategory.amountMinor, suite.currency)} · {topCategory.entryCount} 笔
+                      </span>
+                      <div
+                        aria-hidden="true"
+                        className="ys-pencil-track h-2 w-full"
+                        data-testid="category-top1-meter"
+                      >
+                        <div
+                          className="ys-pencil-fill bg-primary/85 transition-all"
+                          style={{
+                            width: masked || topCategory.share == null
+                              ? "0%"
+                              : `${Math.min(100, Math.max(0, topCategory.share * 100))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    "暂无活跃分类"
+                  )
                 }
                 footnote={
                   topCategory ? (
@@ -612,7 +650,7 @@ export default function CategoriesPage({
                       onClick={() => setDrillCategoryId(topCategory.categoryId)}
                       className="rounded-sm font-medium text-info-text hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:inline-flex max-md:min-h-9 max-md:items-center"
                     >
-                      笔均 {topCategory.avgTicketMinor != null ? moneyCompact(topCategory.avgTicketMinor) : "—"} · 查看明细 →
+                      笔均 {masked ? "••••" : topCategory.avgTicketMinor != null ? moneyCompact(topCategory.avgTicketMinor) : "—"} · 查看明细 →
                     </button>
                   ) : (
                     "确认账目后自动计算"
@@ -622,16 +660,16 @@ export default function CategoriesPage({
 
               <KpiCell
                 className="border-b sm:border-r sm:border-b-0"
-                label="归类覆盖率"
+                label={direction === "expense" ? "已确认支出覆盖率" : "已确认收入覆盖率"}
                 icon={<ShieldCheck className="size-4" strokeWidth={1.75} aria-hidden="true" />}
                 compactValue
                 value={suite.categorizedRatio != null ? percent(suite.categorizedRatio, 1) : "—"}
                 unknown={suite.categorizedRatio == null}
                 conclusion={
                   suite.uncategorizedCount > 0
-                    ? `未归类 ${money(suite.uncategorizedMinor, suite.currency)}（${suite.uncategorizedCount} 笔）`
+                    ? `未归类 ${masked ? "••••" : money(suite.uncategorizedMinor, suite.currency)}（${suite.uncategorizedCount} 笔）`
                     : suite.totalConfirmedMinor > 0
-                      ? `全部已确认${direction === "expense" ? "支出" : "收入"}均已归类`
+                      ? `本区间已确认${direction === "expense" ? "支出" : "收入"}全覆盖`
                       : "暂无待覆盖记录"
                 }
                 footnote={
@@ -639,11 +677,11 @@ export default function CategoriesPage({
                     <button
                       type="button"
                       onClick={() => setActiveTab("rules")}
-                      className="rounded-sm font-medium text-warning hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:inline-flex max-md:min-h-9 max-md:items-center"
+                      className="inline-flex items-center rounded-sm font-medium text-[color-mix(in_oklab,var(--state-warning)_62%,var(--foreground))] hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-9"
                     >
                       {suite.uncategorizedCount > 0
                         ? `去清理 ${uncategorizedCount} 笔未归类 →`
-                        : `另有 ${uncategorizedCount} 笔${direction === "expense" ? "收入/待确认" : "支出/待确认"}待归类 →`}
+                        : `全账本另有 ${uncategorizedCount} 笔待归类 →`}
                     </button>
                   ) : (
                     "归类覆盖完整 · 统计无盲区"
@@ -658,9 +696,31 @@ export default function CategoriesPage({
                 value={suite.top3Share != null ? percent(suite.top3Share, 1) : "—"}
                 unknown={suite.top3Share == null}
                 conclusion={
-                  suite.activeCategoryCount > 0
-                    ? `${suite.activeCategoryCount} / ${Math.max(suite.activeCategoryCount, suite.totalManagedCount)} 个分类有记录`
-                    : "暂无记录分类"
+                  suite.activeCategoryCount > 0 ? (
+                    <div className="flex flex-col gap-1.5">
+                      <span className="num">
+                        {suite.activeCategoryCount} / {Math.max(suite.activeCategoryCount, suite.totalManagedCount)} 个分类有记录
+                      </span>
+                      {suite.top3Share != null && (
+                        <div
+                          aria-hidden="true"
+                          className="ys-pencil-track h-2 w-full"
+                          data-testid="category-top3-meter"
+                        >
+                          <div
+                            className="ys-pencil-fill bg-chart-2/85 transition-all"
+                            style={{
+                              width: masked
+                                ? "0%"
+                                : `${Math.min(100, Math.max(0, suite.top3Share * 100))}%`,
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    "暂无记录分类"
+                  )
                 }
                 footnote={
                   suite.pareto80Count != null

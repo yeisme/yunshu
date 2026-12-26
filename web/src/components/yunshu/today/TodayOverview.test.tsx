@@ -4,7 +4,7 @@ import { summarizeCoverage } from "@/lib/coverage-summary";
 import { PrivacyProvider } from "@/lib/privacy";
 import { ThemeProvider } from "@/lib/theme";
 import type { Coverage, LedgerTodayPayload } from "@/mygo";
-import { ReviewNote } from "./SummaryLeaf";
+import { MonthNote, ReviewNote } from "./SummaryLeaf";
 import { TodayOverview, computeDailyAvgMinor, reviewProgress, type OverviewProps, type PendingPreviewRow } from "./TodayOverview";
 
 const coverage: Coverage = {
@@ -109,16 +109,59 @@ describe("overview ledger cards", () => {
     expect(html.match(/--fill:/g)?.length).toBe(10);
   });
 
-  test("review card renders interactive scrubbable bars for pendingRows and keeps compact progressbar", () => {
+  test("review card renders interactive scrubbable bars with item-preview label for pendingRows and keeps compact progressbar", () => {
     const html = render(data, "complete", {
       pendingRows: samplePendingRows,
       onInspectPending: () => {},
       onConfirmPending: () => {},
     });
     expect(html.includes('data-testid="today-review-preview"')).toBe(true);
+    expect(html.includes("逐笔预览")).toBe(true);
     expect(html.match(/--rbar:/g)?.length).toBe(3);
     expect(html.includes('aria-label="浏览待核对账目"')).toBe(true);
     expect(html.includes('aria-valuemax="30" aria-valuenow="24"')).toBe(true);
+  });
+
+  test("month note prints double-rule balance total with honest savings-rate stamp and respects privacy mask", () => {
+    const currentReview = {
+      month: "2026-11",
+      as_of: "2026-11-30",
+      totals: {
+        income_minor: 2000000,
+        expense_minor: 644000,
+        refund_minor: 0,
+        balance_minor: 1356000,
+        missing_fx_count: 0,
+      },
+      coverage: { covered_days: 30, missing_ranges: [], sources: [] },
+    } as unknown as Parameters<typeof MonthNote>[0]["currentReview"];
+
+    const html = renderToStaticMarkup(
+      <PrivacyProvider>
+        <MonthNote month="2026-11" currentReview={currentReview} onClick={() => {}} />
+      </PrivacyProvider>,
+    );
+    expect(html.includes('data-total="true"')).toBe(true);
+    expect(html.includes('data-testid="month-note-savings-rate"')).toBe(true);
+    expect(html.includes("结余率 67.8%")).toBe(true);
+
+    const singleGroupHtml = renderToStaticMarkup(
+      <PrivacyProvider>
+        <ReviewNote
+          pending={{
+            count: 25,
+            amount_minor: 591393,
+            items: [],
+            cleared: false,
+            groups: [{ direction: "expense", currency: "CNY", count: 25, amount_minor: 591393 }],
+          }}
+          onClick={() => {}}
+        />
+      </PrivacyProvider>,
+    );
+    expect(singleGroupHtml.includes('data-testid="review-note-stamp"')).toBe(true);
+    expect(singleGroupHtml.includes("待核对 · 25 笔")).toBe(true);
+    expect(singleGroupHtml.match(/ys-note-line"/g)?.length ?? 0).toBe(1);
   });
 
   test("review card falls back to pending.groups interactive bars when pendingRows is omitted", () => {

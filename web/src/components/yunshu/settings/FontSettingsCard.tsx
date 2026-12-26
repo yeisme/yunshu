@@ -123,22 +123,29 @@ export function FontSettingsCard({
         </span>
       </div>
 
-      {/* 淡蓝纸面大字标本预览 */}
+      {/* 真开孔齿孔试印账票：单次题签、中文样字、金额与 0123456789 等宽对照同屏可见 */}
       <div
         data-testid={`${testId}-live-preview`}
         data-active-font={activePreset.id}
         style={{ fontFamily: activePreset.fontFamily }}
-        className="settings-type-sample"
+        className="settings-type-sample ys-notched-ticket flex-col! items-stretch! gap-2.5! border border-border-hairline px-5! py-3.5!"
       >
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="text-xs text-muted-foreground">字体预览</span>
-          <span className="text-lg font-medium tracking-tight text-foreground">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <span className="text-base font-medium tracking-tight text-foreground">
             {activePreset.previewChinese}
           </span>
+          <span className="num text-2xl leading-none font-semibold tracking-tight text-foreground">
+            {activePreset.previewAmount}
+          </span>
         </div>
-        <span className="num text-2xl leading-none font-semibold tracking-tight text-foreground">
-          {activePreset.previewAmount}
-        </span>
+        <div className="ys-ticket-tear flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-2 text-xs text-muted-foreground">
+          <span className="num flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="font-mono">2026-11-30</span>
+            <span>·</span>
+            <span className="font-mono text-foreground">0123456789</span>
+          </span>
+          <span>齿孔试印票 · {activePreset.license}</span>
+        </div>
       </div>
 
       {/* 2 列圆角字体单选卡 */}

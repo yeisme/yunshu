@@ -3,7 +3,12 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ThemeProvider } from "@/lib/theme";
-import { AppearanceSection, ThemeMiniPreview, readDomResolvedTheme } from "./PolicySection";
+import {
+  AppearanceSection,
+  MotionCurvePreview,
+  ThemeMiniPreview,
+  readDomResolvedTheme,
+} from "./PolicySection";
 
 describe("PolicySection macOS Theme Thumbnails & Resolved Theme Sync", () => {
   test("ThemeMiniPreview scopes light, dark, and 50/50 system split thumbnails via CSS classes", () => {
@@ -24,6 +29,18 @@ describe("PolicySection macOS Theme Thumbnails & Resolved Theme Sync", () => {
     expect(systemHtml.includes("ys-theme-thumb-light")).toBe(true);
     expect(systemHtml.includes("ys-theme-thumb-dark")).toBe(true);
     expect(systemHtml.includes("ys-theme-thumb-seam")).toBe(true);
+  });
+
+  test("MotionCurvePreview renders distinct static SVG curve specimens for expressive, subtle, and reduced", () => {
+    const expressiveHtml = renderToStaticMarkup(<MotionCurvePreview mode="expressive" />);
+    const subtleHtml = renderToStaticMarkup(<MotionCurvePreview mode="subtle" />);
+    const reducedHtml = renderToStaticMarkup(<MotionCurvePreview mode="reduced" />);
+    expect(expressiveHtml.includes('data-testid="motion-curve-expressive"')).toBe(true);
+    expect(subtleHtml.includes('data-testid="motion-curve-subtle"')).toBe(true);
+    expect(reducedHtml.includes('data-testid="motion-curve-reduced"')).toBe(true);
+    expect(expressiveHtml.includes('aria-hidden="true"')).toBe(true);
+    expect(expressiveHtml !== subtleHtml).toBe(true);
+    expect(subtleHtml !== reducedHtml).toBe(true);
   });
 
   test("readDomResolvedTheme reflects external html.dark toggles and falls back cleanly without DOM", () => {
@@ -86,6 +103,15 @@ describe("PolicySection macOS Theme Thumbnails & Resolved Theme Sync", () => {
       expect(html.includes('data-testid="theme-thumb-light"')).toBe(true);
       expect(html.includes('data-testid="theme-thumb-dark"')).toBe(true);
       expect(html.includes('data-testid="theme-thumb-system"')).toBe(true);
+      expect(html.includes('data-testid="motion-curve-expressive"')).toBe(true);
+      expect(html.includes('data-testid="motion-curve-subtle"')).toBe(true);
+      expect(html.includes('data-testid="motion-curve-reduced"')).toBe(true);
+      expect(html.includes('data-testid="paper-texture-swatch"')).toBe(true);
+      expect(html.includes('data-paper-preview="on"')).toBe(true);
+      expect(html.includes("ys-ticket-notch-sm")).toBe(true);
+      expect(html.includes("ys-ticket-tear")).toBe(true);
+      expect(html.includes("齿孔实时纸样")).toBe(true);
+      expect(html.includes("纸纹已启用")).toBe(true);
     } finally {
       g.document = prevDoc;
       g.window = prevWin;
