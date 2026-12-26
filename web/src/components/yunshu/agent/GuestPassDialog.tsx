@@ -1,14 +1,7 @@
 import "@/styles/remote-v3.css";
 import { useEffect, useMemo, useState } from "react";
-import {
-  Ban,
-  Check,
-  Copy,
-  EyeOff,
-  Link2,
-  ShieldCheck,
-  Ticket,
-} from "lucide-react";
+import { Check, EyeOff, ShieldCheck, Ticket, Ban, Copy } from "@/lib/ink-icons";
+import { Link2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

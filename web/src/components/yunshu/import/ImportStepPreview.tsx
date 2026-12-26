@@ -1,4 +1,5 @@
-import { AlertTriangle, ClockAlert, CopyCheck, FileWarning, GitCompareArrows } from "lucide-react";
+import { ClockAlert, AlertTriangle } from "@/lib/ink-icons";
+import { CopyCheck, FileWarning, GitCompareArrows } from "lucide-react";
 import type { ImportFailure, ImportPairSuggestion, ImportPreview } from "@/mygo";
 import { Badge } from "@/components/ui/badge";
 import { money } from "@/lib/format";

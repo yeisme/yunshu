@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Coins, Home, Landmark, Lock, TrendingUp, TriangleAlert, Wallet, type LucideIcon } from "lucide-react";
+import { Coins, Home, Landmark, TrendingUp, TriangleAlert, Wallet, Lock } from "@/lib/ink-icons";
+import { type LucideIcon } from "lucide-react";
 import type { AssetValuation, CurrencyExposureItem, Liability, NetWorthPoint } from "@/mygo";
 import { Badge } from "@/components/ui/badge";
 import { money, percent } from "@/lib/format";

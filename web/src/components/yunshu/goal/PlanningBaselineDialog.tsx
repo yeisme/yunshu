@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { Clock, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { Clock, RotateCcw, SlidersHorizontal } from "@/lib/ink-icons";
 import {
   Planner,
   type PlanningBaseline,

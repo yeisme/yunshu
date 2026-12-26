@@ -1,17 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Bot,
-  Check,
-  Code2,
-  Copy,
-  Database,
-  Globe,
-  Laptop,
-  ShieldCheck,
-  Terminal,
-  Workflow,
-  type LucideIcon,
-} from "lucide-react";
+import { Check, Laptop, ShieldCheck, Copy, Database, Globe, Terminal } from "@/lib/ink-icons";
+import { Bot, Code2, Workflow, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Panel, SubNav, type SubNavOption } from "@/components/yunshu/kit";
 import { cn } from "@/lib/utils";
@@ -441,7 +430,7 @@ export function AgentWorkflowTemplatesCard({
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-foreground">连接与命令示例</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              切换本机 Stdio 或远程 Streamable HTTP（/v1/mcp），一键复制客户端配置。
+              切换本机 Stdio 或远程 Streamable HTTP（/v1/mcp），复制客户端配置。
             </p>
           </div>
         </div>

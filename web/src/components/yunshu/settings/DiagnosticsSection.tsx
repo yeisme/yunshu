@@ -1,13 +1,6 @@
+import { useSettingsDisclosure } from "./SettingsNavigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  Check,
-  ChevronDown,
-  Copy,
-  Download,
-  RefreshCw,
-  Search,
-  Terminal,
-} from "lucide-react";
+import { Check, ChevronDown, Download, RefreshCw, Search, Copy, Terminal } from "@/lib/ink-icons";
 import { Diagnostics, type DiagnosticsStatus, type LogEntry } from "@/mygo";
 import { useClientLogs } from "@/lib/logger";
 import { timeHM } from "@/lib/format";
@@ -46,7 +39,7 @@ function formatBytes(n: number): string {
  * 默认收起为单行摘要；展开后可查看脱敏后的 Go/前端结构化日志、切换级别并导出诊断包。
  */
 export function DiagnosticsSection({ onAnnounce }: { onAnnounce?: (msg: string) => void }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useSettingsDisclosure("settings-diagnostics-anchor");
   const [status, setStatus] = useState<DiagnosticsStatus | null>(null);
   const [backendLogs, setBackendLogs] = useState<LogEntry[]>([]);
   const [levelFilter, setLevelFilter] = useState<"ALL" | "INFO" | "WARN" | "ERROR" | "DEBUG">("ALL");
@@ -76,8 +69,8 @@ export function DiagnosticsSection({ onAnnounce }: { onAnnounce?: (msg: string) 
   }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (expanded) void refresh();
+  }, [expanded, refresh]);
 
   const mergedLogs = useMemo<MergedLogItem[]>(() => {
     const backend: MergedLogItem[] = backendLogs.map((l, idx) => ({
@@ -178,8 +171,8 @@ export function DiagnosticsSection({ onAnnounce }: { onAnnounce?: (msg: string) 
   };
 
   return (
-    <section id="settings-diagnostics" className="py-2" data-testid="advanced-diagnostics-section">
-      <h2 className="m-0">
+    <section id="settings-diagnostics" data-testid="advanced-diagnostics-section">
+      <h3>
         <button
           type="button"
           aria-expanded={expanded}
@@ -188,33 +181,20 @@ export function DiagnosticsSection({ onAnnounce }: { onAnnounce?: (msg: string) 
           onClick={() => {
             const next = !expanded;
             setExpanded(next);
-            if (next) void refresh();
             onAnnounce?.(next ? "已展开运行日志与诊断工具" : "运行日志与诊断已收起");
           }}
-          className="-mx-2 flex min-h-12 w-[calc(100%+1rem)] items-center justify-between gap-4 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-muted/50"
+          className="settings-disclosure"
         >
-          <span className="flex min-w-0 flex-1 items-start gap-2.5">
-            <Terminal className="mt-0.5 size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm font-semibold text-foreground">
-                {expanded ? "运行日志与诊断导出" : "运行日志与诊断 · 点此展开"}
-              </span>
-              <span className="num truncate text-xs font-normal text-muted-foreground">
-                级别 {status?.level ?? "INFO"} · 缓冲 {mergedLogs.length} 条
-                {errorWarnCount > 0 ? ` · ${errorWarnCount} 条告警/错误` : " · 暂无异常"}
-              </span>
-            </span>
+          <Terminal size={18} aria-hidden />
+          <span>
+            <strong>日志与诊断</strong>
+            <small className="num">
+              {expanded ? `${mergedLogs.length} 条日志 · ${errorWarnCount} 条警告或错误` : "查看运行日志，导出诊断报告"}
+            </small>
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
-            {expanded ? "收起" : "展开"}
-            <ChevronDown
-              className={cn("size-4 transition-transform duration-150", expanded && "rotate-180")}
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-          </span>
+          <ChevronDown size={17} aria-hidden />
         </button>
-      </h2>
+      </h3>
 
       {expanded && (
         <div

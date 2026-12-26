@@ -1,7 +1,7 @@
-import { ArrowRightLeft, CreditCard, Landmark, Plus, Scale, TrendingUp, Wallet } from "lucide-react";
+import { RowPrint } from "@/components/yunshu/RowPrint";
+import { CreditCard, Landmark, Plus, TrendingUp, Wallet, ArrowRightLeft, Scale } from "@/lib/ink-icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
 import { CardNetworkBadge } from "@/components/yunshu/CardNetworkBadge";
 import { money } from "@/lib/format";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
@@ -66,7 +66,7 @@ export function SpatialAccountsGrid({
   onTransferFrom: (account: SpatialAccountBalanceItem) => void;
   onRepayCard: (card: SpatialAccountBalanceItem) => void;
   onReconcile: (account: SpatialAccountBalanceItem) => void;
-  onAddAccount: () => void;
+  onAddAccount?: () => void;
 }) {
   const { masked } = usePrivacy();
   const activeItems = items.filter((i) => i.status !== "archived");
@@ -88,7 +88,7 @@ export function SpatialAccountsGrid({
                 {group.title}
                 <span className="num text-xs font-normal text-muted-foreground">{list.length}</span>
               </h3>
-              {group.key === "cash" && (
+              {group.key === "cash" && onAddAccount && (
                 <Button type="button" variant="ghost" size="xs" onClick={onAddAccount}>
                   <Plus className="size-3" aria-hidden="true" />
                   新增
@@ -120,15 +120,7 @@ export function SpatialAccountsGrid({
                     className="ys-account-tile flex flex-col justify-between gap-4 p-4"
                   >
                     <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <EntityAvatar
-                          entityType="account"
-                          entityId={acct.account_id}
-                          fallbackQuery={issuer}
-                          fallbackIcon={isCard ? CreditCard : Landmark}
-                          size="md"
-                          decorative
-                        />
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
                             <span className="truncate text-sm font-semibold text-foreground">
@@ -149,6 +141,7 @@ export function SpatialAccountsGrid({
                             )}
                           </div>
                         </div>
+                        <RowPrint merchant={issuer} icon={isCard ? CreditCard : Landmark} />
                       </div>
                       <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-mono text-2xs">
                         {cur}
@@ -159,7 +152,7 @@ export function SpatialAccountsGrid({
                     <div className="flex flex-col gap-1.5">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="text-2xs font-medium text-muted-foreground">
-                          {isCard ? "当前应还 / 账面" : "实时余额"}
+                          {isCard ? "当前应还 / 账面" : "当前余额"}
                         </span>
                         {isCard && acct.days_until_due != null && (
                           <span
@@ -187,7 +180,7 @@ export function SpatialAccountsGrid({
                             onClick={() => onReconcile(acct)}
                             className="cursor-pointer text-xs font-semibold text-primary hover:underline"
                           >
-                            立即校准
+                            校准余额
                           </button>
                         </div>
                       )}
@@ -230,7 +223,7 @@ export function SpatialAccountsGrid({
                           data-testid={`repay-card-${acct.account_id}`}
                         >
                           <ArrowRightLeft className="size-3" aria-hidden="true" />
-                          一键还款
+                          去还款
                         </Button>
                       ) : (
                         <Button

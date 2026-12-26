@@ -142,7 +142,7 @@ describe("Zero-Dependency Native SVG Chart Primitives", () => {
     expect(hoveredHorizHtml.includes("pointer-events-none")).toBe(true);
   });
 
-  test("ChartFloatingTooltip renders pointer-events-none frosted overlay with edge-flipped sides", () => {
+  test("ChartFloatingTooltip renders pointer-events-none paper overlay with edge-flipped sides", () => {
     const rightSideHtml = renderToStaticMarkup(
       <ChartFloatingTooltip x={90} y={120} containerWidth={600} containerHeight={240} placement="auto">
         <ChartTooltipCard title="2026-02" value="¥540,000" />
@@ -152,7 +152,7 @@ describe("Zero-Dependency Native SVG Chart Primitives", () => {
     expect(rightSideHtml.includes("pointer-events-none")).toBe(true);
     expect(rightSideHtml.includes("absolute")).toBe(true);
     expect(rightSideHtml.includes("z-30")).toBe(true);
-    expect(rightSideHtml.includes("backdrop-blur-md")).toBe(true);
+    expect(rightSideHtml.includes("ys-paper-tooltip")).toBe(true);
     expect(rightSideHtml.includes("NaN")).toBe(false);
 
     const leftSideHtml = renderToStaticMarkup(

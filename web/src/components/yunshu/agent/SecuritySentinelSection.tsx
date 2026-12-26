@@ -1,14 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  AlertTriangle,
-  Fingerprint,
-  Globe,
-  RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-  ShieldOff,
-  SlidersHorizontal,
-} from "lucide-react";
+import { RefreshCw, ShieldCheck, SlidersHorizontal, AlertTriangle, Globe, ShieldAlert } from "@/lib/ink-icons";
+import { Fingerprint, ShieldOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -351,12 +343,14 @@ export function SecuritySentinelSection({
 
   return (
     <div className={cn("flex min-w-0 flex-col gap-4", className)} data-testid="security-sentinel-section">
-      {/* 1. 顶部安全姿态 Notice */}
+      {/* 1. 顶部安全姿态 Notice（正常态可关闭，告警态常驻） */}
       <Notice
         tone={posture.tone}
         title={posture.title}
         points={posture.points}
         testId="sentinel-posture-notice"
+        dismissible={posture.tone === "positive"}
+        dismissKey={posture.tone === "positive" ? "sentinel-posture-ok" : undefined}
         action={
           <Button
             type="button"
@@ -373,7 +367,13 @@ export function SecuritySentinelSection({
       />
 
       {unavailableHint && (
-        <Notice tone="info" title={unavailableHint} testId="sentinel-unavailable-notice" />
+        <Notice
+          tone="info"
+          title={unavailableHint}
+          testId="sentinel-unavailable-notice"
+          dismissible
+          dismissKey="sentinel-unavailable"
+        />
       )}
       {error && <Notice tone="negative" role="alert" title={error} testId="sentinel-error-notice" />}
       {freezeResult && (

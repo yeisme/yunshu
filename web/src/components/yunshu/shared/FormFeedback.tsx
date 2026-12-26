@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowRight, RefreshCw, ShieldAlert } from "lucide-react";
+import { RefreshCw, AlertCircle, ArrowRight, ShieldAlert } from "@/lib/ink-icons";
 import { Button } from "@/components/ui/button";
 import type { ParsedDomainError } from "./form-utils";
 

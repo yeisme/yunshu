@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Building2, Check, ChevronsUpDown, Plus, X } from "lucide-react";
+import { Check, Plus, X } from "@/lib/ink-icons";
+import { Building2, ChevronsUpDown } from "lucide-react";
 import { Popover } from "radix-ui";
 import {
   Command,

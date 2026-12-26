@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PieChart, ShieldCheck, Tags } from "lucide-react";
+import { PieChart, ShieldCheck, Tags } from "@/lib/ink-icons";
 import { Cashflow } from "@/mygo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SpatialSegmentedControl } from "@/components/yunshu/spatial";

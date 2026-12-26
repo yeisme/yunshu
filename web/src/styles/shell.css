@@ -9,7 +9,7 @@
  *
  * 节律 Rhythm：层级越远、面积越大，动得越慢；退场 ≈ 入场 × 0.6，用加速曲线离开。
  * 区域语言：侧栏 = 书签滑块；顶栏 = 玻璃抬升 + 标题换场；台面 = 指光描边；可点卡片 = 浮起 + 柔光；
- *          列表行 = 墨染；控件 = 按压缩放（主按钮加涟漪）；浮层 = 按层级的时长阶梯；状态 = 骨架流光 / 空态递进 / 错误定格 / 成功落定。
+ *          列表行 = 整行底色；控件 = 按压缩放（主按钮加涟漪）；浮层 = 按层级的时长阶梯；状态 = 骨架流光 / 空态递进 / 错误定格 / 成功落定。
  * 只动 transform / translate / scale / opacity / filter；hover 效果只在 (hover: hover) 生效，触屏由 :active 给等价反馈。
  * reduced 档与系统「减弱动态」由 style.css 的全局规则清零；指光与涟漪在 JS 侧同时关闭。
  * ========================================================================================== */
@@ -55,12 +55,14 @@
   --light-fill: color-mix(in oklab, var(--primary) 5%, transparent);
   --lamp-key: color-mix(in oklab, white 62%, transparent);
   --lamp-tint: color-mix(in oklab, var(--primary) 4%, transparent);
-  --row-wash: color-mix(in oklab, var(--muted) 65%, transparent);
-  --row-press: color-mix(in oklab, var(--muted) 90%, transparent);
+  --row-wash: color-mix(in srgb, var(--foreground) 4%, transparent);
+  --row-selected: color-mix(in srgb, var(--foreground) 8%, var(--card));
+  --row-press: color-mix(in srgb, var(--foreground) 10%, transparent);
   --ripple-ink: color-mix(in oklab, white 30%, transparent);
   --skeleton-shine: color-mix(in oklab, white 60%, transparent);
 }
 .dark {
+  --row-selected: color-mix(in srgb, var(--foreground) 12%, var(--card));
   --light-edge: color-mix(in oklab, var(--primary) 58%, transparent);
   --light-fill: color-mix(in oklab, white 4.5%, transparent);
   --lamp-key: color-mix(in oklab, var(--primary) 8%, transparent);
@@ -237,33 +239,18 @@ html[data-motion="subtle"] {
   transition-duration: var(--dur-press);
 }
 
-/* ---------------------------------------------------------------------------- 列表行：墨染 */
-/* 悬停时底色从左向右晕开（只重绘这一行）；按下加深；虚拟列表的行挂载时不做任何动画。 */
-.today-entry-row {
-  background-image: linear-gradient(var(--row-wash), var(--row-wash));
-  background-repeat: no-repeat;
-  background-size: 0% 100%;
-  transition:
-    background-size var(--dur-panel) var(--ease-emphasized),
-    background-color var(--dur-micro) var(--ease-standard),
-    opacity var(--dur-micro) var(--ease-standard);
-}
-@media (hover: hover) {
-  .today-entry-row:hover {
-    background-size: 100% 100%;
-  }
-}
-.today-entry-row:focus-visible {
-  background-size: 100% 100%;
-}
-.today-entry-row:active {
-  background-size: 100% 100%;
-  background-image: linear-gradient(var(--row-press), var(--row-press));
-  transition-duration: var(--dur-press);
-}
+/* 列表与表格保持静止，选中行在悬停时仍能辨认。 */
+.today-entry-row,
 [data-slot="table-row"] {
   transition: background-color var(--dur-micro) var(--ease-standard);
 }
+@media (hover: hover) {
+  .today-entry-row:where(:not([data-selected="true"])):hover,
+  [data-slot="table-row"]:where(:not([data-state="selected"], [data-selected="true"])):hover {
+    background-color: var(--row-wash);
+  }
+}
+.today-entry-row:active,
 [data-slot="table-row"]:active {
   background-color: var(--row-press);
 }

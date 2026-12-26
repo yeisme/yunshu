@@ -86,14 +86,19 @@ kbd,
 }
 .masthead nav {
   align-self: stretch;
-  gap: 28px;
+  gap: 24px;
 }
 .masthead nav a {
   display: inline-flex;
   align-items: center;
   font-size: 14px;
+  white-space: nowrap;
   color: var(--muted-foreground);
   border-bottom: 2px solid transparent;
+  transition: color 140ms ease, border-color 140ms ease;
+}
+.masthead nav a:hover {
+  color: var(--foreground);
 }
 .masthead nav a[aria-current] {
   color: var(--foreground);
@@ -233,15 +238,24 @@ kbd,
 .quiet-button {
   cursor: pointer;
   padding: 10px 15px;
-  border-radius: 5px;
+  border-radius: 6px;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .primary-action {
   background: var(--primary);
   color: var(--primary-foreground);
   font-weight: 600;
 }
+.primary-action:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
 .quiet-button {
   border: 1px solid var(--border);
+  background: var(--card);
+}
+.quiet-button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
+  color: var(--foreground);
 }
 button:disabled {
   cursor: default;
@@ -481,9 +495,11 @@ button:disabled {
   display: grid;
   grid-template-columns: 1fr auto;
   margin: 10px 0;
-  padding: 10px;
+  padding: 10px 12px;
   background: var(--muted);
-  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  gap: 4px 10px;
 }
 .copy-command span {
   font-size: 12px;
@@ -695,14 +711,86 @@ body[data-font="mono"] :is(.num, .spec-strip dd, .detail-amount, .loan-controls 
 }
 .planning-calendar {
   display: grid;
-  grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 2.35fr) minmax(260px, 1fr);
   align-items: start;
-  gap: clamp(20px, 4vw, 60px);
+  gap: clamp(18px, 3vw, 36px);
   margin-block: 12px 48px;
+}
+.planning-calendar .ys-ledger-calendar {
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+.planning-calendar .ys-ledger-calendar > header h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 16px;
+  font-weight: 650;
+}
+.planning-day-card {
+  position: sticky;
+  top: 20px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--ledger-radius, 20px);
+  padding: 20px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+.planning-day-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.planning-day-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.planning-day-nav button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--foreground);
+  cursor: pointer;
+}
+.planning-day-nav button svg {
+  width: 15px;
+  height: 15px;
+}
+.planning-day-nav button:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.planning-day-totals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--muted);
+}
+.planning-day-totals dt {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.planning-day-totals dd {
+  font-size: 15px;
+  font-weight: 650;
+  margin-top: 2px;
+}
+.planning-day-totals dd.is-income,
+.planning-day-list b.is-income {
+  color: var(--state-positive);
 }
 .planning-calendar aside h2,
 .loan-chart strong {
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 600;
 }
 .planning-calendar :is(time, small, aside p),
@@ -713,10 +801,10 @@ body[data-font="mono"] :is(.num, .spec-strip dd, .detail-amount, .loan-controls 
   color: var(--muted-foreground);
   font-size: 13px;
 }
-.planning-calendar aside ul {
+.planning-day-list {
   margin-top: 12px;
 }
-.planning-calendar aside li,
+.planning-day-list li,
 .loan-controls label,
 .loan-chart figcaption,
 .loan-axis {
@@ -725,12 +813,62 @@ body[data-font="mono"] :is(.num, .spec-strip dd, .detail-amount, .loan-controls 
   justify-content: space-between;
   gap: 8px;
 }
-.planning-calendar aside li {
-  padding-block: 12px;
+.planning-day-list li {
+  align-items: center;
+  padding-block: 11px;
   border-block-start: 1px solid var(--border);
 }
-.planning-calendar aside small {
+.planning-day-list li strong {
   display: block;
+  font-size: 14px;
+  font-weight: 550;
+}
+.planning-day-list li small {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--muted);
+  font-size: 11px;
+}
+.planning-day-empty {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.planning-day-jumps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.planning-day-jumps button,
+.loan-presets button {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+.planning-day-jumps button:hover,
+.loan-presets button:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.loan-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: -6px;
+}
+.loan-presets button[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 600;
 }
 .loan-controls {
   display: grid;
@@ -741,32 +879,45 @@ body[data-font="mono"] :is(.num, .spec-strip dd, .detail-amount, .loan-controls 
 .loan-controls .loan-slider {
   flex-wrap: wrap;
 }
+.loan-slider output {
+  font-weight: 600;
+  color: var(--foreground);
+}
 .loan-slider input {
   width: 100%;
-  height: 20px;
+  height: 22px;
   cursor: pointer;
   accent-color: var(--primary);
 }
 .loan-results {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px 12px;
-  border-block: 1px solid var(--border);
-  padding-block: 20px;
+  gap: 12px;
+}
+.loan-results > div {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
 }
 .loan-results dd {
-  font-size: clamp(16px, 2.3vw, 32px);
+  font-size: clamp(16px, 2.2vw, 30px);
   letter-spacing: -0.035em;
   font-weight: 600;
+  margin-top: 4px;
 }
 .loan-results > :first-child dd {
   color: var(--primary);
 }
 .loan-note {
-  margin-top: 8px;
+  margin-top: 10px;
 }
 .loan-chart {
-  margin-top: 32px;
+  margin-top: 24px;
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--border);
 }
 .loan-chart figcaption {
   flex-wrap: wrap;
@@ -778,7 +929,7 @@ body[data-font="mono"] :is(.num, .spec-strip dd, .detail-amount, .loan-controls 
 .loan-legend {
   display: flex;
   gap: 16px;
-  padding-block: 12px;
+  padding-block: 10px 8px;
   font-size: 13px;
 }
 .loan-legend span::before {
@@ -793,9 +944,17 @@ body[data-font="mono"] :is(.num, .spec-strip dd, .detail-amount, .loan-controls 
 .loan-legend span + span::before {
   background: var(--state-positive);
 }
-@media (max-width: 800px) {
+.loan-axis {
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: 12px;
+}
+@media (max-width: 900px) {
   .planning-calendar {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .planning-day-card {
+    position: static;
   }
 }
 @media (max-width: 580px) {

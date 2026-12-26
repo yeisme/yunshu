@@ -1,18 +1,16 @@
+import { RowPrint } from "@/components/yunshu/RowPrint";
 import { useState } from "react";
 import {
-  AlertCircle,
-  BookmarkPlus,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  CircleHelp,
-  GitBranch,
-  Tags,
   TriangleAlert,
-  Undo2,
   X,
-} from "lucide-react";
+  AlertCircle,
+  CircleHelp,
+} from "@/lib/ink-icons";
+import { BookmarkPlus, GitBranch, Undo2 } from "lucide-react";
 import { Rules, type CategoryShare, type ClassificationRuleSnapshot, type EntryRow } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 
@@ -26,9 +24,7 @@ import {
 import { parseDomainApiError } from "@/components/yunshu/shared/form-utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Section } from "@/components/yunshu/Section";
 import { EmptyState } from "@/components/yunshu/EmptyState";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import {
   notifyPersistedRulesChanged,
   PersistedRulesWorkbench,
@@ -96,12 +92,7 @@ export function RulesSection({
   };
 
   return (
-    <Section
-      title="归类规则"
-      icon={Tags}
-      description="商户 → 分类；确认一次永久生效。已持久化规则写入 SQLite 规则引擎，品牌建议支持一键存为永久规则"
-      contentClassName="flex flex-col gap-5"
-    >
+    <div className="flex min-w-0 flex-col gap-4">
       <PersistedRulesWorkbench
         showHeader
         categories={managedCategories}
@@ -113,7 +104,7 @@ export function RulesSection({
 
       <div className="flex flex-col gap-2 border-t border-border pt-4">
         <h3 className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-          <span>从已确认流水归纳 · {rules.length} 条</span>
+          <span>近 {rows.length} 笔账目中的归类示例 · {rules.length} 条</span>
           {rules.length > 6 && (
             <button
               type="button"
@@ -130,18 +121,18 @@ export function RulesSection({
           <EmptyState
             variant="no_data"
             layout="compact"
-            title="还没有已确认归类归纳 · 确认首笔账目自动沉淀"
+            title="还没有已确认的归类记录"
             description={`当前共有 ${uncategorized} 笔未归类账目；人工确认一次商户分类后，规则会自动生效。`}
           />
         ) : (
           <ul className="flex flex-col divide-y">
             {shown.map((r) => (
               <li key={r.rule_id} className="flex items-center gap-3 py-2 first:pt-0 last:pb-0">
-                <BrandIcon merchant={r.matcher_value} categoryId={r.category_id} size="sm" decorative />
-                <span className="min-w-0 flex-1 truncate text-sm">
+                <span className="min-w-0 flex-initial truncate text-sm">
                   <span className="font-medium">{r.matcher_value}</span>{" "}
                   <span className="text-muted-foreground">→</span> {r.category_name}
                 </span>
+                <RowPrint merchant={r.matcher_value} categoryId={r.category_id} />
                 <span className="num shrink-0 text-xs text-muted-foreground">
                   命中 {r.confirmed_count} 笔 · 最近 {mmdd(r.last_date)}
                 </span>
@@ -209,8 +200,7 @@ export function RulesSection({
                     d === "ignored" && "opacity-60",
                   )}
                 >
-                  <BrandIcon merchant={s.merchant} categoryId={s.category_id} size="md" decorative />
-                  <div className="flex min-w-0 flex-1 flex-col">
+                  <div className="flex min-w-0 flex-initial flex-col">
                     <span className="text-sm">
                       <span className="font-medium">{s.merchant}</span> → {s.category_name}
                     </span>
@@ -219,6 +209,7 @@ export function RulesSection({
                       {s.matched ? `「${s.matched}」` : ""}
                     </span>
                   </div>
+                  <RowPrint merchant={s.merchant} categoryId={s.category_id} />
                   {alreadySaved ? (
                     <Badge variant="outline" className="h-6 border-positive/35 bg-positive-bg px-2 text-xs font-normal text-positive">
                       已存为永久规则
@@ -283,13 +274,13 @@ export function RulesSection({
             })}
             {unresolved.map((u) => (
               <li key={u.merchant} className="flex items-center gap-3 rounded-lg border border-dashed px-3 py-2.5">
-                <BrandIcon merchant={u.merchant} size="md" decorative />
-                <div className="flex min-w-0 flex-1 flex-col">
+                <div className="flex min-w-0 flex-initial flex-col">
                   <span className="truncate text-sm font-medium">{u.merchant}</span>
                   <span className="num text-xs text-muted-foreground">
-                    {u.count} 笔 · {money(u.amount_minor)} · 认不出品牌，需要你手动归类
+                    {u.count} 笔 · {money(u.amount_minor)} · 待手动归类
                   </span>
                 </div>
+                <RowPrint merchant={u.merchant} />
                 <CircleHelp className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
               </li>
             ))}
@@ -339,6 +330,6 @@ export function RulesSection({
           </li>
         </ul>
       </div>
-    </Section>
+    </div>
   );
 }

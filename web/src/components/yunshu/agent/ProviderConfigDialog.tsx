@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Check, Cpu, KeyRound, Plug, Trash2 } from "lucide-react";
+import { Check, KeyRound, Plug, Trash2 } from "@/lib/ink-icons";
+import { Cpu } from "lucide-react";
 import {
   AgentRuntime,
   type ProviderPreset,
@@ -200,7 +201,7 @@ export function ProviderConfigDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <Cpu className="size-4 text-primary" strokeWidth={1.75} aria-hidden="true" />
-            智能体模型服务配置
+            模型服务配置
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
             API Key 使用本机独立密钥文件 AES-256-GCM 加密保存，不以明文存入账本，也不会回传到前端。

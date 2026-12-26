@@ -1,4 +1,16 @@
-import { Ban, CircleDashed, CloudOff, FileUp, History, Lock, PieChart, Plug, RotateCw, Settings2, Upload, type LucideIcon } from "lucide-react";
+import {
+  CircleDashed,
+  PieChart,
+  Settings2,
+  Upload,
+  Ban,
+  FileUp,
+  History,
+  Lock,
+  Plug,
+  RotateCw,
+} from "@/lib/ink-icons";
+import { CloudOff, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { DeckShape } from "@/components/yunshu/objects/deck-geometry";
 import { GhostDeck } from "@/components/yunshu/objects/GhostDeck";
@@ -16,21 +28,21 @@ export type EmptyVariant = "no_data" | "zero" | "stale" | "partial" | "sync_fail
 type Tone = "neutral" | "warning" | "negative" | "info";
 
 const SPEC: Record<EmptyVariant, { icon: LucideIcon; title: string; body: string; action?: string; actionIcon?: LucideIcon; tone: Tone }> = {
-  no_data: { icon: FileUp, title: "还没有账单 · 导入第一份开始统计", body: "导入 CSV 账单后，这里才会有数字；云枢不会用示例数字填空。", action: "导入账单", actionIcon: Upload, tone: "neutral" },
-  zero: { icon: CircleDashed, title: "这段时间是 0", body: "来源已覆盖，只是没有已确认的支出——这是真的 0，不是读不到。", tone: "neutral" },
-  stale: { icon: History, title: "数据可能过期 · 刷新来源同步最新状态", body: "最近一次成功同步已经有一段时间了；数字照常显示，但它反映的是那时的情况。", action: "去刷新", actionIcon: RotateCw, tone: "warning" },
-  partial: { icon: PieChart, title: "只覆盖了一部分 · 查看缺失来源", body: "有来源没覆盖到今天，缺的那几天不画成 0，合计也只算已覆盖的部分。", action: "看来源", actionIcon: Settings2, tone: "warning" },
-  sync_failed: { icon: CloudOff, title: "暂时读不到本地数据", body: "请检查本地账本是否正在被其他进程占用，然后点击重试；为避免误导，不显示上一次的结果。", action: "重试", actionIcon: RotateCw, tone: "negative" },
-  permission: { icon: Lock, title: "没有读取权限", body: "请在系统设置或来源配置中重新授权后再试；授权之前不读、不猜。", action: "去授权", actionIcon: Settings2, tone: "warning" },
-  unavailable: { icon: Ban, title: "暂时算不出 · 补齐所需数据", body: "缺少必要的口径或来源覆盖，所以不给数字。", tone: "neutral" },
-  not_configured: { icon: Plug, title: "还没有接入来源 · 前往设置配置", body: "这一块需要先配置来源，云枢不会用示例数字填空。", action: "配置来源", actionIcon: Settings2, tone: "neutral" },
+  no_data: { icon: FileUp, title: "还没有账单", body: "导入 CSV 账单后，可在这里查看收支。", action: "导入账单", actionIcon: Upload, tone: "neutral" },
+  zero: { icon: CircleDashed, title: "这段时间没有支出", body: "账单已覆盖这段时间，已确认支出为 0。", tone: "neutral" },
+  stale: { icon: History, title: "数据可能已过期", body: "当前显示上次同步的结果。刷新来源可获取最新账目。", action: "去刷新", actionIcon: RotateCw, tone: "warning" },
+  partial: { icon: PieChart, title: "部分日期缺少账单", body: "合计只包含已有账单的日期。查看来源可核对缺少的日期。", action: "看来源", actionIcon: Settings2, tone: "warning" },
+  sync_failed: { icon: CloudOff, title: "暂时读不到本地数据", body: "请检查账本是否被其他程序占用，稍后重试。", action: "重试", actionIcon: RotateCw, tone: "negative" },
+  permission: { icon: Lock, title: "没有读取权限", body: "请在系统设置或账单来源中重新授权。", action: "去授权", actionIcon: Settings2, tone: "warning" },
+  unavailable: { icon: Ban, title: "暂时无法计算", body: "请检查计算所需的记录和账单来源。", tone: "neutral" },
+  not_configured: { icon: Plug, title: "尚未接入来源", body: "在设置中接入账单来源后即可查看。", action: "配置来源", actionIcon: Settings2, tone: "neutral" },
 };
 
 const TONE: Record<Tone, string> = {
-  neutral: "bg-muted text-muted-foreground",
-  info: "bg-info-bg text-info-text",
-  warning: "bg-warning-bg text-warning",
-  negative: "bg-negative-bg text-negative",
+  neutral: "text-muted-foreground",
+  info: "text-info-text",
+  warning: "text-warning",
+  negative: "text-negative",
 };
 
 /** 幽灵器物：与该模块真实主角器物同形（UI-SYSTEM-V3 §1.1），告诉用户「这里将出现什么」。 */
@@ -112,7 +124,7 @@ export function EmptyState({ variant, title, description, actionLabel, onAction,
   return (
     <div className={cn("ys-empty flex flex-col items-center justify-center gap-2 text-center", mode === "compact" ? "py-6" : "py-12", className)} role={liveRole} aria-live={liveMode} data-variant={variant} data-testid={testId}>
       <span className={cn("grid size-10 place-items-center rounded-full", TONE[s.tone])} aria-hidden="true">
-        <Icon className="size-5" strokeWidth={1.75} aria-hidden="true" />
+        <Icon className="size-8" strokeWidth={1.55} aria-hidden="true" />
       </span>
       <p className="text-base font-medium">{title ?? s.title}</p>
       <p className="max-w-sm text-sm text-muted-foreground">{description ?? s.body}</p>

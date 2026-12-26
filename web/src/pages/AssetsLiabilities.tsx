@@ -1,20 +1,20 @@
+import { Popover } from "radix-ui";
+import { RowPrint } from "@/components/yunshu/RowPrint";
+import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  ArrowRightLeft,
-  Building2,
-  Camera,
-  ChartLine,
-  ChartNoAxesCombined,
   CircleCheck,
   HeartPulse,
   Landmark,
   PenLine,
-  Plug,
   Plus,
   TriangleAlert,
   Wallet,
-  type LucideIcon,
-} from "lucide-react";
+  ArrowRightLeft,
+  Plug,
+  X,
+} from "@/lib/ink-icons";
+import { Building2, Camera, ChartLine, ChartNoAxesCombined, type LucideIcon } from "lucide-react";
 import {
   Accounts,
   BalanceSheet,
@@ -38,12 +38,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
-import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
-import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
+import { BalanceBasisNote, BalanceOverview } from "@/components/yunshu/balance/BalanceOverview";
+import {
+  AllocationModeSwitch, annualPair, hasSnapshotHistory, SnapshotAllocation, SnapshotBasis, type AllocationMode,
+} from "@/components/yunshu/balance/SnapshotAllocation";
 import { HealthGauge, type Tier } from "@/components/yunshu/HealthGauge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
-import { StatusBadge } from "@/components/yunshu/StatusBadge";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { NetWorthChart } from "@/components/yunshu/charts/NetWorthChart";
 import { AllocationCompare } from "@/components/yunshu/charts/BalanceCharts";
@@ -57,7 +57,6 @@ import {
   ASSET_CLASS_LABEL,
   AccountReconcileDialog,
   AssetFormDialog,
-  InteractiveCardWallet,
   WalletAmount,
   LIABILITY_TYPE_LABEL,
   LINK_STATUS_LABEL,
@@ -73,7 +72,7 @@ import {
   type TransferKind,
   type UnifiedAccountKind
 } from "@/components/yunshu/balance";
-import { SpatialEmptyState } from "@/components/yunshu/spatial";
+import { WalletCardDeck, buildWalletDeckItems } from "@/components/yunshu/balance/WalletCardDeck";
 
 const pick = (m: HealthMetrics, k: "debt_ratio" | "dti" | "emergency_months" | "liquidity_ratio"): Indicator => m[k];
 
@@ -97,7 +96,7 @@ const LIAB_ICON: Record<string, LucideIcon> = {
 };
 
 const ROW_BTN =
-  "flex min-h-14 w-full items-start gap-3 py-3 text-left transition-colors active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset";
+  "flex min-h-14 w-full items-start gap-3 rounded-lg px-2 py-3 text-left transition-colors active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset";
 
 function AssetRow({ a, selected = false, onOpen }: { a: AssetValuation; selected?: boolean; onOpen: () => void }) {
   const Icon = ASSET_ICON[a.asset_class] ?? ICONS.asset.cash;
@@ -110,16 +109,9 @@ function AssetRow({ a, selected = false, onOpen }: { a: AssetValuation; selected
         type="button"
         onClick={onOpen}
         data-selected={selected ? "true" : undefined}
-        className={cn(ROW_BTN, selected && "ys-selected-row rounded-lg px-2")}
+        aria-current={selected || undefined}
+        className={cn(ROW_BTN, selected && "ys-selected-row")}
       >
-        <EntityAvatar
-          entityType="asset"
-          entityId={a.asset_id}
-          fallbackQuery={a.name}
-          fallbackIcon={Icon}
-          size="md"
-          decorative
-        />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex items-baseline justify-between gap-3">
             <span className="flex min-w-0 items-center gap-1.5">
@@ -135,6 +127,7 @@ function AssetRow({ a, selected = false, onOpen }: { a: AssetValuation; selected
                 </Badge>
               )}
             </span>
+            <RowPrint merchant={a.name} icon={Icon} />
             {isFxUnavailable ? (
               <span className="shrink-0 text-xs font-medium text-warning">待折算</span>
             ) : (
@@ -194,16 +187,9 @@ function LiabilityRow({ l, selected = false, onOpen }: { l: Liability; selected?
         type="button"
         onClick={onOpen}
         data-selected={selected ? "true" : undefined}
-        className={cn(ROW_BTN, selected && "ys-selected-row rounded-lg px-2")}
+        aria-current={selected || undefined}
+        className={cn(ROW_BTN, selected && "ys-selected-row")}
       >
-        <EntityAvatar
-          entityType="liability"
-          entityId={l.liability_id}
-          fallbackQuery={l.name}
-          fallbackIcon={LiabilityIcon}
-          size="md"
-          decorative
-        />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex items-baseline justify-between gap-3">
             <span className="flex min-w-0 items-center gap-1.5">
@@ -219,6 +205,7 @@ function LiabilityRow({ l, selected = false, onOpen }: { l: Liability; selected?
                 </Badge>
               )}
             </span>
+            <RowPrint merchant={l.name} icon={LiabilityIcon} />
             {unlinked ? (
               <span className="inline-flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-warning">
                 <Plug className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -279,6 +266,10 @@ export default function AssetsLiabilitiesPage() {
     ? FX.listSnapshots("", "CNY") : Promise.resolve([]), [exposures], { cacheKey: "balance.fx-snapshots" });
   const wallet = useMemo(() => deriveWallet(accounts.items, sheet.data?.assets ?? [], sheet.data?.liabilities ?? [],
     exposures, snapshots.data ?? []), [accounts.items, sheet.data, exposures, snapshots.data]);
+  const walletDeckItems = useMemo(
+    () => buildWalletDeckItems(wallet, liveAccountBalances),
+    [wallet, liveAccountBalances],
+  );
   useEntityAppearances("asset", version);
   useEntityAppearances("liability", version);
   const isMobile = useIsMobile();
@@ -293,6 +284,7 @@ export default function AssetsLiabilitiesPage() {
     evidence?: ReactNode;
     actions?: ReactNode;
   } | null>(null);
+  const [allocationMode, setAllocationMode] = useState<AllocationMode>("class");
   const [highlightedAssetClass, setHighlightedAssetClass] = useState<keyof NetWorthPoint | null>(null);
   const [checkinOpen, setCheckinOpen] = useState(false);
   const [checkinAssetId, setCheckinAssetId] = useState<string | null>(null);
@@ -332,12 +324,13 @@ export default function AssetsLiabilitiesPage() {
   if (sheet.error || !sheet.data) return <LoadError error={sheet.error} onRetry={sheet.reload} />;
 
   const s = sheet.data;
-  const now = s.health[0]?.metrics;
-  const first = s.net_worth_series[0];
-  const unlinked = s.liabilities.filter((l) => l.link_status === "unlinked");
-  const ch = s.net_worth_change;
-  const staleAssets = s.assets.filter((x) => x.valuation_status === "stale");
+  const allocationPair = annualPair(s.net_worth_series);
+  const hasHistory = hasSnapshotHistory(s.net_worth_series);
+  const baseline = hasHistory ? null : s.net_worth_series.at(-1);
+  const switchInHeader = !!baseline && !isMobile;
   const bridge = s.wealth_bridge ?? deriveWealthBridgeFallback(s.net_worth_series, s.net_worth_change);
+  const hasBridgePeriod = hasHistory && bridge &&
+    (bridge.start_date ?? s.net_worth_series[0]?.d) !== (bridge.end_date ?? s.net_worth_series.at(-1)?.d);
   const asOfDate = s.meta.as_of.slice(0, 10);
 
   const gauge = (key: "debt_ratio" | "dti" | "emergency_months" | "liquidity_ratio") =>
@@ -360,12 +353,62 @@ export default function AssetsLiabilitiesPage() {
     sheet.reload();
   };
 
+  const openCheckin = (id: string | null) => {
+    setCheckinAssetId(id);
+    setCheckinOpen(true);
+  };
+
+  const snapshotAction = (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="max-md:min-h-11"
+      onClick={() => {
+        const point = s.net_worth_series.at(-1);
+        const prev = hasHistory ? s.net_worth_series.at(-2) : null;
+        setDrill({
+          selectedKey: "snapshot",
+          headerLeading: <YunshuIcon icon={Landmark} tone="accent" size="lg" decorative />,
+          title: `净值快照 · ${point?.d ?? "未知月份"}`,
+          subtitle: prev && prev.d !== point?.d ? "资产负债快照与上期变化" : "首期资产负债快照",
+          body: point ? (
+            <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
+              <dt>净值</dt>
+              <dd className="num whitespace-nowrap text-right"><WalletAmount minor={point.nw_minor} /></dd>
+              <dt>资产</dt>
+              <dd className="num whitespace-nowrap text-right"><WalletAmount minor={point.assets_minor} /></dd>
+              <dt>负债</dt>
+              <dd className="num whitespace-nowrap text-right"><WalletAmount minor={point.liabilities_minor} /></dd>
+              {prev && prev.d !== point.d && <>
+                <dt>较上期</dt>
+                <dd className="num whitespace-nowrap text-right">
+                  <MoneyCell minor={Number(BigInt(point.nw_minor) - BigInt(prev.nw_minor))} signed />
+                </dd>
+              </>}
+            </dl>
+          ) : (
+            <p className="text-sm text-muted-foreground">无数据</p>
+          ),
+          evidence: baseline?.checkin_ids?.length ? (
+            <NetWorthChart points={[baseline]} dataset={dataset} />
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              BalanceSheet.Snapshot · {point?.flags?.length ? point.flags.join("、") : "来源快照"}
+            </p>
+          ),
+        });
+      }}
+    >
+      看快照
+    </Button>
+  );
+
   const openAssetDetail = (asset: AssetValuation) => {
     const isForeign = Boolean(asset.currency && asset.currency !== "CNY");
     const AssetIcon = ASSET_ICON[asset.asset_class] ?? ICONS.asset.cash;
     setDrill({
       selectedKey: `asset:${asset.asset_id}`,
-      headerLeading: <YunshuIcon icon={AssetIcon} tone="positive" size="lg" decorative />,
+      headerLeading: <EntityAvatar entityType="asset" entityId={asset.asset_id} fallbackQuery={asset.name} fallbackIcon={AssetIcon} size="lg" decorative />,
       title: `资产估值 · ${asset.name}`,
       subtitle: `${ASSET_CLASS_LABEL[asset.asset_class] ?? asset.asset_class} · ${asset.liquidity}`,
       body: (
@@ -429,8 +472,7 @@ export default function AssetsLiabilitiesPage() {
             variant="outline"
             onClick={() => {
               setDrill(null);
-              setCheckinAssetId(asset.asset_id);
-              setCheckinOpen(true);
+              openCheckin(asset.asset_id);
             }}
             data-testid={`detail-checkin-asset-${asset.asset_id}`}
             className="min-h-11 sm:min-h-9"
@@ -462,7 +504,7 @@ export default function AssetsLiabilitiesPage() {
     const LiabilityIcon = LIAB_ICON[liab.type] ?? ICONS.liability.other;
     setDrill({
       selectedKey: `liability:${liab.liability_id}`,
-      headerLeading: <YunshuIcon icon={LiabilityIcon} tone="warning" size="lg" decorative />,
+      headerLeading: <EntityAvatar entityType="liability" entityId={liab.liability_id} fallbackQuery={liab.name} fallbackIcon={LiabilityIcon} size="lg" decorative />,
       title: `负债明细 · ${liab.name}`,
       subtitle: LIABILITY_TYPE_LABEL[liab.type] ?? liab.type,
       body: (
@@ -533,288 +575,202 @@ export default function AssetsLiabilitiesPage() {
     });
   };
 
-  const isEmptyRealBook = s.assets.length === 0 && s.liabilities.length === 0;
+  const isTrulyEmptyBook = walletDeckItems.length === 0 && s.assets.length === 0 && s.liabilities.length === 0;
+  const hasSnapshotMetrics = s.assets.length > 0 || s.liabilities.length > 0;
 
   return (
-    <div className="grid gap-4" data-testid="balance-page">
+    <div className="grid min-w-0 gap-4 [&>*]:min-w-0" data-testid="balance-page">
       <div aria-live="polite" aria-atomic="true" className={feedback ? "" : "sr-only"}>
         {feedback && (
           <div
             role="status"
             data-testid="balance-live-feedback"
-            className="flex items-center gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
+            className="flex items-center justify-between gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
           >
-            <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
-            <span>{feedback}</span>
+            <span className="flex min-w-0 items-center gap-2">
+              <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+              <span>{feedback}</span>
+            </span>
+            <button
+              type="button"
+              aria-label="关闭提示"
+              onClick={() => setFeedback("")}
+              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-positive/80 transition-colors hover:bg-positive/10 hover:text-positive focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
           </div>
         )}
       </div>
 
-      {isEmptyRealBook ? (
-        <SpatialEmptyState
-          icon={Landmark}
-          title="添加第一个账户"
-          description="选择账户类型，填入余额。之后的消费与转账会更新账户余额。"
+      {isTrulyEmptyBook ? (
+        <div
           data-testid="balance-empty-real-state"
-          presets={
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              {UNIFIED_STARTER_PRESETS.slice(0, 6).map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() =>
-                    setWizardState({ open: true, kind: preset.kind, presetId: preset.id })
-                  }
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-medium text-foreground shadow-xs transition-all hover:border-primary/40 hover:text-primary"
-                >
-                  <Plus className="size-3.5 text-primary" aria-hidden="true" />
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-          }
-          actions={
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => setWizardState({ open: true, kind: "cash_account", presetId: null })}
-              data-testid="balance-empty-create-asset-btn"
-              className="min-h-10"
-            >
-              <Plus className="size-4" aria-hidden="true" />
-              添加第一个账户 / 资产
-            </Button>
-          }
-        />
+          className="flex min-w-0 flex-col items-center gap-4 py-2"
+        >
+          <WalletCardDeck
+            items={walletDeckItems}
+            appearances={accountAppearances.byId}
+            emptyPresets={
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {UNIFIED_STARTER_PRESETS.slice(0, 6).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      setWizardState({ open: true, kind: preset.kind, presetId: preset.id })
+                    }
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-medium text-foreground shadow-xs transition-all hover:border-primary/40 hover:text-primary"
+                  >
+                    <Plus className="size-3.5 text-primary" aria-hidden="true" />
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            }
+            emptyActions={
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setWizardState({ open: true, kind: "cash_account", presetId: null })}
+                data-testid="balance-empty-create-asset-btn"
+                className="min-h-10"
+              >
+                <Plus className="size-4" aria-hidden="true" />
+                添加第一个账户 / 资产
+              </Button>
+            }
+          />
+        </div>
       ) : (
         <>
-          {now && (
-            <div id="balance-overview" className="scroll-mt-28 max-md:scroll-mt-24">
-            <KpiStrip columns={4} data-testid="balance-kpi-strip">
-              <KpiCell
-                className="border-b sm:border-r xl:border-b-0"
-                label="净值"
-                icon={<Landmark className="size-4" strokeWidth={1.75} aria-hidden="true" />}
-                value={money(now.net_worth_minor, "CNY", { whole: true })}
-                badge={
-                  first && first.nw_minor !== 0 ? (
-                    <DeltaBadge state={ch.delta_minor >= 0 ? "up" : "down"} ratio={ch.delta_minor / Math.abs(first.nw_minor)} upIsGood />
-                  ) : undefined
-                }
-                conclusion={
-                  s.net_worth_series.length >= 2 ? (
-                    <span className="leading-snug">
-                      区间变化：
-                      <span className="inline-block whitespace-nowrap">
-                        结余{" "}
-                        <span className="num whitespace-nowrap">
-                          {money(ch.savings_minor, "CNY", { whole: true, sign: true })}
-                        </span>
-                      </span>
-                      {" · "}
-                      <span className="inline-block whitespace-nowrap">
-                        市值{" "}
-                        <span className="num whitespace-nowrap">
-                          {money(ch.market_minor, "CNY", { whole: true, sign: true })}
-                        </span>
-                      </span>
-                    </span>
-                  ) : (
-                    "首期快照基准"
-                  )
-                }
-                footnote={
-                  <>
-                    折旧{" "}
-                    <span className="num whitespace-nowrap">
-                      {money(-ch.depreciation_minor, "CNY", { whole: true })}
-                    </span>{" "}
-                    · 资产 − 负债，自用资产计入净值
-                  </>
-                }
-              />
-              <KpiCell
-                className="border-b xl:border-r xl:border-b-0"
-                label="资产"
-                icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />}
-                value={money(now.assets_minor, "CNY", { whole: true })}
-                badge={
-                  staleAssets.length > 0 ? (
-                    <Badge variant="outline" className="border-warning/50 text-warning">
-                      {staleAssets.length} 项估值过期
-                    </Badge>
-                  ) : undefined
-                }
-                conclusion={
-                  <span>
-                    其中可随时动用{" "}
-                    <span className="num whitespace-nowrap">
-                      {money(now.liquid_minor, "CNY", { whole: true })}
-                    </span>
-                  </span>
-                }
-                footnote={
-                  staleAssets.length > 0
-                    ? `${staleAssets.map((x) => `${x.name}过期 ${x.stale_days} 天`).join("、")}，按最后一次估值算`
-                    : "每项都标估值来源与时间"
-                }
-              />
-              <KpiCell
-                className="border-b sm:border-r sm:border-b-0"
-                label="负债"
-                icon={<Building2 className="size-4" strokeWidth={1.75} aria-hidden="true" />}
-                value={money(now.liabilities_minor, "CNY", { whole: true })}
-                badge={unlinked.length ? <StatusBadge status="anomaly" reason={null} /> : undefined}
-                conclusion={unlinked.length ? `${unlinked.map((l) => l.name).join("、")}未接入：不知道 ≠ 0` : "全部已接入"}
-                footnote={
-                  <>
-                    短期负债{" "}
-                    <span className="num whitespace-nowrap">
-                      {money(now.short_term_minor, "CNY", { whole: true })}
-                    </span>{" "}
-                    · 月供{" "}
-                    <span className="num whitespace-nowrap">
-                      {money(now.debt_service_minor)}
-                    </span>
-                  </>
-                }
-              />
-              <KpiCell
-                label="四项健康指标"
-                icon={<HeartPulse className="size-4" strokeWidth={1.75} aria-hidden="true" />}
-                value={
-                  now.worst === "green"
-                    ? "全绿"
-                    : now.worst === "yellow"
-                      ? "有黄"
-                      : now.worst === "red"
-                        ? "有红"
-                        : "待补充"
-                }
-                conclusion={
-                  s.health.length >= 3
-                    ? `买车后 ${s.health[1]?.metrics.worst === "yellow" ? "进黄区" : "仍健康"} · 买房后 ${s.health[2]?.metrics.worst === "yellow" ? "进黄区" : "仍健康"}`
-                    : "按当前真实资产与负债实时估算"
-                }
-                footnote="按当前顺序估算，不含收益与市值变动"
-              />
-            </KpiStrip>
-            </div>
+          {hasSnapshotMetrics && (
+            <BalanceOverview
+              snapshot={s}
+              onCheckin={openCheckin}
+            />
           )}
 
-          <div className="ys-dock-stack-grid grid gap-4 xl:grid-cols-3">
-            <Section
-              anchorId="balance-trend"
-              size={cardSize}
-              className="xl:col-span-2"
-              title="净值曲线"
-              icon={ChartLine}
-              description="资产按类别叠在 0 上方，负债画在下方；支持时间窗口、扣除自用/锁定口径切换与盘点节点查看"
-              action={
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="max-md:min-h-11"
-                  onClick={() => {
-                    const point = s.net_worth_series.at(-1);
-                    const prev = s.net_worth_series.at(-2);
-                    setDrill({
-                      selectedKey: "snapshot",
-                      headerLeading: <YunshuIcon icon={Landmark} tone="accent" size="lg" decorative />,
-                      title: `净值快照 · ${point?.d ?? "未知月份"}`,
-                      subtitle: "资产负债快照与环比归因",
-                      body: point ? (
-                        <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
-                          <dt>净值</dt>
-                          <dd className="num text-right">{money(point.nw_minor)}</dd>
-                          <dt>资产</dt>
-                          <dd className="num text-right">{money(point.assets_minor)}</dd>
-                          <dt>负债</dt>
-                          <dd className="num text-right">{money(point.liabilities_minor)}</dd>
-                          <dt>环比</dt>
-                          <dd className="num text-right">
-                            {prev
-                              ? money(Number(BigInt(point.nw_minor) - BigInt(prev.nw_minor)), "CNY", { sign: true })
-                              : "无数据"}
-                          </dd>
-                        </dl>
-                      ) : (
-                        <p className="text-sm text-muted-foreground">无数据</p>
-                      ),
-                      evidence: (
-                        <p className="text-xs text-muted-foreground">
-                          BalanceSheet.Snapshot · {point?.flags?.length ? point.flags.join("、") : "来源快照"}
-                        </p>
-                      ),
-                    });
-                  }}
-                >
-                  看快照
-                </Button>
+          {walletDeckItems.length > 0 && (
+            <WalletCardDeck
+              defaultCollapsed
+              items={walletDeckItems}
+              appearances={accountAppearances.byId}
+              onTransferFrom={(acct) =>
+                setTransferState({
+                  open: true,
+                  kind: "transfer",
+                  fromAccountId: acct.account_id,
+                })
               }
-            >
-              <NetWorthChart
-                points={s.net_worth_series}
-                dataset={dataset}
-                highlightedClass={highlightedAssetClass}
-              />
-            </Section>
+              onRepayCard={(card) =>
+                setTransferState({
+                  open: true,
+                  kind: "credit_card_repayment",
+                  toAccountId: card.account_id,
+                  amountMinor:
+                    card.billed_minor ??
+                    (card.computed_balance_minor != null ? Math.abs(card.computed_balance_minor) : null),
+                })
+              }
+              onReconcile={(acct) => setReconcileTarget(acct)}
+              onViewAsset={openAssetDetail}
+              onOpenTransfer={() => setTransferState({ open: true, kind: "transfer" })}
+            />
+          )}
 
-            <Section
-              size={cardSize}
-              title={<span className="max-md:text-balance">资产构成与币种敞口</span>}
-              icon={ChartNoAxesCombined}
-              description="可切换「按资产类别」对比 12 个月变化，或「按币种敞口」核对原币余额与折算汇率快照"
-              action={
-                s.assets.length > 0 ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="max-md:min-h-11"
-                    onClick={() => {
-                      const asset = s.assets[0];
-                      if (asset) openAssetDetail(asset);
-                    }}
+          {hasSnapshotMetrics && (
+            <>
+              <div className={cn("ys-dock-stack-grid grid min-w-0", switchInHeader ? "gap-3" : "gap-4", hasHistory && "xl:grid-cols-3")}>
+                {baseline ? (
+                  <SnapshotBasis key={baseline.d} point={baseline} note={<BalanceBasisNote snapshot={s} />} action={snapshotAction} />
+                ) : hasHistory && (
+                  <Section
+                    anchorId="balance-trend"
+                    size={cardSize}
+                    className="xl:col-span-2"
+                    title="净值曲线"
+                    icon={ChartLine}
+                    action={snapshotAction}
                   >
-                    看估值
-                  </Button>
-                ) : undefined
-              }
-            >
-              <AllocationCompare
-                series={s.net_worth_series}
-                currencyExposure={s.currency_exposure}
-                assets={s.assets}
-                liabilities={s.liabilities}
-                highlightedClass={highlightedAssetClass}
-                onHoverClass={setHighlightedAssetClass}
-              />
-            </Section>
-          </div>
+                    <NetWorthChart
+                      points={s.net_worth_series}
+                      dataset={dataset}
+                      highlightedClass={highlightedAssetClass}
+                    />
+                  </Section>
+                )}
 
-          <Section
-            anchorId="balance-attribution"
-            size={cardSize}
-            title="净值变动归因 · 财富桥"
-            icon={ArrowRightLeft}
-            description="拆解从期初净值到期末净值的驱动因素：储蓄流入、市场估值波动、资产折旧与负债增减"
-          >
-            <NetWorthBridgeChart bridge={bridge} />
-          </Section>
+                <Section
+                  size={baseline ? "sm" : cardSize}
+                  title={<span className="max-md:text-balance">资产构成与币种敞口</span>}
+                  icon={ChartNoAxesCombined}
+                  className={switchInHeader ? "gap-2 pb-0 [&>[data-slot=card-header]]:items-center" : undefined}
+                  action={switchInHeader && <AllocationModeSwitch mode={allocationMode} onChange={setAllocationMode} />}
+                >
+                  {allocationPair ? (
+                    <AllocationCompare
+                      series={allocationPair}
+                      currencyExposure={s.currency_exposure}
+                      assets={s.assets}
+                      liabilities={s.liabilities}
+                      highlightedClass={highlightedAssetClass}
+                      onHoverClass={setHighlightedAssetClass}
+                    />
+                  ) : (
+                    <SnapshotAllocation
+                      snapshot={s}
+                      mode={allocationMode}
+                      onModeChange={switchInHeader ? undefined : setAllocationMode}
+                      onAsset={openAssetDetail}
+                      onCheckin={openCheckin}
+                    />
+                  )}
+                </Section>
+              </div>
 
-          {s.health.some((h) => h.metrics.worst !== "unavailable") && (
-            <Section
-              size={cardSize}
-              title={s.health.length >= 3 ? "健康指标 · 现在 / 买车后 / 买房后" : "健康指标 · 当前状态"}
-              icon={HeartPulse}
-              description="阈值是教材参考值与监管上限的组合，不是为你定制的最优解；按当前顺序估算，不含收益与市值变动"
-              contentClassName="grid gap-x-8 gap-y-6 md:grid-cols-2"
-            >
-              <HealthGauge title="负债率" formula="负债 ÷ 资产" format={(v) => percent(v, 1)} green={0.5} red={0.7} max={1} points={gauge("debt_ratio")} />
-              <HealthGauge title="月供收入比" formula="每月要还 ÷ 税后到手" format={(v) => percent(v, 1)} green={0.3} red={0.5} max={0.8} points={gauge("dti")} />
-              <HealthGauge title="应急金" formula="未划拨现金 ÷ (月支出 + 月供)" format={(v) => `${v.toFixed(1)} 个月`} green={6} red={3} higherIsBetter max={12} points={gauge("emergency_months")} />
-              <HealthGauge title="流动性比例" formula="未划拨现金 ÷ 短期负债" format={(v) => `${v.toFixed(1)} 倍`} green={2} red={1} higherIsBetter max={10} points={gauge("liquidity_ratio")} />
-            </Section>
+              {hasBridgePeriod && (
+                <Section
+                  anchorId="balance-attribution"
+                  size={cardSize}
+                  title="净值变动归因 · 财富桥"
+                  icon={ArrowRightLeft}
+                >
+                  <NetWorthBridgeChart bridge={bridge} />
+                </Section>
+              )}
+
+              {s.health.some((h) => h.metrics.worst !== "unavailable") && (
+                <Section
+                  size={baseline ? "sm" : cardSize}
+                  title={s.health.length >= 3 ? "健康指标 · 现在 / 买车后 / 买房后" : "健康指标"}
+                  icon={HeartPulse}
+                  className={switchInHeader ? "gap-2 [&>[data-slot=card-header]]:items-center" : undefined}
+                  action={
+                    <Popover.Root>
+                      <Popover.Trigger asChild>
+                        <Button type="button" variant="ghost" size="sm" className="text-xs text-muted-foreground max-md:min-h-10">
+                          阈值说明
+                        </Button>
+                      </Popover.Trigger>
+                      <Popover.Portal>
+                        <Popover.Content align="end" sideOffset={6} collisionPadding={12} aria-label="健康指标阈值说明"
+                          className="z-50 w-64 rounded-lg border border-border bg-popover p-3 text-xs leading-relaxed text-popover-foreground shadow-sm">
+                          刻度标出健康、注意和风险的参考分界，实际目标因人而异。
+                          {!baseline && s.health.length > 1 && "各情景按目标顺序估算，不含收益和市值变动。"}
+                        </Popover.Content>
+                      </Popover.Portal>
+                    </Popover.Root>
+                  }
+                  contentClassName="grid gap-x-8 gap-y-6 md:grid-cols-2"
+                >
+                  <HealthGauge title="负债率" formula="负债 ÷ 资产" format={(v) => percent(v, 1)} green={0.5} red={0.7} max={1} points={gauge("debt_ratio")} />
+                  <HealthGauge title="月供收入比" formula="每月要还 ÷ 税后到手" format={(v) => percent(v, 1)} green={0.3} red={0.5} max={0.8} points={gauge("dti")} />
+                  <HealthGauge title="应急金" formula="未划拨现金 ÷ (月支出 + 月供)" format={(v) => `${v.toFixed(1)} 个月`} green={6} red={3} higherIsBetter max={12} points={gauge("emergency_months")} />
+                  <HealthGauge title="流动性比例" formula="未划拨现金 ÷ 短期负债" format={(v) => `${v.toFixed(1)} 倍`} green={2} red={1} higherIsBetter max={10} points={gauge("liquidity_ratio")} />
+                </Section>
+              )}
+            </>
           )}
         </>
       )}
@@ -822,8 +778,8 @@ export default function AssetsLiabilitiesPage() {
       <section id="balance-wallet" data-testid="balance-wallet" aria-labelledby="balance-wallet-title" className="grid min-w-0 gap-4">
         <header className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 id="balance-wallet-title" className="text-base font-semibold">账户与实时余额</h2>
-            <p className="text-xs text-muted-foreground">日常资金账户、信用卡与投资账户合一管理，支持成对转账、一键还款与余额校准。</p>
+            <h2 id="balance-wallet-title" className="text-base font-semibold">账户余额</h2>
+            <p className="text-xs text-muted-foreground">日常账户、信用卡与投资账户集中查看，支持转账、还款与余额校准。</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -875,11 +831,7 @@ export default function AssetsLiabilitiesPage() {
                   })
                 }
                 onReconcile={(acct) => setReconcileTarget(acct)}
-                onAddAccount={() => setWizardState({ open: true, kind: "cash_account", presetId: null })}
               />
-              {false && (
-                <InteractiveCardWallet key={dataset} cards={wallet} appearances={accountAppearances.byId} onViewAsset={openAssetDetail} />
-              )}
             </>
           )}
       </section>
@@ -897,14 +849,11 @@ export default function AssetsLiabilitiesPage() {
                 size="sm"
                 variant="outline"
                 className="min-h-11 sm:min-h-8"
-                onClick={() => {
-                  setCheckinAssetId(null);
-                  setCheckinOpen(true);
-                }}
+                onClick={() => openCheckin(null)}
                 disabled={s.assets.length === 0}
                 data-testid="balance-checkin-btn"
               >
-                {staleAssets.length > 0 ? `快速盘点（${staleAssets.length} 项过期）` : "快速盘点"}
+                快速盘点
               </Button>
               <Button
                 type="button"
@@ -925,7 +874,7 @@ export default function AssetsLiabilitiesPage() {
               variant="no_data"
               icon={Wallet}
               title="暂无资产记录"
-              description="点击右上角「新建资产」录入您的第一项资产。"
+              description="点击「新建资产」录入第一项资产。"
               layout="compact"
             />
           ) : isMobile ? (
@@ -974,15 +923,6 @@ export default function AssetsLiabilitiesPage() {
                     >
                       <TableCell className="max-w-48 font-medium whitespace-normal">
                         <div className="flex items-start gap-2">
-                          <EntityAvatar
-                            entityType="asset"
-                            entityId={a.asset_id}
-                            fallbackQuery={a.name}
-                            fallbackIcon={Icon}
-                            size="xs"
-                            decorative
-                            className="mt-0.5"
-                          />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span>{a.name}</span>
@@ -999,6 +939,7 @@ export default function AssetsLiabilitiesPage() {
                             </div>
                             <div className="text-xs font-normal text-muted-foreground">{a.liquidity}</div>
                           </div>
+                          <RowPrint merchant={a.name} icon={Icon} />
                         </div>
                       </TableCell>
                       <TableCell className="text-muted-foreground">{ASSET_CLASS_LABEL[a.asset_class] ?? a.asset_class}</TableCell>
@@ -1064,7 +1005,7 @@ export default function AssetsLiabilitiesPage() {
               variant="no_data"
               icon={Building2}
               title="暂无负债记录"
-              description="若持有信用卡、花呗或按揭贷款，可点击右上角「新建负债」登记。"
+              description="如有信用卡、花呗或按揭贷款，可点击「新建负债」登记。"
               layout="compact"
             />
           ) : isMobile ? (
@@ -1112,15 +1053,6 @@ export default function AssetsLiabilitiesPage() {
                     >
                       <TableCell className="max-w-48 font-medium whitespace-normal">
                         <div className="flex items-start gap-2">
-                          <EntityAvatar
-                            entityType="liability"
-                            entityId={l.liability_id}
-                            fallbackQuery={l.name}
-                            fallbackIcon={LiabilityIcon}
-                            size="xs"
-                            decorative
-                            className="mt-0.5"
-                          />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span>{l.name}</span>
@@ -1137,6 +1069,7 @@ export default function AssetsLiabilitiesPage() {
                             </div>
                             {l.note && <div className="text-xs font-normal text-muted-foreground">{l.note}</div>}
                           </div>
+                          <RowPrint merchant={l.name} icon={LiabilityIcon} />
                         </div>
                       </TableCell>
                       <TableCell className="text-muted-foreground">{LIABILITY_TYPE_LABEL[l.type] ?? l.type}</TableCell>

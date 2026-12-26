@@ -1,17 +1,12 @@
 "use client";
 
 import * as React from "react";
-import {
-  Calendar as CalendarIcon,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
-  X,
-} from "lucide-react";
+import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, X } from "@/lib/ink-icons";
+import { ChevronsLeft, ChevronsRight } from "lucide-react";
 import { Popover } from "radix-ui";
 import { isImeComposing, normalizeFullWidthDigits } from "@/lib/ime";
 import { cn } from "@/lib/utils";
+import { useCalendarMotion } from "@/lib/calendar-interactions";
 
 /** 星期表头（周一至周日，中文习惯） */
 export const CHINESE_WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"] as const;
@@ -138,13 +133,15 @@ function mondayWeekdayIndex(year: number, month: number, day: number): number {
 /** 构建 6×7 = 42 格中文月历（周一为每行首列）。 */
 export function buildCalendarMonthGrid(year: number, month: number): CalendarCell[] {
   const firstOffset = mondayWeekdayIndex(year, month, 1);
-  const firstIso = buildIsoDate(year, month, 1) ?? `${year}-${pad2(month)}-01`;
-  const gridStartIso = shiftIsoDate(firstIso, -firstOffset);
+  // Adjacent cells can spill into 1899/2101. Keep the grid renderable
+  // while disallowing out-of-range selections and navigation.
+  const gridStart = Date.UTC(year, month - 1, 1 - firstOffset);
   const cells: CalendarCell[] = [];
 
   for (let i = 0; i < 42; i += 1) {
-    const iso = shiftIsoDate(gridStartIso, i);
-    const parts = parseIsoDateParts(iso)!;
+    const date = new Date(gridStart + i * 86_400_000);
+    const iso = date.toISOString().slice(0, 10);
+    const parts = { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() };
     const col = i % 7;
     cells.push({
       iso,
@@ -274,9 +271,19 @@ export function formatChineseDateLabel(iso: string | null | undefined): string {
 }
 
 function isDateDisabled(iso: string, minDate?: string, maxDate?: string): boolean {
+  if (!parseIsoDateParts(iso)) return true;
   if (minDate && parseIsoDateParts(minDate) && compareIsoDate(iso, minDate) < 0) return true;
   if (maxDate && parseIsoDateParts(maxDate) && compareIsoDate(iso, maxDate) > 0) return true;
   return false;
+}
+
+function focusTouchCalendar(event: Event) {
+  if (!window.matchMedia("(pointer: coarse)").matches || !(event.target instanceof HTMLElement)) return;
+  const date = event.target.querySelector<HTMLButtonElement>('[data-iso][tabindex="0"]:enabled')
+    ?? event.target.querySelector<HTMLButtonElement>("[data-iso]:enabled");
+  // Focusing the IME input on touch immediately brings up a software keyboard.
+  event.preventDefault();
+  (date ?? event.target).focus({ preventScroll: true });
 }
 
 /** 键盘方向键计算下一个聚焦日期（抽离为纯函数以便单元测试）。 */
@@ -366,7 +373,8 @@ function CalendarPanel({
     mode === "single" ? (selectedIso ?? "") : "",
   );
   const [imeError, setImeError] = React.useState<string | null>(null);
-  const gridRef = React.useRef<HTMLDivElement>(null);
+  const monthMotion = useCalendarMotion(`${viewYear}-${pad2(viewMonth)}`, delta => stepMonth(delta));
+  const gridRef = monthMotion.ref;
 
   React.useEffect(() => {
     if (mode === "single" && selectedIso && parseIsoDateParts(selectedIso)) {
@@ -402,18 +410,24 @@ function CalendarPanel({
     }
   }, []);
 
+  const visitMonth = (year: number, month: number) => {
+    const day = Math.min(parseIsoDateParts(focusedIso)?.day ?? 1, daysInMonth(year, month));
+    const next = buildIsoDate(year, month, day);
+    if (!next) return;
+    setViewYear(year);
+    setViewMonth(month);
+    setFocusedIso(minDate && next < minDate ? minDate : maxDate && next > maxDate ? maxDate : next);
+    onHoverDate?.(null);
+  };
+
   const stepMonth = (delta: number) => {
-    const base = buildIsoDate(viewYear, viewMonth, 1) ?? todayIso;
-    const next = shiftIsoMonth(base, delta);
-    const p = parseIsoDateParts(next);
-    if (p) {
-      setViewYear(p.year);
-      setViewMonth(p.month);
-    }
+    const base = buildIsoDate(viewYear, viewMonth, 1);
+    const target = base && parseIsoDateParts(shiftIsoMonth(base, delta));
+    if (target) visitMonth(target.year, target.month);
   };
 
   const stepYear = (delta: number) => {
-    setViewYear((y) => Math.max(1900, Math.min(2100, y + delta)));
+    visitMonth(Math.max(1900, Math.min(2100, viewYear + delta)), viewMonth);
   };
 
   const handleGridKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -433,7 +447,7 @@ function CalendarPanel({
     const target = computeCalendarArrowTarget(focusedIso, e.key, e.shiftKey);
     if (target) {
       e.preventDefault();
-      jumpToIso(target, true);
+      if (!isDateDisabled(target, minDate, maxDate)) jumpToIso(target, true);
     }
   };
 
@@ -592,7 +606,8 @@ function CalendarPanel({
           <button
             type="button"
             onClick={() => stepYear(panelView === "years" ? -12 : -1)}
-            aria-label="上一年"
+            aria-label={panelView === "years" ? "前十二年" : "上一年"}
+            disabled={panelView === "years" ? decadeStart <= 1900 : viewYear <= 1900}
             data-testid={`${testIdPrefix}-prev-year`}
             className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
@@ -602,6 +617,7 @@ function CalendarPanel({
             <button
               type="button"
               onClick={() => stepMonth(-1)}
+              disabled={viewYear === 1900 && viewMonth === 1}
               aria-label="上个月"
               data-testid={`${testIdPrefix}-prev-month`}
               className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -635,6 +651,7 @@ function CalendarPanel({
             <button
               type="button"
               onClick={() => stepMonth(1)}
+              disabled={viewYear === 2100 && viewMonth === 12}
               aria-label="下个月"
               data-testid={`${testIdPrefix}-next-month`}
               className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -645,7 +662,8 @@ function CalendarPanel({
           <button
             type="button"
             onClick={() => stepYear(panelView === "years" ? 12 : 1)}
-            aria-label="下一年"
+            aria-label={panelView === "years" ? "后十二年" : "下一年"}
+            disabled={panelView === "years" ? decadeStart + 11 >= 2100 : viewYear >= 2100}
             data-testid={`${testIdPrefix}-next-year`}
             className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
@@ -669,8 +687,9 @@ function CalendarPanel({
               <button
                 key={label}
                 type="button"
+                aria-pressed={active}
                 onClick={() => {
-                  setViewMonth(monthNum);
+                  visitMonth(viewYear, monthNum);
                   setPanelView("days");
                 }}
                 className={cn(
@@ -698,8 +717,10 @@ function CalendarPanel({
               <button
                 key={yr}
                 type="button"
+                disabled={yr < 1900 || yr > 2100}
+                aria-pressed={active}
                 onClick={() => {
-                  setViewYear(yr);
+                  visitMonth(yr, viewMonth);
                   setPanelView("months");
                 }}
                 className={cn(
@@ -738,12 +759,12 @@ function CalendarPanel({
 
           {/* 42 格日期网格，支持方向键漫游焦点 */}
           <div
-            ref={gridRef}
+            {...monthMotion}
             role="grid"
             aria-label={`${viewYear}年${viewMonth}月日历`}
             onKeyDown={handleGridKeyDown}
             onMouseLeave={() => onHoverDate?.(null)}
-            className="grid grid-cols-7 gap-0.5"
+            className="ys-calendar-swipe ys-picker-grid grid grid-cols-7 gap-0.5"
             data-testid={`${testIdPrefix}-day-grid`}
           >
             {cells.map((cell) => {
@@ -880,6 +901,7 @@ export function DatePicker({
       avoidCollisions
       collisionPadding={16}
       data-slot="date-picker-content"
+      onOpenAutoFocus={focusTouchCalendar}
       data-testid={`${testId}-popover`}
       onWheel={(e) => e.stopPropagation()}
       className="ys-spatial-sheet z-[75] rounded-xl bg-popover p-0 text-popover-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95"
@@ -1031,6 +1053,7 @@ export function DateRangePicker({
       avoidCollisions
       collisionPadding={16}
       data-slot="date-range-picker-content"
+      onOpenAutoFocus={focusTouchCalendar}
       data-testid={`${testId}-popover`}
       onWheel={(e) => e.stopPropagation()}
       className="ys-spatial-sheet z-[75] rounded-xl bg-popover p-0 text-popover-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95"

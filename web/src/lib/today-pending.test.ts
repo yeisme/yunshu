@@ -192,3 +192,11 @@ describe("mergePendingQueue", () => {
     ]);
   });
 });
+
+test("只补齐首页商户保留全队列统计，金额或状态有变时不能拿局部重算", () => {
+  const groups = [{ direction: "expense", currency: "CNY", count: 25, amount_minor: 591393 }];
+  const pending = { ...queue([goItem("a", 1000, "expense")], 25), amount_minor: 591393, groups };
+  expect(mergePendingQueue(pending, [row("a")], []).groups).toEqual(groups);
+  expect(mergePendingQueue(pending, [row("a", { amount_minor: 30 })], []).groups).toBe(undefined);
+  expect(mergePendingQueue(pending, [row("a", { status: "confirmed" })], []).groups).toBe(undefined);
+});

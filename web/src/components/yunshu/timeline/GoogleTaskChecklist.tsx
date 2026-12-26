@@ -1,15 +1,6 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import {
-  Archive,
-  Calendar,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Flag,
-  Plus,
-  Star,
-  Trash2,
-} from "lucide-react";
+import { Archive, Calendar, Check, ChevronDown, ChevronRight, Plus, Trash2 } from "@/lib/ink-icons";
+import { Flag, Star } from "lucide-react";
 import type {
   PlanningSubtask,
   PlanningTask,

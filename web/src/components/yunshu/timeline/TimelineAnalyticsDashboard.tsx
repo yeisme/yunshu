@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Flag, Layers, Star, AlertTriangle } from "lucide-react";
+import { ChevronDown, ChevronRight, Layers, AlertTriangle } from "@/lib/ink-icons";
+import { Flag, Star } from "lucide-react";
 import {
   SvgDonutChart,
   type SvgDonutSegment,

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { ChevronUp, Landmark, TriangleAlert } from "lucide-react";
+import { ChevronUp, Landmark, TriangleAlert } from "@/lib/ink-icons";
 import { Button } from "@/components/ui/button";
 import { CardNetworkBadge } from "@/components/yunshu/CardNetworkBadge";
 import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
@@ -42,12 +42,12 @@ function WalletFace({ card, appearance, index, active, afterActive, last, onClic
   const enamel = useEnamelSurface(normalizeCardStyle(appearance?.card_style), issuer);
   const { masked } = usePrivacy();
   const missingFx = card.missingFx || card.statements.some((row) => row.fx_missing);
-  const note = !card.assets.length ? "未关联资产 · 不知道 ≠ 0"
+  const note = !card.assets.length ? "未关联资产，暂无余额"
     : card.missingFx && card.balanceMinor !== null ? "部分资产缺汇率，未计入"
     : card.missingValuation ? "缺少估值的资产未计入" : null;
   return (
     <button type="button" {...enamel} style={{ ...enamel.style, "--i": index, height: active || last ? undefined : "var(--peek)" } as CSSProperties}
-      className="ys-wallet-card ys-enamel ys-sheen text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      className="ys-wallet-card ys-enamel ys-wallet-print text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       data-testid={`wallet-card-${account.account_id}`} data-active={active} data-after-active={afterActive}
       aria-expanded={active} aria-controls={active ? `wallet-detail-${account.account_id}` : undefined} onClick={onClick}>
       <span data-wallet-content="" className="flex min-h-(--wallet-min-height) flex-col justify-between">

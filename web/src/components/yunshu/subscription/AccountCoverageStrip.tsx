@@ -1,5 +1,7 @@
-import { CircleCheck, CircleHelp, Clock3, Landmark, TriangleAlert } from "lucide-react";
-import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
+import type { ReactNode } from "react";
+import { RowPrint } from "@/components/yunshu/RowPrint";
+import { CircleCheck, Landmark, TriangleAlert, CircleHelp } from "@/lib/ink-icons";
+import { Clock3 } from "lucide-react";
 import type { AccountCoverage, CoverageResult } from "@/lib/derive/subscription-deck";
 import { formatCurrencyAmount } from "@/lib/fx";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
@@ -24,13 +26,21 @@ function describe(row: AccountCoverage, masked: boolean) {
 export function AccountCoverageStrip({
   coverage,
   status = "ready",
+  unlinkedAction,
 }: {
   coverage: CoverageResult;
   status?: "error" | "loading" | "ready";
+  unlinkedAction?: ReactNode;
 }) {
   const { masked } = usePrivacy();
   return (
     <div data-testid="subs-account-coverage" className="grid gap-1 text-xs" aria-label="扣款账户覆盖情况">
+      {coverage.unlinkedCount > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <p className="num text-warning" data-testid="subs-unlinked-accounts">{coverage.unlinkedCount} 项订阅未关联扣款账户</p>
+          {unlinkedAction}
+        </div>
+      )}
       {status === "ready" ? (
         <>
           {coverage.rows.map((row) => {
@@ -43,15 +53,8 @@ export function AccountCoverageStrip({
             }[row.state];
             return (
               <div key={row.account_id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <EntityAvatar
-                  entityType="account"
-                  entityId={row.account_id}
-                  fallbackQuery={row.account_name}
-                  fallbackIcon={Landmark}
-                  size="xs"
-                  decorative
-                />
                 <span>{row.account_name}</span>
+                <RowPrint merchant={row.account_name} icon={Landmark} />
                 <span className="inline-flex items-center gap-1">
                   <Icon className="size-3.5 shrink-0" aria-hidden="true" />
                   {describe(row, masked)}
@@ -61,7 +64,6 @@ export function AccountCoverageStrip({
               </div>
             );
           })}
-          {coverage.unlinkedCount > 0 && <p>{coverage.unlinkedCount} 项订阅未关联扣款账户</p>}
         </>
       ) : (
         <p>{status === "error" ? "暂时读不到账户余额" : "正在读取扣款账户…"}</p>

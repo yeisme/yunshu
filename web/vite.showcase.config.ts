@@ -12,7 +12,8 @@ function showcaseEntry(): Plugin {
     name: "yunshu-showcase-entry",
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        if (req.url === "/yunshu-icon.png") {
+        const pathname = (req.url ?? "").split("?")[0] ?? "";
+        if (pathname === "/yunshu-icon.png") {
           res.setHeader("Content-Type", "image/png");
           res.end(icon);
           return;

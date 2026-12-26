@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { BookOpen, BriefcaseBusiness, House, Plus } from "lucide-react";
+import { BookOpen, House, Plus } from "@/lib/ink-icons";
+import { BriefcaseBusiness } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";

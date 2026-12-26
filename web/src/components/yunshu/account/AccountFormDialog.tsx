@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { Clock, Landmark, PenLine } from "lucide-react";
+import { Clock, Landmark, PenLine } from "@/lib/ink-icons";
 import type { AccountSnapshot, AccountWriteRequest, AccountWriteResult } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { Button } from "@/components/ui/button";

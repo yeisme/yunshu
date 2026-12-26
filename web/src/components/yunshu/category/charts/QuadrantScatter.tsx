@@ -5,7 +5,7 @@ import {
   type CategoryAnalyticsSuite,
   type CategoryScatterPoint,
 } from "@/lib/derive/category-analytics";
-import { money, moneyCompact, percent } from "@/lib/format";
+import { currencyScale, currencyUnit, money, moneyCompact, percent } from "@/lib/format";
 import { resolveCategoryColorIndex, resolveCategoryTokens } from "@/lib/category-palette";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
@@ -40,6 +40,8 @@ export function CategoryQuadrantScatter({
   suite: CategoryAnalyticsSuite;
   onSelectCategory: (categoryId: string) => void;
 }) {
+  const scale = currencyScale(suite.currency);
+  const unit = currencyUnit(suite.currency);
   const t = useAccessibleChartTheme();
   const [wrapRef, wrapWidth] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
@@ -82,12 +84,12 @@ export function CategoryQuadrantScatter({
   const data = useMemo(
     () =>
       points.map((p) => {
-        const avgYuan = Math.max(1, Math.round(p.avgTicketMinor) / 100);
-        const totalYuan = Math.round(p.totalMinor) / 100;
+        const avgYuan = Math.max(1, Math.round(p.avgTicketMinor) / scale);
+        const totalYuan = Math.round(p.totalMinor) / scale;
         const plotY = scaleMode === "log" ? Math.log10(Math.max(10, avgYuan)) : avgYuan;
         return { ...p, avgYuan, totalYuan, plotY };
       }),
-    [points, scaleMode],
+    [points, scaleMode, scale],
   );
 
   const drill = useChartDrilldown<CategoryScatterPoint>(points.length, {
@@ -101,7 +103,7 @@ export function CategoryQuadrantScatter({
         time: suite.rangeLabel,
         value: money(p.totalMinor, suite.currency),
         rawValue: p.totalMinor,
-        unit: "元",
+        unit,
         source: "Ledger.Entries · 频次与客单价",
         status: "observed",
         statusLabel: p.quadrantLabel,
@@ -167,8 +169,8 @@ export function CategoryQuadrantScatter({
   const medianPlotY =
     medianAvgTicketMinor != null
       ? scaleMode === "log"
-        ? Math.log10(Math.max(10, medianAvgTicketMinor / 100))
-        : medianAvgTicketMinor / 100
+        ? Math.log10(Math.max(10, medianAvgTicketMinor / scale))
+        : medianAvgTicketMinor / scale
       : null;
 
   const xMax = Math.ceil(maxCount * 1.18);
@@ -228,10 +230,10 @@ export function CategoryQuadrantScatter({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ChartUnitBar
           className="flex-1 max-md:basis-full"
-          unit={scaleMode === "log" ? "X：笔数 / Y：均价（对数元）" : "X：笔数 / Y：均价（元）"}
+          unit={`横轴：笔数 / 纵轴：笔均（${unit}${scaleMode === "log" ? "，对数" : ""}）`}
           right={
             <span className="num">
-              中位 {medianCount ?? "—"} 笔 / {medianAvgTicketMinor != null ? moneyCompact(medianAvgTicketMinor) : "—"}
+              中位 {medianCount ?? "—"} 笔 / {medianAvgTicketMinor != null ? moneyCompact(medianAvgTicketMinor, suite.currency) : "—"}
             </span>
           }
         />
@@ -326,7 +328,7 @@ export function CategoryQuadrantScatter({
                   fontSize={11}
                   className="num"
                 >
-                  {formatChartMoneyAxis(Math.round(yuanVal * 100))}
+                  {formatChartMoneyAxis(Math.round(yuanVal * scale), suite.currency)}
                 </text>
               </g>
             );
@@ -469,7 +471,7 @@ export function CategoryQuadrantScatter({
             <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: resolveCategoryTokens(p.categoryId, p.iconKey).color }} aria-hidden="true" />
             <span className="font-medium">{p.name}</span>
             <span className="num text-muted-foreground">
-              {p.entryCount}笔·均{moneyCompact(p.avgTicketMinor)}
+              {p.entryCount}笔·均{moneyCompact(p.avgTicketMinor, suite.currency)}
             </span>
           </button>
         ))}

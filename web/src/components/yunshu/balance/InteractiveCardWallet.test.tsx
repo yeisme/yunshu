@@ -29,7 +29,7 @@ function wallet(cards: WalletCard[], appearances = new Map<string, EntityAppeara
 test("collapsed enamel faces use native buttons, account identity, and the real original-currency statement", () => {
   const html = wallet([valued, { ...empty, account: { ...account, account_id: "no-link", institution: null, name: "备用金" } }]);
   for (const part of ['aria-expanded="false"', 'data-testid="wallet-card-acct"', 'data-enamel="brand"', '--brand-h:', 'data-enamel="obsidian"',
-    '--n:2', '--i:1', 'ys-sheen', 'ys-enamel-muted', '未关联资产 · 不知道 ≠ 0', '¥76.54', 'USD 10.45', '汇率快照 12-01',
+    '--n:2', '--i:1', 'ys-wallet-print', 'ys-enamel-muted', '未关联资产，暂无余额', '¥76.54', 'USD 10.45', '汇率快照 12-01',
     '部分资产缺汇率，未计入', '估值过期 8 天', '缺汇率快照', 'JPY 56,789', '12-10 到期', '未出账', '•••• 1234', 'Visa']) expect(html.includes(part)).toBe(true);
   expect(html.includes('9,999')).toBe(false);
   expect(html.includes('data-slot="card"')).toBe(false);

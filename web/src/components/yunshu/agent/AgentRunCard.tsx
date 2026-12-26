@@ -1,20 +1,19 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
-  AlertTriangle,
   ArrowUpRight,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Circle,
   Clock,
   FileText,
-  ListChecks,
   RotateCcw,
-  Square,
-  Wrench,
   X,
-} from "lucide-react";
+  AlertTriangle,
+  Wrench,
+} from "@/lib/ink-icons";
+import { Circle, ListChecks, Square } from "lucide-react";
 import {
   AgentAuth,
   Ledger,
@@ -27,6 +26,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatUserError } from "@/components/yunshu/EmptyState";
+import { FolioFullscreenDialog, type FolioDocumentMeta } from "@/components/yunshu/folio";
 import { Stamp } from "@/components/yunshu/objects";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -304,6 +304,20 @@ function ProposalRow({
   );
 }
 
+/**
+ * 判断 Agent 回答是否达到“值得展开成册精读”的内容密度：
+ * 正文长度 >= 260 字，或包含二级以上标题、GFM 表格或结构化清单。
+ */
+export function isSubstantiveAnswer(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (trimmed.length >= 260) return true;
+  if (/^#{1,4}\s+/m.test(trimmed)) return true;
+  if (/^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/m.test(trimmed)) return true;
+  if (/^(?:[-*+]\s+|\d+\.\s+)/m.test(trimmed)) return true;
+  return false;
+}
+
 interface AgentRunCardProps {
   run: RunSnapshot;
   liveText?: string;
@@ -322,10 +336,20 @@ export function AgentRunCard({
   onProposalMutated,
 }: AgentRunCardProps) {
   const [traceOpen, setTraceOpen] = useState(run.status === "running");
+  const [folioOpen, setFolioOpen] = useState(false);
   const statusInfo = runStatusMeta(run.status);
   const isRunning = run.status === "running" || run.status === "queued";
   const toolSteps = run.steps.filter((s) => s.kind === "tool_call");
   const displayAnswer = run.final_answer || liveText || "";
+  const canOpenFolio = !isRunning && isSubstantiveAnswer(displayAnswer);
+  const answerFolioMeta = useMemo<Partial<FolioDocumentMeta>>(
+    () => ({
+      title: run.prompt.trim().slice(0, 48) || "Agent 分析简报",
+      kind: "研报答复",
+      updatedAt: run.finished_at || run.updated_at || undefined,
+    }),
+    [run.prompt, run.finished_at, run.updated_at],
+  );
 
   return (
     <article
@@ -530,8 +554,33 @@ export function AgentRunCard({
       {/* Final / Streaming Answer */}
       {displayAnswer && (
         <div className="border-t border-border/60 pt-3" data-testid={`agent-run-answer-${run.run_id}`}>
+          {canOpenFolio && (
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <span className="text-2xs text-muted-foreground">长篇回答支持精装对开书 / 墨水屏精读</span>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                data-testid="agent-run-folio-btn"
+                onClick={() => setFolioOpen(true)}
+              >
+                <BookOpen className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                展开成册
+              </Button>
+            </div>
+          )}
           <MarkdownBlock content={displayAnswer} />
         </div>
+      )}
+
+      {canOpenFolio && (
+        <FolioFullscreenDialog
+          open={folioOpen}
+          onOpenChange={setFolioOpen}
+          content={displayAnswer}
+          meta={answerFolioMeta}
+          testId={`agent-run-folio-dialog-${run.run_id}`}
+        />
       )}
     </article>
   );

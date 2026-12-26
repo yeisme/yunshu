@@ -1,0 +1,221 @@
+/* 资金流向与账页共用字体和表面。节点位置与带宽由图表布局统一计算。 */
+.ys-flow-paper {
+  position: relative;
+  container: statement / inline-size;
+  padding-block: 16px;
+  background: var(--ledger-canvas);
+  color: var(--ledger-ink);
+  font-variant-numeric: tabular-nums;
+}
+.ys-flow-heading, .ys-flow-sums, .ys-flow-headings, .ys-flow-readout {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 17px;
+  font-size: 13px;
+  color: var(--ledger-sub);
+}
+.ys-flow-heading {
+  margin-bottom: 12px;
+}
+.ys-flow-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ledger-ink);
+  line-height: 1.45;
+}
+.ys-flow-heading h2 svg { width: 18px; height: 18px; }
+.ys-flow-heading > .num, .ys-flow-code, .ys-flow-headings i { font-size: 12px; font-weight: 500; font-style: normal; }
+.ys-flow-heading > :last-child { margin-left: auto; }
+.ys-flow-heading > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.ys-flow-code { color: var(--ledger-sub); }
+.ys-flow-heading button {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 4px 10px;
+  font-weight: 600;
+}
+.ys-flow-heading button[aria-pressed="true"] { background: var(--ledger-action); color: var(--ledger-on-action); }
+.ys-flow-sums { gap: 4px 26px; }
+.ys-flow-sums strong { color: var(--ledger-ink); font-size: 16px; margin-left: 4px; }
+.ys-flow-sums span:last-child { margin-left: auto; }
+.ys-flow-headings {
+  margin-top: 20px;
+  padding-bottom: 8px;
+  justify-content: space-between;
+  color: var(--ledger-ink);
+  font-weight: 600;
+}
+.ys-flow-headings span { width: min(22.5%,230px); display: flex; align-items: baseline; gap: 9px; }
+.ys-flow-headings [data-col="account"] { width: min(27%,264px); }
+.ys-flow-headings[data-count="2"] span { width: min(34%,230px); }
+.ys-flow-headings i { color: var(--ledger-sub); font-size: 11px; }
+.ys-flow-diagram { position: relative; }
+.ys-paper-bands { position: absolute; inset: 0; overflow: visible; fill: none; }
+.ys-paper-band { color: var(--chart-1); }
+.ys-paper-band[role="button"] { cursor: pointer; }
+.ys-paper-band[data-flow="out"] { color: var(--chart-3); }
+.ys-paper-band[data-flow="estimate"] { color: var(--ledger-sub); }
+.ys-paper-band[data-lit] { color: var(--ledger-blue); }
+.ys-paper-band > path[stroke^="url("],
+.ys-band-thread { display: none; }
+/* 交叉处用画布色窄边隔开上下流带，避免重叠细带混作一团且不增加暗色双描边。 */
+.ys-band-shadow { stroke: var(--ledger-canvas); stroke-opacity: .92; transform: translate(0, 0); }
+.ys-band-edge { stroke: currentColor; stroke-opacity: .38; }
+.ys-band-paper { stroke: color-mix(in srgb, var(--ledger-quiet) 32%, currentColor); }
+.dark .ys-band-paper { stroke: color-mix(in srgb, var(--ledger-quiet) 44%, currentColor); }
+/* 推算带只保留两侧虚线，中心沿用画布色；高亮时同样保持中间透空虚线语义。 */
+.ys-paper-band[data-flow="estimate"] .ys-band-shadow { display: none; }
+.ys-paper-band[data-flow="estimate"] .ys-band-edge { stroke-dasharray: 5 5; stroke-opacity: .69; }
+.dark .ys-paper-band[data-flow="estimate"] .ys-band-edge { stroke-opacity: .57; }
+.ys-paper-band[data-flow="estimate"] .ys-band-paper { stroke: var(--ledger-canvas); }
+.ys-paper-band[data-lit] .ys-band-edge { stroke-opacity: .72; }
+.ys-paper-band[data-lit]:not([data-flow="estimate"]) .ys-band-paper { stroke: color-mix(in srgb, var(--ledger-quiet) 22%, currentColor); }
+.ys-paper-band[data-flow="estimate"][data-lit] .ys-band-edge { stroke-opacity: .9; }
+@media (hover: hover) {
+  .ys-paper-band:where([role="button"]):hover { color: var(--ledger-blue); }
+  .ys-paper-band:where([role="button"]):hover .ys-band-edge { stroke-opacity: .9; }
+  .ys-paper-band:where([role="button"]):not([data-flow="estimate"]):hover .ys-band-paper { stroke: color-mix(in srgb, var(--ledger-quiet) 22%, currentColor); }
+}
+.ys-paper-band:focus-visible { color: var(--ledger-blue); }
+.ys-paper-band:focus-visible .ys-band-edge { stroke: var(--ring); stroke-opacity: 1; }
+.ys-paper-band:not([data-flow="estimate"]):focus-visible .ys-band-paper { stroke: color-mix(in srgb, var(--ledger-quiet) 20%, currentColor); }
+.ys-paper-band[data-flow="estimate"]:is([data-lit], :hover, :focus-visible) .ys-band-paper { stroke: var(--ledger-canvas); }
+.ys-paper-band[data-dim]:not(:focus-visible) { opacity: .2; }
+.ys-flow-ticket {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px clamp(8px, 1cqi, 14px);
+  min-height: 54px;
+  transform: translateY(-50%);
+  background: var(--ledger-quiet);
+  color: var(--ledger-ink);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  text-align: left;
+  line-height: 1.3;
+}
+.ys-flow-ticket[data-layer="account"] {
+  min-height: 74px;
+  background: var(--ledger-canvas);
+  border-color: var(--border-hairline);
+}
+.ys-flow-ticket[data-layer="reserve"] {
+  border-style: dashed;
+  border-color: var(--ledger-sub);
+  background: var(--ledger-canvas);
+}
+.ys-flow-ticket small { color: var(--ledger-sub); font-size: 11px; margin-inline-start: 6px; font-weight: 500; }
+.ys-flow-ticket .ys-flow-copy[data-length="long"] .num { font-size: 11px; }
+@container statement (max-width: 1050px) {
+  .ys-flow-ticket { padding-inline: 6px; }
+  .ys-flow-ticket .ys-flow-drawing { display: none; }
+  .ys-flow-ticket .ys-flow-copy[data-length="wide"] .num { font-size: 12px; }
+}
+.ys-flow-drawing { width: 20px; height: 20px; color: var(--ledger-sub); }
+.ys-flow-copy { display: grid; grid-template-columns: minmax(0,1fr); min-width: 0; gap: 2px; flex: 1; }
+.ys-flow-copy > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ys-flow-copy strong { font-size: 14px; font-weight: 600; }
+.ys-flow-copy .num { font-size: 13px; }
+.ys-flow-ticket[data-dim]:not(:focus-visible) { opacity: .45; }
+.ys-flow-ticket[data-lit] {
+  background-color: var(--ledger-selected);
+  border-color: var(--ledger-blue);
+}
+.ys-flow-ticket[aria-pressed="true"] {
+  background-color: var(--ledger-selected);
+  border-color: var(--ledger-green);
+}
+.ys-flow-paper button { cursor: pointer; }
+.ys-flow-paper button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ys-band-stamp { position: absolute; pointer-events: none; }
+.ys-flow-seal {
+  position: absolute;
+  z-index: 1;
+  top: -8px;
+  right: 6px;
+  pointer-events: none;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  color: var(--ledger-on-action);
+  background: var(--ledger-action);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.ys-band-stamp .ys-flow-seal { top: -11px; right: -20px; }
+.ys-flow-readout { min-height: 56px; padding: 9px 0; gap: 8px; }
+.ys-flow-readout > span { flex: 1 1 180px; overflow-wrap: anywhere; }
+.ys-flow-readout[data-locked="true"] { color: var(--ledger-ink); font-weight: 600; }
+.ys-flow-clear { display: grid; place-items: center; border: 1px solid var(--border-hairline); border-radius: 50%; width: 34px; height: 34px; }
+.ys-flow-footnote { font-size: 12px; line-height: 1.65; color: var(--ledger-sub); }
+.ys-flow-pocket { margin: 15px 0; }
+.ys-pocket-stub { display: flex; justify-content: end; gap: 8px; align-items: center; padding: 6px 0 10px; }
+.ys-pocket-stub .ys-flow-seal { position: relative; inset: auto; margin-right: auto; }
+@container statement (min-width: 740px) {
+  .ys-flow-readout[data-locked="true"] {
+    position: sticky;
+    bottom: 10px;
+    z-index: 1;
+    background: var(--ledger-quiet);
+    padding: 8px 12px;
+    border-radius: var(--radius-md);
+  }
+}
+.ys-flow-pocket section { border-block-start: 1px solid var(--border-hairline); }
+.ys-flow-pocket section:last-child { border-block-end: 1px solid var(--border-hairline); }
+.ys-pocket-account, .ys-pocket-line, .ys-account-action {
+  width: 100%;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+  padding-block: 13px;
+  font-size: 13px;
+}
+.ys-pocket-account[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+.ys-pocket-account .ys-flow-copy > * { white-space: normal; overflow-wrap: anywhere; }
+.ys-pocket-list { background: var(--ledger-quiet); padding: 9px 14px 0; border: 1px solid var(--ledger-line); border-radius: 7px; margin: 0 0 14px; }
+.ys-pocket-list h3 { padding-top: 5px; font-size: 12px; color: var(--ledger-sub); }
+.ys-pocket-line { flex-wrap: wrap; gap: 4px 8px; padding-block: 10px; min-height: 44px; border-bottom: 1px solid var(--ledger-line); }
+.ys-pocket-line span { flex: 1 1 78px; overflow-wrap: anywhere; }
+.ys-pocket-line span[data-long] { flex-basis: calc(100% - 40px); }
+.ys-pocket-line .num { max-width: 100%; margin-left: auto; font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+.ys-flow-detail small, .ys-pocket-line small { display: block; font-size: 11px; color: var(--ledger-sub); }
+.ys-pocket-line[aria-pressed="true"], .ys-account-action[aria-pressed="true"] { color: var(--ledger-green); }
+.ys-account-action { justify-content: space-between; font-weight: 600; color: var(--ledger-green); }
+.ys-flow-detail { display: grid; gap: 9px; font-size: 14px; }
+.ys-flow-detail h3 { font-weight: 650; margin-top: 12px; }
+.ys-flow-detail dl > div, .ys-flow-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  padding-block: 10px;
+  border-bottom: 1px solid var(--ledger-line);
+  overflow-wrap: anywhere;
+}
+.ys-flow-entry > span:first-child { min-width: 0; }
+.ys-flow-entry:not(:disabled) { cursor: pointer; }
+.ys-flow-entry:hover { color: var(--ledger-green); }
+.ys-flow-entry .num { white-space: normal; text-align: right; overflow-wrap: anywhere; }
+@container statement (max-width: 500px) {
+  .ys-flow-heading { gap: 5px 10px; }
+  .ys-flow-heading > .num { order: 3; width: 100%; }
+  .ys-flow-sums { gap: 5px 16px; }
+  .ys-flow-sums strong { font-size: 15px; }
+  .ys-flow-sums span:last-child { margin-left: 0; }
+  .ys-flow-readout > span { flex-basis: 100%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ys-paper-band { transition: opacity 155ms ease, color 165ms ease; }
+  .ys-flow-ticket { transition: background-color 150ms ease, opacity 160ms ease, border-color 150ms ease; }
+}

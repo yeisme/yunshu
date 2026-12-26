@@ -60,6 +60,12 @@ func (Ledger) CalendarMonth(month string) (app.CalendarMonthSummary, error) {
 	return shared.CalendarMonth(month)
 }
 
+// MonthReview returns a month-scoped statement and daily calendar in CNY.
+func (Ledger) MonthReview(month string) (model.MonthReview, error) {
+	logCall("Ledger.MonthReview")
+	return shared.MonthReview(month)
+}
+
 // Categories exposes fast SQL category summary projections.
 type Categories struct{}
 

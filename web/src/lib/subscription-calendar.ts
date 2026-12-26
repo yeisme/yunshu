@@ -186,10 +186,9 @@ export function buildSubscriptionMonthGrid(
     }
   }
 
-  const totalDays = daysInMonth(year, month);
   // 周一=0 .. 周日=6
   const firstDow = (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7;
-  const totalCells = firstDow + totalDays > 35 ? 42 : 35;
+  const totalCells = 42;
 
   const cells: SubscriptionCalendarCell[] = [];
   let eventCount = 0;

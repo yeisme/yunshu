@@ -28,7 +28,11 @@ export function GoalProgressRing({ pct, paidPct = 0, size = 96, stroke = 9, tone
   return (
     <div className={cn("relative grid shrink-0 place-items-center", className)} style={{ width: size, height: size }}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="ys-goal-progress-ring -rotate-90" role="img" aria-label={`已完成 ${Math.round(done * 100)}%，还差 ${Math.round((1 - done) * 100)}%`}>
-        <circle cx={size / 2} cy={size / 2} r={r + stroke * 0.9} fill="none" stroke="currentColor" strokeOpacity={0.16} strokeWidth={1} strokeDasharray="1 5" />
+        {Array.from({ length: 10 }, (_, i) => (
+          <path key={i} d={["M", size - stroke - 2, size / 2, "h", -Math.min(4, stroke / 2)].join(" ")}
+            transform={"rotate(" + (36 * i) + " " + size / 2 + " " + size / 2 + ")"}
+            stroke="currentColor" strokeOpacity={.52} strokeWidth={1.3} aria-hidden="true" />
+        ))}
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--border)" strokeWidth={stroke} />
         {done < 1 && (
           <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--muted-foreground)" strokeOpacity={0.45} strokeWidth={1.5} strokeDasharray="3 4" style={{ strokeDashoffset: -done * c }} />

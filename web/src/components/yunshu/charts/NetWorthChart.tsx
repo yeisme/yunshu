@@ -1,5 +1,7 @@
+import { ReadingRule } from "./PaperPlot";
 import { useEffect, useId, useMemo, useState } from "react";
-import { Camera, Landmark, Layers, TrendingDown, TrendingUp } from "lucide-react";
+import { Landmark, TrendingDown, TrendingUp, Layers } from "@/lib/ink-icons";
+import { Camera } from "lucide-react";
 import type { AttachmentItem, NetWorthPoint } from "@/mygo";
 import { money } from "@/lib/format";
 import { useIsMobile } from "@/lib/use-mobile";
@@ -806,20 +808,13 @@ export function NetWorthChart({
         )}
 
         {(hoveredIdx != null || activeRow != null) && (
-          <line
-            x1={Number(xAt(hoveredIdx ?? drill.activeIndex).toFixed(1))}
-            x2={Number(xAt(hoveredIdx ?? drill.activeIndex).toFixed(1))}
-            y1={padT}
-            y2={padT + innerH}
-            stroke={theme.accentSafe}
-            strokeOpacity={0.35}
-            strokeWidth={1.5}
-          />
+          <ReadingRule x={xAt(hoveredIdx ?? drill.activeIndex)} top={padT} bottom={padT + innerH} color={theme.accentSafe} />
         )}
 
         {showNw && nwLine && (
           <path
             d={nwLine}
+            filter="url(#ys-handdrawn-ink)"
             fill="none"
             stroke={theme.fg}
             strokeWidth={2.25}

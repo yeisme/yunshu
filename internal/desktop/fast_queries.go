@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"yunshu/internal/app"
+	"yunshu/internal/model"
 )
 
 // SearchFast executes single-roundtrip O(log N) FTS5 + SQL filtered search across the active dataset.
@@ -22,6 +23,15 @@ func (s *Service) CalendarMonth(month string) (app.CalendarMonthSummary, error) 
 		return app.CalendarMonthSummary{}, err
 	}
 	return a.CalendarMonth(context.Background(), month)
+}
+
+// MonthReview reads a calendar, statement and category breakdown from one snapshot.
+func (s *Service) MonthReview(month string) (model.MonthReview, error) {
+	a, err := s.ReadApp()
+	if err != nil {
+		return model.MonthReview{}, err
+	}
+	return a.MonthReview(context.Background(), month)
 }
 
 // CategoriesMonthlySummaryFast aggregates one month's per-category totals via SQL GROUP BY.

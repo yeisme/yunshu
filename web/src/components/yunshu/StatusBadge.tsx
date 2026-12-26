@@ -1,16 +1,5 @@
-import {
-  Ban,
-  CheckCheck,
-  CircleCheck,
-  CircleDashed,
-  CircleX,
-  Clock,
-  ClockAlert,
-  Hourglass,
-  PieChart,
-  TriangleAlert,
-  type LucideIcon,
-} from "lucide-react";
+import { CircleCheck, CircleDashed, CircleX, Clock, ClockAlert, PieChart, TriangleAlert, Ban } from "@/lib/ink-icons";
+import { CheckCheck, Hourglass, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PENDING_REASON } from "@/lib/format";
 

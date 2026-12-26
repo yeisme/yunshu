@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Cloud, CloudOff, Radio, RefreshCw } from "lucide-react";
+import { Cloud, RefreshCw, AlertTriangle } from "@/lib/ink-icons";
+import { CloudOff, Radio } from "lucide-react";
 import { Sync, SyncHost, type HostStatus, type SyncStatus } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { EVENT_MOBILE_PULL_REFRESH } from "@/components/yunshu/mobile/MobilePullToRefresh";

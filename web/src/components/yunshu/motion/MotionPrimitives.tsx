@@ -275,6 +275,6 @@ export function TicketSplitBar({ doneMinor, restMinor, currency, labels, tone = 
   );
 }
 
-export function IconTile({ size, children }: { size: 34 | 40 | 56 | 68; children: ReactNode }) {
+export function IconTile({ size, children }: { size: 24 | 34 | 40 | 56 | 68; children: ReactNode }) {
   return <span className="ys-icon-tile" style={{ "--tile": size + "px" } as CSSProperties}>{children}</span>;
 }

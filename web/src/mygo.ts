@@ -2564,6 +2564,16 @@ export interface MonthPoint {
   is_current: boolean;
 }
 
+export interface MonthReview {
+  month: string;
+  as_of: string;
+  totals: ReviewTotals;
+  days: ReviewDay[];
+  categories: CategoryShare[];
+  comparison: Comparison;
+  coverage: Coverage;
+}
+
 export interface MtdExpense {
   meta: Meta;
   period_label: string;
@@ -3059,6 +3069,13 @@ export interface RequiredMonthly {
   pmt_r2_minor: number;
 }
 
+export interface ReviewDay {
+  date: string;
+  state: string;
+  covered: boolean;
+  totals: ReviewTotals;
+}
+
 export interface ReviewPayload {
   count: number;
   amount_minor: number | null;
@@ -3066,6 +3083,20 @@ export interface ReviewPayload {
   items: EntryRow[];
   groups?: PendingGroup[];
   warnings?: string[];
+}
+
+export interface ReviewTotals {
+  expense_minor: number;
+  refund_minor: number;
+  income_minor: number;
+  net_expense_minor: number;
+  balance_minor: number;
+  entry_count: number;
+  income_count: number;
+  pending_count: number;
+  missing_fx_count: number;
+  transfer_count: number;
+  excluded_count: number;
 }
 
 export interface RevokeAgentKeyRequest {
@@ -4031,6 +4062,8 @@ export const Ledger = {
   /** ListEntrySettlements lists active and superseded settlements for one entry. */
   listEntrySettlements: bind<[string], EntrySettlement[]>("Ledger.ListEntrySettlements", (entryID: string) => [entryID]),
   listEntrySplits: bind<[string], EntrySplitRow[]>("Ledger.ListEntrySplits", (entryID: string) => [entryID]),
+  /** MonthReview returns a month-scoped statement and daily calendar in CNY. */
+  monthReview: bind<[string], MonthReview>("Ledger.MonthReview", (month: string) => [month]),
   /** MonthSpend is aggregation §2 (mtd_expense) for the month containing as_of. */
   monthSpend: bind<[], MtdExpense>("Ledger.MonthSpend", () => []),
   /**

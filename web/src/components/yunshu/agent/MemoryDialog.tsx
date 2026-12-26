@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { BookMarked, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "@/lib/ink-icons";
+import { BookMarked } from "lucide-react";
 import { AgentRuntime, type MemoryRecord } from "@/mygo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -93,7 +94,7 @@ export function MemoryDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <BookMarked className="size-4 text-primary" strokeWidth={1.75} aria-hidden="true" />
-            智能体长期财务记忆
+            长期财务记忆
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
             已启用的记忆会在每次新任务自动注入上下文。所有记忆完全保存在本机 SQLite 中，由你随时编辑或停用。
@@ -150,7 +151,7 @@ export function MemoryDialog({
 
         {memories.length === 0 ? (
           <p className="py-4 text-center text-xs text-muted-foreground">
-            暂无长期记忆。你可手动添加，或让智能体在任务复盘中自动沉淀。
+            暂无长期记忆。可手动添加，或在任务复盘后自动保存。
           </p>
         ) : (
           <ul className="grid gap-2">

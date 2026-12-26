@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
-import { LayoutGrid, Search, type LucideIcon } from "lucide-react";
+import { Fragment, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { LayoutGrid, Plus } from "@/lib/ink-icons";
+import { type LucideIcon } from "lucide-react";
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { readMotionMode } from "@/lib/motion/use-motion";
 import { cn } from "@/lib/utils";
@@ -46,7 +47,7 @@ function DockThumb({ index }: { index: number }) {
   );
 }
 
-/** 窄屏底部胶囊坞：四个常驻页与「更多」共用滑块，搜索独立打开。 */
+/** 窄屏底部胶囊坞：四个常驻页围绕记账按钮，更多页面独立打开。 */
 export function MobileTabBar<R extends string>({
   items,
   primary,
@@ -55,7 +56,7 @@ export function MobileTabBar<R extends string>({
   moreBadge = 0,
   onNavigate,
   onOpenMore,
-  onOpenSearch,
+  onQuickEntry,
 }: {
   items: readonly MobileNavItem<R>[];
   primary: readonly R[];
@@ -65,11 +66,11 @@ export function MobileTabBar<R extends string>({
   moreBadge?: number;
   onNavigate: (route: R) => void;
   onOpenMore: () => void;
-  onOpenSearch: () => void;
+  onQuickEntry: () => void;
 }) {
   const primaryIndex = primary.indexOf(route);
   const inMore = primaryIndex < 0;
-  const activeIdx = inMore ? primary.length : primaryIndex;
+  const activeIdx = primaryIndex < 2 ? primaryIndex : primaryIndex + 1;
   const currentLabel = items.find((i) => i.route === route)?.label ?? "";
   const moreBase = inMore ? `更多页面（当前：${currentLabel}）` : "更多页面";
   return (
@@ -79,7 +80,7 @@ export function MobileTabBar<R extends string>({
       className="mobile-tabbar ys-dock md:hidden"
     >
       <div className="ys-dock-capsule ys-liquid-glass" style={{ "--active-idx": activeIdx } as CSSProperties}>
-        <DockThumb index={activeIdx} />
+        {!inMore && <DockThumb index={activeIdx} />}
         <ul>
           {primary.map((r) => {
             const item = items.find((i) => i.route === r);
@@ -88,50 +89,48 @@ export function MobileTabBar<R extends string>({
             const Icon = item.icon;
             const displayLabel = item.shortLabel ?? item.label;
             return (
-              <li key={r} className="min-w-0">
-                <button
-                  type="button"
-                  data-testid={`mobile-tab-${r}`}
-                  aria-current={active ? "page" : undefined}
-                  aria-label={displayLabel !== item.label ? item.label : undefined}
-                  onClick={() => onNavigate(r)}
-                  className="mobile-tab ys-dock-tab h-12 text-2xs leading-none font-medium"
-                >
-                  <Icon className="size-5 shrink-0" strokeWidth={active ? 2 : 1.6} aria-hidden="true" />
-                  <span className="max-w-full truncate">{displayLabel}</span>
-                </button>
-              </li>
+              <Fragment key={r}>
+                {r === primary[2] && (
+                  <li className="grid place-items-center">
+                    <button type="button" aria-label="快速记一笔" aria-haspopup="dialog" onClick={onQuickEntry}
+                      className="ys-dock-add" data-testid="mobile-quick-entry">
+                      <Plus className="size-6" strokeWidth={2.25} aria-hidden="true" />
+                    </button>
+                  </li>
+                )}
+                <li className="min-w-0">
+                  <button
+                    type="button"
+                    data-testid={`mobile-tab-${r}`}
+                    aria-current={active ? "page" : undefined}
+                    aria-label={displayLabel !== item.label ? item.label : undefined}
+                    onClick={() => onNavigate(r)}
+                    className="mobile-tab ys-dock-tab h-12 text-2xs leading-none font-medium"
+                  >
+                    <Icon className="size-5 shrink-0" strokeWidth={active ? 2 : 1.6} aria-hidden="true" />
+                    <span className="max-w-full truncate">{displayLabel}</span>
+                  </button>
+                </li>
+              </Fragment>
             );
           })}
-          <li className="min-w-0">
-            <button
-              type="button"
-              data-testid="mobile-tab-more"
-              data-active={inMore ? "true" : "false"}
-              aria-haspopup="dialog"
-              aria-expanded={moreOpen}
-              aria-label={moreBadge > 0 ? `${moreBase}，${moreBadge} 条同步冲突未读` : moreBase}
-              onClick={onOpenMore}
-              className="mobile-tab ys-dock-tab h-12 text-2xs leading-none font-medium"
-            >
-              <span className="relative inline-flex">
-                <LayoutGrid className="size-5 shrink-0" strokeWidth={inMore ? 2 : 1.6} aria-hidden="true" />
-                {moreBadge > 0 && <CountBubble count={moreBadge} testId="mobile-tab-more-badge" className="-top-1.5 -right-2.5" />}
-              </span>
-              <span className="max-w-full truncate">更多</span>
-            </button>
-          </li>
         </ul>
       </div>
       <button
         type="button"
-        data-testid="mobile-search-orb"
-        aria-label="全局搜索（⌘K）"
+        data-testid="mobile-tab-more"
+        data-active={inMore ? "true" : "false"}
         aria-haspopup="dialog"
-        onClick={onOpenSearch}
-        className="ys-dock-orb ys-liquid-glass"
+        aria-expanded={moreOpen}
+        aria-label={moreBadge > 0 ? `${moreBase}，${moreBadge} 条同步冲突未读` : moreBase}
+        onClick={onOpenMore}
+        className="mobile-tab ys-dock-orb ys-liquid-glass h-12 text-2xs leading-none font-medium"
       >
-        <Search className="size-5" strokeWidth={1.75} aria-hidden="true" />
+        <span className="relative inline-flex">
+          <LayoutGrid className="size-5 shrink-0" strokeWidth={inMore ? 2 : 1.6} aria-hidden="true" />
+          {moreBadge > 0 && <CountBubble count={moreBadge} testId="mobile-tab-more-badge" className="-top-1.5 -right-2.5" />}
+        </span>
+        <span className="max-w-full truncate">更多</span>
       </button>
     </nav>
   );

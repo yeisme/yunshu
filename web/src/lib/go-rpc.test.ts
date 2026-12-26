@@ -7,6 +7,7 @@ import {
   installHttpRpcRuntime,
   isHttpRpcRuntime,
   isNativeMyGo,
+  probeIsolatedGateway,
   resetPreviewStore,
   setRpcBaseUrl,
   setRpcCandidateUrls,
@@ -232,4 +233,18 @@ describe("Real Browser HTTP RPC transport (go-rpc)", () => {
       setRpcBaseUrl(prevBase);
     }
   });
+});
+
+test("only an explicitly isolated gateway can skip the Hub reads", async () => {
+  const probe = (body: unknown, status = 200) => probeIsolatedGateway((async (path: string, req: RequestInit) => {
+    expect(path).toBe("/api/health");
+    expect(req.cache).toBe("no-store");
+    return Response.json(body, { status });
+  }) as typeof fetch);
+  expect(await probe({ ok: true, isolated_db: true })).toBe(true);
+  expect(await probe({ ok: true, isolated_db: false })).toBe(false);
+  expect(await probe({ ok: true, isolated_db: "true" })).toBe(false);
+  expect(await probe({ ok: false, isolated_db: true })).toBe(false);
+  expect(await probe({ ok: true, isolated_db: true }, 401)).toBe(false);
+  expect(await probeIsolatedGateway((async () => { throw new Error("offline"); }) as typeof fetch)).toBe(false);
 });

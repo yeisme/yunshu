@@ -1,14 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  CloudDownload,
-  ExternalLink,
-  FileText,
-  ImageIcon,
-  Link2,
-  ReceiptText,
-  ShieldCheck,
-  Trash2,
-} from "lucide-react";
+import { FileText, ReceiptText, ShieldCheck, Trash2 } from "@/lib/ink-icons";
+import { CloudDownload, ExternalLink, ImageIcon, Link2 } from "lucide-react";
 import type { AttachmentItem } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";

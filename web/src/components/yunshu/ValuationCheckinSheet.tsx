@@ -1,15 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import {
-  ArrowLeft,
-  Camera,
-  Check,
-  FileText,
-  History,
-  Info,
-  Paperclip,
-  Trash2,
-  TriangleAlert,
-} from "lucide-react";
+import { Check, FileText, Info, TriangleAlert, ArrowLeft, History, Paperclip, Trash2 } from "@/lib/ink-icons";
+import { Camera } from "lucide-react";
 import {
   BalanceSheet,
   type AssetValuation,

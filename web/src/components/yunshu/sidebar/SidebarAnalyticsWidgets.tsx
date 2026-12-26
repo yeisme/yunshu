@@ -1,21 +1,19 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
-  Activity,
   Check,
   CheckCircle2,
   ChevronDown,
   ClockAlert,
-  Copy,
-  Layers,
   PieChart,
   Repeat,
   ShieldCheck,
-  Store,
-  Tag,
   TrendingDown,
   TrendingUp,
-  type LucideIcon,
-} from "lucide-react";
+  Copy,
+  Layers,
+  Tag,
+} from "@/lib/ink-icons";
+import { Activity, Store, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";

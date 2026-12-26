@@ -1,12 +1,12 @@
+import { RowPrint } from "../../RowPrint";
 import { useMemo, useRef, useState } from "react";
 import {
   UNCATEGORIZED_ID,
   type CategoryAnalyticsSuite,
   type CategoryBreakdownItem,
 } from "@/lib/derive/category-analytics";
-import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { resolveCategoryTokens } from "@/lib/category-palette";
-import { money, moneyCompact, percent } from "@/lib/format";
+import { currencyUnit, money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ChartEmptyState, ChartTooltipRow, ChartUnitBar } from "@/components/yunshu/charts/shared";
 import { deltaTone } from "./chart-math";
@@ -130,7 +130,7 @@ export function StructureBarsView({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ChartUnitBar
           className="flex-1 max-md:basis-full"
-          unit={sort === "count" ? "笔" : "元"}
+          unit={sort === "count" ? "笔" : currencyUnit(suite.currency)}
           right={
             <span className="inline-flex items-center gap-1.5">
               <i className="inline-block size-2 rounded-full" style={{ backgroundColor: "var(--series-accent)" }} aria-hidden="true" />
@@ -198,12 +198,11 @@ export function StructureBarsView({
                 onClick={() => onSelectCategory(item.categoryId)}
                 aria-label={`${item.name}，${money(item.amountMinor, suite.currency)}，占比 ${percent(item.share, 1)}，${item.entryCount} 笔，点击查看明细`}
                 className={cn(
-                  "grid min-h-11 w-full grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-all hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5",
+                  "grid min-h-11 w-full grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5",
                   isSelected && "ys-selected-row",
                 )}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="sm" />
                   <span className="flex min-w-0 flex-col">
                     <span className="flex items-center gap-1.5">
                       <span className={cn("truncate text-sm font-medium", isUncat ? "text-warning" : isSelected ? "text-primary font-semibold" : "text-foreground")}>
@@ -224,13 +223,14 @@ export function StructureBarsView({
                       {item.pendingCount > 0 ? ` · +${item.pendingCount} 待确认` : ""}
                     </span>
                   </span>
+                  <RowPrint categoryId={item.categoryId} merchant={item.name} />
                 </span>
 
                 {/* 窄屏：数值（金额 / 较上期）留在第一行右侧，进度条挪到第二行整宽（order-3 + 跨两列），条形才读得出差距 */}
                 <span className="flex flex-col gap-1 max-md:order-3 max-md:col-span-2">
-                  <span className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                  <span className="ys-pencil-track" aria-hidden="true">
                     <span
-                      className="block h-full rounded-full transition-[width] duration-200"
+                      className="ys-pencil-fill"
                       style={{ width: `${barPct}%`, backgroundColor: barColor }}
                     />
                   </span>
@@ -244,7 +244,7 @@ export function StructureBarsView({
                       )}
                     </span>
                     {item.avgTicketMinor != null && (
-                      <span className="hidden sm:inline">均 {moneyCompact(item.avgTicketMinor)}/笔</span>
+                      <span className="hidden sm:inline">均 {moneyCompact(item.avgTicketMinor, suite.currency)}/笔</span>
                     )}
                   </span>
                 </span>

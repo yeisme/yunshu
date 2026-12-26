@@ -1,3 +1,4 @@
+import { FlipCard } from "../objects/FlipCard";
 import {
   useCallback,
   useEffect,
@@ -10,18 +11,9 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import {
-  ArrowUpRight,
-  ChevronLeft,
-  ChevronRight,
-  PauseCircle,
-  PenLine,
-  Receipt,
-  RotateCcw,
-  RotateCw,
-  X,
-} from "lucide-react";
-import { resolveBrandCardRecipe } from "@/lib/brand-cards";
+import { ArrowUpRight, ChevronLeft, ChevronRight, PenLine, Receipt, RotateCcw, X, RotateCw } from "@/lib/ink-icons";
+import { PauseCircle } from "lucide-react";
+import { resolveBrandCardTheme } from "@/lib/brand-cards";
 import type { DeckTicket } from "@/lib/derive/subscription-deck";
 import type { Subscription } from "@/lib/derive/subscriptions";
 import { formatCurrencyAmount } from "@/lib/fx";
@@ -85,24 +77,9 @@ function SubscriptionTicketBack({
   onPause?: (subscriptionId: string) => void;
   onOpenDetail: (subscriptionId: string) => void;
 }) {
-  const recipe = resolveBrandCardRecipe(ticket.merchant_name);
-  const { theme } = recipe;
+  const theme = resolveBrandCardTheme(ticket.merchant_name);
   const recentCharges = useMemo(() => (sub?.charges ?? []).slice(-4).reverse(), [sub]);
   const canPause = sub ? sub.lifecycle_status === "active" || sub.lifecycle_status === "trial" : false;
-
-  const surfaceStyle = {
-    backgroundImage: theme.bgGradient,
-    backgroundColor: theme.surfaceColor,
-    color: theme.inkColor,
-    boxShadow: `inset 0 1px 0 ${theme.borderColor}, inset 0 0 0 1px ${theme.borderColor}`,
-    "--ticket-rim": theme.borderColor,
-    "--ticket-brand-color": theme.surfaceColor,
-  } as CSSProperties;
-
-  const wellStyle: CSSProperties = {
-    backgroundColor: theme.pillBg,
-    boxShadow: `inset 0 0 0 1px ${theme.borderColor}`,
-  };
 
   const monthlyText = masked
     ? PRIVACY_MASK_TEXT
@@ -118,17 +95,17 @@ function SubscriptionTicketBack({
   return (
     <div
       data-testid="subs-fullscreen-card-back"
-      className="ys-ticket ys-ticket-pass-fullscreen flex size-full flex-col justify-between gap-3 overflow-hidden p-5 text-left"
-      style={surfaceStyle}
+      className="ys-ticket ys-ticket-pass-fullscreen ys-ticket-back flex size-full flex-col justify-between gap-3 overflow-hidden p-5 text-left"
+      style={{ "--ticket-brand-color": theme.surfaceColor } as CSSProperties}
       onClick={(e) => e.stopPropagation()}
     >
       {/* 背面顶栏 */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-base font-semibold tracking-tight" style={{ color: theme.inkColor }}>
+          <p className="truncate text-base font-semibold tracking-tight">
             {ticket.merchant_name}
           </p>
-          <p className="truncate text-xs" style={{ color: theme.mutedInkColor }}>
+          <p className="truncate text-xs" data-ticket-note="">
             {planLabel(ticket) || cadenceShortLabel(ticket.billing_period) || "周期订阅"} · {kindLabel(ticket)}
           </p>
         </div>
@@ -138,7 +115,7 @@ function SubscriptionTicketBack({
           onClick={onFlipBack}
           aria-label="翻回正面"
           className="inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          style={wellStyle}
+          data-ticket-inset=""
         >
           <RotateCcw className="size-3.5" aria-hidden="true" />
           正面
@@ -147,59 +124,59 @@ function SubscriptionTicketBack({
 
       {/* 核心指标 2×2 玻璃格 */}
       <div className="grid grid-cols-2 gap-2 text-xs">
-        <div className="flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2" style={wellStyle}>
-          <span className="text-2xs" style={{ color: theme.mutedInkColor }}>
+        <div className="flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2" data-ticket-inset="">
+          <span className="text-2xs" data-ticket-note="">
             扣款账户
           </span>
-          <span className="truncate font-medium" style={{ color: theme.inkColor }}>
+          <span className="truncate font-medium">
             {accountName || "未关联账户"}
           </span>
         </div>
-        <div className="flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2" style={wellStyle}>
-          <span className="text-2xs" style={{ color: theme.mutedInkColor }}>
+        <div className="flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2" data-ticket-inset="">
+          <span className="text-2xs" data-ticket-note="">
             月化成本
           </span>
-          <span className="num truncate font-semibold" style={{ color: theme.inkColor }}>
+          <span className="num truncate font-semibold">
             {monthlyText}
           </span>
         </div>
-        <div className="flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2" style={wellStyle}>
-          <span className="text-2xs" style={{ color: theme.mutedInkColor }}>
+        <div className="flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2" data-ticket-inset="">
+          <span className="text-2xs" data-ticket-note="">
             年化预计
           </span>
-          <span className="num truncate font-semibold" style={{ color: theme.inkColor }}>
+          <span className="num truncate font-semibold">
             {annualText}
           </span>
         </div>
-        <div className="flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2" style={wellStyle}>
-          <span className="text-2xs" style={{ color: theme.mutedInkColor }}>
+        <div className="flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2" data-ticket-inset="">
+          <span className="text-2xs" data-ticket-note="">
             下次扣费
           </span>
-          <span className="num truncate font-medium" style={{ color: theme.inkColor }}>
+          <span className="num truncate font-medium">
             {mmdd(ticket.date)} · {ticketAmount(ticket, masked)}
           </span>
         </div>
       </div>
 
       {/* 近 4 笔扣费历史 */}
-      <div className="flex min-h-0 flex-1 flex-col gap-1.5 rounded-xl px-3 py-2.5" style={wellStyle}>
-        <div className="flex items-center justify-between text-2xs" style={{ color: theme.mutedInkColor }}>
+      <div className="flex min-h-0 flex-1 flex-col gap-1.5 rounded-xl px-3 py-2.5" data-ticket-inset="">
+        <div className="flex items-center justify-between text-2xs" data-ticket-note="">
           <span>近期扣费记录</span>
           <span className="num">{sub ? `共 ${sub.charges.length} 笔` : "预测项"}</span>
         </div>
         {recentCharges.length === 0 ? (
-          <p className="py-2 text-xs" style={{ color: theme.mutedInkColor }}>
+          <p className="py-2 text-xs" data-ticket-note="">
             暂无历史已扣流水，可点击下方「入账」记录本期扣费。
           </p>
         ) : (
           <ul className="flex flex-col gap-1.5 text-xs">
             {recentCharges.map((c) => (
               <li key={c.entry_id} className="flex items-center justify-between gap-2">
-                <span className="num truncate" style={{ color: theme.mutedInkColor }}>
+                <span className="num truncate" data-ticket-note="">
                   {c.date}
                   {c.price_up ? " · 涨价" : ""}
                 </span>
-                <span className="num shrink-0 font-medium" style={{ color: theme.inkColor }}>
+                <span className="num shrink-0 font-medium">
                   {masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(c.amount_minor, sub?.currency ?? ticket.currency)}
                 </span>
               </li>
@@ -216,7 +193,7 @@ function SubscriptionTicketBack({
             data-testid="subs-fullscreen-action-book"
             onClick={() => onBook(ticket.subscription_id)}
             className="flex min-h-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-2xs font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            style={wellStyle}
+            data-ticket-inset=""
           >
             <Receipt className="size-3.5" aria-hidden="true" />
             <span>入账</span>
@@ -228,7 +205,7 @@ function SubscriptionTicketBack({
             data-testid="subs-fullscreen-action-edit"
             onClick={() => onEdit(ticket.subscription_id)}
             className="flex min-h-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-2xs font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            style={wellStyle}
+            data-ticket-inset=""
           >
             <PenLine className="size-3.5" aria-hidden="true" />
             <span>编辑</span>
@@ -240,7 +217,7 @@ function SubscriptionTicketBack({
             data-testid="subs-fullscreen-action-pause"
             onClick={() => onPause(ticket.subscription_id)}
             className="flex min-h-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-2xs font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            style={wellStyle}
+            data-ticket-inset=""
           >
             <PauseCircle className="size-3.5" aria-hidden="true" />
             <span>暂停</span>
@@ -254,7 +231,7 @@ function SubscriptionTicketBack({
             "flex min-h-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-2xs font-medium transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
             !onBook && !onEdit && "col-span-4",
           )}
-          style={wellStyle}
+          data-ticket-inset=""
         >
           <ArrowUpRight className="size-3.5" aria-hidden="true" />
           <span>详情</span>
@@ -302,7 +279,7 @@ export function SubscriptionFullscreenDeck({
   const mode = useMotionMode();
   const gesture = useScrubGesture(channel, "index", selected, onCommit, () => stepRef.current);
 
-  const themes = useMemo(() => tickets.map((t) => resolveBrandCardRecipe(t.merchant_name).theme), [tickets]);
+  const themes = useMemo(() => tickets.map((t) => resolveBrandCardTheme(t.merchant_name)), [tickets]);
   const sameDayMeta = useMemo(() => {
     const byDate = new Map<string, DeckTicket[]>();
     for (const t of tickets) {
@@ -594,7 +571,7 @@ export function SubscriptionFullscreenDeck({
             const offset = idx - selected;
             const isCenter = offset === 0;
             const pose = mobileCarouselPose3D(offset, FAN_STAGE_MOBILE);
-            const brandTheme = resolveBrandCardRecipe(t.merchant_name).theme;
+            const brandTheme = resolveBrandCardTheme(t.merchant_name);
             const meta = sameDayMeta.get(t.key) ?? { index: 1, total: 1 };
             const sub = subscriptionsById?.get(t.subscription_id);
             const accountName = t.account_id ? accountNames?.get(t.account_id) : undefined;
@@ -626,14 +603,11 @@ export function SubscriptionFullscreenDeck({
                 }}
               >
                 {isCenter ? (
-                  <div className="ys-flip-scene size-full">
-                    <div className="ys-flip-inner size-full" data-flipped={flipped ? "true" : "false"}>
-                      <div
-                        className="ys-flip-face ys-flip-front size-full"
-                        onClick={() => {
-                          if (!gesture.suppressClick.current) setFlipped(true);
-                        }}
-                      >
+                  <FlipCard flipped={flipped} className="size-full"
+                    front={
+                      <div className="size-full" onClick={() => {
+                        if (!gesture.suppressClick.current) setFlipped(true);
+                      }}>
                         <SubscriptionTicketFace
                           ticket={t}
                           center
@@ -644,45 +618,45 @@ export function SubscriptionFullscreenDeck({
                           footerHint="轻点翻面查看账户与明细"
                         />
                       </div>
-                      <div className="ys-flip-face ys-flip-back size-full">
-                        <SubscriptionTicketBack
-                          ticket={t}
-                          sub={sub}
-                          accountName={accountName}
-                          masked={masked}
-                          onFlipBack={() => setFlipped(false)}
-                          onBook={
-                            onBook
-                              ? (id) => {
-                                  onClose();
-                                  onBook(id);
-                                }
-                              : undefined
-                          }
-                          onEdit={
-                            onEdit
-                              ? (id) => {
-                                  onClose();
-                                  onEdit(id);
-                                }
-                              : undefined
-                          }
-                          onPause={
-                            onPause
-                              ? (id) => {
-                                  onClose();
-                                  onPause(id);
-                                }
-                              : undefined
-                          }
-                          onOpenDetail={(id) => {
-                            onClose();
-                            onOpenDetail(id);
-                          }}
-                        />
-                      </div>
-                    </div>
-                  </div>
+                    }
+                    back={
+                      <SubscriptionTicketBack
+                        ticket={t}
+                        sub={sub}
+                        accountName={accountName}
+                        masked={masked}
+                        onFlipBack={() => setFlipped(false)}
+                        onBook={
+                          onBook
+                            ? (id) => {
+                                onClose();
+                                onBook(id);
+                              }
+                            : undefined
+                        }
+                        onEdit={
+                          onEdit
+                            ? (id) => {
+                                onClose();
+                                onEdit(id);
+                              }
+                            : undefined
+                        }
+                        onPause={
+                          onPause
+                            ? (id) => {
+                                onClose();
+                                onPause(id);
+                              }
+                            : undefined
+                        }
+                        onOpenDetail={(id) => {
+                          onClose();
+                          onOpenDetail(id);
+                        }}
+                      />
+                    }
+                  />
                 ) : (
                   <SubscriptionTicketFace
                     ticket={t}
@@ -734,7 +708,7 @@ export function SubscriptionFullscreenDeck({
       {/* 底部联动磁吸标尺与品牌页码点 */}
       <footer className="relative z-20 flex shrink-0 flex-col gap-2 px-4 pt-1 pb-[max(1rem,env(safe-area-inset-bottom))]">
         {tickets.length > 1 && tickets.length <= 16 && (
-          <div className="flex items-center justify-center gap-1" aria-hidden="true">
+          <div className="flex flex-wrap items-center justify-center gap-1" role="group" aria-label="选择订阅票根">
             {tickets.map((t, idx) => {
               const active = idx === selected;
               return (
@@ -742,12 +716,13 @@ export function SubscriptionFullscreenDeck({
                   key={t.key}
                   type="button"
                   onClick={() => channel.animateTo(idx, { onComplete: onCommit })}
-                  aria-label={`切换到第 ${idx + 1} 张`}
+                  aria-label={`切换到第 ${idx + 1} 张，${t.merchant_name}`}
+                  aria-pressed={active}
                   className="inline-flex min-h-7 min-w-5 cursor-pointer items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   <span
                     className={cn(
-                      "block h-1.5 rounded-full transition-all duration-300",
+                      "block h-1.5 rounded-full transition-[width,background-color] duration-300",
                       active ? "w-6" : "w-1.5 bg-foreground/30",
                     )}
                     style={

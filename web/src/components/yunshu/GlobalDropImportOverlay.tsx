@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { FileUp } from "lucide-react";
+import { FileUp } from "@/lib/ink-icons";
 import { EVENT_OPEN_IMPORT, stashDroppedCsv, type DroppedCsvPayload } from "@/lib/shortcuts";
 import {
   fileToRawBase64,

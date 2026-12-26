@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
-import { CheckCircle2, ExternalLink, Plus, Save, Tag, X } from "lucide-react";
+import { CheckCircle2, Plus, X, Tag } from "@/lib/ink-icons";
+import { ExternalLink, Save } from "lucide-react";
 import type { EntityMemo } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

@@ -33,7 +33,7 @@ export function CategoryStructureChart({
         reason="当前区间暂无已确认记录"
         detail={
           suite.pendingCount > 0
-            ? `另有 ${suite.pendingCount} 笔待确认（${money(suite.pendingMinor)}），确认入账后会出现在分类构成中。`
+            ? `另有 ${suite.pendingCount} 笔待确认（${money(suite.pendingMinor, suite.currency)}），确认入账后会出现在分类构成中。`
             : "来源已覆盖，本区间没有已确认分类消费。"
         }
       />
@@ -64,6 +64,7 @@ export function CategoryStructureChart({
     return (
       <CategoryTreemap
         rows={asShares}
+        currency={suite.currency}
         height={280}
         onPointSelect={(_, payload) => onSelectCategory(payload.raw.category_id)}
       />

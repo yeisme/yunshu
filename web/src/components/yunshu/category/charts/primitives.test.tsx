@@ -251,7 +251,7 @@ describe("computeFloatingTooltipPosition", () => {
 });
 
 describe("CategoryFloatingTooltip component", () => {
-  test("renders absolute pointer-events-none frosted card with edge-clamped inline position", () => {
+  test("renders absolute pointer-events-none paper tag with edge-clamped inline position", () => {
     const html = renderToStaticMarkup(
       <CategoryFloatingTooltip
         x={520}
@@ -274,11 +274,13 @@ describe("CategoryFloatingTooltip component", () => {
     expect(html.includes("pointer-events-none")).toBe(true);
     expect(html.includes("absolute")).toBe(true);
     expect(html.includes("z-30")).toBe(true);
-    expect(html.includes("bg-popover/95")).toBe(true);
-    expect(html.includes("backdrop-blur-md")).toBe(true);
-    expect(html.includes("border-border")).toBe(true);
-    expect(html.includes("shadow-lg")).toBe(true);
-    expect(html.includes("rounded-xl")).toBe(true);
+    expect(html.includes("backdrop-blur-md")).toBe(false);
+    expect(html.includes("ys-paper-tooltip")).toBe(true);
+    const plots = readFileSync(fileURLToPath(new URL("../../../../styles/paper-plots.css", import.meta.url)), "utf8");
+    const tag = plots.match(/\.ys-paper-tooltip\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(tag.includes("border: 1px solid")).toBe(true);
+    expect(tag.includes("box-shadow:")).toBe(true);
+    expect(tag.includes("background: var(--folio-paper)")).toBe(true);
     expect(html.includes("left:304px")).toBe(true);
     expect(html.includes("top:36px")).toBe(true);
     expect(html.includes("餐饮")).toBe(true);

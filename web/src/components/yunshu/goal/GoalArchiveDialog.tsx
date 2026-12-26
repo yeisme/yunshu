@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Archive, Clock } from "lucide-react";
+import { Archive, Clock } from "@/lib/ink-icons";
 import type { GoalSnapshot, GoalWriteResult } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { money } from "@/lib/format";

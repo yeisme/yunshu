@@ -1,6 +1,6 @@
+import { RowPrint } from "@/components/yunshu/RowPrint";
 import { useLayoutEffect, useRef } from "react";
-import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
-import { IconTile, RubberStamp } from "@/components/yunshu/motion";
+import { RubberStamp } from "@/components/yunshu/motion";
 import { useMotionMode } from "@/lib/motion/use-motion";
 import { usePrivacy } from "@/lib/privacy";
 import type { CalendarRenewalEvent } from "@/lib/subscription-calendar";
@@ -46,22 +46,14 @@ export function SubscriptionTicketStubRow({
       onClick={() => onOpen(event.subscription_id)}
     >
       <span className="ys-ticket ys-stub-main" data-stamping={slam || undefined}>
-        <IconTile size={40}>
-          <EntityAvatar
-            entityType="subscription"
-            entityId={event.subscription_id}
-            fallbackQuery={event.merchant_name}
-            size="md"
-            decorative
-          />
-        </IconTile>
-        <span className="grid min-w-0 flex-1 gap-1">
+        <span className="grid min-w-0 flex-initial gap-1">
           <span className="truncate text-sm font-medium">{event.merchant_name}</span>
           <span className="text-xs">
             {dateLabel(date)}
             {accountName && " · " + accountName}
           </span>
         </span>
+        <RowPrint merchant={event.merchant_name} />
         {state === "paid" && (
           <RubberStamp label="已扣" arc={date.slice(5).replace("-", ".")} size={40} animate={slam} decorative />
         )}

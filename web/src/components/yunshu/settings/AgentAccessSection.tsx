@@ -1,21 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  AlertTriangle,
-  EyeOff,
-  History,
-  KeyRound,
-  Lock,
-  PauseCircle,
-  PlayCircle,
-  Plus,
   RefreshCw,
-  RotateCw,
-  Shield,
+  ChevronDown,
+  AlertTriangle,
+  Lock,
   ShieldAlert,
-  ShieldCheck,
-  ShieldOff,
-  Trash2,
-} from "lucide-react";
+} from "@/lib/ink-icons";
+import { ShieldOff } from "lucide-react";
 import {
   Accounts,
   AgentAuth,
@@ -42,9 +33,8 @@ import {
 } from "@/components/ui/dialog";
 import { formatUserError } from "@/components/yunshu/EmptyState";
 import { AgentKeyDialog } from "@/components/yunshu/settings/AgentKeyDialog";
-import { AgentInboxDrawer } from "@/components/yunshu/agent/AgentInboxDrawer";
-import { useGo } from "@/lib/go";
 import { cn } from "@/lib/utils";
+import { sanitizeDeckText } from "@/components/yunshu/agent/AgentKeyDeck";
 
 type ConfirmAction =
   | {
@@ -174,9 +164,9 @@ export function KillSwitchBanner({
       <div className="flex min-w-0 items-start gap-2.5">
         <ShieldOff className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
         <div className="min-w-0">
-          <p className="text-sm font-semibold">紧急全局暂停（Kill Switch）已激活</p>
+          <p className="text-sm font-semibold">全部 Agent 访问已紧急暂停</p>
           <p className="mt-0.5 text-xs leading-5 text-foreground/85">
-            所有 MCP 与 CLI Agent 请求当前均已被拦截拒绝。确认风险解除后，可输入 Owner 主密码恢复放行。
+            所有 MCP 和 CLI 请求均已拦截。恢复访问需要验证主密码。
           </p>
         </div>
       </div>
@@ -196,8 +186,187 @@ export function KillSwitchBanner({
   );
 }
 
+type PolicyFlag = "require_mcp_key" | "require_cli_key" | "kill_switch";
+
+const policyOptions = [
+  {
+    field: "require_mcp_key", label: "MCP 连接需要密钥", id: "policy-require-mcp-switch",
+    enable: "开启后，MCP 客户端必须提供有效密钥。",
+    disable: "关闭后，本机 MCP 客户端可免密钥使用默认只读权限。",
+  },
+  {
+    field: "require_cli_key", label: "命令行（CLI）需要密钥", id: "policy-require-cli-switch",
+    enable: "开启后，命令行调用必须提供有效密钥。",
+    disable: "关闭后，本地命令行可以免密钥连接。",
+  },
+  {
+    field: "kill_switch", label: "暂停全部 Agent 访问", id: "policy-kill-switch",
+    enable: "所有 MCP 和 CLI 请求将立即被拦截，直到你恢复访问。",
+    disable: "恢复后，已启用且未过期的密钥将按原有权限生效。",
+  },
+] as const;
+
+function invalidSignature(status: VaultStatus) {
+  return !status.index_valid || Boolean(status.tamper_error);
+}
+
+export function AgentDetails({ title, testId, constrained = false, children }: {
+  title: string;
+  testId: string;
+  constrained?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <details className="group text-xs" data-testid={testId}>
+      <summary
+        className={cn(
+          "flex min-h-[44px] w-full cursor-pointer list-none items-center gap-2 rounded-md border-t border-border-hairline px-2 text-sm font-medium text-foreground hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden",
+          constrained && "max-w-[40rem]",
+        )}
+      >
+        {title}
+        <ChevronDown
+          className="ml-auto size-4 shrink-0 text-muted-foreground group-open:rotate-180 motion-safe:transition-transform motion-safe:duration-150"
+          aria-hidden="true"
+        />
+      </summary>
+      {children}
+    </details>
+  );
+}
+
+export function AgentSecurityDetails({ status }: { status?: VaultStatus }) {
+  return (
+    <AgentDetails title="安全详情" testId="agent-security-details" constrained>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-1.5 py-2 leading-5 [&_dt]:text-muted-foreground">
+        <dt>密钥派生</dt><dd>Argon2id</dd>
+        <dt>保险箱加密</dt><dd>AES-256-GCM</dd>
+        <dt>索引签名</dt>
+        <dd className="break-words">
+          Ed25519{status && (invalidSignature(status) ? " · 验签失败" : status.vault_initialized ? " · 验签通过" : "")}
+          {status?.tamper_error && <p className="text-negative">{status.tamper_error}</p>}
+        </dd>
+        {status?.policy.updated_at && (
+          <>
+            <dt>策略更新时间</dt>
+            <dd className="num"><time dateTime={status.policy.updated_at}>{formatShortTime(status.policy.updated_at)}</time></dd>
+          </>
+        )}
+      </dl>
+    </AgentDetails>
+  );
+}
+
+export function AgentAuditDetails({ auditEvents }: { auditEvents: readonly AuditEntry[] }) {
+  return (
+    <AgentDetails title="最近访问记录" testId="agent-audit-card" constrained>
+      {auditEvents.length === 0 ? (
+        <p className="py-2 text-xs text-muted-foreground">
+          暂无 Agent 密钥变更或 MCP 访问审计记录。
+        </p>
+      ) : (
+        <ul className="divide-y divide-border border-t border-border">
+          {auditEvents.map((ev) => (
+            <li
+              key={ev.audit_id}
+              className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
+            >
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <Badge variant="outline" className="text-2xs">
+                  {ev.entrypoint}
+                </Badge>
+                <span className="font-medium text-foreground">
+                  {formatAuditActionLabel(ev.action)}
+                </span>
+                {ev.resource_refs.length > 0 && (
+                  <code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
+                    {ev.resource_refs[0]}
+                  </code>
+                )}
+              </div>
+              <span className="num shrink-0 text-2xs text-muted-foreground">
+                {formatShortTime(ev.occurred_at)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </AgentDetails>
+  );
+}
+
+export function AgentPolicyList({
+  status, disabled, onChange,
+}: {
+  status: VaultStatus;
+  disabled?: boolean;
+  onChange: (field: PolicyFlag, checked: boolean) => void;
+}) {
+  return (
+    <div data-testid="agent-policy-card" className="max-w-[40rem] divide-y divide-border-hairline border-t border-border-hairline">
+      {policyOptions.map(({ field, label, id }) => (
+        <div
+          key={field}
+          className={cn(
+            "grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center justify-items-start gap-6 px-2 py-2 hover:bg-[var(--ledger-quiet)] focus-within:bg-[var(--ledger-quiet)]",
+            field === "kill_switch" && "mt-3",
+          )}
+        >
+          <label
+            htmlFor={id}
+            className={cn(
+              "text-sm",
+              field === "kill_switch" ? "font-semibold" : "font-medium",
+              field === "kill_switch" && status.policy.kill_switch && "text-negative",
+            )}
+          >
+            {label}
+          </label>
+          <Switch
+            id={id}
+            data-testid={id}
+            disabled={disabled || status.read_only || invalidSignature(status)}
+            checked={status.policy[field]}
+            onCheckedChange={(checked) => onChange(field, checked)}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function AgentVaultAlerts({
+  status, disabled, onResume,
+}: {
+  status: VaultStatus;
+  disabled?: boolean;
+  onResume: () => void;
+}) {
+  return (
+    <>
+      {invalidSignature(status) && (
+        <div role="alert" data-testid="agent-vault-tamper-alert" className="flex items-center gap-2 rounded-md bg-negative-bg px-3 py-2 text-sm font-medium text-negative">
+          <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
+          保险箱验签失败，请检查密钥索引。
+        </div>
+      )}
+      {status.read_only && status.vault_initialized && (
+        <p role="status" data-testid="agent-vault-readonly-notice" className="text-sm font-medium text-info-text">
+          密钥保险箱当前只读。
+        </p>
+      )}
+      <KillSwitchBanner
+        active={status.policy.kill_switch}
+        disabled={disabled || status.read_only || invalidSignature(status)}
+        onDisable={onResume}
+      />
+    </>
+  );
+}
+
 export function AgentVaultOnboardingCard({
   readOnly,
+  locked = false,
   passphrase,
   confirmPassphrase,
   requireMcpKey,
@@ -211,6 +380,7 @@ export function AgentVaultOnboardingCard({
   onSubmit,
 }: {
   readOnly: boolean;
+  locked?: boolean;
   passphrase: string;
   confirmPassphrase: string;
   requireMcpKey: boolean;
@@ -226,20 +396,14 @@ export function AgentVaultOnboardingCard({
   return (
     <div
       data-testid="agent-vault-onboarding"
-      className="flex flex-col gap-4 rounded-lg border border-border bg-muted/20 p-4"
+      className="flex flex-col gap-3 border-t border-border-hairline pt-3"
     >
-      <div className="flex items-start gap-3">
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-foreground">
-          <Lock className="size-4" strokeWidth={1.75} aria-hidden="true" />
-        </div>
-        <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-foreground">
-            初始化本地密钥保险箱（agent_vault.enc）
-          </h3>
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">
-            使用 Owner 主密码通过 Argon2id + AES-256-GCM 加密托管 Ed25519 签名私钥。密钥索引自带防篡改签名，MCP / CLI 运行时仅需公钥验签，明文密钥永不落盘。
-          </p>
-        </div>
+      <div>
+        <h3 className="text-sm font-semibold text-foreground">初始化密钥保险箱</h3>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+          设置主密码后即可签发密钥。更改访问权限时需要验证主密码。
+        </p>
+        <AgentSecurityDetails />
       </div>
 
       {readOnly ? (
@@ -249,12 +413,12 @@ export function AgentVaultOnboardingCard({
         >
           密钥保险箱当前只读。
         </div>
-      ) : (
+      ) : locked ? null : (
         <>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <label htmlFor="vault-init-passphrase" className="text-xs font-medium text-foreground">
-                设置 Owner 主密码（至少 8 位）
+                设置主密码（至少 8 位）
               </label>
               <Input
                 id="vault-init-passphrase"
@@ -271,7 +435,7 @@ export function AgentVaultOnboardingCard({
                 htmlFor="vault-init-passphrase-confirm"
                 className="text-xs font-medium text-foreground"
               >
-                确认 Owner 主密码
+                确认主密码
               </label>
               <Input
                 id="vault-init-passphrase-confirm"
@@ -285,27 +449,17 @@ export function AgentVaultOnboardingCard({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-2 rounded-lg border border-border bg-background p-3 sm:grid-cols-2">
-            <label className="flex cursor-pointer items-center justify-between gap-3">
-              <span className="min-w-0">
-                <span className="block text-xs font-medium text-foreground">MCP 强制 Key 鉴权</span>
-                <span className="block text-2xs text-muted-foreground">
-                  推荐开启：拒绝未携带有效 Key 的 MCP 调用
-                </span>
-              </span>
+          <div className="divide-y divide-border-hairline border-y border-border-hairline">
+            <label className="flex min-h-12 cursor-pointer items-center justify-between gap-3 text-sm">
+              MCP 连接需要密钥
               <Switch
                 data-testid="vault-init-require-mcp"
                 checked={requireMcpKey}
                 onCheckedChange={onRequireMcpKeyChange}
               />
             </label>
-            <label className="flex cursor-pointer items-center justify-between gap-3">
-              <span className="min-w-0">
-                <span className="block text-xs font-medium text-foreground">CLI 强制 Key 鉴权</span>
-                <span className="block text-2xs text-muted-foreground">
-                  开启后本地命令行也需提供 YUNSHU_CLI_TOKEN
-                </span>
-              </span>
+            <label className="flex min-h-12 cursor-pointer items-center justify-between gap-3 text-sm">
+              命令行（CLI）需要密钥
               <Switch
                 data-testid="vault-init-require-cli"
                 checked={requireCliKey}
@@ -340,27 +494,36 @@ export function AgentVaultOnboardingCard({
   );
 }
 
-export interface AgentAccessSectionProps {
-  onAnnounce?: (msg: string) => void;
+export type AgentKeyRequest =
+  | { kind: "issue" }
+  | { kind: "toggle" | "rotate" | "revoke"; keyId: string };
+
+export function keyRequestBlocker(
+  status: VaultStatus,
+  request: AgentKeyRequest,
+  emergencyPaused: boolean,
+): string | null {
+  if (status.read_only) return "密钥保险箱当前只读，无法更改密钥。";
+  if (invalidSignature(status)) return "验签失败，无法更改密钥。";
+  if (!status.vault_initialized) return "请先初始化密钥保险箱，再签发密钥。";
+  if (request.kind === "issue" && (emergencyPaused || status.policy.kill_switch)) {
+    return "Agent 访问已紧急暂停，解除暂停后才能签发密钥。";
+  }
+  return null;
 }
 
-/**
- * Agent 授权与密钥安全控制台（Settings -> 高级）：
- * 1. 加密锁与全局安全策略卡（agent_vault.enc 状态、初始化引导、MCP/CLI 强制 Key、Kill Switch）
- * 2. 已签发 Agent Key 列表（渠道/权限级/脱敏/账户范围/状态 + 暂停恢复、轮换、永久吊销）
- * 3. 最近 Agent 访问审计记录（agent_auth.* 与 MCP 入口审计轨迹）
- */
-export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
-  const [inboxOpen, setInboxOpen] = useState(false);
-  const pending = useGo(async () => {
-    try {
-      return (await AgentAuth.listPendingConfirmations?.()) ?? [];
-    } catch (err) {
-      if (/ListPendingConfirmations (?:is not bound|was not recorded)/i.test(String(err))) return [];
-      throw err;
-    }
-  }, []);
-  const pendingCount = pending.data?.filter((item) => item.state === "pending").length ?? 0;
+export interface AgentAccessSectionProps {
+  onAnnounce?: (msg: string) => void;
+  keyRequest?: AgentKeyRequest | null;
+  onRequestHandled?: () => void;
+  onVaultChanged?: () => void;
+  emergencyPaused?: boolean;
+}
+
+export function AgentAccessSection({
+  onAnnounce, keyRequest, onRequestHandled, onVaultChanged, emergencyPaused = false,
+}: AgentAccessSectionProps) {
+  const sectionRef = useRef<HTMLElement>(null);
   const [status, setStatus] = useState<VaultStatus | null>(null);
   const [accounts, setAccounts] = useState<AccountSnapshot[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEntry[]>([]);
@@ -385,11 +548,6 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
   const [confirmPassphrase, setConfirmPassphrase] = useState("");
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
-
-  const accountNameById = useMemo(
-    () => new Map(accounts.map((a) => [a.account_id, a.name])),
-    [accounts],
-  );
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -430,9 +588,9 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
   }, [refresh]);
 
   const handleInitVault = async () => {
-    if (initSubmitting) return;
+    if (initSubmitting || !status || status.read_only || status.vault_initialized || invalidSignature(status)) return;
     if (initPass.length < 8) {
-      setInitError("Owner 主密码长度至少需要 8 位字符。");
+      setInitError("主密码长度至少需要 8 位字符。");
       return;
     }
     if (initPass !== initConfirm) {
@@ -452,9 +610,10 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
       setStatus(next);
       setInitPass("");
       setInitConfirm("");
-      const msg = "加密密钥保险箱（agent_vault.enc）已初始化";
+      const msg = "密钥保险箱已初始化";
       setNotice({ tone: "positive", text: msg });
       onAnnounce?.(msg);
+      onVaultChanged?.();
       void refresh();
     } catch (err) {
       setInitError(formatUserError(err, "初始化密钥保险箱").inlineText);
@@ -463,11 +622,54 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
     }
   };
 
-  const openConfirm = (action: ConfirmAction) => {
+  const openConfirm = useCallback((action: ConfirmAction) => {
     setConfirmAction(action);
     setConfirmPassphrase("");
     setConfirmError(null);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!keyRequest || loading) return;
+    onRequestHandled?.();
+    const blocked = !status || loadError
+      ? "无法读取保险箱状态，请刷新后重试。"
+      : keyRequestBlocker(status, keyRequest, emergencyPaused);
+    if (blocked || !status) {
+      setNotice({ tone: "negative", text: blocked || "无法读取保险箱状态。" });
+      sectionRef.current?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    setNotice(null);
+    if (keyRequest.kind === "issue") {
+      setRevealResult(null);
+      setKeyDialogOpen(true);
+      return;
+    }
+    const key = status.keys.find((candidate) => candidate.key_id === keyRequest.keyId);
+    if (!key || key.status === "revoked" || (keyRequest.kind === "toggle" && key.status === "expired")) {
+      setNotice({ tone: "negative", text: "密钥状态已变化，请刷新后重试。" });
+      return;
+    }
+    const name = sanitizeDeckText(key.name) || "未命名密钥";
+    const target = `${channelBadgeLabel(key.channel)} 密钥「${name}」`;
+    if (keyRequest.kind === "toggle") {
+      openConfirm({
+        kind: "toggle", key, enabled: !key.enabled,
+        title: `${key.enabled ? "暂停" : "恢复"}${target}`,
+        description: key.enabled ? "暂停后将拒绝使用此密钥的请求，可随时恢复。" : "恢复后此密钥将按原有权限生效。",
+      });
+    } else if (keyRequest.kind === "rotate") {
+      openConfirm({
+        kind: "rotate", key, title: `轮换${target}`,
+        description: "旧密钥将立即失效。请保存只显示一次的新密钥，并更新客户端配置。",
+      });
+    } else {
+      openConfirm({
+        kind: "revoke", key, title: `永久吊销${target}？`, destructive: true,
+        description: `密钥 ${sanitizeDeckText(key.key_prefix)} 将永久失效，无法恢复。历史审计记录仍会保留。`,
+      });
+    }
+  }, [keyRequest, loading, loadError, status, emergencyPaused, onRequestHandled, openConfirm]);
 
   const closeConfirm = () => {
     if (confirmBusy) return;
@@ -477,9 +679,9 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
   };
 
   const executeConfirm = async () => {
-    if (!confirmAction || confirmBusy) return;
+    if (!confirmAction || confirmBusy || !status || status.read_only || invalidSignature(status) || loadError) return;
     if (!confirmPassphrase) {
-      setConfirmError("请输入 Owner 主密码以确认该安全操作。");
+      setConfirmError("请输入主密码确认此操作。");
       return;
     }
     setConfirmBusy(true);
@@ -492,8 +694,8 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
           ...confirmAction.nextPolicy,
         });
         const msg = confirmAction.nextPolicy.kill_switch
-          ? "已启用紧急全局暂停（Kill Switch），所有 Agent 调用已阻断"
-          : "已更新 Agent 全局安全策略";
+          ? "已暂停全部 Agent 访问"
+          : "已更新访问权限";
         setNotice({ tone: "positive", text: msg });
         onAnnounce?.(msg);
       } else if (confirmAction.kind === "toggle") {
@@ -503,8 +705,8 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
           enabled: confirmAction.enabled,
         });
         const msg = confirmAction.enabled
-          ? `已恢复 Key「${confirmAction.key.name}」`
-          : `已暂停 Key「${confirmAction.key.name}」`;
+          ? `已恢复密钥「${confirmAction.key.name}」`
+          : `已暂停密钥「${confirmAction.key.name}」`;
         setNotice({ tone: "positive", text: msg });
         onAnnounce?.(msg);
       } else if (confirmAction.kind === "rotate") {
@@ -516,9 +718,10 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
         setConfirmPassphrase("");
         setRevealResult(rotated);
         setKeyDialogOpen(true);
-        const msg = `已轮换 Key「${confirmAction.key.name}」，请保存新明文`;
+        const msg = `已轮换密钥「${confirmAction.key.name}」，请保存新明文`;
         setNotice({ tone: "positive", text: msg });
         onAnnounce?.(msg);
+        onVaultChanged?.();
         void refresh();
         return;
       } else if (confirmAction.kind === "revoke") {
@@ -526,12 +729,13 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
           passphrase: confirmPassphrase,
           key_id: confirmAction.key.key_id,
         });
-        const msg = `已永久吊销 Key「${confirmAction.key.name}」`;
+        const msg = `已永久吊销密钥「${confirmAction.key.name}」`;
         setNotice({ tone: "positive", text: msg });
         onAnnounce?.(msg);
       }
       setConfirmAction(null);
       setConfirmPassphrase("");
+      onVaultChanged?.();
       void refresh();
     } catch (err) {
       setConfirmError(formatUserError(err, confirmAction.title).inlineText);
@@ -540,85 +744,63 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
     }
   };
 
-  const requestPolicyChange = (
-    patch: Partial<Pick<AgentAccessPolicy, "require_mcp_key" | "require_cli_key" | "kill_switch">>,
-    title: string,
-    description: string,
-    destructive = false,
-  ) => {
-    if (!status) return;
+  const policyDisabled = loading || Boolean(loadError) || confirmAction != null || confirmBusy;
+  const requestPolicyChange = (field: PolicyFlag, checked: boolean) => {
+    if (!status || status.read_only || invalidSignature(status) || policyDisabled) return;
+    const option = policyOptions.find((row) => row.field === field)!;
     openConfirm({
       kind: "policy",
       nextPolicy: {
-        require_mcp_key: patch.require_mcp_key ?? status.policy.require_mcp_key,
-        require_cli_key: patch.require_cli_key ?? status.policy.require_cli_key,
-        kill_switch: patch.kill_switch ?? status.policy.kill_switch,
+        require_mcp_key: status.policy.require_mcp_key,
+        require_cli_key: status.policy.require_cli_key,
+        kill_switch: status.policy.kill_switch,
+        [field]: checked,
       },
-      title,
-      description,
-      destructive,
+      title: field === "kill_switch"
+        ? checked ? "暂停全部 Agent 访问？" : "恢复 Agent 访问？"
+        : `${checked ? "开启" : "关闭"}「${option.label}」？`,
+      description: checked ? option.enable : option.disable,
+      destructive: field === "kill_switch" && checked,
     });
-  };
-
-  const renderAccountScope = (ids?: string[]): string => {
-    if (!ids || ids.length === 0) return "全部账户";
-    const names = ids.map((id) => accountNameById.get(id) ?? id);
-    if (names.length <= 2) return `限账户：${names.join("、")}`;
-    return `限 ${names.length} 个账户（${names.slice(0, 2).join("、")}等）`;
   };
 
   return (
     <section
-      className="flex flex-col gap-4 py-4"
+      ref={sectionRef}
+      className="flex min-w-0 flex-col gap-3"
       aria-labelledby="agent-access-heading"
       data-testid="agent-access-section"
     >
-      {/* 标题栏 */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <h2
-            id="agent-access-heading"
-            className="flex items-center gap-2 text-base font-semibold text-foreground"
-          >
-            <Shield className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-            Agent 授权与密钥安全
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            管理本地加密保险箱（Argon2id + AES-256-GCM + Ed25519 防篡改签名）、MCP / CLI 细粒度 Key 与 Kill Switch 熔断开关
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            data-testid="agent-auth-refresh-btn"
-            onClick={() => { pending.reload(); void refresh(); }}
-            disabled={loading}
-          >
-            <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            刷新
-          </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => { setInboxOpen(true); pending.reload(); }}>
-            Agent 待确认收件箱
-            {pendingCount > 0 && <Badge variant="secondary" className="num">{pendingCount}</Badge>}
-          </Button>
-          {status?.vault_initialized && !status.read_only && (
-            <Button
-              type="button"
-              size="sm"
-              data-testid="agent-issue-key-btn"
-              onClick={() => {
-                setRevealResult(null);
-                setKeyDialogOpen(true);
-              }}
-            >
-              <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              签发新 Key
-            </Button>
+      <div className="flex max-w-[40rem] flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-3">
+          <h2 id="agent-access-heading" className="text-base font-semibold text-foreground">访问权限</h2>
+          {status?.vault_initialized && !invalidSignature(status) && !loadError && (
+            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+              <Lock className="size-3.5" aria-hidden="true" />
+              已加密
+            </span>
           )}
         </div>
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          data-testid="agent-auth-refresh-btn"
+          onClick={() => { void refresh(); onVaultChanged?.(); }}
+          disabled={loading}
+        >
+          <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          刷新
+        </Button>
       </div>
+
+      {status && (
+        <AgentVaultAlerts
+          status={status}
+          disabled={policyDisabled}
+          onResume={() => requestPolicyChange("kill_switch", false)}
+        />
+      )}
 
       {notice && (
         <div
@@ -650,38 +832,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
           </Button>
         </div>
       ) : status ? (
-        <>
-          {/* 篡改告警 */}
-          {(!status.index_valid || status.tamper_error) && (
-            <div
-              role="alert"
-              data-testid="agent-vault-tamper-alert"
-              className="flex items-start gap-2.5 rounded-lg border border-negative/45 bg-negative-bg px-4 py-3 text-xs text-negative"
-            >
-              <ShieldAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <div className="min-w-0 leading-5">
-                <p className="font-semibold">检测到索引签名校验异常（可能被未授权篡改）</p>
-                <p className="mt-0.5 text-foreground/80">
-                  {status.tamper_error || "agent_vault.idx.json 的 Ed25519 签名未通过校验，运行时已自动拒绝所有外部访问。"}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* Kill Switch 激活横幅 */}
-          <KillSwitchBanner
-            active={status.vault_initialized && status.policy.kill_switch}
-            disabled={status.read_only}
-            onDisable={() =>
-              requestPolicyChange(
-                { kill_switch: false },
-                "解除紧急全局暂停（Kill Switch）",
-                "解除后，已启用且未过期的 Agent Key 将恢复按策略放行。",
-              )
-            }
-          />
-
-          {/* 1. 加密锁与全局安全策略卡 */}
+        <div>
           {!status.vault_initialized ? (
             <AgentVaultOnboardingCard
               readOnly={status.read_only}
@@ -689,6 +840,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
               confirmPassphrase={initConfirm}
               requireMcpKey={initRequireMcp}
               requireCliKey={initRequireCli}
+              locked={invalidSignature(status)}
               submitting={initSubmitting}
               error={initError}
               onPassphraseChange={setInitPass}
@@ -698,369 +850,15 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
               onSubmit={() => void handleInitVault()}
             />
           ) : (
-            <div
-              data-testid="agent-policy-card"
-              className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="size-4 shrink-0 text-positive" strokeWidth={1.75} aria-hidden="true" />
-                  <span className="text-sm font-semibold text-foreground">
-                    加密锁与全局安全策略
-                  </span>
-                  <Badge variant="outline" className="border-positive/35 bg-positive/10 text-2xs text-positive">
-                    已加密 · Ed25519 签名正常
-                  </Badge>
-                </div>
-                <span className="num text-xs text-muted-foreground">
-                  活跃 Key {status.active_key_count} 个 · 更新于 {formatShortTime(status.policy.updated_at)}
-                </span>
-              </div>
-
-              {status.read_only && (
-                <div
-                  data-testid="agent-vault-readonly-notice"
-                  className="rounded-md border border-info/30 bg-info-bg px-3 py-2 text-xs text-info-text"
-                >
-                  密钥保险箱当前只读。
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background p-3">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-foreground">MCP 强制 Key 鉴权</p>
-                    <p className="mt-0.5 text-2xs leading-4 text-muted-foreground">
-                      要求所有 MCP 连接必须携带有效 ys_mcp_ / ys_agt_ 密钥
-                    </p>
-                  </div>
-                  <Switch
-                    data-testid="policy-require-mcp-switch"
-                    disabled={status.read_only}
-                    checked={status.policy.require_mcp_key}
-                    onCheckedChange={(checked) =>
-                      requestPolicyChange(
-                        { require_mcp_key: checked },
-                        checked ? "开启 MCP 强制 Key 鉴权" : "关闭 MCP 强制 Key 鉴权",
-                        checked
-                          ? "开启后，未携带有效密钥的 MCP 客户端请求将被直接拒绝。"
-                          : "关闭后，本机 MCP 客户端在无密钥时也可按默认只读策略接入。",
-                      )
-                    }
-                  />
-                </div>
-
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background p-3">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-foreground">CLI 强制 Key 鉴权</p>
-                    <p className="mt-0.5 text-2xs leading-4 text-muted-foreground">
-                      要求终端命令行通过 YUNSHU_CLI_TOKEN 验证身份
-                    </p>
-                  </div>
-                  <Switch
-                    data-testid="policy-require-cli-switch"
-                    disabled={status.read_only}
-                    checked={status.policy.require_cli_key}
-                    onCheckedChange={(checked) =>
-                      requestPolicyChange(
-                        { require_cli_key: checked },
-                        checked ? "开启 CLI 强制 Key 鉴权" : "关闭 CLI 强制 Key 鉴权",
-                        checked
-                          ? "开启后，终端 CLI 调用需要提供有效的 YUNSHU_CLI_TOKEN。"
-                          : "关闭后，本地终端 CLI 将恢复免令牌直连模式。",
-                      )
-                    }
-                  />
-                </div>
-
-                <div
-                  className={cn(
-                    "flex items-center justify-between gap-3 rounded-lg border p-3",
-                    status.policy.kill_switch
-                      ? "border-negative/45 bg-negative-bg"
-                      : "border-border bg-background",
-                  )}
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-negative">紧急全局暂停（Kill Switch）</p>
-                    <p className="mt-0.5 text-2xs leading-4 text-muted-foreground">
-                      一键阻断全部 MCP 与 CLI Agent 访问，立即生效
-                    </p>
-                  </div>
-                  <Switch
-                    data-testid="policy-kill-switch"
-                    disabled={status.read_only}
-                    checked={status.policy.kill_switch}
-                    onCheckedChange={(checked) =>
-                      requestPolicyChange(
-                        { kill_switch: checked },
-                        checked ? "激活紧急全局暂停（Kill Switch）" : "解除紧急全局暂停（Kill Switch）",
-                        checked
-                          ? "激活后，所有已签发的 MCP 与 CLI Key 将立即被拒止，直到您手动解除。"
-                          : "解除后，已启用的 Agent Key 将恢复正常鉴权。",
-                        checked,
-                      )
-                    }
-                  />
-                </div>
-              </div>
-            </div>
+            <>
+              <AgentPolicyList status={status} disabled={policyDisabled} onChange={requestPolicyChange} />
+              <AgentSecurityDetails status={status} />
+            </>
           )}
 
-          {/* 2. 已签发 Agent Key 列表 */}
-          {status.vault_initialized && (
-            <div
-              data-testid="agent-keys-card"
-              className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <KeyRound className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                  <h3 className="text-sm font-semibold text-foreground">已签发 Agent Key</h3>
-                  <Badge variant="secondary" className="num text-2xs">
-                    {status.keys.length}
-                  </Badge>
-                </div>
-                {!status.read_only && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => {
-                      setRevealResult(null);
-                      setKeyDialogOpen(true);
-                    }}
-                  >
-                    <Plus className="size-3" aria-hidden="true" />
-                    签发 Key
-                  </Button>
-                )}
-              </div>
-
-              {status.keys.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center">
-                  <p className="text-sm font-medium text-foreground">暂未签发任何 Agent Key</p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    点击「签发新 Key」，可使用预设模板一键生成只读图表助手、记账草稿助手或个人终端 CLI 密钥。
-                  </p>
-                </div>
-              ) : (
-                <ul className="divide-y divide-border border-t border-border">
-                  {status.keys.map((item) => {
-                    const stMeta = keyStatusMeta(item);
-                    const isRevoked = item.status === "revoked";
-                    return (
-                      <li
-                        key={item.key_id}
-                        data-testid={`agent-key-row-${item.key_id}`}
-                        className="flex flex-col gap-2.5 py-3"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="truncate text-sm font-semibold text-foreground">
-                                {item.name}
-                              </span>
-                              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-                                {item.key_prefix}
-                              </code>
-                              <Badge variant="outline" className="text-2xs">
-                                {channelBadgeLabel(item.channel)}
-                              </Badge>
-                              <Badge
-                                variant="outline"
-                                className={cn("text-2xs", stMeta.className)}
-                              >
-                                {stMeta.label}
-                              </Badge>
-                            </div>
-
-                            {/* 权限、脱敏、图表、账户范围 */}
-                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                              {item.scopes.map((sc) => (
-                                <Badge key={sc} variant="secondary" className="text-2xs">
-                                  {sc}
-                                </Badge>
-                              ))}
-                              <Badge variant="outline" className="text-2xs">
-                                {item.allow_render ? "允许图表渲染" : "禁止图表渲染"}
-                              </Badge>
-                              <Badge variant="outline" className="text-2xs">
-                                {item.allow_sensitive ? (
-                                  "允许敏感字段"
-                                ) : (
-                                  <span className="inline-flex items-center gap-1">
-                                    <EyeOff className="size-3" aria-hidden="true" />
-                                    自动脱敏
-                                  </span>
-                                )}
-                              </Badge>
-                              <span className="text-2xs text-muted-foreground">
-                                {renderAccountScope(item.account_ids)}
-                              </span>
-                            </div>
-
-                            {/* 有效期与使用统计 */}
-                            <div className="num mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground">
-                              <span>
-                                有效期：{item.expires_at ? formatShortTime(item.expires_at) : "永不过期"}
-                              </span>
-                              <span>
-                                最近使用：{item.last_used_at ? formatShortTime(item.last_used_at) : "尚未使用"}
-                              </span>
-                              <span>调用次数：{item.use_count}</span>
-                            </div>
-                          </div>
-
-                          {/* 操作按钮 */}
-                          {!isRevoked && !status.read_only && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Button
-                                type="button"
-                                size="xs"
-                                variant="outline"
-                                data-testid={`agent-key-toggle-${item.key_id}`}
-                                onClick={() =>
-                                  openConfirm({
-                                    kind: "toggle",
-                                    key: item,
-                                    enabled: !item.enabled,
-                                    title: item.enabled
-                                      ? `暂停 Key「${item.name}」`
-                                      : `恢复 Key「${item.name}」`,
-                                    description: item.enabled
-                                      ? "暂停后该密钥将暂时被拒绝，可随时重新恢复。"
-                                      : "恢复后该密钥将重新按其权限范围生效。",
-                                  })
-                                }
-                              >
-                                {item.enabled ? (
-                                  <>
-                                    <PauseCircle className="size-3" aria-hidden="true" />
-                                    暂停
-                                  </>
-                                ) : (
-                                  <>
-                                    <PlayCircle className="size-3" aria-hidden="true" />
-                                    恢复
-                                  </>
-                                )}
-                              </Button>
-                              <Button
-                                type="button"
-                                size="xs"
-                                variant="outline"
-                                data-testid={`agent-key-rotate-${item.key_id}`}
-                                onClick={() =>
-                                  openConfirm({
-                                    kind: "rotate",
-                                    key: item,
-                                    title: `轮换 Key「${item.name}」`,
-                                    description:
-                                      "将生成全新密钥明文并立即作废旧密钥，新明文仅展示一次，需更新客户端配置。",
-                                  })
-                                }
-                              >
-                                <RotateCw className="size-3" aria-hidden="true" />
-                                轮换
-                              </Button>
-                              <Button
-                                type="button"
-                                size="xs"
-                                variant="destructive"
-                                data-testid={`agent-key-revoke-${item.key_id}`}
-                                onClick={() =>
-                                  openConfirm({
-                                    kind: "revoke",
-                                    key: item,
-                                    title: `永久吊销 Key「${item.name}」`,
-                                    description:
-                                      "吊销后该密钥将永久失效且不可恢复，但历史审计记录仍会完整保留。",
-                                    destructive: true,
-                                  })
-                                }
-                              >
-                                <Trash2 className="size-3" aria-hidden="true" />
-                                吊销
-                              </Button>
-                            </div>
-                          )}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {/* 3. 最近 Agent 访问审计记录 */}
-          <div
-            data-testid="agent-audit-card"
-            className="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-4"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <History className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                <h3 className="text-sm font-semibold text-foreground">最近 Agent 访问与密钥审计</h3>
-              </div>
-              <span className="num text-2xs text-muted-foreground">
-                最近 {auditEvents.length} 条
-              </span>
-            </div>
-
-            {auditEvents.length === 0 ? (
-              <p className="py-2 text-xs text-muted-foreground">
-                暂无 Agent 密钥变更或 MCP 访问审计记录。
-              </p>
-            ) : (
-              <ul className="divide-y divide-border border-t border-border">
-                {auditEvents.map((ev) => (
-                  <li
-                    key={ev.audit_id}
-                    className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
-                  >
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <Badge variant="outline" className="text-2xs">
-                        {ev.entrypoint}
-                      </Badge>
-                      <span className="font-medium text-foreground">
-                        {formatAuditActionLabel(ev.action)}
-                      </span>
-                      {ev.resource_refs.length > 0 && (
-                        <code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-                          {ev.resource_refs[0]}
-                        </code>
-                      )}
-                    </div>
-                    <span className="num shrink-0 text-2xs text-muted-foreground">
-                      {formatShortTime(ev.occurred_at)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </>
+          <AgentAuditDetails auditEvents={auditEvents} />
+        </div>
       ) : null}
-
-      <AgentInboxDrawer
-        open={inboxOpen}
-        onOpenChange={setInboxOpen}
-        items={pending.data ?? []}
-        loading={pending.loading}
-        error={pending.error ? formatUserError(pending.error, "读取待确认请求").inlineText : null}
-        readOnly={!status || status.read_only || Boolean(loadError)}
-        onRefresh={pending.reload}
-        onReject={async (tokenId, reason) => {
-          await AgentAuth.rejectPendingConfirmation(tokenId, reason);
-          pending.reload();
-          void refresh();
-          const message = "已驳回请求并记录审计";
-          setNotice({ tone: "positive", text: message });
-          onAnnounce?.(message);
-        }}
-      />
 
       {/* 签发 / 轮换明文展示弹窗 */}
       <AgentKeyDialog
@@ -1072,14 +870,15 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
         initialReveal={revealResult}
         accounts={accounts}
         onIssued={(result) => {
-          const msg = `已签发新 Agent Key「${result.key.name}」`;
+          const msg = `已签发密钥「${result.key.name}」`;
           setNotice({ tone: "positive", text: msg });
           onAnnounce?.(msg);
+          onVaultChanged?.();
           void refresh();
         }}
       />
 
-      {/* Owner 主密码二次确认弹窗 */}
+      {/* 主密码二次确认弹窗 */}
       <Dialog open={confirmAction != null} onOpenChange={(open) => { if (!open) closeConfirm(); }}>
         <DialogContent size="md" data-testid="agent-passphrase-confirm-dialog">
           <DialogHeader>
@@ -1098,7 +897,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
 
           <div className="flex flex-col gap-2">
             <label htmlFor="agent-confirm-passphrase" className="text-xs font-medium text-foreground">
-              Owner 主密码
+              主密码
             </label>
             <Input
               id="agent-confirm-passphrase"
@@ -1113,7 +912,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
                   void executeConfirm();
                 }
               }}
-              placeholder="输入 Owner 主密码以签名提交"
+              placeholder="输入主密码"
             />
             {confirmError && (
               <p
@@ -1143,7 +942,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
               onClick={() => void executeConfirm()}
               disabled={confirmBusy}
             >
-              {confirmBusy ? "提交中…" : "确认执行"}
+              {confirmBusy ? "提交中…" : confirmAction?.kind === "revoke" ? "确认吊销" : "确认执行"}
             </Button>
           </DialogFooter>
         </DialogContent>

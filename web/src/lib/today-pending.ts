@@ -153,8 +153,17 @@ export function mergePendingQueue(
     amount_minor: amountMinor,
     items: mergedItems,
   };
+  // Enriching a preview row with its merchant/category does not invalidate
+  // server totals covering the rest of the queue. A changed amount, direction,
+  // currency or membership does, and cannot be inferred from this page alone.
+  const unchanged = !removed && !extra.length && items.every((item, i) => {
+    const source = pending.items[i]!;
+    return item.direction === source.direction && item.currency === source.currency && item.amount_minor === source.amount_minor;
+  });
   if (completeInMemory && groups.length > 0) {
     out.groups = groups;
+  } else if (unchanged && pending.groups?.reduce((n, g) => n + g.count, 0) === count) {
+    out.groups = pending.groups;
   } else {
     delete out.groups;
   }

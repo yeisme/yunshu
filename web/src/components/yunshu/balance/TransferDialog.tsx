@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ArrowRight, ArrowRightLeft, CreditCard, Landmark } from "lucide-react";
+import { CreditCard, Landmark, ArrowRight, ArrowRightLeft } from "@/lib/ink-icons";
 import { AccountSelect, useAccounts } from "@/components/yunshu/account";
 import { Button } from "@/components/ui/button";
 import {
@@ -202,7 +202,7 @@ export function TransferDialog({
             账户转账与还款
           </DialogTitle>
           <DialogDescription className="text-xs">
-            成对记录转出与转入流水，实时联动双方余额，不重复计入月度收支。
+            同时记录转出与转入流水，更新双方余额，不重复计入月度收支。
           </DialogDescription>
         </DialogHeader>
 

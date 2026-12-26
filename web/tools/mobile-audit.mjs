@@ -69,6 +69,8 @@ const SUB_VIEWS = [
   ["recurring", "goals", '[data-testid="recurring-segment-goals"]'],
   ["planning", "manage", '[data-testid="categories-tab-manage"]'],
   ["planning", "rules", '[data-testid="categories-tab-rules"]'],
+  ["settings", "keymap", '[data-testid="settings-tab-keymap"]'],
+  ["settings", "accounts", '[data-testid="settings-tab-accounts"]'],
   ["settings", "profiles", '[data-testid="settings-tab-profiles"]'],
   ["settings", "sync", '[data-testid="settings-tab-sync"]'],
   ["settings", "data", '[data-testid="settings-tab-data"]'],
@@ -903,6 +905,12 @@ try {
         await setViewport(t, { ...PHONE, mobile: true });
       }
       if (click) {
+        if (route === "settings") {
+          const opened = await tap(t, '[data-testid="settings-category-trigger"]');
+          if (!opened || !await waitFor(t, `document.querySelector('[data-testid="settings-tablist"]')?.offsetWidth > 0`, 2000, 25)) {
+            t.errors.push("设置分区菜单没有打开");
+          }
+        }
         const ok = await tap(t, click);
         if (!ok) t.errors.push(`找不到分区入口 ${click}`);
         await waitFor(
@@ -914,6 +922,15 @@ try {
         await waitFrames(t, 2);
         await sleep(50);
         await waitFor(t, `!document.querySelector('#main [aria-busy="true"], #main [data-slot="skeleton"]')`, 4000, 25);
+        if (route === "settings") {
+          const selected = await t.evaluate(`(() => {
+            const tab = document.querySelector(${JSON.stringify(click)});
+            const panel = document.getElementById(tab?.getAttribute("aria-controls"));
+            return tab?.getAttribute("aria-selected") === "true" && panel?.offsetWidth > 0 &&
+              document.querySelector('[data-testid="settings-category-trigger"]')?.getAttribute("aria-expanded") === "false";
+          })()`);
+          if (!selected) t.errors.push(`设置分区未切换或菜单未收起 ${view}`);
+        }
         await t.evaluate(`window.scrollTo(0, 0)`);
         await waitFrames(t, 2);
       }

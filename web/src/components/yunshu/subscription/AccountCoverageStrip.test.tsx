@@ -35,5 +35,6 @@ test("coverage distinguishes stale shortfall, insufficient data, variable dues a
     const html = render("covered", status);
     expect(html.includes(status === "error" ? "暂时读不到账户余额" : "正在读取扣款账户")).toBe(true);
     expect(html.includes("足够覆盖")).toBe(false);
+    expect(html.includes("2 项订阅未关联扣款账户")).toBe(true);
   }
 });

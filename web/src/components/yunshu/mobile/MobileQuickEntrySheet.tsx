@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, X } from "lucide-react";
+import { Check, X } from "@/lib/ink-icons";
 import { Ledger } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
@@ -37,12 +37,15 @@ function makeIdempotencyKey(prefix: string): string {
 export function MobileQuickEntrySheet({
   open,
   onOpenChange,
+  onClosed,
   prefill,
   onCreated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onClosed?: () => void;
   prefill?: MobileQuickEntryPrefill | null;
+  /** 提供时由当前页面在原位刷新账目，避免重开整个工作区。 */
   onCreated?: (entryId: string) => void;
 }) {
   const { info, refresh } = useWorkspace();
@@ -104,13 +107,12 @@ export function MobileQuickEntrySheet({
           status: "pending",
           pending_reason: "missing_evidence",
         });
-        refresh();
-        onCreated?.(res.entry_id);
+        if (onCreated) onCreated(res.entry_id);
+        else void refresh();
         if (keepOpen) {
           resetForm();
           setSavedFeedback("已记录至待确认队列，可继续记下一笔");
         } else {
-          resetForm();
           onOpenChange(false);
         }
       } catch (err) {
@@ -126,13 +128,18 @@ export function MobileQuickEntrySheet({
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent
         data-testid="mobile-quick-entry-sheet"
+        inert={!open}
+        onCloseAutoFocus={() => {
+          resetForm();
+          onClosed?.();
+        }}
         className="max-h-[min(92dvh,var(--vv-height,92dvh))]"
       >
         <DrawerHeader className="flex flex-row items-center justify-between gap-2 px-4 pt-3 pb-2 text-left">
           <div className="min-w-0 text-left">
             <DrawerTitle className="text-left text-base font-semibold">快速记一笔</DrawerTitle>
             <DrawerDescription className="text-left text-xs">
-              离线直接写入本机账本待确认队列
+              保存后先待核对，确认后按交易日期入账。
             </DrawerDescription>
           </div>
           <button
@@ -217,6 +224,7 @@ export function MobileQuickEntrySheet({
                       <button
                         key={cat.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => setCategoryId(cat.id)}
                         className={cn(
                           "flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl border px-1 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",

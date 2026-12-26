@@ -452,7 +452,7 @@ export function SparseChart({
           <div
             ref={gridRef}
             className={cn(
-              "relative z-10 grid items-end border-b border-border",
+              "ys-plotted-days relative z-10 grid items-end border-b border-border",
               compactBars ? "gap-1" : "gap-2",
               singleTarget && "group/chart cursor-pointer touch-manipulation focus-visible:outline-none",
             )}
@@ -518,7 +518,7 @@ export function SparseChart({
                     {showPeakCallout && (
                       <span
                         className={cn(
-                          "num pointer-events-none absolute top-0 z-20 rounded bg-card/95 px-1 text-2xs leading-4 font-semibold whitespace-nowrap text-foreground",
+                          "ys-peak-tag num pointer-events-none absolute top-0 z-20 rounded bg-card/95 px-1 text-2xs leading-4 font-semibold whitespace-nowrap text-foreground",
                           nearRight ? "right-0" : nearLeft ? "left-0" : "left-1/2 -translate-x-1/2",
                         )}
                       >
@@ -537,7 +537,7 @@ export function SparseChart({
                     {p.state === "observed" && (
                       <span
                         className={cn(
-                          "relative block w-full max-w-11 overflow-hidden rounded-t-[3px] transition-opacity group-hover:opacity-85",
+                          "ys-printed-column relative block w-full max-w-11 overflow-hidden transition-opacity",
                         )}
                         style={{
                           height: `${h}%`,

@@ -319,7 +319,7 @@ export function CategoryFloatingTooltip({
       data-placement-y={pos.vertical}
       style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
       className={cn(
-        "pointer-events-none absolute z-30 min-w-44 max-w-[calc(100%-16px)] rounded-xl border border-border bg-popover/95 px-3 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-md motion-safe:transition-[left,top] motion-safe:duration-75 motion-safe:ease-out",
+        "pointer-events-none absolute z-30 min-w-44 max-w-[calc(100%-16px)] ys-paper-tooltip px-3 py-2 text-xs motion-safe:transition-[left,top] motion-safe:duration-75 motion-safe:ease-out",
         className,
       )}
     >
@@ -376,7 +376,7 @@ export function ChartTooltipCard({
   return (
     <div
       className={cn(
-        "min-w-44 rounded-xl border border-border bg-popover/95 px-3 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-md",
+        "min-w-44 ys-paper-tooltip px-3 py-2 text-xs",
         className,
       )}
     >
