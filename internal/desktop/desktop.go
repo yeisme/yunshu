@@ -91,6 +91,7 @@ type Service struct {
 	syncClientCustody syncclient.TokenCustody
 
 	widgetsMu          sync.Mutex
+	widgetsNotifyWg    sync.WaitGroup
 	widgetsClosedStore *store.Store
 	widgetsStore       *store.Store
 	widgetsDBPath      string
@@ -206,6 +207,17 @@ func (s *Service) Close() error {
 	} else if s.widgetsStore != nil {
 		s.widgetsClosedStore = s.widgetsStore
 	}
+	if s.widgetsMgr != nil {
+		s.widgetsMgr.Stop()
+		s.widgetsMgr = nil
+	}
+	s.widgetsMu.Unlock()
+
+	// Drain any in-flight notifyWrite goroutines before stopping a newly created
+	// widgets manager so Windows TempDir cleanup never races with widget files.
+	s.widgetsNotifyWg.Wait()
+
+	s.widgetsMu.Lock()
 	if s.widgetsMgr != nil {
 		s.widgetsMgr.Stop()
 		s.widgetsMgr = nil
@@ -343,11 +355,15 @@ func (s *Service) notifyWrite(reason string) {
 	}
 	s.widgetsMu.Lock()
 	closed := s.widgetsClosedStore != nil && s.widgetsClosedStore == curStore
+	if !closed {
+		s.widgetsNotifyWg.Add(1)
+	}
 	s.widgetsMu.Unlock()
 	if closed {
 		return
 	}
 	go func() {
+		defer s.widgetsNotifyWg.Done()
 		if mgr, err := s.getWidgetsManager(); err == nil {
 			s.widgetsMu.Lock()
 			stillOpen := s.widgetsClosedStore == nil || s.widgetsClosedStore != curStore
