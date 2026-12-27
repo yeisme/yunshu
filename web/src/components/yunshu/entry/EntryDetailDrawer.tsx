@@ -1,28 +1,25 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlertCircle,
-  ArrowDownLeft,
-  ArrowLeftRight,
-  ArrowRightLeft,
   ArrowUpRight,
-  Ban,
   CalendarDays,
   CheckCircle2,
   ChevronRight,
   Clock,
-
-  History,
   PenLine,
   PieChart,
   Plus,
   RotateCcw,
-  Scale,
-  Split,
-  Store,
-  Tag,
   Wallet,
-  type LucideIcon
-} from "lucide-react";
+  AlertCircle,
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowRightLeft,
+  Ban,
+  History,
+  Scale,
+  Tag,
+} from "@/lib/ink-icons";
+import { Split, Store, type LucideIcon } from "lucide-react";
 import type {
   AttachmentItem,
   EntryRow,
@@ -30,14 +27,15 @@ import type {
   EntrySettlementWriteResult,
   WriteResult,
 } from "@/mygo";
+import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { useWorkspace } from "@/lib/go";
-import { resolveBrandCardTheme, resolveBrandSilhouette } from "@/lib/brand-cards";
+import { resolveBrandCardTheme } from "@/lib/brand-cards";
 import { recognizeBrand } from "@/lib/brands";
 import {
   categoryCompatibleWithDirection,
   useCategories,
 } from "@/lib/categories";
-import { mmdd, money, moneyCompact, PENDING_REASON, percent, timeHM } from "@/lib/format";
+import { mmdd, moneyCompact, PENDING_REASON, percent, timeHM } from "@/lib/format";
 import {
   computeEffectiveRateLabel,
   formatCurrencyAmount,
@@ -54,7 +52,6 @@ import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
-import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import {
   EntityMemoEditor,
   EvidenceGallery,
@@ -82,6 +79,7 @@ import {
   updateEntry,
 } from "./entry-service";
 import { EntrySettlementDialog } from "./EntrySettlementDialog";
+import { EntryReceiptCard } from "./EntryReceiptCard";
 
 export interface EntryDetailDrawerProps {
   row: EntryRow | null;
@@ -115,26 +113,19 @@ const DIRECTION_ICON: Record<string, LucideIcon> = {
 function statusExplanation(r: EntryRow): string {
   if (r.status === "confirmed") {
     return r.direction === "refund"
-      ? "已确认退款，已从本月支出中扣减"
+      ? "已确认退款，按交易日期冲减支出"
       : r.direction === "income"
-        ? "已确认收入，已计入本月收支统计"
-        : "已确认入账，计入本月与近 30 天支出合计";
+        ? "已确认收入，按交易日期入账"
+        : r.direction === "transfer" ? "已确认转账，不计入日常支出" : "已确认支出，按交易日期入账";
   }
   if (r.status === "pending") {
     const reason = PENDING_REASON[r.pending_reason ?? ""] ?? "等待核对";
-    return `待确认（${reason}）· 暂不计入本月合计，核对后可一键确认入账`;
+    return `${reason}，确认前不计入合计。`;
   }
   if (r.status === "voided") {
     return "已作废 · 不计入任何统计，完整记录保留在历史轨迹中";
   }
   return "不计入 · 已排除出日常支出合计，仅保留记录";
-}
-
-function renderStatusBadge(row: EntryRow) {
-  if (row.status === "voided") {
-    return <StatusBadge status="excluded" label="已作废" />;
-  }
-  return <StatusBadge status={row.status as EntryStatus} reason={row.pending_reason} />;
 }
 
 /**
@@ -160,9 +151,15 @@ export function EntryDetailDrawer({
   onGoToLedger,
 }: EntryDetailDrawerProps) {
   const { info } = useWorkspace();
+  const { masked } = usePrivacy();
   const { activeCategories } = useCategories(info?.dataset);
   const [inlineBusy, setInlineBusy] = useState<"confirm" | "category" | null>(null);
   const [inlineFeedback, setInlineFeedback] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  const [confirmation, setConfirmation] = useState<{
+    entryId: string;
+    revision: number;
+    origin: DOMRect | null;
+  } | null>(null);
   const [settlementDialogOpen, setSettlementDialogOpen] = useState(false);
   const [settlements, setSettlements] = useState<EntrySettlement[]>([]);
   const [settlementReloadTick, setSettlementReloadTick] = useState(0);
@@ -172,14 +169,25 @@ export function EntryDetailDrawer({
   // 始终读取 allRows 中最新版本的该笔记录，确保抽屉内确认/改分类后界面立即同步
   const liveRow = useMemo(() => {
     if (!row) return null;
-    return allRows.find((r) => r.entry_id === row.entry_id) ?? row;
-  }, [row, allRows]);
+    const current = allRows.find((r) => r.entry_id === row.entry_id) ?? row;
+    // 确认后该行会离开待核对页。用写回执跨过重读间隙，不能让旧行重新显示“确认入账”。
+    if (confirmation?.entryId === current.entry_id && confirmation.revision > current.revision) {
+      return { ...current, status: "confirmed", pending_reason: null, revision: confirmation.revision };
+    }
+    return current;
+  }, [row, allRows, confirmation]);
 
   useEffect(() => {
     setInlineFeedback(null);
     setInlineBusy(null);
     setSettlementDialogOpen(false);
+    setConfirmation(null);
   }, [liveRow?.entry_id]);
+
+  // Revealing a masked receipt must not replay a previous confirmation.
+  useEffect(() => {
+    if (masked && confirmation?.origin) setConfirmation({ ...confirmation, origin: null });
+  }, [masked, confirmation]);
 
   const isForeignCurrency = Boolean(liveRow && (liveRow.currency || "CNY").toUpperCase() !== "CNY");
 
@@ -259,10 +267,6 @@ export function EntryDetailDrawer({
     () => (liveRow ? resolveBrandCardTheme(liveRow.merchant_name ?? "") : null),
     [liveRow],
   );
-  const brandSilhouette = useMemo(
-    () => (liveRow ? resolveBrandSilhouette(liveRow.merchant_name ?? "") : null),
-    [liveRow],
-  );
   const accountOptions = useMemo(() => deriveAccountOptions(allRows), [allRows]);
   const analytics = useMemo(
     () => (liveRow ? deriveEntryAnalytics(liveRow, allRows) : null),
@@ -282,8 +286,9 @@ export function EntryDetailDrawer({
   );
   const canReclassify = canMutateInline && eligibleCategories.length > 0;
 
-  const handleConfirmSingle = async () => {
+  const handleConfirmSingle = async (button: HTMLButtonElement) => {
     if (!liveRow || !isPending || inlineBusy) return;
+    const stillViewing = () => button.isConnected && !button.closest("[inert]");
     setInlineBusy("confirm");
     setInlineFeedback(null);
     try {
@@ -297,14 +302,24 @@ export function EntryDetailDrawer({
         { dataset: info?.dataset, allRows },
       );
       const first = results[0];
-      const label = liveRow.merchant_name ?? "未知商户";
-      const summary = `已确认「${label}」（${money(liveRow.amount_minor, liveRow.currency)}），现已计入本月支出`;
-      setInlineFeedback({ tone: "success", text: summary });
-      if (first) onMutated?.(first, summary);
+      if (!first || first.entry_id !== liveRow.entry_id || first.status !== "confirmed") {
+        if (stillViewing()) setInlineFeedback({ tone: "error", text: "未收到确认回执，请刷新账本核对状态。" });
+        return;
+      }
+      const summary = `已确认「${liveRow.merchant_name ?? "未知商户"}」的${directionLabel(liveRow.direction)}`;
+      if (stillViewing()) {
+        setConfirmation({
+          entryId: first.entry_id,
+          revision: first.revision,
+          origin: first.idempotent_replay || masked ? null : button.getBoundingClientRect(),
+        });
+        setInlineFeedback({ tone: "success", text: summary });
+      }
+      onMutated?.(first, summary);
     } catch (err) {
-      setInlineFeedback({ tone: "error", text: parseEntryApiError(err).message });
+      if (stillViewing()) setInlineFeedback({ tone: "error", text: parseEntryApiError(err).message });
     } finally {
-      setInlineBusy(null);
+      if (stillViewing()) setInlineBusy(null);
     }
   };
 
@@ -394,132 +409,34 @@ export function EntryDetailDrawer({
   const DirIcon = liveRow ? (DIRECTION_ICON[liveRow.direction] ?? ArrowUpRight) : ArrowUpRight;
   const CatIcon = getCategoryIcon(liveRow?.category_id);
 
-  const heroBanner =
-    liveRow && brandTheme ? (
-      <div
-        data-testid="entry-detail-brand-hero"
-        style={{
-          background: brandTheme.bgGradient,
-          color: brandTheme.inkColor,
-          borderColor: brandTheme.borderColor,
-          boxShadow: `inset 0 1px 0 ${brandTheme.borderColor}`,
-        }}
-        className="relative overflow-hidden rounded-2xl border p-5 shadow-xs"
-      >
-        {/* 角落品牌单色水印 */}
-        {brandSilhouette && (
-          <div
-            aria-hidden="true"
-            style={{ color: brandTheme.watermarkColor }}
-            className="pointer-events-none absolute -right-3 -bottom-4 opacity-90 select-none"
-          >
-            {brandSilhouette.kind === "path" && brandSilhouette.path ? (
-              <svg viewBox={brandSilhouette.viewBox} className="size-28 fill-current">
-                <path d={brandSilhouette.path} />
-              </svg>
-            ) : (
-              <span className="block text-3xl leading-none font-bold opacity-60">
-                {brandSilhouette.monogram}
-              </span>
-            )}
-          </div>
-        )}
-
-        <div className="relative z-10 flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span
-              style={{
-                backgroundColor: brandTheme.pillBg,
-                color: brandTheme.inkColor,
-                boxShadow: `inset 0 0 0 1px ${brandTheme.borderColor}`,
-              }}
-              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-2xs font-medium"
-            >
-              <DirIcon className="size-3 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-              <span>{directionLabel(liveRow.direction)}</span>
-              <span aria-hidden="true">·</span>
-              <span className="num">
-                {mmdd(liveRow.business_date)} {timeHM(liveRow.occurred_at)}
-              </span>
-            </span>
-
-            <div className="flex flex-wrap items-center justify-end gap-1.5">
-              {isForeignCurrency && settledCnyMinor == null && (
-                <span
-                  data-testid="drawer-unsettled-badge"
-                  className="rounded-md border border-warning/40 bg-warning-bg px-2 py-0.5 text-2xs font-medium text-warning"
-                >
-                  待结算
-                </span>
-              )}
-              {renderStatusBadge(liveRow)}
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <span
-              style={{ color: brandTheme.mutedInkColor }}
-              className="text-2xs font-medium tracking-wide"
-            >
-              {settledCnyMinor != null ? "人民币结算金额" : "入账金额"}
-            </span>
-            {settledCnyMinor != null ? (
-              <>
-                <MoneyCell
-                  className={cn(
-                    "text-3xl leading-none font-semibold tracking-tight text-current",
-                    (liveRow.status === "pending" || liveRow.status === "voided") && "opacity-80",
-                    (liveRow.status === "excluded" || liveRow.status === "voided") && "line-through opacity-75",
-                  )}
-                  minor={settledCnyMinor}
-                  currency="CNY"
-                  direction={liveRow.direction as "expense"}
-                />
-                <span
-                  style={{ color: brandTheme.mutedInkColor }}
-                  className="num font-mono text-xs"
-                  data-testid="drawer-original-amount-sub"
-                >
-                  原币 {formatCurrencyAmount(liveRow.amount_minor, liveRow.currency, { symbol: true })}
-                  {settledRateShort && settledRateShort !== "—" ? ` · @${settledRateShort}` : ""}
-                </span>
-              </>
-            ) : (
-              <MoneyCell
-                className={cn(
-                  "text-3xl leading-none font-semibold tracking-tight text-current",
-                  (liveRow.status === "pending" || liveRow.status === "voided") && "opacity-80",
-                  (liveRow.status === "excluded" || liveRow.status === "voided") && "line-through opacity-75",
-                )}
-                minor={liveRow.amount_minor}
-                currency={liveRow.currency}
-                direction={liveRow.direction as "expense"}
-              />
-            )}
-          </div>
-
-          <p
-            style={{ color: brandTheme.mutedInkColor }}
-            className="text-xs leading-5 max-md:text-balance"
-          >
-            {statusExplanation(liveRow)}
-          </p>
-        </div>
-      </div>
-    ) : undefined;
+  const heroBanner = liveRow ? (
+    <EntryReceiptCard
+      key={liveRow.entry_id}
+      row={liveRow}
+      statusExplanation={statusExplanation(liveRow)}
+      settledCnyMinor={settledCnyMinor}
+      settledRateShort={settledRateShort}
+      isForeignCurrency={isForeignCurrency}
+      brandMatch={brandMatch}
+      justStamped={confirmation?.entryId === liveRow.entry_id && !!confirmation.origin}
+      flightOrigin={confirmation?.entryId === liveRow.entry_id ? confirmation.origin : null}
+      testId="entry-detail-brand-hero"
+    />
+  ) : undefined;
 
   const footerActions = liveRow ? (
     <div className="flex w-full items-center justify-between gap-2" data-testid="entry-detail-actions">
       <div className="flex flex-wrap items-center gap-2">
         {isPending && onMutated && (
           <Button
+            key={liveRow.entry_id}
             type="button"
             size="sm"
             className="max-md:h-10"
             disabled={inlineBusy != null}
             aria-busy={inlineBusy === "confirm"}
             data-testid="drawer-confirm-entry-btn"
-            onClick={() => void handleConfirmSingle()}
+            onClick={e => void handleConfirmSingle(e.currentTarget)}
           >
             {inlineBusy === "confirm" ? (
               <Clock className="size-3.5" aria-hidden="true" />
@@ -615,6 +532,8 @@ export function EntryDetailDrawer({
       onClosed={onClosed}
       size="md"
       hideEvidenceSection
+      hideCollector
+      className="ys-entry-inspector"
       headerLeading={
         liveRow ? (
           <BrandIcon
@@ -771,11 +690,11 @@ export function EntryDetailDrawer({
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
                 <dt className="text-muted-foreground">外币原币</dt>
                 <dd className="num text-right font-medium text-foreground">
-                  {formatCurrencyAmount(liveRow.amount_minor, liveRow.currency, { symbol: true })} ({liveRow.currency})
+                  {masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(liveRow.amount_minor, liveRow.currency, { symbol: true })} ({liveRow.currency})
                 </dd>
                 <dt className="text-muted-foreground">结算人民币</dt>
                 <dd className="num text-right font-semibold text-foreground">
-                  {settledCnyMinor != null ? formatCurrencyAmount(settledCnyMinor, "CNY") : "尚未结算"}
+                  {settledCnyMinor != null ? masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(settledCnyMinor, "CNY") : "尚未结算"}
                 </dd>
                 {settledCnyMinor != null && effectiveRateNum && effectiveRateDen && (
                   <>
@@ -873,10 +792,10 @@ export function EntryDetailDrawer({
           </section>
 
           {/* 4. 事实核对信号 */}
-          <SidebarSignalList signals={analytics.signals} />
+          {!masked && <SidebarSignalList signals={analytics.signals} />}
 
           {/* 5. 核心数据分析：3 格指标条 + 商户单笔走势 + 本月分类占比 */}
-          <div className="flex flex-col gap-3" data-testid="entry-detail-analytics">
+          {!masked && <div className="flex flex-col gap-3" data-testid="entry-detail-analytics">
             <SidebarMetricStrip items={metricItems} ariaLabel="账目消费分析指标" />
             <MerchantTrendChart
               series={analytics.merchant.series}
@@ -889,7 +808,7 @@ export function EntryDetailDrawer({
               currentAmountMinor={liveRow.amount_minor}
               currency={liveRow.currency}
             />
-          </div>
+          </div>}
 
           {/* 6. 同商户近期其他记录（支持侧边栏内直接点按切换） */}
           {analytics.merchant.recentPeers.length > 0 && (
@@ -981,7 +900,7 @@ export function EntryDetailDrawer({
               { label: "记账时区", value: "Asia/Shanghai（北京时间）" },
               {
                 label: "计入规则",
-                value: liveRow.status === "confirmed" ? "已计入本月与近 30 天合计" : "不计入日常支出合计",
+                value: statusExplanation(liveRow),
               },
             ]}
           />

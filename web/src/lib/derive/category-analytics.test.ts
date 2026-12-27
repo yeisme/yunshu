@@ -10,6 +10,7 @@ import {
   SEED_SYSTEM_CATEGORIES
 } from "@/lib/categories";
 import {
+  categoryCurrencyScope,
   deriveCategoryAnalyticsSuite,
   deriveCategoryDrilldownAnalytics,
 } from "./category-analytics";
@@ -201,4 +202,29 @@ describe("category store CRUD, optimistic locking & merge projection", () => {
     expect(failed).toBe(true);
     expect(getManagedCategories()).toEqual(before);
   });
+});
+
+test("currency selection partitions income, spending, comparisons and CNY budget references", () => {
+  const rows = [
+    mkRow({ entry_id: "c", business_date: "2026-11-02", amount_minor: 3980 }),
+    mkRow({ entry_id: "jp", business_date: "2026-11-03", currency: "JPY", amount_minor: 8200 }),
+    mkRow({ entry_id: "prev", business_date: "2026-10-03", currency: "JPY", amount_minor: 4900 }),
+    mkRow({ entry_id: "pending", business_date: "2026-11-02", currency: "JPY", amount_minor: 980, status: "pending" }),
+    mkRow({ entry_id: "pay", business_date: "2026-11-01", currency: "USD", amount_minor: 5600, direction: "income" }),
+  ];
+  const categories = SEED_SYSTEM_CATEGORIES.map(c => ({ ...c, monthly_budget_minor: 7000 }));
+  const select = (code: string) => categoryCurrencyScope(rows, categories, "mtd", "2026-11-27", code);
+  expect(select("EUR").currency).toBe("CNY");
+  expect(select("CNY").rows.map(r => r.entry_id)).toEqual(["c"]);
+  expect(select("CNY").categories[0]?.monthly_budget_minor).toBe(7000);
+  const scope = select("JPY");
+  expect(scope.inRange.map(r => r.entry_id)).toEqual(["c", "jp", "pending", "pay"]);
+  expect(scope.rows.map(r => r.entry_id)).toEqual(["jp", "prev", "pending"]);
+  expect(scope.categories.every(c => c.monthly_budget_minor === null)).toBe(true);
+  const suite = deriveCategoryAnalyticsSuite({ ...scope, asOf: "2026-11-27", sources: SOURCES, rangeKey: "mtd", direction: "expense" });
+  expect(suite.currency).toBe("JPY");
+  expect(suite.totalConfirmedMinor).toBe(8200);
+  expect(suite.totalDeltaMinor).toBe(3300);
+  expect(suite.pendingMinor).toBe(980);
+  expect(select("USD").rows.length).toBe(1);
 });

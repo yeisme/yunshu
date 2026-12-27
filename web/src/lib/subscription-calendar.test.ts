@@ -87,3 +87,15 @@ test("calendar keeps observed charge IDs and statuses, separates currencies, and
   const variable = grid.cells.find(c => c.date === "2026-02-13")!;
   expect([variable.events[0]?.status, variable.events[0]?.amount_minor, variable.totalMinor]).toEqual(["forecast", null, null]);
 });
+
+test("six-week renewal calendars keep forecasts beyond December and respect the end of the contract", () => {
+  const subscription = makeSub({ next_renewal_at: "2026-12-31", cancel_effective_at: "2027-02-15" });
+  const december = buildSubscriptionMonthGrid([subscription], 2026, 12, "2026-11-30");
+  const january = buildSubscriptionMonthGrid([subscription], 2027, 1, "2026-11-30");
+  const february = buildSubscriptionMonthGrid([subscription], 2027, 2, "2026-11-30");
+  for (const grid of [december, january, february]) expect(grid.cells.length).toBe(42);
+  expect(january.cells.filter(cell => cell.events.length).map(cell => cell.date)).toEqual(["2027-01-31"]);
+  expect(january.amounts).toEqual([{ currency: "CNY", status: "forecast", minor: 2100 }]);
+  expect(february.eventCount).toBe(0);
+  expect(december.cells.filter(cell => !cell.inMonth && cell.events.length).length).toBe(0);
+});

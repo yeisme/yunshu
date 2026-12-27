@@ -1,0 +1,120 @@
+/* 当月结余按账本结算口径展示，区间流向另按原币、正额收支列示。 */
+.ys-statement {
+  position: relative;
+  isolation: isolate;
+  container: monthly-statement / inline-size;
+  background: color-mix(in srgb, var(--ledger-mint) 56%, var(--ledger-canvas));
+  color: var(--ledger-ink);
+  border-radius: var(--ledger-radius);
+  padding-inline: clamp(17px, 2vw, 32px);
+  font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 -1px var(--ledger-line);
+}
+.ys-statement::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background: var(--grain-url);
+  opacity: .06;
+  border-radius: inherit;
+  z-index: -1;
+}
+html[data-paper="off"] .ys-statement::before { display: none; }
+.ys-statement-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr) minmax(0, 1.14fr);
+  align-items: center;
+  gap: clamp(20px, 3cqi, 42px);
+  padding-block: 23px;
+}
+.ys-statement h2, .ys-statement dt, .ys-statement footer,
+.ys-statement footer > span, .ys-flow-private {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.ys-statement h2 { font-size: 14px; font-weight: 600; }
+.ys-statement-balance { position: relative; }
+.ys-statement-balance strong {
+  display: block;
+  margin: 6px 0;
+  font-size: 30px;
+  line-height: 1.25;
+  font-weight: 730;
+  letter-spacing: -.03em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ys-statement-balance p { font-size: 13px; }
+.ys-statement-balance .ys-sketch { display: none; }
+.ys-statement-totals { border-left: 1px dashed var(--ledger-line); padding-inline-start: clamp(12px,2.8cqi,42px); }
+.ys-statement dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.ys-statement dl > div + div { margin-top: 14px; }
+.ys-statement dt { font-size: 14px; }
+.ys-statement dd { font-size: 16px; font-weight: 630; overflow-wrap: anywhere; white-space: normal; }
+.ys-statement-expenses {
+  padding: 15px 20px 20px;
+  background: var(--folio-paper);
+  color: var(--folio-ink);
+  border-radius: 12px 12px 0 0;
+  mask-image: radial-gradient(circle 4px at 50% 100%, transparent 3.5px, black 4px);
+  mask-size: 12px 100%;
+  mask-repeat: repeat-x;
+  transform: rotate(-.55deg);
+}
+.ys-statement-expenses dl > div + div { margin-top: 5px; }
+.ys-statement-expenses dt { font-size: 13px; }
+.ys-statement-expenses dd { font-size: 14px; }
+.ys-expense-paper {
+  margin-top: 12px;
+  height: 10px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(125deg, transparent 0 4px, var(--folio-warning) 4px 5px), var(--ledger-cream);
+  overflow: hidden;
+  box-shadow: inset 0 1px 2px var(--paper-shadow-near);
+}
+.ys-expense-paper i {
+  display: block;
+  height: 100%;
+  background: var(--ledger-green);
+  border-right: 2px solid var(--folio-paper);
+}
+.ys-statement footer { padding-block: 13px; border-top: 1px dashed var(--ledger-line); gap: 6px 20px; font-size: 13px; }
+.ys-statement footer > span { white-space: normal; overflow-wrap: anywhere; }
+.ys-statement footer b { font-weight: 650; }
+.ys-flow-private { justify-content: space-between; font-size: 14px; color: var(--ledger-sub); }
+@container monthly-statement (min-width: 945px) {
+  .ys-statement-balance { padding-right: min(10cqi, 130px); }
+  .ys-statement-balance .ys-sketch { display: block; width: min(10cqi, 120px); position: absolute; top: 50%; right: 0; transform: translateY(-50%); }
+}
+@container monthly-statement (max-width: 802px) {
+  .ys-statement-main { grid-template-columns: 1fr 1fr; gap: 13px 24px; padding-block: 18px; }
+  .ys-statement-balance { grid-column: 1 / -1; padding-right: 95px; }
+  .ys-statement-balance .ys-sketch { display: block; position: absolute; top: 50%; right: 3px; transform: translateY(-50%); width: 96px; }
+  .ys-statement-balance strong { font-size: 24px; }
+  .ys-statement-totals { border-left: none; padding: 0; }
+}
+@container monthly-statement (max-width: 500px) {
+  .ys-statement-main { grid-template-columns: 1fr; }
+  .ys-statement-balance strong { font-size: 24px; }
+  .ys-statement-balance { padding-right: 78px; }
+  .ys-statement-balance .ys-sketch { width: 79px; }
+  .ys-statement h2 { font-size: 13px; }
+  .ys-statement-totals { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+  .ys-statement-totals > div { flex: 1 1 108px; }
+  .ys-statement-totals dt { width: 100%; font-size: 12px; }
+  .ys-statement-totals dt svg { display: none; }
+  .ys-statement .ys-statement-totals > div + div { margin-top: 0; text-align: right; justify-content: end; }
+  .ys-statement-totals > div + div dt { justify-content: end; }
+  .ys-statement-expenses { transform: none; padding: 10px 14px 17px; }
+  .ys-statement footer { font-size: 12px; gap: 5px 12px; }
+  .ys-statement footer span:first-child { width: 100%; }
+}

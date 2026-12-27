@@ -16,7 +16,7 @@ describe("ShortcutReferenceCard", () => {
     expect(html.includes("⌘")).toBe(true);
     expect(html.includes("》")).toBe(true);
     expect(html.includes("¥")).toBe(true);
-    expect(html.includes("桌面端一键平滑回到顶部")).toBe(true);
+    expect(html.includes("回到页面顶部")).toBe(true);
     expect(html.includes("G")).toBe(true);
     expect(html.includes("<h1")).toBe(false);
     expect(html.includes('data-slot="card"')).toBe(false);
@@ -31,6 +31,16 @@ describe("ShortcutReferenceCard", () => {
     expect(html.includes("Alt")).toBe(true);
     expect(html.includes("Enter")).toBe(true);
     expect(html.includes("⌘")).toBe(false);
+  });
+
+  test("reference follows the current platform shortcuts for capture and navigation", () => {
+    for (const platform of ["macos", "windows"] as const) {
+      const items = buildShortcutReferenceGroups(platform).flatMap(group => group.items);
+      const keys = (id: string) => items.find(item => item.id === id)?.keys;
+      expect(keys("quick-entry")).toEqual(platform === "macos" ? ["⌘", "N"] : ["Alt", "N"]);
+      expect(keys("paste-ocr")).toEqual(platform === "macos" ? ["⌘", "⇧", "V"] : ["Alt", "Shift", "V"]);
+      expect(items.find(item => item.id === "nav-num")?.detail?.includes("Agent 与连接")).toBe(true);
+    }
   });
 
   test("satisfies strict visual, hex, and accessibility invariants", () => {

@@ -1,20 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  Ban,
-  Bot,
-  CalendarClock,
-  Check,
-  Copy,
-  Inbox,
-  Pause,
-  Play,
-  Plus,
-  RefreshCw,
-  Server,
-  Trash2,
-  Webhook,
-  Zap,
-} from "lucide-react";
+import { CalendarClock, Check, Plus, RefreshCw, Ban, Copy, Trash2, Zap } from "@/lib/ink-icons";
+import { Cpu, Inbox, Pause, Play, Server, Webhook } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -576,7 +562,15 @@ export function AgentRoutinesSection({
         )}
       </Panel>
 
-      {unavailableHint && <Notice tone="info" title={unavailableHint} testId="agent-routines-unavailable" />}
+      {unavailableHint && (
+        <Notice
+          tone="info"
+          title={unavailableHint}
+          testId="agent-routines-unavailable"
+          dismissible
+          dismissKey="agent-routines-unavailable"
+        />
+      )}
       {error && <Notice tone="negative" role="alert" title={error} testId="agent-routines-error" />}
 
       {/* 2A. 财务值守日程 */}
@@ -584,13 +578,13 @@ export function AgentRoutinesSection({
         <Section
           title="财务值守日程"
           icon={CalendarClock}
-          description="一键启用内置定时巡检或派发给远端 Agent，所有结果带 run_id 与审计链溯源。"
+          description="启用定时巡检或派发给远端 Agent，所有结果均记录 run_id 与审计日志。"
           size="sm"
         >
           <div className="flex flex-col gap-5">
-            {/* 4 套一键财务值守模板（发丝线列表，零嵌套卡片） */}
+            {/* 4 套财务值守模板（发丝线列表，零嵌套卡片） */}
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-muted-foreground">一键财务值守模板</span>
+              <span className="text-xs font-medium text-muted-foreground">定时值守模板</span>
               <div
                 className="grid grid-cols-1 divide-y divide-border-hairline rounded-md border border-border-hairline sm:grid-cols-2 sm:divide-x sm:divide-y-0"
                 data-testid="routine-templates-grid"
@@ -642,7 +636,7 @@ export function AgentRoutinesSection({
 
               {routines.length === 0 ? (
                 <p className="py-2 text-xs text-muted-foreground" data-testid="routines-empty">
-                  尚未配置值守日程，点击上方模板即可一键启用。
+                  尚未配置值守日程，可从上方模板快速启用。
                 </p>
               ) : (
                 <ul className="divide-y divide-border-hairline" data-testid="routines-list">
@@ -666,7 +660,7 @@ export function AgentRoutinesSection({
                               {rt.cron_expr || rt.event_type || rt.trigger}
                             </Badge>
                             <Badge variant="secondary" className="text-2xs">
-                              <Bot className="mr-1 size-3" strokeWidth={1.75} aria-hidden="true" />
+                              <Cpu className="mr-1 size-3" strokeWidth={1.75} aria-hidden="true" />
                               {rt.executor === "remote_agent" ? "远端 Agent" : "内置执行"}
                             </Badge>
                             {!rt.enabled && (

@@ -8,17 +8,8 @@ import {
   type ClipboardEvent,
   type DragEvent,
 } from "react";
-import {
-  Check,
-  ChevronLeft,
-  ImagePlus,
-  Images,
-  RotateCcw,
-  Bookmark,
-  Trash2,
-  Upload,
-  X,
-} from "lucide-react";
+import { Check, ChevronLeft, RotateCcw, Upload, X, Trash2 } from "@/lib/ink-icons";
+import { ImagePlus, Images, Bookmark } from "lucide-react";
 import { Attachments, type AttachmentItem } from "@/mygo";
 import { fileToBase64 } from "@/components/yunshu/evidence/evidence-service";
 import {
@@ -684,12 +675,12 @@ function GoalVisionDialog({
               </div>
             </div>
 
-            {/* 6 套精选离线插画 */}
+            {/* 6 套内置离线插画 */}
             <section className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                   <Bookmark className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                  精选场景画面
+                  内置场景画面
                 </h3>
                 <span className="text-2xs text-muted-foreground">离线矢量 · 高清适配</span>
               </div>
@@ -743,7 +734,7 @@ function GoalVisionDialog({
               </div>
               {gallery.length === 0 ? (
                 <p className="rounded-lg border border-border bg-muted/30 px-3 py-4 text-center text-xs text-muted-foreground">
-                  还没有灵感照片——切换上方「加入图集」后按 ⌘V 粘贴心仪的目的地、户型或装备截图吧。
+                  还没有照片。切换到「加入图集」后按 ⌘V 粘贴截图即可。
                 </p>
               ) : (
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">

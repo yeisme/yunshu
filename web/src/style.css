@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "./styles/objects.css";
+@import "./styles/folio.css";
 @import "./styles/kit.css";
 @import "./styles/motion.css";
 @import "./styles/shell.css";
@@ -142,8 +143,7 @@
     --dur-enter: 240ms;
     --dur-tween: 280ms;
     --dur-deal: 480ms;
-    --dur-flip: 480ms;
-    --dur-flip-half: 240ms;
+    --dur-flip: 440ms;
     --dur-idle: 7s;
     --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
     --ease-emphasized: cubic-bezier(0.22, 1, 0.36, 1);
@@ -160,28 +160,28 @@
     --border: rgba(20, 21, 25, 0.085);
     --input: rgba(20, 21, 25, 0.13);
     --ring: var(--accent-user, #0066e6);
-    --chart-1: #1d4ed8;
-    --chart-2: #0f766e;
-    --chart-3: #b45309;
-    --chart-4: #4338ca;
-    --chart-5: #0369a1;
+    --chart-1: #24654f;
+    --chart-2: #355c77;
+    --chart-3: #91571f;
+    --chart-4: #63557e;
+    --chart-5: #9d4653;
     /* 分类语义色板（浅色态：Soft Duotone Squircle 图标底板与图表条均满足 >= 4.8:1 WCAG AA 对比度） */
-    --cat-1: #1d4ed8;
-    --cat-1-bg: #eff6ff;
-    --cat-2: #0f766e;
-    --cat-2-bg: #f0fdfa;
-    --cat-3: #b45309;
-    --cat-3-bg: #fffbeb;
-    --cat-4: #4338ca;
-    --cat-4-bg: #eef2ff;
-    --cat-5: #be123c;
-    --cat-5-bg: #fff1f2;
-    --cat-6: #0369a1;
-    --cat-6-bg: #f0f9ff;
-    --cat-7: #3f6212;
-    --cat-7-bg: #f7fee7;
-    --cat-8: #6d28d9;
-    --cat-8-bg: #f5f3ff;
+    --cat-1: #355c77;
+    --cat-1-bg: #eef4f6;
+    --cat-2: #24654f;
+    --cat-2-bg: #e9f5ec;
+    --cat-3: #91571f;
+    --cat-3-bg: #fbf2e5;
+    --cat-4: #63557e;
+    --cat-4-bg: #f4f1f8;
+    --cat-5: #9d4653;
+    --cat-5-bg: #fbeef0;
+    --cat-6: #32697a;
+    --cat-6-bg: #eaf4f5;
+    --cat-7: #56692e;
+    --cat-7-bg: #f0f5e9;
+    --cat-8: #7b4d72;
+    --cat-8-bg: #f9eff5;
     --radius: 0.625rem;
     --sidebar: #ebeae4;
     --sidebar-foreground: #141519;
@@ -238,19 +238,19 @@
     --state-warning-bg: #fbf6ec;
     --state-info-bg: #eff6ff;
     --state-neutral-bg: #f4f4f5;
-    /* design/tokens-v18.md 图表序列 1..5 与强调色联动 */
-    --series-1: #3f3f46;
-    --series-2: #71717a;
-    --series-3: #a1a1aa;
-    --series-4: var(--accent-user, #0a84ff);
-    --series-5: #0ea5e9;
+    /* 账纸图表用独立的印色，强调色只作用于界面控件。 */
+    --series-1: #26483c;
+    --series-2: #546b69;
+    --series-3: #73867e;
+    --series-4: #24654f;
+    --series-5: #91571f;
     --series-accent: var(--series-4);
     --series-reference: var(--series-5);
-    --chart-gap: #a1a1aa;
-    --chart-zero: #e4e4e7;
-    --chart-low: #dbeafe;
-    --chart-mid: #93c5fd;
-    --chart-high: #3b82f6;
+    --chart-gap: #9d9a88;
+    --chart-zero: #ebece5;
+    --chart-low: #ddefd9;
+    --chart-mid: #9ecdb2;
+    --chart-high: #347658;
     /* BrandIcon 未知商户确定性色板（均与 --text-on-accent 保持 >= 5.4:1 对比度） */
     --brand-swatch-1: #335c81;
     --brand-swatch-2: #0f766e;
@@ -305,28 +305,28 @@
     --border: rgba(255, 255, 255, 0.088);
     --input: rgba(255, 255, 255, 0.135);
     --ring: var(--accent-user, #4da3ff);
-    --chart-1: #60a5fa;
-    --chart-2: #2dd4bf;
-    --chart-3: #fbbf24;
-    --chart-4: #a5b4fc;
-    --chart-5: #38bdf8;
+    --chart-1: #8bd6b3;
+    --chart-2: #a0c6e2;
+    --chart-3: #f0c28a;
+    --chart-4: #c5b6ec;
+    --chart-5: #f5a8ae;
     /* 分类语义色板（深色态：低饱和柔和底板 + 清晰亮色描边，拒绝刺眼高饱和色块，对比度 >= 5.9:1） */
-    --cat-1: #60a5fa;
-    --cat-1-bg: #162447;
-    --cat-2: #2dd4bf;
-    --cat-2-bg: #122e2b;
-    --cat-3: #fbbf24;
-    --cat-3-bg: #332610;
-    --cat-4: #a5b4fc;
-    --cat-4-bg: #211f42;
-    --cat-5: #fb7185;
-    --cat-5-bg: #361822;
-    --cat-6: #38bdf8;
-    --cat-6-bg: #0e293b;
-    --cat-7: #a3e635;
-    --cat-7-bg: #1e2e12;
-    --cat-8: #c4b5fd;
-    --cat-8-bg: #271c40;
+    --cat-1: #a0c6e2;
+    --cat-1-bg: #20343f;
+    --cat-2: #8bd6b3;
+    --cat-2-bg: #19372c;
+    --cat-3: #f0c28a;
+    --cat-3-bg: #392b1c;
+    --cat-4: #c5b6ec;
+    --cat-4-bg: #302b3b;
+    --cat-5: #f5a8ae;
+    --cat-5-bg: #39252a;
+    --cat-6: #8acedd;
+    --cat-6-bg: #1a343a;
+    --cat-7: #c0d88a;
+    --cat-7-bg: #2a3321;
+    --cat-8: #dfadd5;
+    --cat-8-bg: #372534;
     --sidebar: #0f1218;
     --sidebar-foreground: #f4f5f7;
     --sidebar-primary: var(--accent-user, #4da3ff);
@@ -366,18 +366,18 @@
     --state-info-bg: #0c1f38;
     --state-neutral-bg: #27272a;
     /* 深色图表序列 1..5 */
-    --series-1: #e4e4e7;
-    --series-2: #a1a1aa;
-    --series-3: #71717a;
-    --series-4: var(--accent-user, #409cff);
-    --series-5: #38bdf8;
+    --series-1: #b8ddcd;
+    --series-2: #a2c2b8;
+    --series-3: #7d9994;
+    --series-4: #acedd0;
+    --series-5: #f0c28a;
     --series-accent: var(--series-4);
     --series-reference: var(--series-5);
-    --chart-gap: #a1a1aa;
-    --chart-zero: #3f3f46;
-    --chart-low: #1d4ed8;
-    --chart-mid: #3b82f6;
-    --chart-high: #93c5fd;
+    --chart-gap: #b1afa3;
+    --chart-zero: #37443d;
+    --chart-low: #244839;
+    --chart-mid: #447660;
+    --chart-high: #a6ddb5;
     /* BrandIcon 未知商户确定性色板（深色校准） */
     --brand-swatch-1: #2b4c6f;
     --brand-swatch-2: #0d665f;
@@ -392,6 +392,61 @@
     --brand-bar-1: var(--primary-foreground);
     --brand-bar-2: color-mix(in oklab, var(--primary-foreground) 75%, transparent);
     --brand-bar-3: color-mix(in oklab, var(--primary-foreground) 50%, transparent);
+}
+
+/* 云枢总览、账目小票和导航。粉彩底仅用于区分卡片，不代表业务状态。 */
+:root {
+  /* Printed PNGs use the same paper stock in every screen theme. */
+  --print-ink: #1b2924;
+  --print-muted: #59635c;
+  --print-paper: #f7f4eb;
+  --print-band: #204f40;
+  --print-band-label: #d4eddd;
+  --print-mark: #ac472e;
+  --print-rule: #acae9e;
+  --print-grain: rgb(60 50 30 / 3.8%);
+  --print-active-day: #cadfc8;
+  --print-future-day: #a8aa9a;
+
+  --ledger-canvas: #fff;
+  --ledger-ink: #122722;
+  --ledger-sub: #50665f;
+  --ledger-action: #102c25;
+  --ledger-on-action: #fff;
+  --ledger-quiet: #f3f6f4;
+  --ledger-selected: #def3e4;
+  --ledger-mint: #bce9ce;
+  --ledger-sky: #c5e2ff;
+  --ledger-peach: #ffcfb3;
+  --ledger-cream: #ffe4b0;
+  --ledger-green: #24654f;
+  --ledger-blue: #2256a3;
+  --ledger-soft: rgb(255 255 255 / 54%);
+  --ledger-line: rgb(25 67 51 / 12%);
+  --ledger-dock-shadow: 0 6px 22px rgb(18 39 34 / 12%);
+  --ledger-coin: #ffd451;
+  --ledger-coin-edge: #ffe599;
+  --ledger-coin-ink: #c77b16;
+  --ledger-coin-shadow: inset 0 0 0 2px #f3a82f, 1px 3px #dc8523, 1px 4px 5px rgb(118 76 19 / 14%);
+  --ledger-radius: 24px;
+  --ledger-spring: cubic-bezier(.24, 1.46, .46, 1);
+}
+.dark {
+  --ledger-canvas: var(--background);
+  --ledger-ink: #effbf6;
+  --ledger-sub: #b1c5be;
+  --ledger-action: #a6ebc2;
+  --ledger-on-action: #102c25;
+  --ledger-quiet: #192321;
+  --ledger-selected: #284737;
+  --ledger-mint: #204d3a;
+  --ledger-sky: #1c3c5c;
+  --ledger-peach: #573628;
+  --ledger-cream: #523e21;
+  --ledger-green: #acedd0;
+  --ledger-blue: #b9dcff;
+  --ledger-soft: rgb(255 255 255 / 13%);
+  --ledger-line: rgb(226 255 238 / 17%);
 }
 
 /* 强调色 data-accent 绑定（浅/深色自动跟随对应 --accent-preset-* 校准值） */
@@ -608,9 +663,9 @@ h1, h2, h3 {
   top: 0;
   right: 0;
   left: 0;
-  height: 2px;
+  height: 1px;
   transform-origin: left center;
-  background-color: var(--primary);
+  background-color: color-mix(in srgb, var(--ledger-sub) 35%, transparent);
   pointer-events: none;
   transition: opacity var(--m-in) var(--m-ease);
 }
@@ -775,7 +830,7 @@ html[data-density="compact"] [data-testid="settings-page"] .py-4 {
   gap: 0;
   align-items: stretch;
   overflow: hidden;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background-color: var(--card);
   background-image: var(--surface-sheen);
   border: 1px solid var(--border);
@@ -805,11 +860,48 @@ html[data-density="compact"] [data-testid="settings-page"] .py-4 {
 .today-block:last-child {
   border-bottom: 0;
 }
-/* 行在 divide-y 列表里：不圆角，分隔发丝线才能笔直到头；悬停是整行矩形（Linear 式） */
-/* 悬停「墨染」与按压加深见 styles/shell.css */
+/* 键盘焦点与当前检视行分别表达。 */
 .today-entry-row:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: -2px;
+}
+.today-entry-row {
+  min-height: 2.375rem;
+  border-radius: var(--radius-sm);
+}
+
+/* 导航书签沿用面板圆角，避免品牌容器与内容面板各自成形。 */
+.ys-nav-pill {
+  border-radius: var(--radius-md);
+}
+
+@media (max-width: 419px) {
+  /* 420px 以下让画布边缘更轻，给 KPI 与列表留下稳定的 14px 呼吸边。 */
+  #main {
+    padding-top: 0.875rem;
+    padding-right: max(0.875rem, env(safe-area-inset-right));
+    padding-left: max(0.875rem, env(safe-area-inset-left));
+  }
+
+  [data-testid="today-kpi-strip"] {
+    padding-right: 0.875rem;
+    padding-left: 0.875rem;
+  }
+
+  [data-testid="today-kpi-strip"] > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  [data-testid="today-kpi-strip"] > div > div:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .today-entry-row {
+    min-height: 2.75rem;
+    gap: 0.5rem;
+    padding-right: 0.375rem;
+    padding-left: 0.375rem;
+  }
 }
 @media (prefers-reduced-transparency: reduce) {
   header.backdrop-blur,
@@ -858,17 +950,7 @@ html[data-density="compact"] [data-testid="settings-page"] .py-4 {
   .ys-main-dock-aware[data-inspector-docked="true"] .ys-dock-stack-grid > * {
     grid-column: auto;
   }
-  .ys-main-dock-aware[data-inspector-docked="true"] .today-split {
-    display: block;
-  }
-  .ys-main-dock-aware[data-inspector-docked="true"] .today-main {
-    padding: var(--density-pad);
-  }
-  .ys-main-dock-aware[data-inspector-docked="true"] .today-side {
-    border-left: 0;
-    border-top: 1px solid var(--today-line);
-    padding: var(--density-pad);
-  }
+  /* 总览由 ledger-day.css 按实际剩余宽度分栏。 */
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -885,12 +967,8 @@ html[data-density="compact"] [data-testid="settings-page"] .py-4 {
   .group:hover .ys-media-zoom,
   .group:focus-within .ys-media-zoom,
   .ys-media-zoom:hover,
-  .ys-goal-stage-card:hover,
   .ys-btn-tactile:active:not(:disabled) {
     transform: none !important;
-  }
-  .ys-ticket-specular {
-    display: none !important;
   }
 }
 
@@ -1132,6 +1210,72 @@ html {
   --glass-drop: oklch(0.145 0 0 / 16%);
   --glass-thumb: oklch(0.145 0 0 / 7%);
   --glass-ink: color-mix(in oklab, var(--foreground) 72%, transparent);
+
+  /* —— UI-SYSTEM-V4 六材扩展与书刊出版物令牌（亮色基准，全量满足 WCAG AA >= 4.5:1） —— */
+  /* 麻布精装 Linen（默认青黛 indigo，支持 data-cover="indigo"|"pine"|"hemp" 切换；对比度 >= 8.0:1） */
+  --linen-bg: #29363f;
+  --linen-deep: #1d272e;
+  --linen-ink: #efe9dc;
+  --linen-deboss: rgba(232, 218, 190, 0.28);
+  --linen-stitch: rgba(239, 233, 220, 0.34);
+
+  /* 墨水屏 E-Ink（哑光机身 + 冷灰无眩光屏面；ink 14.3:1，muted 6.5:1） */
+  --eink-chassis: #e6e3db;
+  --eink-chassis-edge: rgba(34, 30, 24, 0.16);
+  --eink-screen: #ecebe5;
+  --eink-ink: #1a1a18;
+  --eink-muted: #52514c;
+  --eink-warmth: 0;
+
+  /* 拉丝黄铜 Brass（暖金拉丝高光 + 深棕墨字，全渐变区域对比度 >= 4.9:1） */
+  --brass-base: #b8965c;
+  --brass-hi: #e2cb9a;
+  --brass-low: #846535;
+  --brass-ink: #1f1507;
+  --brass-rim: rgba(110, 78, 30, 0.42);
+
+  /* 预算信封牛皮宣纸（亮色 10.1:1） */
+  --envelope-kraft: #dfd2bc;
+  --envelope-flap: #d4c4a9;
+  --envelope-ink: #2c2318;
+  --envelope-edge: rgba(90, 68, 42, 0.28);
+
+  /* 精装书封立体投影 */
+  --shadow-book:
+    0 4px 10px rgba(20, 16, 10, 0.14),
+    0 22px 44px -16px rgba(20, 16, 10, 0.28),
+    0 46px 84px -32px rgba(20, 16, 10, 0.34);
+
+  /* 书刊出版物离线字体栈（复用 web/src/styles/fonts.css 零 CDN 字体） */
+  --font-folio-serif: "Inter", "Yunshu Noto Serif SC", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --font-folio-kai: "Inter", "Yunshu WenKai", "LXGW WenKai", "霞鹜文楷", "Kaiti SC", "STKaiti", "Songti SC", serif;
+  --font-folio-num: "JetBrains Mono", "Inter", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-folio-editorial: var(--font-folio-serif);
+
+  /* 书册默认纸色（浅色态默认宣纸暖白 xuan） */
+  --folio-paper: #f8f5ec;
+  --folio-paper-alt: #f3efe4;
+  --folio-ink: #1e1b17;
+  --folio-ink-muted: #5e564b;
+  --folio-rule: rgba(54, 44, 30, 0.16);
+  --folio-rule-strong: rgba(54, 44, 30, 0.42);
+  --folio-quote-bg: rgba(181, 56, 42, 0.045);
+  --folio-code-bg: rgba(42, 36, 28, 0.055);
+  --folio-grain-op: 0.055;
+  --folio-spine-shadow: rgba(34, 24, 14, 0.16);
+  --folio-seal: #b5382a;
+  --folio-positive: #216143;
+  --folio-warning: #8f5714;
+
+  /* 书册工具条色板、朱砂丝带与电纸书暖前光令牌（集中于 style.css，满足 a11y 零硬编码审计） */
+  --folio-swatch-xuan: #f8f5ec;
+  --folio-swatch-eink-cool: #ecebe6;
+  --folio-swatch-night-ink: #1e1f1d;
+  --folio-swatch-indigo: #29363f;
+  --folio-swatch-pine: #24352e;
+  --folio-swatch-hemp: #c6b9a2;
+  --folio-ribbon-grad: linear-gradient(90deg, #8e271c 0%, #bd3c2d 38%, #c94636 62%, #852218 100%);
+  --folio-warmth-tint: rgba(255, 194, 112, 0.24);
 }
 
 .dark {
@@ -1169,6 +1313,126 @@ html {
   --glass-shade: oklch(0 0 0 / 30%);
   --glass-drop: oklch(0 0 0 / 55%);
   --glass-thumb: oklch(1 0 0 / 9%);
+
+  /* —— UI-SYSTEM-V4 六材扩展与书刊出版物令牌（暗色校准） —— */
+  --linen-bg: #243039;
+  --linen-deep: #192229;
+  --linen-ink: #efe9dc;
+  --linen-deboss: rgba(232, 218, 190, 0.26);
+  --linen-stitch: rgba(239, 233, 220, 0.30);
+
+  --eink-chassis: #262623;
+  --eink-chassis-edge: rgba(255, 255, 255, 0.12);
+  --eink-screen: #212220;
+  --eink-ink: #e5e2d8;
+  --eink-muted: #a39f95;
+
+  --brass-base: #b08f57;
+  --brass-hi: #d8c08e;
+  --brass-low: #7d5f30;
+  --brass-ink: #1e1508;
+  --brass-rim: rgba(226, 203, 154, 0.34);
+
+  --envelope-kraft: #3a3228;
+  --envelope-flap: #312a21;
+  --envelope-ink: #ebe4d6;
+  --envelope-edge: rgba(232, 218, 190, 0.22);
+
+  --shadow-book:
+    0 6px 14px rgba(0, 0, 0, 0.55),
+    0 26px 52px -14px rgba(0, 0, 0, 0.75),
+    0 50px 96px -28px rgba(0, 0, 0, 0.85);
+
+  /* 书册默认纸色（暗色态默认夜间松烟墨 night-ink） */
+  --folio-paper: #1e1f1d;
+  --folio-paper-alt: #252623;
+  --folio-ink: #e4dfd4;
+  --folio-ink-muted: #a49e92;
+  --folio-rule: rgba(228, 223, 212, 0.14);
+  --folio-rule-strong: rgba(228, 223, 212, 0.34);
+  --folio-quote-bg: rgba(229, 114, 99, 0.085);
+  --folio-code-bg: rgba(255, 255, 255, 0.055);
+  --folio-grain-op: 0.045;
+  --folio-spine-shadow: rgba(0, 0, 0, 0.48);
+  --folio-seal: #e57263;
+  --folio-positive: #5ec293;
+  --folio-warning: #e5aa54;
+}
+
+/* —— UI-SYSTEM-V4 局部材质与书册预设（置于 .dark 之后，显式属性始终优先生效） —— */
+[data-cover="indigo"] {
+  --linen-bg: #29363f;
+  --linen-deep: #1d272e;
+  --linen-ink: #efe9dc;
+  --linen-deboss: rgba(232, 218, 190, 0.28);
+  --linen-stitch: rgba(239, 233, 220, 0.34);
+}
+[data-cover="pine"] {
+  --linen-bg: #24352e;
+  --linen-deep: #192620;
+  --linen-ink: #ede9de;
+  --linen-deboss: rgba(224, 218, 192, 0.28);
+  --linen-stitch: rgba(237, 233, 222, 0.34);
+}
+[data-cover="hemp"] {
+  --linen-bg: #c6b9a2;
+  --linen-deep: #afa189;
+  --linen-ink: #27211a;
+  --linen-deboss: rgba(48, 38, 26, 0.26);
+  --linen-stitch: rgba(48, 38, 26, 0.32);
+}
+
+[data-paper-tone="xuan"] {
+  --folio-paper: #f8f5ec;
+  --folio-paper-alt: #f3efe4;
+  --folio-ink: #1e1b17;
+  --folio-ink-muted: #5e564b;
+  --folio-rule: rgba(54, 44, 30, 0.16);
+  --folio-rule-strong: rgba(54, 44, 30, 0.42);
+  --folio-quote-bg: rgba(181, 56, 42, 0.045);
+  --folio-code-bg: rgba(42, 36, 28, 0.055);
+  --folio-grain-op: 0.055;
+  --folio-spine-shadow: rgba(34, 24, 14, 0.16);
+  --folio-seal: #b5382a;
+  --folio-positive: #216143;
+  --folio-warning: #8f5714;
+}
+[data-paper-tone="eink-cool"] {
+  --folio-paper: #ecebe6;
+  --folio-paper-alt: #e4e3dd;
+  --folio-ink: #171716;
+  --folio-ink-muted: #4e4e4a;
+  --folio-rule: rgba(24, 24, 22, 0.16);
+  --folio-rule-strong: rgba(24, 24, 22, 0.45);
+  --folio-quote-bg: rgba(24, 24, 22, 0.045);
+  --folio-code-bg: rgba(24, 24, 22, 0.06);
+  --folio-grain-op: 0.075;
+  --folio-spine-shadow: rgba(20, 20, 18, 0.14);
+  --folio-seal: #942e22;
+  --folio-positive: #1d583c;
+  --folio-warning: #804d10;
+}
+[data-paper-tone="night-ink"] {
+  --folio-paper: #1e1f1d;
+  --folio-paper-alt: #252623;
+  --folio-ink: #e4dfd4;
+  --folio-ink-muted: #a49e92;
+  --folio-rule: rgba(228, 223, 212, 0.14);
+  --folio-rule-strong: rgba(228, 223, 212, 0.34);
+  --folio-quote-bg: rgba(229, 114, 99, 0.085);
+  --folio-code-bg: rgba(255, 255, 255, 0.055);
+  --folio-grain-op: 0.045;
+  --folio-spine-shadow: rgba(0, 0, 0, 0.48);
+  --folio-seal: #e57263;
+  --folio-positive: #5ec293;
+  --folio-warning: #e5aa54;
+}
+
+[data-editorial-font="serif"] {
+  --font-folio-editorial: var(--font-folio-serif);
+}
+[data-editorial-font="kai"] {
+  --font-folio-editorial: var(--font-folio-kai);
 }
 
 /* 真弹簧（附录 B 实算，与 lib/motion/physics.ts 的 SPRINGS 同参） */
@@ -1183,6 +1447,7 @@ html {
 
 /* 动效三档：expressive（默认，不写规则）/ subtle / reduced。系统 prefers-reduced-motion 永远优先（见 2.4.4） */
 html[data-motion="subtle"] {
+  --dur-flip: 180ms;
   --dur-enter: 180ms;
   --dur-tween: 200ms;
   --dur-deal: 300ms;
@@ -1281,18 +1546,21 @@ html[data-paper="off"] .ys-ambient-hero::after {
   position: absolute;
   top: var(--notch-at);
   z-index: 3;
-  width: calc(var(--notch-r) * 2 + 2px);
+  width: calc(var(--notch-r) + 1px);
   height: calc(var(--notch-r) * 2 + 2px);
-  border-radius: 9999px;
   border: 1px solid var(--ticket-rim, var(--paper-edge));
   transform: translateY(-50%);
   pointer-events: none;
 }
 .ys-ticket-pass::before {
-  left: calc(var(--notch-r) * -1 - 1px);
+  left: 0;
+  border-left: 0;
+  border-radius: 0 100% 100% 0 / 0 50% 50% 0;
 }
 .ys-ticket-pass::after {
-  right: calc(var(--notch-r) * -1 - 1px);
+  right: 0;
+  border-right: 0;
+  border-radius: 100% 0 0 100% / 50% 0 0 50%;
 }
 .ys-ticket-perf {
   position: absolute;
@@ -1320,17 +1588,6 @@ html[data-paper="off"] .ys-ambient-hero::after {
     filter:
       drop-shadow(0 5px 10px var(--paper-shadow-near))
       drop-shadow(0 24px 42px color-mix(in oklch, var(--ticket-brand-color, var(--primary)) 40%, var(--paper-shadow-far)));
-  }
-  html:not([data-motion="reduced"]) .ys-ticket-card[data-peek="true"]:hover {
-    filter:
-      drop-shadow(0 2px 4px var(--paper-shadow-near))
-      drop-shadow(0 14px 26px color-mix(in oklch, var(--ticket-brand-color, var(--primary)) 28%, var(--paper-shadow-far))) !important;
-  }
-  html:not([data-motion="reduced"]) .ys-ticket-card[data-peek="true"][data-side="left"]:hover > .ys-ticket-pass {
-    transform: translate3d(-8px, -6px, 0) rotate(-1.5deg);
-  }
-  html:not([data-motion="reduced"]) .ys-ticket-card[data-peek="true"][data-side="right"]:hover > .ys-ticket-pass {
-    transform: translate3d(8px, -6px, 0) rotate(1.5deg);
   }
 }
 .ys-ticket-stage[data-dragging="true"] .ys-ticket-pass,
@@ -1539,7 +1796,6 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
 .ys-deck {
   position: relative;
   height: var(--deck-h, 24rem);
-  perspective: 1200px;
   touch-action: pan-y;
   cursor: grab;
   user-select: none;
@@ -1556,7 +1812,6 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
   margin-left: calc(var(--card-w, 252px) / -2);
   transform: scale(var(--fan-scale, 1));
   transform-origin: 50% 0;
-  transform-style: preserve-3d;
 }
 .ys-deck-card {
   position: absolute;
@@ -1592,36 +1847,6 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
     inset 0 1px 0 oklch(1 0 0 / 16%),
     0 26px 52px -18px oklch(0 0 0 / 68%),
     0 4px 16px -4px oklch(0 0 0 / 45%);
-}
-/* 主卡切换落位时的微高光扫过 */
-.ys-ticket-specular {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  border-radius: inherit;
-  background: linear-gradient(
-    115deg,
-    transparent 24%,
-    color-mix(in oklab, var(--foreground) 6%, transparent) 46%,
-    oklch(1 0 0 / 28%) 50%,
-    transparent 62%
-  );
-  transform: translate3d(-125%, 0, 0);
-  animation: ys-ticket-gloss 680ms var(--ease-out-quart) 40ms both;
-}
-.dark .ys-ticket-specular {
-  background: linear-gradient(
-    115deg,
-    transparent 24%,
-    oklch(1 0 0 / 6%) 46%,
-    oklch(1 0 0 / 15%) 50%,
-    transparent 62%
-  );
-}
-@keyframes ys-ticket-gloss {
-  from { transform: translate3d(-125%, 0, 0); opacity: 0.9; }
-  to { transform: translate3d(135%, 0, 0); opacity: 0; }
 }
 /* 悬停后方隐约可见卡片时微微清晰浮起，提示可点切 */
 @media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
@@ -1677,12 +1902,6 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
 }
 
 /* —— 移动端大画幅沉浸订阅卡舞台 + 全屏沉浸 3D 翻转卡片模式（v2.3） —— */
-.ys-deck[data-mobile-stage="true"] {
-  perspective: 1100px;
-}
-.ys-deck[data-mobile-stage="true"] .ys-deck-fan {
-  top: 0.75rem;
-}
 .ys-deck[data-mobile-stage="true"] .ys-ticket-pass {
   --ticket-radius: 22px;
   --notch-r: 10px;
@@ -1694,12 +1913,12 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
 .ys-deck[data-mobile-stage="true"] .ys-ticket-amount {
   font-size: 1.875rem;
 }
-.ys-ticket-watermark {
-  transform: translate3d(calc(var(--drag-offset, 0) * -18px), 0, 0);
+.ys-ticket-print {
+  transform: translate3d(calc(var(--drag-offset, 0) * -7px), 0, 0);
   transition: transform 140ms var(--ease-out-quart);
 }
-.ys-ticket-stage[data-dragging="true"] .ys-ticket-watermark,
-.ys-fullscreen-deck-stage[data-dragging="true"] .ys-ticket-watermark {
+.ys-ticket-stage[data-dragging="true"] .ys-ticket-print,
+.ys-fullscreen-deck-stage[data-dragging="true"] .ys-ticket-print {
   transition: none;
 }
 
@@ -1741,66 +1960,18 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
   height: 100%;
 }
 
-/* 3D 正反面翻转卡片（全屏卡组专用，严格限定于 .ys-flip-scene 避免与 objects.css 的 .ys-flip 冲突） */
-.ys-flip-scene {
-  perspective: 1400px;
-  perspective-origin: 50% 50%;
-}
-.ys-flip-inner {
-  position: relative;
-  transform-style: preserve-3d;
-  -webkit-transform-style: preserve-3d;
-  transition: transform var(--dur-flip, 480ms) var(--ease-flip, cubic-bezier(0.45, 0, 0.55, 1));
-}
-.ys-flip-inner[data-flipped="true"] {
-  transform: rotateY(180deg);
-}
-.ys-flip-scene .ys-flip-face {
-  position: absolute;
-  inset: 0;
-  transform-style: flat;
-  -webkit-transform-style: flat;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-  transition: visibility 0s linear var(--dur-flip-half, 240ms);
-}
-.ys-flip-scene .ys-flip-front {
-  transform: rotateY(0deg) translateZ(1px);
-  visibility: visible;
-  pointer-events: auto;
-}
-.ys-flip-scene .ys-flip-back {
-  transform: rotateY(180deg) translateZ(1px);
-  visibility: hidden;
-  pointer-events: none;
-}
-.ys-flip-inner[data-flipped="true"] > .ys-flip-front {
-  visibility: hidden;
-  pointer-events: none;
-}
-.ys-flip-inner[data-flipped="true"] > .ys-flip-back {
-  visibility: visible;
-  pointer-events: auto;
-}
-
 html[data-motion="reduced"] .ys-fullscreen-deck-backdrop,
-html[data-motion="reduced"] .ys-flip-inner,
-html[data-motion="reduced"] .ys-ticket-watermark {
+html[data-motion="reduced"] .ys-ticket-print {
+  transform: none;
   animation: none !important;
   transition: none !important;
 }
-html[data-motion="reduced"] .ys-flip-scene .ys-flip-face {
-  transition: visibility 0s linear 0ms !important;
-}
 @media (prefers-reduced-motion: reduce) {
   .ys-fullscreen-deck-backdrop,
-  .ys-flip-inner,
-  .ys-ticket-watermark {
+  .ys-ticket-print {
+    transform: none;
     animation: none !important;
     transition: none !important;
-  }
-  .ys-flip-scene .ys-flip-face {
-    transition: visibility 0s linear 0ms !important;
   }
 }
 
@@ -1861,18 +2032,11 @@ html[data-motion="reduced"] .ys-flip-scene .ys-flip-face {
   background-image: var(--surface-sheen);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-card);
-  transition:
-    transform var(--m-in) var(--m-ease),
-    box-shadow var(--m-in) var(--m-ease),
-    border-color var(--m-in) var(--m-ease);
+  transition: background-color var(--dur-micro) var(--ease-standard);
 }
-.ys-goal-stage-card:hover {
-  box-shadow: var(--shadow-card-hover);
-  border-color: color-mix(in oklab, var(--foreground) 16%, transparent);
-}
-@media (prefers-reduced-motion: no-preference) and (hover: hover) {
-  html:not([data-motion="reduced"]) .ys-goal-stage-card:hover {
-    transform: translateY(-2px);
+@media (hover: hover) {
+  .ys-goal-stage-card:not(.ys-selected-row):hover {
+    background-color: color-mix(in oklab, var(--foreground) 4%, var(--card));
   }
 }
 
@@ -1891,7 +2055,7 @@ html[data-motion="reduced"] .ys-flip-scene .ys-flip-face {
 .ys-ruler[data-dragging="true"] { cursor: grabbing; }
 .ys-ruler[data-surface="paper"] {
   --ruler-ink: color-mix(in oklab, var(--foreground) 45%, transparent);
-  --ruler-label: var(--paper-ink-muted);
+  --ruler-label: var(--ledger-ink);
   --ruler-needle: var(--seal-ink);
 }
 .ys-ruler-track {
@@ -1927,7 +2091,91 @@ html[data-motion="reduced"] .ys-flip-scene .ys-flip-face {
   color: var(--ruler-label);
   font-variant-numeric: tabular-nums;
   transform: translateX(-50%) scale(calc(1 + 0.14 * max(0, 1 - var(--d) / 1.25)));
-  opacity: max(0.3, calc(1 - var(--d) / 5));
+  opacity: max(0.76, calc(1 - var(--d) / 14));
+}
+
+/* 30 天标尺多笔计数胶囊：收紧内距与圆点，确保相邻 ×3 / ×2 / ×12 外框保留 ≥4px 空隙，且浅深双色计数墨色对比 ≥4.5:1。 */
+[data-ruler-multi-slot] {
+  gap: 2px;
+  padding-inline: 3px;
+  max-width: calc(2.25rem - 4px);
+  opacity: 1 !important;
+  color: var(--ledger-ink);
+  background-color: color-mix(in oklab, var(--primary) 14%, var(--folio-paper));
+  border-color: color-mix(in oklab, var(--primary) 42%, var(--border));
+}
+.dark [data-ruler-multi-slot] {
+  background-color: color-mix(in oklab, var(--primary) 22%, var(--folio-paper));
+  border-color: color-mix(in oklab, var(--primary) 48%, var(--border));
+}
+[data-ruler-multi-slot] > span:first-child {
+  gap: 1px;
+  opacity: 0.72;
+}
+[data-ruler-multi-slot] > span:first-child > span {
+  width: 3px;
+  height: 3px;
+}
+[data-ruler-multi-slot][data-count]:not([data-count="2"]):not([data-count="3"]):not([data-count="4"]):not([data-count="5"]):not([data-count="6"]):not([data-count="7"]):not([data-count="8"]):not([data-count="9"]) > span:first-child > span:last-child {
+  display: none;
+}
+
+/* Art-2 账页宣纸底：供投资总账卡与流水核对联衔接器物票纸，保留轻折光、不波及全站普通白卡。 */
+:is([data-paper-folio="true"], .ys-paper-folio) {
+  position: relative;
+  isolation: isolate;
+  background-color: color-mix(in oklab, var(--folio-paper) 78%, var(--card));
+  border-color: color-mix(in oklab, var(--folio-rule) 85%, var(--border-hairline));
+  box-shadow: inset 0 1px 0 var(--paper-highlight);
+}
+:is([data-paper-folio="true"], .ys-paper-folio)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background-image: var(--grain-url);
+  opacity: 0.045;
+}
+html[data-paper="off"] :is([data-paper-folio="true"], .ys-paper-folio)::before {
+  display: none;
+}
+.dark :is([data-paper-folio="true"], .ys-paper-folio) {
+  background-color: color-mix(in oklab, var(--folio-paper-alt) 82%, var(--card));
+  border-color: color-mix(in oklab, var(--folio-rule) 90%, var(--border-hairline));
+}
+
+/* Art-2 投资配置条四分位刻线（≥4.5:1 墨色）与极窄段（<3%）清晰引线标记。 */
+[data-testid="investments-allocation-bar"] + div {
+  color: var(--ledger-sub);
+  padding-top: 2px;
+}
+[data-testid="investments-allocation-bar"] + div > span {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+[data-testid="investments-allocation-bar"] + div > span:first-child {
+  align-items: flex-start;
+}
+[data-testid="investments-allocation-bar"] + div > span:last-child {
+  align-items: flex-end;
+}
+[data-testid="investments-allocation-bar"] + div > span::before {
+  content: "";
+  display: block;
+  width: 1px;
+  height: 5px;
+  background-color: color-mix(in srgb, var(--ledger-sub) 68%, transparent);
+}
+[data-testid="investments-allocation-bar"] [data-sliver="true"] {
+  position: relative;
+  box-shadow:
+    inset 1px 0 0 var(--ledger-ink),
+    inset -1px 0 0 var(--ledger-canvas);
 }
 .ys-ruler-marker {
   bottom: 2.375rem;
@@ -1953,51 +2201,6 @@ html[data-motion="reduced"] .ys-flip-scene .ys-flip-face {
 }
 .ys-ruler-needle[data-tick="true"] { animation: ys-needle-tick var(--m-tick) var(--ease-out-quart); }
 
-/* —— 瓷盘月历 —— */
-.ys-cal-tray {
-  padding: 0.5rem;
-  border-radius: var(--radius-xl);
-  background-color: var(--tray);
-  box-shadow: inset 0 0 0 1px var(--border), inset 0 1px 0 var(--paper-highlight);
-}
-.ys-cal-grid {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 0.25rem;
-}
-.ys-cal-cell {
-  position: relative;
-  display: grid;
-  min-width: 0;
-  aspect-ratio: 1 / 1;
-  place-items: center;
-  border-radius: 10px;
-  background-color: var(--tray-cell);
-  color: var(--paper-ink-muted);
-  transition: transform var(--m-press) var(--m-ease), background-color var(--m-standard) var(--m-ease);
-}
-@media (min-width: 768px) {
-  .ys-cal-cell {
-    min-height: 4.5rem;
-    aspect-ratio: auto;
-    place-items: stretch;
-    padding: 0.375rem;
-  }
-}
-.ys-cal-cell[data-out-month="true"] { background-color: transparent; }
-.ys-cal-cell[data-has-events="true"] { background-color: transparent; color: var(--paper-ink); }
-.ys-cal-cell[data-selected="true"] { box-shadow: inset 0 0 0 1.5px var(--primary); }
-.ys-cal-cell[data-today="true"] { color: var(--seal-ink); }
-.ys-cal-cell[data-today="true"]::after {
-  content: "";
-  position: absolute;
-  right: 30%;
-  bottom: 2px;
-  left: 30%;
-  height: 2px;
-  border-radius: 1px;
-  background-color: var(--seal-ink);
-}
 .ys-icon-tile {
   position: relative;
   display: grid;
@@ -2216,35 +2419,6 @@ html[data-motion="reduced"] .ys-flip-scene .ys-flip-face {
   border-color: transparent;
   box-shadow: none;
 }
-.ys-nav-indicator::before {
-  content: "";
-  position: absolute;
-  top: 28%;
-  bottom: 28%;
-  left: 0.1875rem;
-  width: 2px;
-  border-radius: 1px;
-  background-color: var(--primary);
-}
-
-/* —— 今日 · 回执行（伪元素画撕边，不与 .today-entry-row:hover 的 background 冲突） —— */
-.ys-receipt {
-  position: relative;
-  padding-left: 0.875rem;
-}
-.ys-receipt::before {
-  content: "";
-  position: absolute;
-  top: 0.375rem;
-  bottom: 0.375rem;
-  left: 0.125rem;
-  width: 0.375rem;
-  pointer-events: none;
-  background-image: radial-gradient(circle at 50% 50%, var(--perf-ink) 1.25px, transparent 1.75px);
-  background-size: 6px 7px;
-  background-repeat: repeat-y;
-}
-
 /* —— 目标 · 登机牌条：背景本身就是进度（实底至 --split-at，之后反向斜纹） —— */
 .ys-pass {
   --split-at: 0%;
@@ -2604,27 +2778,20 @@ input[type="number"] {
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 18%, transparent);
 }
 
-/* 空间侧栏激活态（统一手绘 3D 浮雕书签边线） */
+/* 位于主导航滑块之外的设置入口也采用相同的薄荷色底。 */
 .ys-nav-pill[aria-current="page"] {
-  background-color: var(--card);
-  color: var(--foreground);
-  box-shadow: 0 1px 3px color-mix(in oklab, var(--foreground) 8%, transparent), inset 0 1px 0 color-mix(in oklab, var(--card) 90%, var(--foreground));
-  border: 1px solid var(--border-hairline);
-}
-.dark .ys-nav-pill[aria-current="page"] {
-  background-color: color-mix(in oklab, var(--card) 90%, var(--primary) 10%);
-  border-color: color-mix(in oklab, var(--foreground) 11%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 9%, transparent), 0 4px 12px -4px color-mix(in oklab, var(--background) 80%, transparent);
+  background-color: var(--ledger-selected);
+  color: var(--ledger-ink);
 }
 
 /* ============================================================================================
    v2.1 · 悬浮胶囊左侧栏 · 右侧悬浮大卡片检视器 · 宽屏流体画布 · Windows 精致细节
    ============================================================================================ */
 
-/* 左侧悬浮导航胶囊（脱离窗口四边，22px 圆角，统一 3D 模型描边与倒角阴影） */
+/* 左侧悬浮导航胶囊（脱离窗口四边，沿用 radius.lg，统一 3D 模型描边与倒角阴影） */
 .ys-sidebar-capsule {
   position: relative;
-  border-radius: 22px;
+  border-radius: var(--radius-lg);
   background-color: color-mix(in oklab, var(--sidebar) 90%, transparent);
   background-image: var(--surface-sheen);
   border: 1px solid var(--border);
@@ -2716,42 +2883,23 @@ html[data-platform="windows"] *::-webkit-scrollbar-thumb:hover {
 
 .ys-theme-thumb-light,
 .dark .ys-theme-thumb-light {
-  --thumb-canvas: #f6f5f1;
-  --thumb-sidebar: #eae8e0;
-  --thumb-card: #ffffff;
-  --thumb-card-alt: #f0efe8;
-  --thumb-border: rgba(20, 21, 25, 0.11);
-  --thumb-ink: #27272a;
-  --thumb-ink-muted: #b6b8c0;
-  --thumb-accent: #0066e6;
-  --thumb-dot-close: #ff5f57;
-  --thumb-dot-min: #febc2e;
-  --thumb-dot-max: #28c840;
-  background-color: var(--thumb-canvas);
-  color: var(--thumb-ink);
+  --thumb-canvas: #fff;
+  --thumb-sidebar: #f3f6f4;
+  --thumb-card: #bde9b1;
+  --thumb-sky: #c5e2ff;
+  --thumb-peach: #ffcfb3;
+  --thumb-ink: #122722;
+  --thumb-ink-muted: #ced9d4;
 }
-
 .ys-theme-thumb-dark,
 .dark .ys-theme-thumb-dark {
-  --thumb-canvas: #0b0e14;
-  --thumb-sidebar: #131823;
-  --thumb-card: #1d2433;
-  --thumb-card-alt: #171d2a;
-  --thumb-border: rgba(255, 255, 255, 0.11);
-  --thumb-ink: #e5e7eb;
-  --thumb-ink-muted: #4b5568;
-  --thumb-accent: #4da3ff;
-  --thumb-dot-close: rgba(255, 95, 87, 0.85);
-  --thumb-dot-min: rgba(254, 188, 46, 0.85);
-  --thumb-dot-max: rgba(40, 200, 64, 0.85);
-  background-color: var(--thumb-canvas);
-  color: var(--thumb-ink);
-}
-
-/* 同步非默认强调色（系统蓝保留浅/深各自校准后的高对比色） */
-html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-light,
-html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
-  --thumb-accent: var(--accent-user);
+  --thumb-canvas: #111716;
+  --thumb-sidebar: #192321;
+  --thumb-card: #204d3a;
+  --thumb-sky: #1c3c5c;
+  --thumb-peach: #573628;
+  --thumb-ink: #effbf6;
+  --thumb-ink-muted: #465950;
 }
 
 .ys-theme-thumb-split {
@@ -2777,39 +2925,21 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
   gap: 4px;
   padding: 6px 5px;
   background-color: var(--thumb-sidebar);
-  border-right: 1px solid var(--thumb-border);
 }
 
-.ys-theme-thumb-dots {
-  display: flex;
-  align-items: center;
-  gap: 2.5px;
-  margin-bottom: 2px;
-}
-
-.ys-theme-thumb-dot {
-  width: 4px;
-  height: 4px;
-  border-radius: 9999px;
-}
-
-.ys-theme-thumb-dot[data-dot="close"] {
-  background-color: var(--thumb-dot-close);
-}
-
-.ys-theme-thumb-dot[data-dot="min"] {
-  background-color: var(--thumb-dot-min);
-}
-
-.ys-theme-thumb-dot[data-dot="max"] {
-  background-color: var(--thumb-dot-max);
+.ys-theme-thumb-brand {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--thumb-ink);
+  margin-bottom: 3px;
 }
 
 .ys-theme-thumb-nav-active {
   height: 5px;
   width: 100%;
   border-radius: 2px;
-  background-color: var(--thumb-accent);
+  background-color: var(--thumb-card);
 }
 
 .ys-theme-thumb-nav-line {
@@ -2844,29 +2974,29 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
 .ys-theme-thumb-pill {
   height: 5px;
   width: 12px;
-  border-radius: 9999px;
-  background-color: var(--thumb-card-alt);
-  border: 1px solid var(--thumb-border);
+  border-radius: 999px;
+  background-color: var(--thumb-ink);
 }
-
 .ys-theme-thumb-card {
-  height: 15px;
-  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  flex: 1;
+  padding-inline: 5px;
+  border-radius: 6px;
   background-color: var(--thumb-card);
-  border: 1px solid var(--thumb-border);
 }
-
-.ys-theme-thumb-bar {
-  flex: 1 1 0%;
-  border-radius: 2px 2px 0 0;
-  background-color: var(--thumb-ink-muted);
+.ys-theme-thumb-card > span {
+  height: 4px;
+  width: 40%;
+  border-radius: 2px;
+  background: var(--thumb-ink);
 }
-
-.ys-theme-thumb-bar-accent {
-  flex: 1 1 0%;
-  border-radius: 2px 2px 0 0;
-  background-color: var(--thumb-accent);
-}
+.ys-theme-thumb-card .ys-sketch-book { width: 25px; }
+.ys-theme-thumb-pair { display: flex; height: 16px; gap: 4px; }
+.ys-theme-thumb-pair span { flex: 1; border-radius: 5px; background: var(--thumb-sky); }
+.ys-theme-thumb-pair span + span { background: var(--thumb-peach); }
 
 .ys-theme-thumb-seam {
   width: 1px;
@@ -3106,7 +3236,7 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
  *      彻底杜绝嵌套 preserve-3d 斜切；
  *   3. 仅 .ys-collector-rotor 一处 transform-style: preserve-3d；
  *   4. 正反面以 translateZ(1px) 物理分离 2px、面本身不设 overflow:hidden（内层 .ys-collector-clip 负责裁切），
- *      并以 visibility 0s linear var(--dur-flip-half) 在 90° 中点确定性隐藏背面。
+ *      按转动角度裁切背面，中途反向无需等待计时器。
  * ========================================================================== */
 
 @keyframes ys-gacha-card-draw {
@@ -3170,20 +3300,14 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
   display: grid;
   transform-style: preserve-3d;
   -webkit-transform-style: preserve-3d;
-  transition: transform var(--dur-flip) var(--ease-flip);
+  transition: transform var(--dur-flip) var(--ease-flip), translate 140ms var(--ease-standard);
   transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
 }
-
-.ys-collector-card:hover .ys-collector-rotor {
-  transform: translateY(-1.5px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
-}
-
 .ys-collector-card[data-flipped="true"] .ys-collector-rotor {
-  transform: rotateY(calc(180deg - var(--tilt-y, 0deg))) rotateX(var(--tilt-x, 0deg));
+  transform: rotateX(var(--tilt-x, 0deg)) rotateY(calc(180deg + var(--tilt-y, 0deg)));
 }
-
-.ys-collector-card[data-flipped="true"]:hover .ys-collector-rotor {
-  transform: translateY(-1.5px) rotateY(calc(180deg - var(--tilt-y, 0deg))) rotateX(var(--tilt-x, 0deg));
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html[data-motion="expressive"] .ys-collector-card:hover .ys-collector-rotor { translate: 0 -1.5px; }
 }
 
 /* 3D 面本身严格不设 overflow:hidden，保证 WebKit -webkit-backface-visibility 对全部合成子层生效 */
@@ -3205,7 +3329,6 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
     0 10px 22px -10px var(--paper-shadow-far),
     0 24px 44px -22px var(--paper-shadow-far);
   transition:
-    visibility 0s linear var(--dur-flip-half),
     box-shadow var(--dur-panel) var(--ease-standard),
     border-color var(--dur-panel) var(--ease-standard);
 }
@@ -3222,13 +3345,11 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
 
 .ys-collector-front {
   transform: rotateY(0deg) translateZ(1px);
-  visibility: visible;
   pointer-events: auto;
 }
 
 .ys-collector-back {
   transform: rotateY(180deg) translateZ(1px);
-  visibility: hidden;
   pointer-events: none;
   background-color: var(--porcelain);
   color: var(--foreground);
@@ -3242,12 +3363,10 @@ html[data-accent]:not([data-accent="blue"]) .ys-theme-thumb-dark {
 }
 
 .ys-collector-card[data-flipped="true"] .ys-collector-front {
-  visibility: hidden;
   pointer-events: none;
 }
 
 .ys-collector-card[data-flipped="true"] .ys-collector-back {
-  visibility: visible;
   pointer-events: auto;
 }
 
@@ -3398,6 +3517,23 @@ html[data-paper="off"] .ys-collector-clip::after,
   height: 1.375rem !important;
 }
 
+/* 单色速写直接印上纸面。自定义头像和商标仍有各自的容器。 */
+.ys-collector-emblem:has(> .ys-ink) {
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--ledger-green);
+  width: 2.6rem;
+}
+.ys-collector-emblem > svg.ys-ink {
+  width: 2.4rem !important;
+  height: 2.4rem !important;
+}
+.ys-collector-front [data-slot="collector-primary-value"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* 卡片正面细微色标印点 */
 .ys-collector-dot {
   display: inline-block;
@@ -3419,28 +3555,15 @@ html[data-paper="off"] .ys-collector-clip::after,
   border-color: oklch(1 0 0 / 10%);
 }
 
-/* 左侧对照选中高亮（展开右侧边栏后清晰标识当前选中条目） */
-.ys-selected-row {
-  position: relative;
-  background-color: color-mix(in oklab, var(--primary) 9%, var(--card)) !important;
-  border: 1px solid color-mix(in oklab, var(--primary) 42%, var(--border)) !important;
-  box-shadow:
-    inset 3px 0 0 var(--primary),
-    0 6px 16px -10px color-mix(in oklab, var(--primary) 28%, transparent) !important;
+/* 打开检视器时只改变整行底色，保留文字和页边速写的位置。 */
+.ys-selected-row,
+.ys-selected-table-row,
+[data-slot="table-row"][data-state="selected"] {
+  background-color: var(--row-selected);
 }
-
-.dark .ys-selected-row {
-  background-color: color-mix(in oklab, var(--primary) 15%, var(--card)) !important;
-  border-color: color-mix(in oklab, var(--primary) 50%, var(--border)) !important;
-}
-
-.ys-selected-table-row {
-  background-color: color-mix(in oklab, var(--primary) 11%, var(--card)) !important;
-  box-shadow: inset 3.5px 0 0 var(--primary) !important;
-}
-
-.dark .ys-selected-table-row {
-  background-color: color-mix(in oklab, var(--primary) 18%, var(--card)) !important;
+:is([data-kbd-focused="true"], [data-vim-focused="true"]) {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: -2px;
 }
 
 /* 周期与目标：点击切换 3D 翻牌落位与模块入场动效 */

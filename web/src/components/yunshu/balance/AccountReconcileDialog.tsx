@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Scale } from "lucide-react";
+import { Scale } from "@/lib/ink-icons";
 import { Accounts } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import {

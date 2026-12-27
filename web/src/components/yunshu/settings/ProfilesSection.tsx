@@ -1,21 +1,10 @@
 import { useState, type FormEvent } from "react";
-import {
-  Archive,
-  BookOpen,
-  BriefcaseBusiness,
-  Check,
-  ChevronDown,
-  House,
-  PenLine,
-  Plus,
-  Shield,
-  Users,
-} from "lucide-react";
+import { Archive, BookOpen, Check, ChevronDown, House, PenLine, Plus } from "@/lib/ink-icons";
+import { BriefcaseBusiness } from "lucide-react";
 import { Profiles, type ProfileRecord } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SpatialCard } from "@/components/yunshu/spatial";
 import { formatUserError } from "@/components/yunshu/EmptyState";
 import { profileSharingLabel, readProfiles } from "@/components/yunshu/ProfileManagerDialog";
 import { useGo, useWorkspace } from "@/lib/go";
@@ -65,7 +54,6 @@ export function ProfilesSection({ onAnnounce }: { onAnnounce?: (msg: string) => 
   const activeId = catalogue.data?.active_profile_id ?? "";
   const activeList = profiles.filter((p) => !p.archived_at);
   const archivedList = profiles.filter((p) => Boolean(p.archived_at));
-  const activeProfile = activeList.find((p) => p.profile_id === activeId) ?? activeList[0] ?? null;
 
   const trimmedName = draft?.name.trim() ?? "";
   const duplicateName = activeList.some(
@@ -136,64 +124,40 @@ export function ProfilesSection({ onAnnounce }: { onAnnounce?: (msg: string) => 
     );
   }
 
-  const ActiveIcon = iconForProfile(activeProfile?.icon);
   const loadError = catalogue.error ? formatUserError(catalogue.error, "读取账本档案").inlineText : "";
 
   return (
     <div id="profiles" data-testid="profiles-settings-section" className="flex min-w-0 flex-col gap-4">
-      {/* 1. 当前使用账本摘要卡 */}
-      <SpatialCard padding="default" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/14 text-primary">
-              <ActiveIcon className="size-5" strokeWidth={1.8} aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="truncate text-sm font-semibold text-foreground">
-                  {activeProfile?.name ?? (preview ? "演示账本" : "本地账本")}
-                </h3>
-                {activeProfile && (
-                  <span className="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary">
-                    {profileSharingLabel(activeProfile)}
-                  </span>
-                )}
-              </div>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {activeProfile
-                  ? rolePermissionHint(activeProfile)
-                  : preview
-                    ? "浏览器预览模式仅供查看，请在桌面端或原生端管理多账本档案。"
-                    : "每个账本独立保存流水、账户与附件，彼此完全隔离。"}
-              </p>
-            </div>
-          </div>
-
-          {!preview && (
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy || Boolean(draft)}
-              data-testid="profiles-create-btn"
-              onClick={() => setDraft({ name: "", icon: "book" })}
-              className="min-h-9 shrink-0"
-            >
-              <Plus className="size-3.5" aria-hidden="true" />
-              新建账本
-            </Button>
-          )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-base font-semibold">我的账本</h3>
+          <p className="mt-1 text-[13px] text-muted-foreground">
+            {preview ? "预览模式下仅可查看账本。" : "每个账本分别保存自己的流水、账户和附件。"}
+          </p>
         </div>
-      </SpatialCard>
+        {!preview && (
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy || Boolean(draft)}
+            data-testid="profiles-create-btn"
+            onClick={() => setDraft({ name: "", icon: "book" })}
+            className="min-h-9 shrink-0"
+          >
+            <Plus className="size-3.5" aria-hidden="true" />
+            新建账本
+          </Button>
+        )}
+      </div>
 
-      {/* 新建 / 编辑账本表单卡片 */}
       {draft && !preview && (
-        <SpatialCard padding="default" data-testid="profiles-editor-card">
+        <section className="rounded-2xl bg-muted p-5" data-testid="profiles-editor-card">
           <form onSubmit={handleSaveDraft} className="flex flex-col gap-3.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-foreground">
-                {draft.id ? "编辑账本信息" : "新建隔离账本"}
+                {draft.id ? "编辑账本信息" : "新建账本"}
               </h3>
-              <span className="text-xs text-muted-foreground">账本数据独立落盘，随时可切换</span>
+              <span className="text-xs text-muted-foreground">保存后可在侧栏切换</span>
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -205,7 +169,7 @@ export function ProfilesSection({ onAnnounce }: { onAnnounce?: (msg: string) => 
                 autoFocus
                 required
                 value={draft.name}
-                placeholder="例如：家庭账本、副业账本"
+                placeholder="例如家庭账本、旅行账本"
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               />
               {(duplicateName || nameTooLong) && (
@@ -231,9 +195,7 @@ export function ProfilesSection({ onAnnounce }: { onAnnounce?: (msg: string) => 
                       className={cn(
                         "flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border text-xs font-medium transition-colors",
                         FOCUS_RING,
-                        active
-                          ? "border-primary/50 bg-primary/10 text-foreground"
-                          : "border-border-hairline bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                        "settings-choice",
                       )}
                     >
                       <Icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -257,7 +219,7 @@ export function ProfilesSection({ onAnnounce }: { onAnnounce?: (msg: string) => 
               </Button>
             </div>
           </form>
-        </SpatialCard>
+        </section>
       )}
 
       {(actionError || loadError) && (
@@ -280,26 +242,15 @@ export function ProfilesSection({ onAnnounce }: { onAnnounce?: (msg: string) => 
         </div>
       )}
 
-      {/* 2. 活跃账本列表与共享角色管理 */}
-      <SpatialCard padding="default" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Users className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-            <h3 className="text-sm font-semibold text-foreground">
-              全部账本与成员角色（{activeList.length}）
-            </h3>
-          </div>
-          <span className="text-xs text-muted-foreground">支持个人私密与家庭多角色协作</span>
-        </div>
-
+      <section aria-label="账本与成员角色" className="flex flex-col gap-3">
         {activeList.length === 0 ? (
           <p className="rounded-xl border border-border-hairline bg-muted/25 px-3.5 py-4 text-xs text-muted-foreground">
             {preview
-              ? "当前为浏览器预览快照；在桌面端或移动原生端可新建、切换和配置共享账本。"
-              : "暂无本地账本档案，点击右上角「新建账本」开始。"}
+              ? "请在云枢客户端中管理账本。"
+              : "还没有本地账本。"}
           </p>
         ) : (
-          <ul className="divide-y divide-border-hairline rounded-xl border border-border-hairline">
+          <ul className="grid gap-2">
             {activeList.map((profile) => {
               const isActive = profile.profile_id === activeId;
               const Icon = iconForProfile(profile.icon);
@@ -308,37 +259,26 @@ export function ProfilesSection({ onAnnounce }: { onAnnounce?: (msg: string) => 
                 <li
                   key={profile.profile_id}
                   data-testid={`profile-row-${profile.profile_id}`}
-                  className="flex flex-col gap-3 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  aria-current={isActive || undefined}
+                  className="settings-profile"
                 >
                   <div className="flex min-w-0 items-start gap-3">
-                    <span
-                      className={cn(
-                        "mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl",
-                        isActive ? "bg-primary/14 text-primary" : "bg-muted text-muted-foreground",
-                      )}
-                    >
-                      <Icon className="size-4" strokeWidth={1.8} aria-hidden="true" />
+                    <span className="settings-profile-icon" aria-hidden>
+                      <Icon size={21} strokeWidth={1.7} />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate text-sm font-medium text-foreground">{profile.name}</span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="break-all text-base font-semibold">{profile.name}</span>
                         {isActive && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-positive-bg px-2 py-0.5 text-2xs font-medium text-positive">
-                            <Check className="size-3" aria-hidden="true" />
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ledger-green)]">
+                            <Check className="size-3.5" aria-hidden />
                             使用中
                           </span>
                         )}
-                        {profile.is_default && (
-                          <span className="rounded-full bg-muted px-2 py-0.5 text-2xs text-muted-foreground">
-                            默认
-                          </span>
-                        )}
+                        {profile.is_default && <span className="text-xs text-muted-foreground">默认</span>}
                       </div>
-                      <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                        <Shield className="size-3 shrink-0" aria-hidden="true" />
-                        <span className="truncate">
-                          {profileSharingLabel(profile)} · {rolePermissionHint(profile)}
-                        </span>
+                      <p className="mt-1 text-[13px] leading-5 text-muted-foreground">
+                        {preview && `${profileSharingLabel(profile)} · `}{rolePermissionHint(profile)}
                       </p>
                     </div>
                   </div>
@@ -351,7 +291,7 @@ export function ProfilesSection({ onAnnounce }: { onAnnounce?: (msg: string) => 
                         value={`${profile.share_mode}:${profile.share_role}`}
                         onChange={(e) => handleShareChange(profile, e.target.value)}
                         className={cn(
-                          "h-9 rounded-lg border border-input bg-background px-2.5 text-xs text-foreground transition-colors hover:bg-muted/40",
+                          "h-10 max-w-full rounded-xl border border-input bg-background px-2.5 text-sm text-foreground transition-colors hover:bg-muted/40",
                           FOCUS_RING,
                         )}
                       >
@@ -472,7 +412,7 @@ export function ProfilesSection({ onAnnounce }: { onAnnounce?: (msg: string) => 
             )}
           </div>
         )}
-      </SpatialCard>
+      </section>
     </div>
   );
 }

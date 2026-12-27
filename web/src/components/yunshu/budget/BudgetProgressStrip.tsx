@@ -1,4 +1,4 @@
-import { ChevronRight, Wallet } from "lucide-react";
+import { ChevronRight, Wallet } from "@/lib/ink-icons";
 import { Button } from "@/components/ui/button";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { TicketSplitBar } from "@/components/yunshu/motion";

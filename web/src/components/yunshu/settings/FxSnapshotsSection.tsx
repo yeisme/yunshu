@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from "react";
-import { ArrowRightLeft, Check, CircleCheck, Coins, Pencil, Plus, RefreshCw, X } from "lucide-react";
+import { Check, CircleCheck, Coins, Pencil, Plus, RefreshCw, X, ArrowRightLeft } from "@/lib/ink-icons";
 import { FX, type FXDefaultRate, type FXRateSnapshot } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
 import {
@@ -54,7 +54,7 @@ const CURRENCY_LABEL_MAP = new Map(SUPPORTED_FX_CURRENCIES.map((c) => [c.code, c
 
 /**
  * 设置页「汇率快照」区块：
- * - 顶部：默认预设固定汇率卡（支持行内编辑、启用/停用切换、添加币种，保存后立即刷新工作区统计）
+ * - 顶部：默认汇率卡（支持行内编辑、启用/停用切换、添加币种，保存后立即刷新工作区统计）
  * - 下方：已确认的不可变汇率快照清单，支持按币种筛选、手动刷新与录入新快照
  */
 export function FxSnapshotsSection({ asOf, onAnnounce }: FxSnapshotsSectionProps) {
@@ -243,27 +243,27 @@ export function FxSnapshotsSection({ asOf, onAnnounce }: FxSnapshotsSectionProps
   };
 
   return (
-    <section id="settings-fx" className="pt-6" data-testid="settings-fx-section">
-      {/* 默认预设固定汇率卡 */}
+    <section className="settings-section" data-testid="settings-fx-section">
+      {/* 默认汇率卡 */}
       <div
         data-testid="fx-default-rates-card"
-        className="mb-6 rounded-xl border border-border bg-card p-4"
+        className="mb-7"
       >
         <div className="flex flex-wrap items-start justify-between gap-3 pb-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+              <h3 className="flex items-center gap-1.5 text-base font-semibold text-foreground">
                 <Coins className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                默认预设固定汇率
+                默认汇率
               </h3>
               {defaultRates.length > 0 && (
-                <span className="num inline-flex items-center rounded-full border border-border bg-muted/50 px-2 py-0.5 text-2xs font-medium text-muted-foreground">
+                <span className="num text-xs text-muted-foreground">
                   已启用 {enabledDefaultCount}/{defaultRates.length}
                 </span>
               )}
             </div>
             <p className="text-xs leading-5 text-muted-foreground">
-              当外币消费尚未填写实付人民币或当日汇率快照时，全站统计默认按以下固定汇率自动折算人民币。
+              外币账目缺少实付人民币和当日汇率时，使用这里的汇率折算。
             </p>
           </div>
           {availableAddCurrencies.length > 0 && !addingOpen && (
@@ -361,7 +361,7 @@ export function FxSnapshotsSection({ asOf, onAnnounce }: FxSnapshotsSectionProps
         )}
 
         {defaultRatesState.loading && !defaultRatesState.data ? (
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" aria-busy="true">
+          <div className="grid grid-cols-1 gap-x-9 sm:grid-cols-2" aria-busy="true">
             <Skeleton className="h-12 w-full" />
             <Skeleton className="h-12 w-full" />
             <Skeleton className="h-12 w-full" />
@@ -377,12 +377,12 @@ export function FxSnapshotsSection({ asOf, onAnnounce }: FxSnapshotsSectionProps
           />
         ) : defaultRates.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
-            暂无默认预设固定汇率，点击右上角「+ 添加币种」即可配置。
+            暂无默认汇率。
           </div>
         ) : (
           <ul
             data-testid="fx-default-rates-list"
-            className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+            className="grid grid-cols-1 gap-x-9 sm:grid-cols-2"
           >
             {defaultRates.map((rate) => {
               const isEditing = editingCode === rate.base_currency;
@@ -394,8 +394,8 @@ export function FxSnapshotsSection({ asOf, onAnnounce }: FxSnapshotsSectionProps
                   key={rate.base_currency}
                   data-testid={`fx-default-rate-row-${rate.base_currency}`}
                   className={cn(
-                    "flex flex-col gap-1.5 rounded-lg border border-border px-3 py-2.5 transition-colors",
-                    rate.enabled ? "bg-background" : "bg-muted/30 opacity-75",
+                    "flex min-w-0 flex-col gap-1.5 border-b border-border py-3 transition-colors",
+                    !rate.enabled && "text-muted-foreground",
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -505,14 +505,14 @@ export function FxSnapshotsSection({ asOf, onAnnounce }: FxSnapshotsSectionProps
         )}
       </div>
 
-      <div className="flex flex-wrap items-start justify-between gap-3 pb-4">
+      <div id="settings-fx" className="flex flex-wrap items-start justify-between gap-3 pb-4">
         <div className="flex flex-col gap-0.5">
-          <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+          <h3 className="flex items-center gap-2 text-base font-semibold text-foreground">
             <ArrowRightLeft className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
             汇率快照
-          </h2>
+          </h3>
           <p className="text-xs text-muted-foreground">
-            记录经人工确认的不可变汇率，仅用于多币种折算展示；原账目币种与金额保持不变
+            已确认的汇率只用于折算，原币种和金额保持不变。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

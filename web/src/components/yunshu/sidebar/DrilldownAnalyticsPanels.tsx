@@ -1,3 +1,4 @@
+import { RowPrint } from "@/components/yunshu/RowPrint";
 import { useMemo } from "react";
 import {
   CalendarDays,
@@ -6,16 +7,17 @@ import {
   PieChart,
   ReceiptText,
   Repeat,
-  Scale,
   TrendingDown,
   TrendingUp,
   Wallet,
-} from "lucide-react";
-import type { EntryRow } from "@/mygo";
+  Scale,
+} from "@/lib/ink-icons";
+import type { EntryRow, ReviewDay } from "@/mygo";
+import { hasPricedData } from "@/lib/month-review";
 import type { WeekdayHeatmapCell, WeekdayHeatmapRow } from "@/lib/derive/category-analytics";
+import { usePrivacy } from "@/lib/privacy";
 import { mmdd, money, moneyCompact, percent, timeHM } from "@/lib/format";
 import { deriveDayAnalytics, deriveMerchantDrillAnalytics } from "@/lib/derive/entry-analytics";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
@@ -28,6 +30,7 @@ import {
 } from "./SidebarAnalyticsWidgets";
 
 export interface DayDetailPanelProps {
+  reviewDay?: ReviewDay;
   date: string;
   allRows: EntryRow[];
   dailyAvgMinor?: number | null;
@@ -37,30 +40,38 @@ export interface DayDetailPanelProps {
 
 /** 单日支出下钻分析面板：3 格摘要 + 分类构成水平条 + 可点击切入详情的当日流水列表。 */
 export function DayDetailPanel({
+  reviewDay,
   date,
   allRows,
   dailyAvgMinor,
   isGapDay = false,
   onSelectEntry,
 }: DayDetailPanelProps) {
+  const { masked } = usePrivacy();
   const analytics = useMemo(
     () => deriveDayAnalytics(date, allRows, dailyAvgMinor),
     [date, allRows, dailyAvgMinor],
   );
 
+  const totals = reviewDay?.totals;
+  const hasForeignExpense = analytics.rows.some(row => row.direction === "expense" && row.currency !== "CNY"
+    && (row.status === "confirmed" || row.status === "pending"));
   const metricItems = useMemo<SidebarMetricItem[]>(() => {
-    const delta = analytics.deltaVsDailyAvgRatio;
+    const known = totals ? hasPricedData(totals, !isGapDay) : !(isGapDay && analytics.confirmedCount === 0);
+    const net = totals?.net_expense_minor ?? analytics.confirmedTotalMinor;
+    const pending = totals?.pending_count ?? analytics.pendingCount;
+    const showRefund = totals && (hasForeignExpense || !totals.entry_count || totals.refund_minor > 0);
+    const delta = totals ? known && totals.entry_count > 0 && dailyAvgMinor && dailyAvgMinor > 0
+      ? (net - dailyAvgMinor) / dailyAvgMinor : null : analytics.deltaVsDailyAvgRatio;
     return [
       {
         id: "day-confirmed",
         icon: Wallet,
-        label: "当日已确认",
-        value: isGapDay && analytics.confirmedCount === 0 ? "—" : money(analytics.confirmedTotalMinor),
-        sublabel:
-          analytics.pendingCount > 0
-            ? `另有 ${analytics.pendingCount} 笔待确认`
-            : `${analytics.confirmedCount} 笔已确认`,
-        sublabelTone: analytics.pendingCount > 0 ? "warning" : "muted",
+        label: totals ? "当日净支出" : "当日已确认",
+        value: known ? money(net) : "—",
+        sublabel: pending > 0 ? `另有 ${pending} 笔待确认` : totals
+          ? `${totals.entry_count} 笔支出及退款` : `${analytics.confirmedCount} 笔已确认`,
+        sublabelTone: pending > 0 ? "warning" : "muted",
       },
       {
         id: "day-vs-avg",
@@ -73,23 +84,29 @@ export function DayDetailPanel({
       {
         id: "day-max",
         icon: ReceiptText,
-        label: "最大单笔",
-        value: analytics.maxEntry ? moneyCompact(analytics.maxEntry.amount_minor) : "—",
-        sublabel: analytics.maxEntry ? (analytics.maxEntry.merchant_name ?? "未知商户") : "当日无消费",
+        label: showRefund ? "当日退款" : "最大单笔",
+        value: showRefund ? money(known ? totals.refund_minor : null)
+          : analytics.maxEntry ? money(analytics.maxEntry.amount_minor, analytics.maxEntry.currency) : "—",
+        sublabel: showRefund ? "已抵扣支出"
+          : analytics.maxEntry ? (analytics.maxEntry.merchant_name ?? "未知商户") : "当日无消费",
       },
     ];
-  }, [analytics, dailyAvgMinor, isGapDay]);
+  }, [analytics, dailyAvgMinor, isGapDay, totals, hasForeignExpense]);
+
+  const metrics = masked
+    ? <p className="rounded-xl bg-muted px-4 py-3 text-sm text-muted-foreground">隐私遮罩已开启，已隐藏当日金额和分类构成。</p>
+    : <SidebarMetricStrip items={metricItems} ariaLabel="当日支出摘要" className="ys-day-metrics" />;
 
   if (analytics.rows.length === 0) {
     return (
       <div className="flex flex-col gap-4">
-        <SidebarMetricStrip items={metricItems} ariaLabel="当日支出摘要" />
+        {metrics}
         <div className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/20 p-4 text-xs text-muted-foreground">
           <ClockAlert className="mt-0.5 size-4 shrink-0 text-warning" strokeWidth={1.75} aria-hidden="true" />
           <p className="leading-5">
             {isGapDay
-              ? "该业务日存在来源覆盖缺口，暂无已同步流水（无数据，非 0）。"
-              : "来源已覆盖该业务日，当日无消费记录（真 0）。"}
+              ? "当天的账单还没同步完整，暂时无法统计支出。"
+              : "当天账单已同步，没有消费记录。"}
           </p>
         </div>
       </div>
@@ -98,12 +115,21 @@ export function DayDetailPanel({
 
   return (
     <div className="flex flex-col gap-4" data-testid="day-analytics-panel">
-      <SidebarMetricStrip items={metricItems} ariaLabel="当日支出摘要" />
+      {metrics}
 
-      <DayCategoryDistribution
-        items={analytics.categoryBreakdown}
-        basisLabel={analytics.breakdownBasis === "confirmed" ? "按已确认统计" : "含待确认参考"}
-      />
+      {!masked && totals && (totals.income_count > 0 || totals.missing_fx_count > 0 || hasForeignExpense) && (
+        <p className="text-xs text-muted-foreground">
+          {[totals.income_count > 0 && `当日收入 ${money(totals.income_minor)}`,
+            hasForeignExpense && "外币明细保留原币，合计以人民币计",
+            totals.missing_fx_count > 0 && `${totals.missing_fx_count} 笔缺汇率，未计入合计`].filter(Boolean).join(" · ")}
+        </p>
+      )}
+      {!masked && !hasForeignExpense && (
+        <DayCategoryDistribution
+          items={analytics.categoryBreakdown}
+          basisLabel={analytics.breakdownBasis === "confirmed" ? "已确认支出，退款另计" : "含待确认参考"}
+        />
+      )}
 
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
@@ -120,8 +146,7 @@ export function DayDetailPanel({
             const interactive = Boolean(onSelectEntry);
             const inner = (
               <>
-                <BrandIcon merchant={row.merchant_name} categoryId={row.category_id} size="sm" decorative />
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-initial">
                   <p className="truncate text-sm font-medium text-foreground">
                     {row.merchant_name ?? "未知商户"}
                   </p>
@@ -129,6 +154,7 @@ export function DayDetailPanel({
                     {row.category_name} · {timeHM(row.occurred_at)}
                   </p>
                 </div>
+                <RowPrint merchant={row.merchant_name} categoryId={row.category_id} />
                 <StatusBadge
                   status={row.status === "voided" ? "excluded" : (row.status as EntryStatus)}
                   label={row.status === "voided" ? "已作废" : undefined}
@@ -335,8 +361,8 @@ export function WeekdayCellDetailPanel({
         icon: Wallet,
         iconTone: "accent",
         label: `${cell.weekdayLabel}总额`,
-        value: moneyCompact(cell.amountMinor),
-        sublabel: avgMinor != null ? `${cell.count} 笔 · 均 ${moneyCompact(avgMinor)}` : `${cell.count} 笔`,
+        value: moneyCompact(cell.amountMinor, currency),
+        sublabel: avgMinor != null ? `${cell.count} 笔 · 均 ${moneyCompact(avgMinor, currency)}` : `${cell.count} 笔`,
       },
       {
         id: "hm-row-share",
@@ -344,7 +370,7 @@ export function WeekdayCellDetailPanel({
         iconTone: "info",
         label: `占「${row.name}」`,
         value: percent(cell.rowRatio, 1),
-        sublabel: `该类合计 ${moneyCompact(row.totalMinor)}`,
+        sublabel: `该类合计 ${moneyCompact(row.totalMinor, currency)}`,
       },
       {
         id: "hm-day-share",
@@ -354,7 +380,7 @@ export function WeekdayCellDetailPanel({
         value: weekdayShare != null ? percent(weekdayShare, 1) : "—",
         sublabel:
           weekdayTotalMinor != null && weekdayTotalMinor > 0
-            ? `同星期合计 ${moneyCompact(weekdayTotalMinor)}`
+            ? `同星期合计 ${moneyCompact(weekdayTotalMinor, currency)}`
             : "暂无同星期参考",
       },
     ],
@@ -385,8 +411,7 @@ export function WeekdayCellDetailPanel({
               const interactive = Boolean(onSelectEntry);
               const inner = (
                 <>
-                  <BrandIcon merchant={entry.merchant_name} categoryId={entry.category_id} size="sm" decorative />
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-initial">
                     <p className="truncate text-sm font-medium text-foreground">
                       {entry.merchant_name ?? "未知商户"}
                     </p>
@@ -394,6 +419,7 @@ export function WeekdayCellDetailPanel({
                       {entry.business_date} · {entry.account_name || "手工账户"}
                     </p>
                   </div>
+                  <RowPrint merchant={entry.merchant_name} categoryId={entry.category_id} />
                   <MoneyCell
                     minor={entry.amount_minor}
                     currency={entry.currency || currency}

@@ -23,7 +23,8 @@ function useRoute() {
     () => window.location.hash,
     () => "#/",
   );
-  return routes.find(([path]) => path === hash.slice(1)) ?? routes[0];
+  const path = hash.slice(1).split("?")[0] ?? "/";
+  return routes.find(([candidate]) => candidate === path) ?? routes[0];
 }
 
 function InstrumentBar({ font, onFont }: { font: ShowcaseFont; onFont: (value: ShowcaseFont) => void }) {

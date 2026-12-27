@@ -111,6 +111,10 @@ describe("InspectorCollectorCard", () => {
     expect(styleCss.includes("transform: rotateY(180deg) translateZ(1px)")).toBe(true);
     expect(objectsCss.includes("transform: rotateY(0deg) translateZ(1px)")).toBe(true);
     expect(objectsCss.includes("transform: rotateY(180deg) translateZ(1px)")).toBe(true);
-    expect(objectsCss.includes("transition: visibility 0s linear")).toBe(true);
+    // CSS backface culling follows the actual angle through fast reversals.
+    expect(objectsCss.includes("backface-visibility: hidden")).toBe(true);
+    expect(objectsCss.includes(".ys-flip-face[inert] { visibility: hidden; }")).toBe(true);
+    expect(objectsCss.includes("transition: visibility 0s linear")).toBe(false);
+    expect(faceBlock.includes("visibility 0s linear")).toBe(false);
   });
 });

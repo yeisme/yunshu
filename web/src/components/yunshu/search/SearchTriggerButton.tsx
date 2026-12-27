@@ -1,4 +1,4 @@
-import { Search } from "lucide-react";
+import { Search } from "@/lib/ink-icons";
 import { cn } from "@/lib/utils";
 
 export interface SearchTriggerButtonProps {

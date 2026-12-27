@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { Compass, RotateCw } from "lucide-react";
+import { Compass, RotateCw } from "@/lib/ink-icons";
 import { useIdleMotion } from "@/components/yunshu/objects/useIdleMotion";
 import { cn } from "@/lib/utils";
 
@@ -18,7 +18,7 @@ export interface InspectorCollectorSpecRow {
 export interface InspectorCollectorCardProps {
   /** 唯一切换键：标题或标的切换时触发落牌入场并复位到正面 */
   cardKey: string;
-  /** 凹槽瓷质徽章图标（支持 CategoryIconBadge / BrandIcon / EntityAvatar / YunshuIcon） */
+  /** 卡面插图或商标（支持 CategoryIconBadge / BrandIcon / EntityAvatar / YunshuIcon） */
   emblem?: ReactNode;
   title: string;
   subtitle?: string;
@@ -71,39 +71,42 @@ export function InspectorCollectorCard({
   className,
 }: InspectorCollectorCardProps) {
   const [flipped, setFlipped] = useState(false);
-  const [tilt, setTilt] = useState<{ rx: number; ry: number; px: number; py: number }>({
-    rx: 0,
-    ry: 0,
-    px: 50,
-    py: 24,
-  });
+  const frame = useRef(0);
   const cardRef = useRef<HTMLButtonElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   useIdleMotion(stageRef);
 
+  const resetTilt = () => {
+    if (frame.current) cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    for (const prop of ["--tilt-x", "--tilt-y", "--sheen-x", "--sheen-y"]) {
+      cardRef.current?.style.removeProperty(prop);
+    }
+  };
+
   useEffect(() => {
     setFlipped(false);
-    setTilt({ rx: 0, ry: 0, px: 50, py: 24 });
+    resetTilt();
+    return () => { if (frame.current) cancelAnimationFrame(frame.current); };
   }, [cardKey]);
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (event.pointerType === "touch") return;
-    const el = cardRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    const nx = Math.max(-1, Math.min(1, ((event.clientX - rect.left) / rect.width) * 2 - 1));
-    const ny = Math.max(-1, Math.min(1, ((event.clientY - rect.top) / rect.height) * 2 - 1));
-    setTilt({
-      rx: Number((-ny * 2.4).toFixed(2)),
-      ry: Number((nx * 3.0).toFixed(2)),
-      px: Math.round(((nx + 1) / 2) * 100),
-      py: Math.round(((ny + 1) / 2) * 100),
+    if (event.pointerType === "touch" || frame.current || document.documentElement.dataset.motion !== "expressive"
+      || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const { clientX, clientY } = event;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      const el = cardRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const nx = Math.max(-1, Math.min(1, (clientX - rect.left) / rect.width * 2 - 1));
+      const ny = Math.max(-1, Math.min(1, (clientY - rect.top) / rect.height * 2 - 1));
+      el.style.setProperty("--tilt-x", (-ny * 2.4).toFixed(2) + "deg");
+      el.style.setProperty("--tilt-y", (nx * 3).toFixed(2) + "deg");
+      el.style.setProperty("--sheen-x", Math.round((nx + 1) * 50) + "%");
+      el.style.setProperty("--sheen-y", Math.round((ny + 1) * 50) + "%");
     });
-  };
-
-  const resetTilt = () => {
-    setTilt({ rx: 0, ry: 0, px: 50, py: 24 });
   };
 
   const handleToggleFlip = () => {
@@ -111,19 +114,9 @@ export function InspectorCollectorCard({
     setFlipped((v) => !v);
   };
 
-  const stageStyle = {
-    "--tilt-x": `${tilt.rx}deg`,
-    "--tilt-y": `${tilt.ry}deg`,
-    "--sheen-x": `${tilt.px}%`,
-    "--sheen-y": `${tilt.py}%`,
-    ...(accentColor ? { "--collector-accent": accentColor } : {}),
-  } as CSSProperties;
+  const stageStyle = accentColor ? { "--collector-accent": accentColor } as CSSProperties : undefined;
 
-  const fallbackEmblem = (
-    <span className="ys-icon-plate grid size-10 place-items-center">
-      <Compass className="size-5" strokeWidth={1.75} aria-hidden="true" />
-    </span>
-  );
+  const fallbackEmblem = <Compass size={36} strokeWidth={1.45} aria-hidden="true" />;
 
   const visibleFacts = (facts ?? []).slice(0, 3);
   const resolvedSpecs: readonly InspectorCollectorSpecRow[] =
@@ -166,7 +159,7 @@ export function InspectorCollectorCard({
           <span className="ys-collector-rotor block w-full">
             {/* 正面：温润棉质档案纸 + 压印发丝内框 + 内凹瓷质徽章槽 */}
             <span
-              aria-hidden={flipped}
+              inert={flipped} aria-hidden={flipped}
               className="ys-collector-face ys-collector-front min-h-[10.5rem]"
             >
               <span className="ys-collector-clip gap-3 px-5 py-4">
@@ -267,7 +260,7 @@ export function InspectorCollectorCard({
 
             {/* 背面：釉面瓷质规格表（手表保修卡式发丝线键值列） */}
             <span
-              aria-hidden={!flipped}
+              inert={!flipped} aria-hidden={!flipped}
               className="ys-collector-face ys-collector-back min-h-[10.5rem]"
             >
               <span className="ys-collector-clip justify-between gap-2.5 px-5 py-4 text-left">

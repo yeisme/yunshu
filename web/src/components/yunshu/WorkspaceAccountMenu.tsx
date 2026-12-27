@@ -1,20 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  AlertTriangle,
   BookOpen,
-  BriefcaseBusiness,
   Check,
-  ChevronsUpDown,
   Cloud,
-  CloudOff,
   House,
   Keyboard,
   Landmark,
   Palette,
-  Radio,
   RefreshCw,
   Users,
-} from "lucide-react";
+  AlertTriangle,
+} from "@/lib/ink-icons";
+import { BriefcaseBusiness, ChevronsUpDown, CloudOff, Radio } from "lucide-react";
 import { Popover } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { ProfileManagerDialog, profileSharingLabel, readProfiles } from "./ProfileManagerDialog";
@@ -256,7 +253,7 @@ export function WorkspaceAccountMenu({
             )}
           >
             <span
-              className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/12 text-primary"
+              className="grid size-8 shrink-0 place-items-center rounded-xl bg-[var(--ledger-selected)] text-[var(--ledger-green)]"
               aria-hidden="true"
             >
               <ActiveProfileIcon className="size-4" strokeWidth={1.8} />
@@ -292,7 +289,7 @@ export function WorkspaceAccountMenu({
       <Popover.Portal>
         <Popover.Content
           align="start"
-          side={compact ? "top" : "right"}
+          side="top"
           sideOffset={8}
           collisionPadding={12}
           data-slot="workspace-account-popover"
@@ -310,9 +307,9 @@ export function WorkspaceAccountMenu({
           onCloseAutoFocus={(event) => {
             if (managing) event.preventDefault();
           }}
-          className="ys-spatial-sheet z-[65] max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-2xl bg-popover p-3.5 text-popover-foreground"
+          className="ys-spatial-sheet z-[65] max-h-[var(--radix-popover-content-available-height)] w-[224px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border border-border bg-popover p-3 text-popover-foreground"
         >
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2.5">
             {/* 1. 当前账本档案（首块顶对齐，无多余上边框） */}
             <section className="grid min-w-0 gap-2" aria-label="本地账本档案">
               <div className="flex items-center justify-between gap-2 text-xs">
@@ -395,46 +392,10 @@ export function WorkspaceAccountMenu({
               </div>
             </section>
 
-            {/* 2. 多端同步状态（真实 v2 零注册同步，直达同步中心） */}
-            <section className="flex flex-col gap-1.5 border-t border-border-hairline pt-3" aria-label="多端同步">
-              <span className="text-xs font-medium text-muted-foreground">多端同步</span>
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-border-hairline bg-muted/30 px-2.5 py-2">
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <SyncIcon
-                    className={cn(
-                      "size-4 shrink-0",
-                      syncCompact.tone === "positive"
-                        ? "text-positive"
-                        : syncCompact.tone === "warning"
-                          ? "text-warning"
-                          : syncCompact.tone === "primary"
-                            ? "text-primary"
-                            : "text-muted-foreground",
-                    )}
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-medium text-foreground">
-                      {paired
-                        ? syncStatus?.hub_name || "已连接同步服务"
-                        : hosting
-                          ? "本机宿主机运行中"
-                          : "本机离线账本"}
-                    </p>
-                    <p className="num truncate text-2xs text-muted-foreground">
-                      {conflictsCount > 0
-                        ? `${conflictsCount} 条冲突待处理`
-                        : paired
-                          ? syncStatus?.pending_push_count
-                            ? `待推送 ${syncStatus.pending_push_count} 条变更`
-                            : "端到端加密已就绪"
-                          : hosting
-                            ? `已接入 ${hostStatus?.device_count ?? 0} 台设备`
-                            : "仅保存在本机"}
-                    </p>
-                  </div>
-                </div>
+            {/* 2. 多端同步状态（平涂发丝线分区，不套双层边框盒） */}
+            <section className="flex flex-col gap-1.5 border-t border-border-hairline pt-2.5" aria-label="多端同步">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-muted-foreground">多端同步</span>
                 <div className="flex shrink-0 items-center gap-1">
                   {paired && onTriggerSync && (
                     <button
@@ -443,7 +404,7 @@ export function WorkspaceAccountMenu({
                       data-testid="workspace-sync-now"
                       onClick={() => onTriggerSync()}
                       aria-label="立即双向同步"
-                      className="grid size-7 cursor-pointer place-items-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
+                      className="grid size-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
                     >
                       <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                     </button>
@@ -455,16 +416,52 @@ export function WorkspaceAccountMenu({
                       setOpen(false);
                       onNavigateSettings?.("sync");
                     }}
-                    className="h-7 shrink-0 cursor-pointer rounded-md border border-border bg-background px-2 text-2xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    className="h-6 shrink-0 cursor-pointer rounded-md border border-border-hairline bg-background px-2 text-2xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                   >
                     {paired || hosting ? "管理" : "配置"}
                   </button>
                 </div>
               </div>
+              <div className="flex items-center gap-2 py-0.5">
+                <SyncIcon
+                  className={cn(
+                    "size-4 shrink-0",
+                    syncCompact.tone === "positive"
+                      ? "text-positive"
+                      : syncCompact.tone === "warning"
+                        ? "text-warning"
+                        : syncCompact.tone === "primary"
+                          ? "text-primary"
+                          : "text-muted-foreground",
+                  )}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-medium text-foreground">
+                    {paired
+                      ? syncStatus?.hub_name || "已连接同步服务"
+                      : hosting
+                        ? "本机宿主机运行中"
+                        : "本机离线账本"}
+                  </p>
+                  <p className="num truncate text-2xs text-muted-foreground">
+                    {conflictsCount > 0
+                      ? `${conflictsCount} 条冲突待处理`
+                      : paired
+                        ? syncStatus?.pending_push_count
+                          ? `待推送 ${syncStatus.pending_push_count} 条变更`
+                          : "端到端加密已就绪"
+                        : hosting
+                          ? `已接入 ${hostStatus?.device_count ?? 0} 台设备`
+                          : "仅保存在本机"}
+                  </p>
+                </div>
+              </div>
             </section>
 
             {/* 3. 默认偏好支付账户 */}
-            <div className="flex flex-col gap-1.5 border-t border-border-hairline pt-3">
+            <div className="flex flex-col gap-1.5 border-t border-border-hairline pt-2.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-muted-foreground">默认支付账户</span>
                 {defaultAccount && (
@@ -488,7 +485,7 @@ export function WorkspaceAccountMenu({
             </div>
 
             {/* 4. 快捷入口 */}
-            <div className="grid grid-cols-3 gap-1.5 border-t border-border-hairline pt-3">
+            <div className="grid grid-cols-3 gap-1 border-t border-border-hairline pt-2.5">
               <button
                 type="button"
                 data-testid="workspace-jump-accounts"
@@ -496,7 +493,7 @@ export function WorkspaceAccountMenu({
                   setOpen(false);
                   onNavigateSettings?.("accounts");
                 }}
-                className="ys-btn-tactile flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-border-hairline bg-background px-1.5 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="ys-btn-tactile flex min-h-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border border-border-hairline bg-background px-1 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <Landmark className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span>账户</span>
@@ -509,7 +506,7 @@ export function WorkspaceAccountMenu({
                   if (onOpenAppearance) onOpenAppearance();
                   else onNavigateSettings?.("appearance");
                 }}
-                className="ys-btn-tactile flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-border-hairline bg-background px-1.5 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="ys-btn-tactile flex min-h-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border border-border-hairline bg-background px-1 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <Palette className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span>外观</span>
@@ -521,10 +518,10 @@ export function WorkspaceAccountMenu({
                   setOpen(false);
                   onOpenShortcuts?.();
                 }}
-                className="ys-btn-tactile flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-border-hairline bg-background px-1.5 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="ys-btn-tactile flex min-h-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border border-border-hairline bg-background px-1 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <Keyboard className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span className="inline-flex items-center gap-1">
+                <span className="inline-flex items-center gap-0.5">
                   <span>键位</span>
                   <span
                     data-testid="workspace-keymap-mode-tag"

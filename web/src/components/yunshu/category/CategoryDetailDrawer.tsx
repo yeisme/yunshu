@@ -1,5 +1,6 @@
+import { RowPrint } from "@/components/yunshu/RowPrint";
 import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, PenLine, Plus } from "lucide-react";
+import { ChevronRight, PenLine, Plus } from "@/lib/ink-icons";
 import type { EntryRow, Source } from "@/mygo";
 import {
   CATEGORY_GROUP_LABEL,
@@ -17,7 +18,6 @@ import { mmdd, money, moneyCompact, moneyLabel, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ChartDetailSheet, type ChartDetailCollectorProps } from "@/components/yunshu/ChartDetailSheet";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 
@@ -141,16 +141,16 @@ export function CategoryDetailDrawer({
       {
         id: "cat-avg",
         label: "单笔均价",
-        value: analytics.avgTicketMinor != null ? moneyCompact(analytics.avgTicketMinor) : "—",
+        value: analytics.avgTicketMinor != null ? moneyCompact(analytics.avgTicketMinor, suite.currency) : "—",
         sublabel:
           analytics.maxEntry != null
-            ? `最大 ${moneyCompact(analytics.maxEntry.amount_minor)}`
+            ? `最大 ${moneyCompact(analytics.maxEntry.amount_minor, suite.currency)}`
             : `${analytics.entryCount} 笔`,
       },
       {
         id: "cat-monthly-avg",
         label: "覆盖月均",
-        value: analytics.monthlyAvgMinor != null ? moneyCompact(analytics.monthlyAvgMinor) : "—",
+        value: analytics.monthlyAvgMinor != null ? moneyCompact(analytics.monthlyAvgMinor, suite.currency) : "—",
         sublabel: `${coveredMonthCount}/${analytics.monthlySeries.length} 月覆盖`,
       },
       {
@@ -160,7 +160,7 @@ export function CategoryDetailDrawer({
         tone: deltaTone,
         sublabel:
           analytics.prevMinor != null
-            ? `上期 ${moneyCompact(analytics.prevMinor)}`
+            ? `上期 ${moneyCompact(analytics.prevMinor, suite.currency)}`
             : "无上期对照",
       },
     ];
@@ -441,13 +441,8 @@ export function CategoryDetailDrawer({
                   <li key={m.merchant} className="flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="flex min-w-0 items-center gap-1.5">
-                        <BrandIcon
-                          merchant={m.merchant}
-                          categoryId={isUncat ? null : analytics.categoryId}
-                          size="sm"
-                          decorative
-                        />
                         <span className="truncate font-medium text-foreground">{m.merchant}</span>
+                        <RowPrint merchant={m.merchant} categoryId={isUncat ? null : analytics.categoryId} />
                         <span className="num shrink-0 text-2xs text-muted-foreground">
                           {m.count} 笔
                         </span>
@@ -537,13 +532,7 @@ export function CategoryDetailDrawer({
                       onClick={() => onSelectEntry(row)}
                       className="flex min-h-11 w-full items-center gap-2.5 px-1.5 py-2 text-left transition-colors hover:bg-muted/45 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                     >
-                      <BrandIcon
-                        merchant={row.merchant_name}
-                        categoryId={row.category_id}
-                        size="sm"
-                        decorative
-                      />
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-initial">
                         <p className="truncate text-sm font-medium text-foreground">
                           {row.merchant_name ?? "未知商户"}
                         </p>
@@ -551,6 +540,7 @@ export function CategoryDetailDrawer({
                           {mmdd(row.business_date)} · {row.account_name || "手工账户"}
                         </p>
                       </div>
+                      <RowPrint merchant={row.merchant_name} categoryId={row.category_id} />
                       <StatusBadge
                         status={row.status === "voided" ? "excluded" : (row.status as EntryStatus)}
                         label={row.status === "voided" ? "已作废" : undefined}
@@ -633,7 +623,7 @@ function CategoryMonthlySparkChart({
   const activeBadge = useMemo(() => {
     if (!activePoint || !activePoint.covered || (activePoint.amountMinor ?? 0) <= 0) return null;
     const amt = activePoint.amountMinor!;
-    const text = moneyCompact(amt);
+    const text = moneyCompact(amt, currency);
     const pillW = Math.max(38, text.length * 7 + 12);
     const pillH = 17;
     const cx = padX + slotW * activeIdx + slotW / 2;

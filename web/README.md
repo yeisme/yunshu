@@ -2,7 +2,51 @@
 
 用 [egoist/mygo](https://github.com/egoist/mygo) 的 **web 模板**生成（`bunx mygo-cli init -template web web`）：Go 侧把服务 `mygo.Bind` 给页面，`mygo generate` 生成带类型的 TypeScript 客户端 `src/mygo.ts`。页面是 Vite + React + shadcn/ui，在 MyGo 窗口（macOS WKWebView）里跑，打成一个几 MB 的 `.app`。
 
-本轮做了：Go 口径服务（内存 mock）、今日 / 目标 / 资产负债三页，以及 9 个业务组件。品牌徽记 42 个，图标映射 137 个；图表有 Recharts 5 类、ECharts 3 类，外加独立的稀疏图 SparseChart。
+## 总览与记账
+
+[总览操作说明](../docs/PRODUCT_OVERVIEW.md#在总览核对账目) · [总览组件](src/components/yunshu/today/TodayOverview.tsx) · [样式](src/styles/ledger-day.css)
+
+`LedgerEnvelope.Today` 提供支出、业务日、已确认笔数和待核对队列。总览按内容区宽度切换三卡并排与一大两小布局，右侧停靠的检视器也会参与计算。配色集中在 `src/style.css` 的 `--ledger-*` 变量，账本、纸飞机、储蓄罐和小票机共用一张本地透明 WebP。小票的飞币只响应本次成功的确认回执。开启隐私遮罩或减弱动态时，仍可通过确认文字和印章核验结果。
+
+在 `web/` 下预览当前版本，使用独立临时 SQLite 数据库。检查空账本时将 `-seed=true` 改成 `-seed=false`。
+
+```sh
+bun run build:web
+CGO_ENABLED=0 go run ./cmd/preview -addr 127.0.0.1:18421 -seed=true
+```
+
+打开 [总览](http://127.0.0.1:18421/#/overview)。需要热更新时保持预览服务运行，并在另一个终端执行 `bun run dev:web`。Vite 默认把 `/api` 代理到该服务，端口变更时使用 `YUNSHU_PREVIEW_API` 指定地址。
+
+## 月历与账册
+
+[回看历史月份与保存图片](../docs/PRODUCT_OVERVIEW.md#回看一个月保存一张小票) · [月历](src/components/yunshu/ledger/LedgerCalendarView.tsx) · [复盘阅读器](src/components/yunshu/today/MonthlyReviewReader.tsx)
+
+总览、流水与复盘共用 `Ledger.MonthReview("YYYY-MM")`，按上海业务日读取所选月的收支、分类、上月同期和来源覆盖。本月以账本截止时刻为准，历史月以该月最后一刻为准。订阅日历保留原来的预测数据源。更新旧预览时需重新启动 Go 服务，单独更新 `dist` 不会给旧进程增加 RPC。修改 Go 绑定后运行 `bun run generate`。
+
+月度账册可用 `#/overview?review=YYYY-MM` 直接打开，单日账单支持 `#/ledger?date=YYYY-MM-DD`。切换链接或浏览器前进、后退时，账单和流水会跟随日期更新。日期无效或晚于账本截止日时回到流水列表。账单内的前一天、后一天直接替换当前链接。
+
+月报和小票先经 [字段筛选](src/lib/review-poster.ts)，再在本地 Canvas 绘制。预览和下载复用同一个 PNG。运行 `bun test src/components/yunshu/today src/components/yunshu/ledger src/components/yunshu/folio` 检查页面和隐私规则，运行 `go test ./cmd/preview yunshu/internal/app yunshu/internal/ledger yunshu/internal/desktop` 检查月份边界与服务分发。
+
+## 手绘卡片与资金流向
+
+- [总览折角](src/components/yunshu/today/SummaryLeaf.tsx)和[共用翻面组件](src/components/yunshu/objects/FlipCard.tsx)分开处理手势与内容。折角始终是独立按钮，正反两面各自携带折痕。每次只有一面可聚焦，系统减弱动态优先。
+- 卡面插画来自本地 `yunshu-stationery.webp` 与 `yunshu-register.webp`，月报和单日小票使用相同画稿。钱包、票签、持仓与钥匙卡的印版在 [StationeryPrint.tsx](src/components/yunshu/StationeryPrint.tsx)，票签拖动预览和落位共用一组图案。
+- [资金流向模型](src/lib/cashflow-sankey.ts)按原币和账户名称分组，分别汇总收入和支出。[分类分析](src/lib/derive/category-analytics.ts)通过 `categoryCurrencyScope` 让分类统计、对比期和明细共用所选原币，选择外币时停用人民币预算比较。顶部的月度摘要仍使用账本当月快照。
+- 桌面展示相邻层的纸带，内容宽度不足 740 像素时改为逐账户展开。选择行为、隐私与明细在 [CashFlowSankeyChart.tsx](src/components/yunshu/charts/CashFlowSankeyChart.tsx)。运行 `bun test src/lib/cashflow-sankey.test.ts src/lib/derive/category-analytics.test.ts src/components/yunshu/today src/components/yunshu/subscription` 检查流向、分类、复盘和票签。
+
+## 设置与导航
+
+独立工作台位于 `#/agents?tab=workspace`。顶栏和侧边不再承载副驾，原来的 ⌘J / Ctrl+J 绑定已移除。独立预览通过 `/api/health` 明确确认 `isolated_db` 后，只加载本地 RPC。显式连接的中枢与同源会话保留远程审批、节点和权限读取。
+
+[设置页](src/pages/Settings.tsx)按使用偏好、账本管理、设备与数据分组。桌面键盘可用方向键、Home 和 End 切换分区，窄屏使用分区菜单。分区顺序和深链接由 [settings-navigation.ts](src/lib/settings-navigation.ts) 统一管理。当前分区记录在 `#/settings?section=data` 等地址中，`target` 可指定分区内的已登记位置。旧的 `section=updates` 仍能定位到应用更新。
+
+账目和设置选中行使用统一的中性底色。键盘焦点使用完整轮廓，批量操作保留复选框。设置按分区读取数据，展开「导出账本」后才查询明细。运行 `bun test src/pages/Settings.test.tsx src/components/yunshu/settings` 检查导航及备份展示，布局和移动端审计覆盖选中行、分区菜单和恢复确认。
+
+## 早期原型截图
+
+以下截图与原型数据记录用于追溯早期版本。当前总览的操作和预览方式见上文。
+
+早期原型包括 Go 口径服务（内存 mock）、今日 / 目标 / 资产负债三页，以及 9 个业务组件。品牌徽记 42 个，图标映射 137 个；图表有 Recharts 5 类、ECharts 3 类，外加独立的稀疏图 SparseChart。
 
 | 今日（演示数据） | 今日（真实快照：稀疏） |
 |---|---|
@@ -18,9 +62,8 @@
 bun install
 bun run dev        # mygo dev：起 Vite，编译 Go，打开 MyGo 窗口，热更新
 bun run build      # mygo build：build/darwin-arm64/Yunshu.app + .dmg
-bun run dev:web    # 纯浏览器预览（没有 Go 桥，回放录下的 Go 响应，见下）
+bun run dev:web    # 浏览器开发，需先启动上面的隔离预览服务
 bun run generate   # Go 方法签名改了以后重新生成 src/mygo.ts
-bun run snapshot   # 重录浏览器预览用的 Go 响应：go run . snapshot src/lib/go-snapshot.json
 bun run check      # tsc --noEmit + go vet + go test
 ```
 
@@ -102,9 +145,9 @@ Planner.simulate(goalId, pace, 0).then(setRes);                    // 目标页�
 
 `bun run dev` 时，Go 日志会打出每个真实调用（`bound call Ledger.Today (dataset=real)`）。
 
-**浏览器预览**：纯浏览器里没有 `window.mygo`，`src/lib/mygo-preview.ts` 会装一个垫片，回放 `go run . snapshot` 录下的同一批 Go 服务的真实响应。这样截图、`dev:web` 都不靠手写数据，界面也会标「浏览器预览」。在 MyGo 窗口里，这个垫片不会被加载。
+浏览器通过 `src/lib/go-rpc.ts` 请求 `/api/rpc/`。原生窗口继续使用 MyGo 注入的 `window.mygo`。
 
-## 数据：两个 mock 数据集（都在 Go 内存里）
+## 早期原型数据（历史记录）
 
 - **真实快照**（默认）：2026-11-20 导入的 4 条腾讯云账单。本月 ¥1,197.50，其中待确认 ¥21.50 不计入；上月无记录，显示「不可比」；6–10 月来源未覆盖，画成缺口；没有收入口径，所以「占可支配」显示「算不出」。
 - **演示数据**：按 v10 演示画像（月均支出约 ¥9,600 含房租）确定性生成，时间从 2026-05-01 到 2026-11-21。可比月份、有 3 笔待确认，微信账单只覆盖到 11-18，所以来源是 2/3（部分覆盖）。
@@ -148,7 +191,7 @@ Planner.simulate(goalId, pace, 0).then(setRes);                    // 目标页�
 - 15 个 simple-icons 没收录（多为国内品牌），走第 2 级「品牌色 + 首字」：腾讯云、滴滴、京东、盒马、Adobe、爱奇艺、优酷、Keep、WPS、拼多多、中国移动、国家电网、自如、招商银行、瑞幸。
 - **识别链**：`normalizeMerchant` 先做 NFKC、小写，去「有限公司 / 科技 / 旗舰店 / 括号」等后缀；然后依次试精确（品牌名或键）→ 别名 → 模糊（包含任一名字、≥2 字、最长者胜）。都不中就是 none，BrandIcon 降到分类图标。只在本机识别，商户名不出网。
 
-**图标**（`src/lib/icons.ts`）：`design/visual-v9/icons-gallery.html` 的 138 个 symbol，去重后 137 个，全部按 lucide-react 1.77 的真实导出核对过，没有缺失。`ICONS` 按用途分组（导航、状态、趋势、数据、动作、分类、资产、主题），页面按用途取图标。
+**图标**沿用 [语义注册表](src/lib/icons.ts)。优先使用 [手绘 SVG](src/lib/ink-icons.tsx)，其余工具符号沿用 Lucide。列表通过 [RowPrint](src/components/yunshu/RowPrint.tsx) 把场景淡印在剩余空间。详情与编辑器继续使用品牌和自定义头像。
 
 ## 和委托原文不一样的地方（以及为什么）
 

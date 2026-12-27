@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertCircle, ChevronLeft, ChevronRight, Clock } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock, AlertCircle } from "@/lib/ink-icons";
 import {
   Importer,
   type CSVDetectionResult,

@@ -8,14 +8,8 @@ import {
   type ClipboardEvent,
   type DragEvent,
 } from "react";
-import {
-  AlertCircle,
-  CheckCircle2,
-  CloudDownload,
-  Link2,
-  Paperclip,
-  Upload,
-} from "lucide-react";
+import { CheckCircle2, Upload, AlertCircle, Paperclip } from "@/lib/ink-icons";
+import { CloudDownload, Link2 } from "lucide-react";
 import type { AttachmentItem } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

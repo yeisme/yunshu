@@ -1,10 +1,11 @@
 import "@/styles/remote-v3.css";
+import { StationeryPrint } from "@/components/yunshu/StationeryPrint";
 import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from "react";
 import {
   Ban,
+  ChevronDown,
   Copy,
   Globe,
-  Inbox,
   KeyRound,
   Pause,
   Play,
@@ -15,8 +16,8 @@ import {
   ShieldCheck,
   Terminal,
   Ticket,
-  type LucideIcon,
-} from "lucide-react";
+} from "@/lib/ink-icons";
+import { Inbox, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SubNav, formatList, type SubNavOption } from "@/components/yunshu/kit";
 import {
@@ -64,6 +65,8 @@ export interface AgentDeckCardItem {
   /** 今日已用与上限配额（用于细进度刻度） */
   quotaUsed?: number;
   quotaLimit?: number | null;
+  /** 本地密钥累计调用次数（缺单日配额统计时使用，绝不误标为今日） */
+  totalUses?: number;
   /** 到期时间 ISO 字符串；null / undefined 表示永不过期 */
   expiresAt?: string | null;
   /** 访客通行证访问次数与上限（可选） */
@@ -223,8 +226,74 @@ export function formatExpiryNote(expiresAt?: string | null, now: Date = new Date
   return `${days} 天后到期`;
 }
 
+export function formatPermissionTokens(item: AgentDeckCardItem): {
+  label: string;
+  tokens: string[];
+  overflowCount: number;
+  fallbackText: string;
+} {
+  if (item.kind === "guest_pass") {
+    const acc = item.allowedAccounts ?? [];
+    return {
+      label: "可见账户",
+      tokens: acc.slice(0, 3),
+      overflowCount: Math.max(0, acc.length - 3),
+      fallbackText: "全部账户（只读）",
+    };
+  }
+  if (item.kind === "ingress") {
+    const acc = item.allowedAccounts ?? [];
+    return {
+      label: "写入边界",
+      tokens: acc.length > 0 ? ["仅草稿", ...acc.slice(0, 2)] : ["仅待确认草稿"],
+      overflowCount: Math.max(0, acc.length - 2),
+      fallbackText: "仅待确认草稿",
+    };
+  }
+  if (item.kind === "cli") {
+    const cmds = item.allowedCommands ?? [];
+    return {
+      label: "允许命令",
+      tokens: cmds.slice(0, 3),
+      overflowCount: Math.max(0, cmds.length - 3),
+      fallbackText: "按权限级放行",
+    };
+  }
+  if (item.kind === "mcp") {
+    const tools = item.allowedTools ?? [];
+    return {
+      label: "允许工具",
+      tokens: tools.slice(0, 3),
+      overflowCount: Math.max(0, tools.length - 3),
+      fallbackText: "按权限级放行",
+    };
+  }
+  const merged = [...(item.allowedTools ?? []), ...(item.allowedCommands ?? [])];
+  return {
+    label: "工具与命令",
+    tokens: merged.slice(0, 3),
+    overflowCount: Math.max(0, merged.length - 3),
+    fallbackText: "按权限级放行",
+  };
+}
+
+export function formatAuditActionBadge(action: string): string {
+  const clean = sanitizeDeckText(action).trim();
+  const lower = clean.toLowerCase();
+  if (lower.includes("record") || lower.includes("propose")) return "写入草稿";
+  if (lower.includes("draft") || lower.includes("capture")) return "提草稿";
+  if (lower.includes("attach") || lower.includes("upload") || lower.includes("evidence")) return "附凭证";
+  if (lower.includes("confirm") || lower.includes("approve") || lower.includes("write") || lower.includes("add") || lower.includes("create") || lower.includes("update")) return "写入";
+  if (lower.includes("delete") || lower.includes("remove")) return "删除";
+  if (lower.includes("query") || lower.includes("list") || lower.includes("read") || lower.includes("get") || lower.includes("search")) return "查询";
+  if (lower.includes("report") || lower.includes("summary") || lower.includes("forecast")) return "报表";
+  if (lower.includes("rotate") || lower.includes("revoke") || lower.includes("policy") || lower.includes("issue")) return "密钥";
+  return "操作";
+}
+
 export function computeQuotaScale(item: AgentDeckCardItem): {
   ratio: number;
+  bounded: boolean;
   label: string;
   tone: "normal" | "warning" | "negative";
 } {
@@ -234,22 +303,43 @@ export function computeQuotaScale(item: AgentDeckCardItem): {
     const ratio = Math.min(1, used / limit);
     return {
       ratio,
+      bounded: true,
       label: `访问 ${used} / ${limit} 次`,
       tone: ratio >= 1 ? "negative" : ratio >= 0.8 ? "warning" : "normal",
     };
   }
-  const used = Math.max(0, Math.round(item.quotaUsed ?? 0));
   if (item.quotaLimit == null || item.quotaLimit <= 0) {
+    if (item.totalUses != null && Number.isFinite(item.totalUses)) {
+      const total = Math.max(0, Math.round(item.totalUses));
+      return {
+        ratio: 0,
+        bounded: false,
+        label: `累计 ${total} 次 · 不限额`,
+        tone: "normal",
+      };
+    }
+    if (item.quotaUsed != null && Number.isFinite(item.quotaUsed)) {
+      const used = Math.max(0, Math.round(item.quotaUsed));
+      return {
+        ratio: 0,
+        bounded: false,
+        label: `今日 ${used} 次 · 不限额`,
+        tone: "normal",
+      };
+    }
     return {
-      ratio: used > 0 ? 0.16 : 0,
-      label: used > 0 ? `今日 ${used} 次 · 不限额` : "今日 0 次 · 不限额",
+      ratio: 0,
+      bounded: false,
+      label: "不限额",
       tone: "normal",
     };
   }
+  const used = Math.max(0, Math.round(item.quotaUsed ?? 0));
   const limit = Math.max(1, Math.round(item.quotaLimit));
   const ratio = Math.min(1, used / limit);
   return {
     ratio,
+    bounded: true,
     label: `今日 ${used} / ${limit}`,
     tone: ratio >= 1 ? "negative" : ratio >= 0.8 ? "warning" : "normal",
   };
@@ -310,7 +400,7 @@ export function AgentKeyCardFront({ item, center, now }: AgentKeyCardFrontProps)
           </span>
         </span>
 
-        {/* 中行：R / D / C 权限刻度 + 脱敏前缀 */}
+        {/* 中行：R / D / C 权限刻度 + 脱敏前缀（未授予档清晰虚线框+斜刻线） */}
         <span className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-1" aria-label={`权限 ${formatList(item.scopes, { max: 3 })}`}>
             {ALL_SCOPES.map((sc) => {
@@ -318,11 +408,31 @@ export function AgentKeyCardFront({ item, center, now }: AgentKeyCardFrontProps)
               return (
                 <span
                   key={sc}
-                  className="ys-key-scope-tick"
+                  className={cn(
+                    "ys-key-scope-tick relative overflow-hidden",
+                    !granted && "opacity-100! border-dashed text-(--enamel-ink)/80 border-(--enamel-ink)/45",
+                  )}
                   data-scope={sc}
                   data-granted={granted ? "true" : "false"}
                 >
-                  {sc}
+                  {!granted && (
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 22 22"
+                      className="pointer-events-none absolute inset-0 size-full"
+                    >
+                      <line
+                        x1="3"
+                        y1="19"
+                        x2="19"
+                        y2="3"
+                        stroke="currentColor"
+                        strokeOpacity="0.34"
+                        strokeWidth="1.1"
+                      />
+                    </svg>
+                  )}
+                  <span className="relative z-1">{sc}</span>
                 </span>
               );
             })}
@@ -332,15 +442,40 @@ export function AgentKeyCardFront({ item, center, now }: AgentKeyCardFrontProps)
           </span>
         </span>
 
-        {/* 底行：发丝配额进度刻度 + 到期说明 */}
+        {/* 底行：有上限时绘真实比例刻度条，不限额时改用钥匙齿纹次数铭牌 */}
         <span className="flex flex-col gap-1.5">
-          <span className="ys-key-quota-track" aria-hidden="true">
+          {quota.bounded ? (
+            <span className="ys-key-quota-track" aria-hidden="true">
+              <span
+                className="ys-key-quota-fill"
+                data-tone={quota.tone}
+                style={{ "--quota-ratio": quota.ratio.toFixed(3) } as CSSProperties}
+              />
+            </span>
+          ) : (
             <span
-              className="ys-key-quota-fill"
-              data-tone={quota.tone}
-              style={{ "--quota-ratio": quota.ratio.toFixed(3) } as CSSProperties}
-            />
-          </span>
+              data-testid={center ? "agent-key-unlimited-notch" : undefined}
+              className="ys-key-card-muted flex h-2 items-center gap-1.5"
+              aria-hidden="true"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 120 8"
+                className="h-2 w-full"
+                preserveAspectRatio="none"
+              >
+                <path
+                  d="M0 4H14L17 1.5L20 4H34L37 6.5L40 4H56L59 1.5L62 4H78L81 6.5L84 4H100L103 1.5L106 4H120"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeOpacity="0.45"
+                  strokeWidth="1.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </span>
+          )}
           <span className="ys-key-card-muted flex items-center justify-between gap-2 text-2xs">
             <span className="num truncate">{quota.label}</span>
             <span className="num shrink-0">{expiryText}</span>
@@ -368,9 +503,10 @@ export interface AgentKeyCardBackProps {
   center: boolean;
 }
 
-/** 珐琅钥匙卡背面（瓷面口径卡）：工具/命令/账户范围、允许网段、近 3 条审计记录 */
+/** 珐琅钥匙卡背面（墨玉压边安全通行证背页）：钥匙版画铭牌、R/D/C 权限格、分栏命令徽标与三列审计联 */
 export function AgentKeyCardBack({ item, center }: AgentKeyCardBackProps) {
   const boundary = formatPermissionBoundary(item);
+  const boundaryTokens = formatPermissionTokens(item);
   const accountsText = formatAccountsBoundary(item.allowedAccounts);
   const zonesText = formatNetworkZones(item.allowedZones);
   const recentLines = (item.recentAudit ?? []).slice(0, 3);
@@ -379,56 +515,135 @@ export function AgentKeyCardBack({ item, center }: AgentKeyCardBackProps) {
   return (
     <ObjectSurface
       material="porcelain"
+      data-back-kind="agent-key"
       data-testid={center ? "agent-key-card-back" : undefined}
-      className="ys-key-back flex size-full flex-col justify-between gap-2 p-3.5 text-left"
+      className="ys-key-back flex size-full flex-col justify-between gap-1.5 px-3.5 py-2.5 text-left"
     >
-      {/* 背面抬头 */}
-      <span className="ys-key-back-divider flex items-center justify-between gap-2 border-b pb-1.5">
+      {/* 背面抬头：钥匙小版画铭牌 + 名称 + 延续正面 R / D / C 权限格（高对比虚线与斜刻线） */}
+      <span className="ys-key-back-divider flex items-center justify-between gap-2 border-b border-dashed pb-1">
         <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
-          <ShieldCheck className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+          <StationeryPrint subject="key" className="h-4 w-7 shrink-0 opacity-85" />
           <span className="truncate">
             <bdi>{cleanName}</bdi>
           </span>
         </span>
-        <span className="shrink-0 text-2xs text-muted-foreground">权限与审计</span>
+        <span className="flex shrink-0 items-center gap-0.5" aria-hidden="true">
+          {ALL_SCOPES.map((sc) => {
+            const granted = item.scopes.includes(sc);
+            return (
+              <span
+                key={sc}
+                data-scope={sc}
+                data-granted={granted ? "true" : "false"}
+                className={cn(
+                  "relative inline-grid h-4 min-w-4 place-items-center overflow-hidden rounded-sm border px-1 font-mono text-2xs leading-none font-semibold",
+                  granted
+                    ? "border-foreground/35 bg-foreground/10 text-foreground"
+                    : "border-dashed border-foreground/45 text-foreground/80",
+                )}
+              >
+                {!granted && (
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 16 16"
+                    className="pointer-events-none absolute inset-0 size-full"
+                  >
+                    <line
+                      x1="2"
+                      y1="14"
+                      x2="14"
+                      y2="2"
+                      stroke="currentColor"
+                      strokeOpacity="0.34"
+                      strokeWidth="1"
+                    />
+                  </svg>
+                )}
+                <span className="relative z-1">{sc}</span>
+              </span>
+            );
+          })}
+        </span>
       </span>
 
-      {/* 权限范围与来源网段 */}
-      <span className="grid gap-1 text-2xs">
-        <span className="flex items-baseline justify-between gap-2">
-          <span className="shrink-0 text-muted-foreground">{boundary.label}</span>
-          <span className="min-w-0 truncate font-medium text-foreground">
-            <bdi>{sanitizeDeckText(boundary.value)}</bdi>
-          </span>
-        </span>
-        {item.kind !== "guest_pass" && (
-          <span className="flex items-baseline justify-between gap-2">
-            <span className="shrink-0 text-muted-foreground">可见账户</span>
-            <span className="min-w-0 truncate text-foreground">
-              <bdi>{sanitizeDeckText(accountsText)}</bdi>
+      {/* 权限命令单行紧凑排布 + 账户/网段同排并列，确保下方 3 条审计永不被裁切 */}
+      <span className="flex flex-col gap-1 text-2xs">
+        <span className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap">
+          <span className="shrink-0 text-muted-foreground">{boundaryTokens.label}</span>
+          {boundaryTokens.tokens.length > 0 ? (
+            <>
+              {boundaryTokens.tokens.map((tok, idx) => (
+                <span
+                  key={`${tok}-${idx}`}
+                  className="inline-flex min-w-0 items-center rounded border border-border-hairline bg-muted/40 px-1 py-0.5 font-mono text-2xs leading-none text-foreground"
+                >
+                  <bdi className="truncate">{sanitizeDeckText(tok)}</bdi>
+                </span>
+              ))}
+              {boundaryTokens.overflowCount > 0 && (
+                <span className="num shrink-0 text-2xs text-muted-foreground">
+                  +{boundaryTokens.overflowCount}
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="truncate text-foreground">
+              <bdi>{sanitizeDeckText(boundaryTokens.fallbackText)}</bdi>
             </span>
+          )}
+          <span className="sr-only">{sanitizeDeckText(boundary.value)}</span>
+        </span>
+
+        <span className="grid grid-cols-2 gap-2 leading-4">
+          {item.kind !== "guest_pass" ? (
+            <span className="flex min-w-0 items-baseline gap-1">
+              <span className="shrink-0 text-muted-foreground">可见账户</span>
+              <span className="min-w-0 truncate font-medium text-foreground">
+                <bdi>{sanitizeDeckText(accountsText)}</bdi>
+              </span>
+            </span>
+          ) : (
+            <span className="flex min-w-0 items-baseline gap-1">
+              <span className="shrink-0 text-muted-foreground">通行权限</span>
+              <span className="min-w-0 truncate font-medium text-foreground">只读访客</span>
+            </span>
+          )}
+          <span className="flex min-w-0 items-baseline gap-1">
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground">
+              <Globe className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              允许网段
+            </span>
+            <span className="min-w-0 truncate font-medium text-foreground">{zonesText}</span>
           </span>
-        )}
-        <span className="flex items-baseline justify-between gap-2">
-          <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-            <Globe className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            允许网段
-          </span>
-          <span className="min-w-0 truncate font-medium text-foreground">{zonesText}</span>
         </span>
       </span>
 
-      {/* 最近 3 条审计记录 */}
-      <span className="ys-key-back-divider flex flex-col gap-1 border-t pt-1.5">
+      {/* 骑缝虚线审计栏：3 条完整落在墨玉压边内（中文动作词靠左 · 对象居中 · 等宽时间靠右） */}
+      <span className="ys-key-back-divider flex flex-col gap-0.5 border-t border-dashed pt-1">
+        <span className="flex items-center justify-between gap-2 text-2xs leading-4 text-muted-foreground">
+          <span className="inline-flex items-center gap-1">
+            <ShieldCheck className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            本卡审计记录
+          </span>
+          <span className="num">{recentLines.length > 0 ? `${recentLines.length} 条` : "仅本卡归属"}</span>
+        </span>
         {recentLines.length === 0 ? (
-          <span className="text-2xs text-muted-foreground">近期暂无调用审计记录</span>
+          <span
+            data-testid={center ? "agent-key-back-audit-empty" : undefined}
+            className="text-2xs leading-4 text-muted-foreground"
+          >
+            本卡暂无可归属记录
+          </span>
         ) : (
           recentLines.map((line, idx) => (
             <span
               key={line.id ?? `${line.action}-${line.occurredAt}-${idx}`}
-              className="flex items-baseline justify-between gap-2 text-2xs"
+              className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-2 text-2xs leading-4"
             >
-              <span className="min-w-0 truncate text-foreground">
+              <span className="shrink-0 font-medium text-foreground">
+                {formatAuditActionBadge(line.action)}
+              </span>
+              <span className="min-w-0 truncate text-muted-foreground">
                 <bdi>{sanitizeDeckText(line.summary || line.action)}</bdi>
               </span>
               <span className="num shrink-0 font-mono text-muted-foreground">
@@ -469,6 +684,7 @@ export function AgentKeyDeck({
   const [filter, setFilter] = useState<AgentDeckFilterKind>(defaultFilter);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
+  const [auditDetailOpen, setAuditDetailOpen] = useState(false);
 
   const filterOptions = useMemo<readonly SubNavOption<AgentDeckFilterKind>[]>(() => {
     const counts: Record<AgentDeckCredentialKind, number> = {
@@ -522,6 +738,7 @@ export function AgentKeyDeck({
 
   useEffect(() => {
     setFlipped(false);
+    setAuditDetailOpen(false);
   }, [activeId, filter]);
 
   // 完全空态：幽灵钥匙卡组
@@ -803,7 +1020,49 @@ export function AgentKeyDeck({
                     吊销
                   </Button>
                 )}
+
+                {flipped && (activeItem.recentAudit?.length ?? 0) > 0 && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    aria-expanded={auditDetailOpen}
+                    data-testid="agent-key-audit-expand-btn"
+                    onClick={() => setAuditDetailOpen((v) => !v)}
+                  >
+                    {auditDetailOpen ? "收起记录全文" : "展开记录全文"}
+                    <ChevronDown
+                      className={cn("size-3.5 transition-transform", auditDetailOpen && "rotate-180")}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  </Button>
+                )}
               </div>
+
+              {flipped && auditDetailOpen && (activeItem.recentAudit?.length ?? 0) > 0 && (
+                <ul
+                  data-testid="agent-key-audit-expanded-list"
+                  className="w-full max-w-xl divide-y divide-border-hairline rounded-xl border border-border-hairline bg-card px-3.5 py-2 text-left text-xs"
+                >
+                  {(activeItem.recentAudit ?? []).slice(0, 3).map((line, idx) => (
+                    <li
+                      key={line.id ?? `${line.action}-${line.occurredAt}-${idx}`}
+                      className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-2.5 py-1.5"
+                    >
+                      <span className="shrink-0 font-medium text-foreground">
+                        {formatAuditActionBadge(line.action)}
+                      </span>
+                      <span className="min-w-0 break-words text-muted-foreground">
+                        <bdi>{sanitizeDeckText(line.summary || line.action)}</bdi>
+                      </span>
+                      <span className="num shrink-0 font-mono text-2xs text-muted-foreground">
+                        {formatAuditShortTime(line.occurredAt)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
 
               <span className="sr-only" role="status" aria-live="polite">
                 {flipped

@@ -590,6 +590,20 @@ export function isPreview(): boolean {
   return (globalThis as { mygo?: { preview?: boolean } }).mygo?.preview === true;
 }
 
+/** Only the standalone preview gateway confirms isolation. A missing token
+ * alone proves nothing: a same-origin Hub can use an HttpOnly session. */
+export async function probeIsolatedGateway(fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  try {
+    const health = await fetchImpl("/api/health", { cache: "no-store", signal: AbortSignal.timeout(2500) });
+    if (!health.ok) return false;
+    const info: unknown = await health.json();
+    return typeof info === "object" && info !== null && "ok" in info && info.ok === true &&
+      "isolated_db" in info && info.isolated_db === true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Resets the isolated Go preview SQLite database via `POST /api/reset`.
  */

@@ -1,18 +1,7 @@
 import "@/styles/remote-v3.css";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import {
-  Check,
-  Clock,
-  Fingerprint,
-  Globe,
-  Laptop,
-  RotateCw,
-  ShieldCheck,
-  Smartphone,
-  Terminal,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import { Check, Clock, Laptop, ShieldCheck, Smartphone, X, Globe, RotateCw, Terminal } from "@/lib/ink-icons";
+import { Fingerprint, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

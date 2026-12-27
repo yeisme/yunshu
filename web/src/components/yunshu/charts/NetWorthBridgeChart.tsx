@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Scale } from "lucide-react";
+import { Scale } from "@/lib/ink-icons";
 import type { WealthBridge } from "@/mygo";
 import { money } from "@/lib/format";
 import { useIsMobile } from "@/lib/use-mobile";

@@ -1,19 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Ban,
   Check,
   ChevronDown,
-  ChevronUp,
   CircleCheck,
   ClockAlert,
-  Copy,
-  History,
-  PieChart,
   RefreshCw,
   Search,
-  ShieldAlert,
   ShieldCheck,
-} from "lucide-react";
+  Ban,
+  Copy,
+  History,
+  ShieldAlert,
+} from "@/lib/ink-icons";
 import {
   Audit,
   type AuditChainReport,
@@ -29,7 +27,7 @@ import { isPreview } from "@/lib/go-rpc";
 import { useWorkspace } from "@/lib/go";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Section } from "@/components/yunshu/Section";
+import { useSettingsDisclosure } from "./SettingsNavigation";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { EmptyState } from "@/components/yunshu/EmptyState";
 import { cn } from "@/lib/utils";
@@ -101,7 +99,7 @@ function shortHash(hash: string | undefined): string {
  */
 export function HistorySection({ rows, sources, comparison }: { rows: EntryRow[]; sources: Source[]; comparison: Comparison | null }) {
   const { info, version } = useWorkspace();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useSettingsDisclosure("settings-history");
   const [mode, setMode] = useState<"audit" | "timeline">("audit");
   const [entrypoint, setEntrypoint] = useState<string>("all");
   const [actionPrefix, setActionPrefix] = useState<string>("all");
@@ -181,65 +179,37 @@ export function HistorySection({ rows, sources, comparison }: { rows: EntryRow[]
   }, [auditItems, latest, older]);
 
   return (
-    <Section
-      title="确认历史与审计链"
-      icon={History}
-      size={!expanded ? "sm" : "default"}
-      description="每次同步与确认均写入不可变哈希链，撤销也是一条新记录；时间按北京时间"
-      action={
-        <div className="flex items-center gap-2">
-          {chainReport && (
-            <span
-              data-testid="audit-chain-badge"
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-medium",
-                chainReport.valid
-                  ? "border-positive/35 bg-positive-bg text-positive"
-                  : "border-negative/35 bg-negative-bg text-negative",
-              )}
-            >
-              {chainReport.valid ? (
-                <ShieldCheck className="size-3 shrink-0" aria-hidden="true" />
-              ) : (
-                <ShieldAlert className="size-3 shrink-0" aria-hidden="true" />
-              )}
-              <span className="num">
-                {chainReport.valid ? `哈希链完整 · ${chainReport.count} 条` : "哈希链异常"}
-              </span>
-            </span>
-          )}
-          <Button
-            size="sm"
-            variant="outline"
-            aria-expanded={expanded}
-            aria-controls="settings-history-list"
-            data-testid="toggle-history-section"
-            onClick={() => setExpanded((v) => !v)}
-          >
-            {expanded ? (
-              <>
-                <ChevronUp className="size-3.5" aria-hidden />
-                收起
-              </>
-            ) : (
-              <>
-                <ChevronDown className="size-3.5" aria-hidden />
-                展开（{countLabel}）
-              </>
+    <section>
+      <h3>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls="settings-history-list"
+          data-testid="toggle-history-section"
+          className="settings-disclosure"
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <History size={18} aria-hidden />
+          <span>
+            <strong>确认历史与审计</strong>
+            <small className="num" data-testid="history-collapsed-summary">{latestSummary}</small>
+            {chainReport && (
+              <small className={cn("settings-audit-status items-center gap-1", chainReport.valid ? "text-positive" : "text-negative")}
+                data-testid="audit-chain-badge">
+                {chainReport.valid ? <ShieldCheck size={14} aria-hidden /> : <ShieldAlert size={14} aria-hidden />}
+                {chainReport.valid ? `审计链完整 · ${chainReport.count} 条` : "审计链异常"}
+              </small>
             )}
-          </Button>
-        </div>
-      }
-    >
+          </span>
+          <ChevronDown size={17} aria-hidden />
+        </button>
+      </h3>
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {expanded ? `已展开审计与确认历史，共 ${countLabel}` : `审计与确认历史已收起，${latestSummary}`}
       </div>
-      {!expanded ? (
-        <p className="num text-xs text-muted-foreground" data-testid="history-collapsed-summary">
-          {latestSummary}
-        </p>
-      ) : (
-        <div id="settings-history-list" className="flex flex-col gap-3">
+      {expanded && (
+        <div id="settings-history-list" className="mt-4 flex flex-col gap-3">
+          <p className="text-xs text-muted-foreground">历史记录按北京时间显示，撤销操作也会单独记录。</p>
           {/* 视图切换 + 校验操作条 */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2.5">
             <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label="历史视图切换">
@@ -460,7 +430,7 @@ export function HistorySection({ rows, sources, comparison }: { rows: EntryRow[]
           )}
         </div>
       )}
-    </Section>
+    </section>
   );
 }
 
@@ -471,7 +441,8 @@ export function CoverageSection({ categories }: { categories: CategoryShare[] })
   const rows = [...categories].filter((c) => c.amount_minor > 0).sort((a, b) => (a.category_id === "uncategorized" ? 1 : b.category_id === "uncategorized" ? -1 : b.amount_minor - a.amount_minor));
   const shade = (i: number) => `color-mix(in oklab, var(--series-1) ${Math.max(18, 88 - i * 12)}%, transparent)`;
   return (
-    <Section title="本月归类覆盖" icon={PieChart} description="本月已确认支出里，有多少已经归到分类；未归类不影响合计，只影响分类图">
+    <section className="flex flex-col gap-3">
+      <h4 className="text-sm font-semibold">本月归类覆盖</h4>
       {total === 0 ? (
         <EmptyState variant="zero" layout="compact" title="本月还没有已确认支出" description="有了已确认账目才谈得上归类覆盖。" />
       ) : (
@@ -501,6 +472,6 @@ export function CoverageSection({ categories }: { categories: CategoryShare[] })
           </ul>
         </div>
       )}
-    </Section>
+    </section>
   );
 }

@@ -1,8 +1,8 @@
+import { RowPrint } from "@/components/yunshu/RowPrint";
 import { useRef, useState, type KeyboardEvent } from "react";
-import { CircleHelp, TrendingUp } from "lucide-react";
+import { TrendingUp, CircleHelp } from "@/lib/ink-icons";
 import type { Subscription } from "@/lib/derive/subscriptions";
 import { cadenceText } from "@/lib/derive/subscriptions";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { addMonths, daysBetween, money, mmdd } from "@/lib/format";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
@@ -320,7 +320,6 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
                 )}
               >
                 <div className="flex min-w-0 items-center gap-2">
-                  <BrandIcon merchant={s.merchant_name} categoryId={s.category_id} size="sm" />
                   <div className="flex min-w-0 flex-col">
                     <span className="flex items-center gap-1 truncate text-sm font-medium">
                       <span className="truncate">{s.merchant_name}</span>
@@ -330,6 +329,7 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
                       {unknown ? cadenceText(s) : `${cadenceText(s)} · ${price}`}
                     </span>
                   </div>
+                  <RowPrint merchant={s.merchant_name} categoryId={s.category_id} />
                 </div>
                 <div className="relative h-7">
                   {/* 生效期 */}

@@ -1,0 +1,945 @@
+/* 云枢 · 总览与小票。彩色底区分用途，入账、超支与缺口仍由状态文字和图形表达。 */
+.yunshu-shell[data-route] {
+  background: var(--ledger-canvas);
+  color: var(--ledger-ink);
+  --background: var(--ledger-canvas);
+  --foreground: var(--ledger-ink);
+  --muted: var(--ledger-quiet);
+  --muted-foreground: var(--ledger-sub);
+  --accent: var(--ledger-quiet);
+  --accent-foreground: var(--ledger-ink);
+  --border: var(--ledger-line);
+  --border-hairline: var(--ledger-line);
+}
+.yunshu-shell[data-route] .ys-glass-topbar {
+  background: var(--ledger-canvas);
+  border-bottom-color: transparent;
+}
+.yunshu-shell[data-route] .ys-topbar-scrolled {
+  border-bottom-color: var(--ledger-line);
+}
+.yunshu-shell :is(.yunshu-sidebar, .yunshu-topbar, .settings-page) {
+  --brand-plate: var(--ledger-action);
+  --brand-bar-1: var(--ledger-on-action);
+  --brand-bar-2: color-mix(in srgb, var(--ledger-on-action) 80%, transparent);
+  --brand-bar-3: color-mix(in srgb, var(--ledger-on-action) 60%, transparent);
+}
+.yunshu-shell .ys-sidebar-capsule {
+  background: var(--ledger-quiet);
+  border-radius: var(--ledger-radius);
+  border-color: transparent;
+  box-shadow: none;
+}
+.yunshu-shell .ys-nav-pill,
+.yunshu-shell .ys-nav-indicator {
+  border-radius: 999px;
+}
+.yunshu-shell .ys-nav-indicator {
+  background: var(--ledger-selected);
+  border: 0;
+  box-shadow: none;
+}
+.yunshu-shell .ys-nav-pill[aria-current="page"] {
+  color: var(--ledger-ink);
+  font-weight: 720;
+}
+.yunshu-shell .ys-nav-pill[aria-current="page"] > svg { color: var(--ledger-green); }
+.yunshu-topbar :is([data-slot="button"], [data-testid="privacy-toggle-btn"]) {
+  border-radius: 999px;
+  box-shadow: none;
+}
+.yunshu-shell [data-slot="button"][data-variant="default"],
+.yunshu-topbar [data-testid="topbar-primary-cta"],
+.yunshu-topbar [data-testid="mobile-topbar-quick-capture"],
+.ys-dock-add,
+.today-page [data-slot="button"][data-variant="default"],
+[data-testid="entry-detail-actions"] [data-variant="default"],
+[data-testid="mqe-submit"] {
+  background: var(--ledger-action);
+  color: var(--ledger-on-action);
+  border-radius: 999px;
+  border-color: transparent;
+  box-shadow: none;
+  transition: transform var(--dur-panel) var(--ledger-spring), background-color var(--dur-micro) ease;
+}
+.yunshu-topbar [data-testid="topbar-primary-cta"] {
+  min-height: 36px;
+  padding-inline: 16px;
+}
+.ys-dock .ys-liquid-glass {
+  border: 1px solid var(--ledger-line);
+  color: var(--ledger-ink);
+  background: var(--ledger-canvas);
+  box-shadow: var(--ledger-dock-shadow);
+}
+.ys-dock .ys-dock-tab { color: var(--ledger-sub); }
+.ys-dock .ys-dock-thumb > i, .ys-dock .ys-dock-orb[data-active="true"] {
+  background: var(--ledger-selected);
+}
+.ys-dock .ys-dock-tab[aria-current="page"], .ys-dock .ys-dock-orb[data-active="true"] {
+  color: var(--ledger-green);
+  font-weight: 750;
+}
+.ys-dock .ys-dock-orb { display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+.ys-dock-add { display: grid; place-items: center; width: 44px; height: 44px; }
+.ys-dock.mobile-tabbar {
+  transition: transform var(--dur-tween) var(--ledger-spring), opacity var(--dur-micro) ease;
+}
+body:has([role="dialog"][data-state="open"]) .ys-dock {
+  transform: translateY(110%);
+  opacity: 0;
+}
+@media (max-width: 767px) {
+  .yunshu-topbar[data-platform] { gap: 8px; }
+  .yunshu-shell[data-route="overview"] .ys-title-swap {
+    font-size: 14px;
+    color: var(--ledger-sub);
+    font-weight: 500;
+    border-left: 1px solid var(--ledger-line);
+    padding-left: 10px;
+  }
+  .yunshu-topbar [data-testid="appearance-trigger"] {
+    justify-content: center;
+    background: var(--ledger-quiet);
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 50%;
+  }
+  .yunshu-topbar [data-testid="appearance-trigger"] > :first-child { width: 20px; height: 20px; }
+  .yunshu-topbar [data-testid="appearance-trigger"] > :not(:first-child) { display: none; }
+  .ys-dock.mobile-tabbar { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* 按可用内容宽度分栏，也覆盖右侧停靠检视器、折叠导航与分屏窗口。 */
+.today-page {
+  container: today / inline-size;
+  --primary: var(--ledger-green);
+  --primary-foreground: var(--ledger-canvas);
+  --border: var(--ledger-line);
+}
+.today-page .today-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.36fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px clamp(22px, 2.8cqi, 42px);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  overflow: visible;
+  border-radius: var(--ledger-radius);
+}
+.today-page .today-split :is(.today-main, .today-side) {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  gap: 24px;
+}
+.ys-summary, .ys-today-tools { grid-column: 1 / -1; min-width: 0; }
+.ys-summary {
+  display: grid;
+  padding: 0;
+  grid-template-columns: minmax(0, 1.64fr) repeat(2, minmax(0, 1fr));
+  gap: clamp(12px, 1.5cqi, 22px);
+}
+.ys-summary-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  min-width: 0;
+  padding: clamp(14px, 1.8cqi, 24px);
+  border-radius: 0 0 13px;
+  color: var(--ledger-ink);
+  color: var(--ledger-ink);
+  font-variant-numeric: tabular-nums;
+  --caption: color-mix(in srgb, var(--ledger-ink) 78%, transparent);
+}
+.ys-sketch {
+  display: block;
+  flex-shrink: 0;
+  aspect-ratio: 1;
+  background: url("../assets/yunshu-stationery.webp") 0 0 / 200% 200% no-repeat;
+  pointer-events: none;
+  user-select: none;
+}
+.ys-summary-card .ys-sketch { position: absolute; }
+.ys-sketch-book { width: min(42%, 168px); right: 3%; top: -4%; }
+.ys-sketch-plane { background-position: 100% 0; }
+.ys-sketch-bank { background-position: 0 100%; }
+.ys-sketch-printer { background-position: 100% 100%; }
+.ys-month-card { background: var(--ledger-mint); min-height: 238px; }
+.ys-month-card h2, .ys-card-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  font-weight: 650;
+  font-size: 16px;
+}
+.ys-month-card h2 button {
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin: -3px 0;
+}
+.ys-month-card h2 svg { width: 18px; height: 18px; }
+.ys-month-amount {
+  margin: 10px 0 16px;
+  max-width: 100%;
+  font-weight: 650;
+  letter-spacing: -.04em;
+  font-size: 30px;
+  line-height: 1.12;
+}
+.ys-month-amount .text-3xl { font-size: inherit; line-height: inherit; }
+.ys-month-amount .text-base { font-size: 20px; line-height: inherit; }
+.ys-month-card[data-long="true"] .ys-month-amount { font-size: 20px; }
+.ys-month-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  padding: 7px 12px;
+  background: var(--ledger-soft);
+  font-size: 13px;
+  font-weight: 550;
+  margin-bottom: 20px;
+}
+.ys-month-link svg { width: 15px; height: 15px; }
+.ys-month-pace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  width: 100%;
+  margin-top: auto;
+  padding-top: 13px;
+  border-top: 1px solid var(--ledger-line);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--caption);
+}
+.ys-month-pace strong { display: inline-flex; gap: 6px; align-items: center; color: var(--ledger-ink); font-size: 14px; }
+.ys-month-pace svg { width: 17px; height: 17px; }
+.ys-daily-card { background: var(--ledger-sky); }
+.ys-review-card { background: var(--ledger-peach); }
+.ys-card-link { justify-content: space-between; width: 100%; }
+.ys-card-link svg { height: 21px; width: 21px; stroke-width: 1.75; }
+.ys-card-link::after { position: absolute; inset: 0; border-radius: var(--ledger-radius); content: ""; }
+.ys-sketch-plane, .ys-sketch-bank {
+  width: min(38%, 100px);
+  right: 3%;
+  top: 14%;
+}
+/* 深色蓝卡底上在纸飞机回环虚线下方铺柔和月白局部托光，不泛白机翼且全程清晰可追。 */
+.dark .ys-daily-card .ys-sketch-plane {
+  background:
+    url("../assets/yunshu-stationery.webp") 100% 0 / 200% 200% no-repeat,
+    radial-gradient(
+      ellipse 62% 54% at 46% 62%,
+      color-mix(in oklab, var(--ledger-blue) 54%, var(--ledger-sky)) 0%,
+      color-mix(in oklab, var(--ledger-blue) 28%, transparent) 54%,
+      transparent 80%
+    );
+  filter: drop-shadow(0 0 1px color-mix(in srgb, var(--ledger-blue) 45%, transparent));
+}
+.ys-card-number {
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.16;
+  letter-spacing: -.035em;
+  margin-top: 6px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.ys-card-caption { font-size: 13px; margin-top: 5px; color: var(--caption); }
+.ys-daily-card[data-long="true"] .ys-sketch { width: min(30%, 78px); top: 16%; }
+.ys-month-card[data-long="true"] .ys-sketch { width: min(32%, 120px); top: 2%; }
+.ys-month-card[data-long="true"] .num { white-space: normal; overflow-wrap: anywhere; flex-wrap: wrap; }
+.ys-daily-card[data-long="true"] .ys-card-number { font-size: 20px; }
+.ys-daily-card[data-wide="true"] .ys-card-number { font-size: 16px; }
+.ys-review-meter, .ys-day-preview { width: 100%; margin-top: auto; padding-top: 22px; }
+.ys-meter-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-weight: 550;
+  font-size: 13px;
+}
+.ys-meter-track {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  height: clamp(32px, 3.1cqi, 42px);
+  gap: clamp(4px, .55cqi, 8px);
+  margin-top: 10px;
+}
+.ys-meter-track i { overflow: hidden; border-radius: 999px; background: var(--ledger-soft); }
+.ys-meter-track i::before {
+  content: "";
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ledger-green);
+  transform: scaleY(var(--fill));
+  transform-origin: bottom;
+}
+.ys-day-preview {
+  position: relative;
+  display: flex;
+  align-items: end;
+  justify-content: space-around;
+}
+.ys-day-preview > span { display: grid; justify-items: center; gap: 4px; }
+.ys-day-preview i {
+  height: 36px;
+  width: clamp(9px, 1.2cqi, 17px);
+  background: var(--ledger-blue);
+  border-radius: 999px;
+  transform-origin: bottom;
+  transform: scaleY(max(.13, var(--bar)));
+}
+.ys-day-preview [data-state="no_record"] i { background: var(--ledger-sub); opacity: .55; }
+.ys-day-preview :is([data-state="gap"], [data-state="unavailable"]) i {
+  height: 22px;
+  transform: none;
+  background: none;
+  border: 1px dashed var(--ledger-sub);
+}
+.ys-day-preview b {
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 999px;
+}
+.ys-day-preview [data-selected="true"] b { background: var(--ledger-ink); color: var(--ledger-canvas); }
+.ys-day-preview input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+.ys-day-preview input::-webkit-slider-runnable-track {
+  background: transparent;
+  border: 0;
+}
+.ys-day-preview input::-moz-range-track {
+  background: transparent;
+  border: 0;
+}
+.ys-day-preview input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  background: transparent;
+  border: 0;
+}
+.ys-day-preview input::-moz-range-thumb {
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  background: transparent;
+  border: 0;
+}
+.ys-summary :is(button:focus-visible, .ys-day-preview > input:focus-visible) {
+  outline: 2px solid var(--ledger-ink);
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+.ys-summary button:not(:disabled), .ys-dock-add { cursor: pointer; }
+
+/* 预算入口和账本提醒共用一行，设置了具体限额时留出整行的预算报告。 */
+.ys-today-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.ys-today-tools:empty { display: none; }
+.ys-today-tools > section { flex-basis: 100%; border-radius: 18px; }
+.ys-today-tools > button {
+  order: 1;
+  color: var(--ledger-green);
+  background: var(--ledger-quiet);
+  border-radius: 999px;
+  padding: 8px 14px;
+  min-height: 40px;
+  margin-left: auto;
+}
+.ys-today-tools .ys-notice {
+  flex: 1 1 400px;
+  min-width: 0;
+  background: var(--ledger-quiet);
+  box-shadow: none;
+  border: 0;
+  border-radius: 16px;
+}
+.ys-today-tools .ys-notice-row { align-items: center; padding: 8px 12px; }
+.ys-today-tools .ys-notice-chip { border: 0; background: none; color: var(--ledger-sub); padding: 0; }
+.ys-today-tools .ys-notice-points { gap: 4px 12px; }
+.ys-today-tools .ys-notice-main { padding-top: 0; }
+.ys-today-tools .ys-notice-actions { margin-left: auto; }
+.ys-today-tools .ys-notice-actions a { min-height: 32px; }
+.today-split :is(#today-recent, #today-queue) { padding-top: 0; }
+.today-split :is(#today-recent, #today-trend, #today-queue) h2 { font-size: 20px; font-weight: 650; letter-spacing: -.025em; }
+.today-split :is(#today-recent, #today-queue) a { color: var(--ledger-green); font-size: 13px; }
+.today-split .today-entry-row {
+  position: relative;
+  border: 0;
+  border-radius: 13px;
+  padding: 12px;
+  gap: 14px;
+  margin: 0;
+}
+.today-split #today-queue .today-entry-row { padding: 11px 12px; }
+.today-split .today-entry-row:not(:last-child,[aria-current="true"],:has(+ [aria-current="true"])) {
+  background-image: linear-gradient(var(--ledger-line), var(--ledger-line));
+  background-size: calc(100% - 24px) 1px;
+  background-repeat: no-repeat;
+  background-position: center bottom;
+}
+.today-split .today-entry-row > div > p:first-child { font-size: 16px; font-weight: 600; }
+.today-split .today-entry-row > .num { font-size: 16px; font-weight: 600; }
+.today-split .today-entry-row[aria-current="true"] > div > p:first-child { font-weight: 700; }
+.today-split .today-block { padding: 20px; background: var(--ledger-quiet); border-radius: var(--ledger-radius); border: 0; }
+
+
+.ys-month-calendar .ys-obj-surface {
+  background: color-mix(in srgb, var(--ledger-cream) 68%, var(--ledger-canvas));
+  border: 0;
+  box-shadow: none;
+  border-radius: var(--ledger-radius);
+  padding: clamp(16px, 1.8cqi, 26px);
+  color: var(--ledger-ink);
+}
+.ys-month-calendar .ys-mat-paper::after { display: none; }
+@container today (max-width: 839px) {
+  .today-page .today-split { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .ys-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ys-month-card { grid-column: 1 / -1; min-height: 200px; }
+  .ys-sketch-book { width: min(40%, 152px); top: 0; }
+  .ys-sketch-plane, .ys-sketch-bank { width: min(35%, 90px); top: 16%; }
+  .ys-meter-track { height: clamp(32px, 5.6cqi, 44px); gap: 8px; }
+  .ys-today-tools > button { margin-left: 0; }
+}
+@container today (max-width: 520px) {
+  .ys-summary-card { padding: 14px; border-radius: 21px; }
+  .ys-month-card { padding: 18px 20px; min-height: 192px; }
+  .ys-month-amount { margin: 6px 0 12px; }
+  .ys-month-pace { padding-top: 10px; gap: 4px; }
+  .ys-month-link { margin-bottom: 14px; }
+  .ys-sketch-book { width: min(42%, 148px); right: 2%; top: -2.5%; }
+  .ys-sketch-plane, .ys-sketch-bank { top: 20%; width: min(38%, 68px); right: 0; }
+  .ys-card-link { font-size: 14px; min-height: 24px; }
+  .ys-card-link svg { width: 18px; height: 18px; }
+  .ys-card-number { font-size: 20px; }
+  .ys-review-card[data-long="true"] .ys-card-number { font-size: 16px; }
+  .ys-daily-card[data-wide="true"] .ys-card-number { font-size: 14px; }
+  .ys-card-caption { font-size: 12px; margin-top: 3px; }
+  .ys-day-preview i { width: 9px; height: 30px; }
+  .ys-day-preview b { min-width: 18px; font-size: 11px; height: 18px; }
+  .ys-meter-label { font-size: 11px; flex-wrap: wrap; }
+  .ys-meter-track { height: 23px; margin-top: 8px; gap: 4px; }
+  .ys-today-tools { gap: 8px; }
+  .today-split .today-entry-row { padding: 10px 12px; gap: 10px; }
+  .today-split .today-block { padding: 16px; }
+  .ys-month-card h2 button { width: 44px; height: 44px; margin-block: -7px; }
+}
+@container today (max-width: 335px) {
+  .ys-summary { gap: 10px; }
+  .ys-summary-card:not(.ys-month-card) { padding-inline: 10px; }
+  .ys-daily-card[data-wide="true"] .ys-card-number { font-size: 13px; }
+  .ys-daily-card[data-long="true"]:not([data-wide="true"]) .ys-card-number { font-size: 16px; }
+  .ys-day-preview b { min-width: 16px; font-size: 11px; }
+  .today-split .today-entry-row { padding: 9px; gap: 6px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion="expressive"] .ys-meter-track i::before { transition: transform var(--dur-deal) var(--ledger-spring); }
+  html[data-motion="expressive"] .ys-day-preview [data-selected="true"] b { animation: ys-day-select var(--dur-tween) var(--ledger-spring); }
+  html:not([data-motion="reduced"]) :is(.ys-card-link svg, .ys-month-link, .ys-month-card h2 button) {
+    transition: transform var(--dur-panel) var(--ledger-spring), background-color var(--dur-micro) ease;
+  }
+  html:not([data-motion="reduced"]) .ys-card-link:hover svg { transform: translate(2px, -2px); }
+  html:not([data-motion="reduced"]) :is(.ys-dock-add, .ys-month-link, .ys-month-card h2 button, [data-testid="topbar-primary-cta"]):active {
+    transform: scale(.95);
+  }
+}
+@keyframes ys-day-select {
+  from { transform: scale(.82); }
+}
+
+@media (max-width: 767px) {
+  .ys-today-tools { align-items: start; }
+  .ys-today-tools .ys-notice { flex: 1 1 240px; }
+  .ys-today-tools .ys-notice-row { flex-wrap: nowrap; padding: 0 10px; gap: 4px; }
+  .ys-today-tools .ys-notice-toggle { min-height: 44px; color: var(--ledger-green); }
+  .ys-today-tools > button { min-height: 44px; padding-inline: 10px; font-size: 12px; }
+  .ys-today-tools .ys-notice:has([aria-expanded="true"]) { flex-basis: 100%; }
+  .ys-today-tools .ys-notice-detail-inner { overflow-wrap: anywhere; }
+  [data-testid="mobile-quick-entry-sheet"] .ys-amount-hero-wrap input { font-size: 30px; }
+}
+
+/* 同一张实体小票的正反面。掩膜只裁掉底边的半圆，印章和金额互不遮挡。 */
+:is(.ys-entry-inspector, .ys-day-inspector) {
+  --primary: var(--ledger-green);
+  --primary-foreground: var(--ledger-canvas);
+  --foreground: var(--ledger-ink);
+  --muted-foreground: var(--ledger-sub);
+  --surface-elevated: var(--ledger-quiet);
+  --popover: var(--ledger-canvas);
+  background: var(--ledger-canvas);
+}
+.ys-entry-receipt { min-width: 0; }
+.ys-entry-receipt :is(.ys-receipt-face, .ys-receipt-source) {
+  padding: 20px 20px 28px;
+  border: 0;
+  border-radius: var(--ledger-radius) var(--ledger-radius) 0 0;
+  color: var(--ledger-ink);
+  background: var(--ledger-cream);
+  box-shadow: none;
+  --muted-foreground: color-mix(in srgb, var(--ledger-ink) 78%, transparent);
+  --border: color-mix(in srgb, var(--ledger-ink) 27%, transparent);
+  mask: radial-gradient(circle 8px at 50% 100%, transparent 96%, currentColor) 0 0 / 18px 100% round no-repeat;
+}
+.ys-entry-receipt .ys-receipt-face::before,
+.ys-entry-receipt .ys-receipt-face::after { display: none; }
+.ys-receipt-purchase {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 5px;
+  min-width: 0;
+}
+.ys-receipt-purchase .ys-sketch-printer { width: 92px; margin: -6px 0; }
+.ys-receipt-category {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 550;
+  padding: 5px 12px 5px 6px;
+  background: var(--ledger-soft);
+  overflow-wrap: anywhere;
+}
+.ys-receipt-number { font-weight: 720; line-height: 1.2; letter-spacing: -.03em; max-width: 100%; }
+.ys-receipt-face .ys-receipt-stamp { top: 70px; right: 8%; }
+.ys-receipt-face > div:nth-child(2) { font-size: 12px; }
+.ys-receipt-face > div:nth-child(2) :is(div, p) { font-size: inherit; }
+.ys-receipt-source dl { gap: 16px 12px; }
+.ys-entry-receipt [data-testid="entry-receipt-flip-btn"] { border-radius: 999px; min-height: 36px; font-size: 12px; }
+.ys-entry-inspector [data-slot="inspector-footer"] button { border-radius: 999px; min-height: 38px; }
+.ys-entry-inspector [data-testid="entry-detail-actions"] { flex-wrap: wrap; }
+.ys-coin-flight { position: fixed; inset: 0; z-index: 1000; pointer-events: none; overflow: hidden; }
+.ys-coin-flight i {
+  position: absolute;
+  left: -12px;
+  top: -12px;
+  opacity: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--ledger-coin);
+  border: 2px solid var(--ledger-coin-edge);
+  box-shadow: var(--ledger-coin-shadow);
+}
+.ys-coin-flight i::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: 9px;
+  width: 3px;
+  height: 9px;
+  background: var(--ledger-coin-ink);
+  border-radius: 3px;
+  box-shadow: -4px 3px var(--ledger-coin-ink), 4px 1px var(--ledger-coin-ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion="expressive"] .ys-receipt-face[data-confirmed-now] .ys-odo-col {
+    animation: ys-receipt-roll 360ms var(--ease-emphasized) calc(320ms + var(--k) * 18ms);
+  }
+  html[data-motion="expressive"] .ys-receipt-face[data-confirmed-now] .ys-stamp {
+    animation-delay: 400ms;
+  }
+  html[data-motion="expressive"] .ys-entry-receipt { animation: ys-receipt-open var(--dur-deal) var(--ledger-spring); }
+}
+@keyframes ys-receipt-roll {
+  0% { transform: translateY(calc(var(--d) * -10%)); }
+  34% { transform: translateY(calc(-45% + var(--d) * -1%)); }
+}
+@keyframes ys-receipt-open {
+  from { opacity: .3; transform: translateY(12px) scale(.96); }
+}
+[data-testid="mobile-quick-entry-sheet"] {
+  --background: var(--ledger-canvas);
+  --foreground: var(--ledger-ink);
+  --muted-foreground: var(--ledger-sub);
+  --primary: var(--ledger-green);
+  --primary-foreground: var(--ledger-canvas);
+  --muted: var(--ledger-quiet);
+  border-radius: 26px 26px 0 0;
+}
+[data-testid="mobile-quick-entry-sheet"] :is([data-slot="button"], [role="radio"]) { border-radius: 999px; min-height: 44px; }
+[data-testid="mobile-quick-entry-sheet"] button[aria-checked="true"],
+[data-testid="mobile-quick-entry-sheet"] button[aria-pressed="true"] {
+  background: var(--ledger-mint);
+  border-color: var(--ledger-green);
+  color: var(--ledger-ink);
+}
+[data-testid="mobile-quick-entry-sheet"] .ys-amount-hero-wrap {
+  background: var(--ledger-mint);
+  border-radius: 20px;
+  box-shadow: none;
+  border-color: transparent;
+}
+
+:is([data-testid="entry-create-dialog"], [data-testid="entry-edit-dialog"]) {
+  --primary: var(--ledger-green);
+  --primary-foreground: var(--ledger-canvas);
+  --background: var(--ledger-canvas);
+  --muted: var(--ledger-quiet);
+  --muted-foreground: var(--ledger-sub);
+  --foreground: var(--ledger-ink);
+  background: var(--ledger-canvas);
+  border-radius: var(--ledger-radius);
+}
+[data-testid="entry-amount-input"]:not([aria-invalid="true"]) {
+  background: var(--ledger-mint);
+  border-color: transparent;
+  color: var(--ledger-ink);
+}
+[data-testid="entry-form-submit"] {
+  padding-inline: 18px;
+  color: var(--ledger-on-action);
+  background: var(--ledger-action);
+  border-radius: 999px;
+}
+
+/* 日支出明细延续蓝色摘要，交易和分类仍使用账本统一的图标与金额。 */
+.ys-day-inspector .ys-day-metrics {
+  position: relative;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  background: var(--ledger-sky);
+  padding: 6px;
+  border: 0;
+  border-radius: var(--ledger-radius);
+  --muted-foreground: color-mix(in srgb, var(--ledger-ink) 78%, transparent);
+}
+.ys-day-inspector .ys-day-metrics::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  width: 86px;
+  aspect-ratio: 1;
+  background: url("../assets/yunshu-stationery.webp") 100% 0 / 200% 200% no-repeat;
+}
+.ys-day-inspector .ys-day-metrics > :first-child {
+  grid-column: 1 / -1;
+  padding-right: 90px;
+  border-right: 0;
+  border-bottom: 1px solid var(--ledger-line);
+}
+.ys-day-inspector .ys-day-metrics > :first-child .text-base {
+  font-size: 30px;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ys-day-inspector [data-testid="day-analytics-panel"] > div:nth-child(2) { border-radius: 18px; }
+.ys-day-inspector [data-slot="inspector-footer"] button { border-radius: 999px; }
+.ys-day-inspector [data-slot="inspector-footer"] [data-variant="default"] {
+  background: var(--ledger-action);
+  color: var(--ledger-on-action);
+}
+.today-page [data-testid="real-ledger-onboarding-card"] {
+  padding: 16px;
+  border: 0;
+  border-radius: var(--ledger-radius);
+  background: var(--ledger-quiet);
+}
+.today-page [data-testid="real-ledger-onboarding-card"] button {
+  border-radius: 999px;
+  min-height: 36px;
+  box-shadow: none;
+}
+.today-page [data-testid="onboarding-action-account"] {
+  color: var(--ledger-on-action);
+  background: var(--ledger-action);
+}
+
+/* 总览折角。整张卡片维持正面尺寸，背页在自己的纸幅内排版。 */
+.ys-summary-leaf { position: relative; min-width: 0; isolation: isolate; }
+.ys-summary-leaf > .ys-flip,
+.ys-summary-leaf .ys-summary-card { height: 100%; }
+.ys-summary-leaf .ys-summary-card {
+  box-shadow: inset 0 -1px var(--ledger-line), inset 0 1px var(--ledger-soft);
+  border-bottom-right-radius: 13px;
+}
+.ys-summary-leaf .ys-summary-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image: var(--grain-url);
+  opacity: .075;
+  pointer-events: none;
+}
+html[data-paper="off"] .ys-summary-card::before { display: none; }
+.ys-summary-leaf .ys-summary-note {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  padding: clamp(14px, 1.5cqi, 20px);
+  font-size: 14px;
+  gap: 10px;
+}
+.ys-summary-leaf .ys-month-pace { padding-right: 24px; }
+/* 正面底距严格限定在 .ys-flip-front，确保三张背面 .ys-summary-note 脚注基线严格对齐 ≤1px。 */
+.ys-summary-leaf .ys-flip-front :is(.ys-daily-card, .ys-review-card) { padding-bottom: max(32px, 2cqi); }
+.ys-note-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  min-height: 26px;
+  font-weight: 670;
+  font-size: 16px;
+}
+.ys-note-body {
+  min-height: 0;
+  width: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.ys-note-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 8px;
+  padding: 5px 0;
+  border-top: 1px dashed color-mix(in srgb, currentColor 21%, transparent);
+}
+.ys-note-line dt { flex: 1 1 auto; width: min(40%, 9em); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.ys-note-line dd { font-weight: 650; margin-left: auto; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.ys-note-line[data-total] {
+  font-weight: 700;
+  border-top: 3px double color-mix(in srgb, currentColor 42%, transparent);
+  padding-top: 7px;
+  margin-top: 2px;
+}
+.ys-note-line[data-total] dd {
+  font-size: 20px;
+  line-height: 1.2;
+  letter-spacing: -.03em;
+}
+.ys-note-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 10px;
+  width: 100%;
+  min-height: 24px;
+  margin-top: auto;
+  padding-right: 40px;
+  line-height: 1.4;
+}
+.ys-note-footer .ys-note-caption {
+  margin-top: 0;
+  padding-right: 0;
+}
+.ys-note-seal {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1.25px solid color-mix(in srgb, currentColor 42%, transparent);
+  background: color-mix(in srgb, var(--ledger-canvas) 38%, transparent);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: .01em;
+  transform: rotate(-1.5deg);
+}
+.ys-note-ticket {
+  --notch-r: 6px;
+  --notch-y: 50%;
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: 100%;
+  margin: auto 0;
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, currentColor 32%, transparent);
+  background: color-mix(in srgb, var(--ledger-canvas) 38%, transparent);
+  text-align: center;
+  -webkit-mask-image:
+    radial-gradient(circle var(--notch-r) at 0 var(--notch-y), transparent calc(var(--notch-r) - 0.5px), black var(--notch-r)),
+    radial-gradient(circle var(--notch-r) at 100% var(--notch-y), transparent calc(var(--notch-r) - 0.5px), black var(--notch-r));
+  -webkit-mask-position: left top, right top;
+  -webkit-mask-size: 51% 100%, 51% 100%;
+  -webkit-mask-repeat: no-repeat, no-repeat;
+  mask-image:
+    radial-gradient(circle var(--notch-r) at 0 var(--notch-y), transparent calc(var(--notch-r) - 0.5px), black var(--notch-r)),
+    radial-gradient(circle var(--notch-r) at 100% var(--notch-y), transparent calc(var(--notch-r) - 0.5px), black var(--notch-r));
+  mask-position: left top, right top;
+  mask-size: 51% 100%, 51% 100%;
+  mask-repeat: no-repeat, no-repeat;
+}
+.ys-note-review-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin: 8px 0 0;
+  padding: 5px 12px;
+  border-radius: 7px;
+  border: 1.5px solid color-mix(in srgb, currentColor 36%, transparent);
+  background: color-mix(in srgb, var(--ledger-canvas) 30%, transparent);
+  color: color-mix(in srgb, currentColor 86%, transparent);
+  font-size: 12px;
+  font-weight: 650;
+  transform: rotate(-2.5deg);
+}
+.ys-note-caption { color: var(--caption); font-size: 12px; line-height: 1.4; margin-top: auto; padding-right: 40px; }
+button.ys-note-caption { text-decoration: underline; text-underline-offset: 3px; }
+.ys-fold {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  bottom: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-lg);
+  user-select: none;
+  touch-action: manipulation;
+}
+.ys-fold-print {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 44px;
+  height: 44px;
+  transform-origin: 100% 100%;
+  pointer-events: none;
+  color: var(--ledger-ink);
+}
+.ys-fold-print .ys-curl {
+  fill: color-mix(in srgb, var(--paper-fold) 44%, var(--ledger-canvas));
+  filter: drop-shadow(-2px -3px 2px var(--paper-shadow-far));
+}
+.ys-note-empty {
+  margin: auto;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, currentColor 26%, transparent);
+  background: color-mix(in srgb, var(--ledger-canvas) 30%, transparent);
+  color: var(--caption);
+}
+.ys-note-stamp { margin: auto; opacity: .28; transform: rotate(-10deg); }
+.ys-month-pace > span { text-wrap: pretty; }
+.ys-summary-leaf[data-leaf="month"] { --paper-fold: var(--ledger-mint); }
+.ys-summary-leaf[data-leaf="daily"] { --paper-fold: var(--ledger-sky); }
+.ys-summary-leaf[data-leaf="review"] { --paper-fold: var(--ledger-peach); }
+@media (prefers-reduced-motion: no-preference) {
+  .ys-fold-print { transition: transform 140ms var(--ledger-spring); }
+  .ys-summary-leaf:has(.ys-fold:is(:hover, :focus-visible)) .ys-fold-print { transform: scale(1.14); }
+  .ys-summary-leaf:has(.ys-fold:active) .ys-fold-print { transform: scale(.93); transition-duration: 90ms; }
+  .ys-summary-leaf[data-dragging] .ys-flip-rotor { transition-duration: 60ms; }
+  html[data-motion="expressive"] .ys-summary-leaf .ys-summary-card { transition: box-shadow 120ms ease; }
+  html[data-motion="expressive"] .ys-summary-leaf:has(.ys-fold:hover) .ys-summary-card {
+    box-shadow: inset 0 -1px var(--ledger-line), 0 4px 7px var(--paper-shadow-near);
+  }
+}
+@container today (max-width: 839px) {
+  .ys-summary-leaf[data-leaf="month"] { grid-column: 1 / -1; }
+  .ys-summary-leaf .ys-summary-note { gap: 6px; padding: 14px 18px; }
+  .ys-note-line { padding: 3px 0; }
+}
+@container today (max-width: 520px) {
+  .ys-summary-leaf .ys-summary-note { gap: 5px; padding: 12px 14px 20px; font-size: 12px; }
+  .ys-summary-leaf .ys-month-card.ys-summary-note { padding: 12px 20px; font-size: 13px; }
+  .ys-note-heading { font-size: 14px; }
+  .ys-note-stamp { height: 32px; }
+  .ys-note-heading svg { flex-shrink: 0; }
+  .ys-note-caption { font-size: 11px; }
+  .ys-summary-leaf:not([data-leaf="month"]) .ys-note-line { padding: 3px 0; gap: 1px 4px; line-height: 1.25; }
+  .ys-summary-leaf:not([data-leaf="month"]) .ys-note-line dt { width: 100%; }
+  .ys-summary-leaf:not([data-leaf="month"]) .ys-flip-front .ys-summary-card { min-height: 200px; }
+  .ys-summary-leaf:not([data-leaf="month"]) .ys-note-caption { text-wrap: balance; padding-right: 12px; }
+  .ys-summary-leaf .ys-flip-front :is(.ys-daily-card, .ys-review-card) { padding-bottom: 31px; }
+  .ys-summary-leaf .ys-day-preview { margin-right: 8px; width: calc(100% - 8px); }
+}
+
+/* 页边速写只占文字与金额之间的空白。长商户名和窄列优先。 */
+.ys-row-print {
+  position: relative;
+  align-self: center;
+  display: block;
+  min-width: 0;
+  flex: 1 1 0;
+  height: 0;
+  container: sketch / inline-size;
+  color: var(--ledger-ink);
+  pointer-events: none;
+  user-select: none;
+}
+.ys-row-engraving {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: none;
+  width: 72px;
+  height: 34px;
+  max-width: 100%;
+  transform: translate(-50%, -50%);
+  opacity: .38;
+}
+.dark .ys-row-engraving {
+  opacity: .32;
+}
+@container sketch (min-width: 64px) {
+  .ys-row-print > .ys-row-engraving { display: block; }
+}
+@container sketch (min-width: 160px) {
+  .today-entry-row .ys-row-print > .ys-row-engraving { width: 96px; height: 45px; }
+}
+@media (hover: hover) {
+  :where(button, li, [role="option"], [data-slot="table-row"]):hover .ys-row-engraving { opacity: .58; }
+  .dark :where(button, li, [role="option"], [data-slot="table-row"]):hover .ys-row-engraving { opacity: .52; }
+}
+:where(button, li, [role="option"], [data-slot="table-row"]):focus-visible .ys-row-engraving { opacity: .58; }
+.dark :where(button, li, [role="option"], [data-slot="table-row"]):focus-visible .ys-row-engraving { opacity: .52; }
+@media (prefers-reduced-motion: no-preference) {
+  .ys-row-engraving { transition: opacity 160ms ease; }
+}
+.ys-ink { flex-shrink: 0; vertical-align: middle; }
+.yunshu-sidebar .ys-nav-pill > .ys-ink { width: 20px; height: 20px; }

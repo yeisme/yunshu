@@ -21,6 +21,7 @@ import AgentsHubPage, {
   buildFallbackUsageStats,
   buildUnifiedDeckItems,
   fetchAgentUsageStats,
+  filterKeyAttributedAudit,
   normalizeAgentsTab,
   parseAgentsTabFromHash,
   type AgentUsageStats,
@@ -388,6 +389,7 @@ describe("AgentsHub standalone v2.2 flagship module", () => {
     expect(html.includes("max-w-[160px]")).toBe(false);
     expect(html.includes("min-w-[220px]")).toBe(true);
     expect(html.includes("agents-recent-activity")).toBe(true);
+    expect(html.includes("全局近期动态 · 写入与操作审计")).toBe(true);
     expect(html.includes("agents-kpi-open-inbox-btn")).toBe(true);
   });
 
@@ -468,6 +470,11 @@ describe("AgentsHub standalone v2.2 flagship module", () => {
     expect(unified.length).toBe(5);
     expect(unified.some((item) => item.kind === "ingress")).toBe(true);
     expect(unified.some((item) => item.kind === "guest_pass")).toBe(true);
+    // Unbounded keys preserve totalUses instead of mislabeling cumulative use_count as daily quota
+    const claudeDeck = unified.find((item) => item.id === "key:key_mcp_1");
+    expect(claudeDeck?.quotaLimit).toBe(null);
+    expect(claudeDeck?.quotaUsed).toBe(undefined);
+    expect(claudeDeck?.totalUses).toBe(19);
 
     const overviewHtml = renderToStaticMarkup(
       <ThemeProvider>
@@ -478,16 +485,34 @@ describe("AgentsHub standalone v2.2 flagship module", () => {
     );
     expect(overviewHtml.includes("<h1")).toBe(false);
     expect(overviewHtml.includes('data-testid="agents-hub-page"')).toBe(true);
-    expect(overviewHtml.includes('data-testid="agents-hub-status-notice"')).toBe(true);
+    expect(overviewHtml.includes('data-testid="agents-hub-status-notice"')).toBe(false);
+    expect(overviewHtml.includes('data-testid="agents-hub-status-pill"')).toBe(true);
     expect(overviewHtml.includes('data-testid="agents-hub-hero"')).toBe(true);
-    expect(overviewHtml.includes('data-testid="agent-key-deck"')).toBe(true);
+    expect(overviewHtml.includes('data-testid="agent-key-deck"')).toBe(false);
+    expect(overviewHtml.includes('data-testid="agents-deck-toggle"')).toBe(true);
+    expect(overviewHtml.includes("展开钥匙卡组")).toBe(true);
     expect(overviewHtml.includes('data-testid="agents-hero-numeric-strip"')).toBe(true);
     expect(overviewHtml.includes('data-testid="agents-tab-keys"')).toBe(true);
+    expect(overviewHtml.includes('data-testid="agents-tab-workspace"')).toBe(true);
     expect(overviewHtml.includes('data-testid="agents-tab-approvals"')).toBe(true);
     expect(overviewHtml.includes('data-testid="agents-tab-routines"')).toBe(true);
     expect(overviewHtml.includes('data-testid="agents-tab-connect"')).toBe(true);
     expect(overviewHtml.includes('data-testid="agents-open-inbox-btn"')).toBe(true);
     expect(overviewHtml.includes('data-testid="agents-quick-create-key-btn"')).toBe(false);
+
+    const expandedHtml = renderToStaticMarkup(
+      <ThemeProvider>
+        <WorkspaceProvider>
+          <AgentsHubPage initialTab="keys" defaultDeckExpanded />
+        </WorkspaceProvider>
+      </ThemeProvider>,
+    );
+    expect(expandedHtml.includes('data-testid="agent-key-deck"')).toBe(true);
+    expect(expandedHtml.includes('data-testid="agents-hero-approvals-btn"')).toBe(true);
+    expect(expandedHtml.includes("本机与远端启用")).toBe(true);
+    expect(expandedHtml.includes("全通道汇总")).toBe(true);
+    expect(expandedHtml.includes("确认前不落账")).toBe(true);
+    expect(expandedHtml.includes("收起卡组")).toBe(true);
 
     const keysHtml = renderToStaticMarkup(
       <ThemeProvider>
@@ -527,10 +552,126 @@ describe("AgentsHub standalone v2.2 flagship module", () => {
     expect(connectHtml.includes('data-testid="security-sentinel-section"')).toBe(true);
     expect(connectHtml.includes('data-testid="agents-connect-panel"')).toBe(true);
   });
+
+  test("strictly attributes per-key card-back audit records by exact key_id/actor_id and never leaks global unattributed activity", () => {
+    const interleavedActivity = [
+      {
+        action: "ledger.draft",
+        entity_type: "entry",
+        entity_id: "led_claude_1",
+        created_at: "2026-12-07T14:20:00+08:00",
+        summary: "Claude 写入星巴克 ¥38",
+        key_id: "key_mcp_1",
+      },
+      {
+        action: "ledger.add",
+        entity_type: "entry",
+        entity_id: "led_feishu_1",
+        created_at: "2026-12-07T13:10:00+08:00",
+        summary: "飞书同步地铁 ¥6",
+        actor_id: "key:key_cli_2",
+      },
+      {
+        // Untagged global record mentioning Claude in summary — must NOT be guessed onto key_mcp_1!
+        action: "ledger.query",
+        entity_type: "ledger",
+        entity_id: "global_untagged_1",
+        created_at: "2026-12-07T15:00:00+08:00",
+        summary: "Claude 记账助手全局查询（无 key_id）",
+      },
+    ];
+
+    const claudeAudit = filterKeyAttributedAudit("key_mcp_1", interleavedActivity);
+    expect(claudeAudit.length).toBe(1);
+    expect(claudeAudit[0]?.summary).toBe("Claude 写入星巴克 ¥38");
+
+    const feishuAudit = filterKeyAttributedAudit("key_cli_2", interleavedActivity);
+    expect(feishuAudit.length).toBe(1);
+    expect(feishuAudit[0]?.summary).toBe("飞书同步地铁 ¥6");
+
+    const oldKeyAudit = filterKeyAttributedAudit("key_old_3", interleavedActivity);
+    expect(oldKeyAudit).toEqual([]);
+
+    // Also verifies buildUnifiedDeckItems preserves strict per-key isolation and auditEvents fallback
+    const items = buildUnifiedDeckItems({
+      keys: makeSampleKeys(),
+      recentActivity: interleavedActivity,
+      auditEvents: makeSampleAuditEvents(),
+    });
+    const k1 = items.find((i) => i.id === "key:key_mcp_1");
+    const k2 = items.find((i) => i.id === "key:key_cli_2");
+    const k3 = items.find((i) => i.id === "key:key_old_3");
+    expect((k1?.recentAudit?.length ?? 0) > 0).toBe(true);
+    expect((k2?.recentAudit?.length ?? 0) > 0).toBe(true);
+    expect(
+      k1?.recentAudit?.every((r) => !(r.summary ?? "").includes("飞书") && !(r.summary ?? "").includes("无 key_id")),
+    ).toBe(true);
+    expect(
+      k2?.recentAudit?.every((r) => !(r.summary ?? "").includes("Claude") && !(r.summary ?? "").includes("无 key_id")),
+    ).toBe(true);
+    expect(k3?.recentAudit).toEqual([]);
+
+    // ART1-04: conflicting dual IDs (key_id=A, actor_id=key:B) must be excluded from BOTH cards;
+    // cross-source duplicates must be deduplicated; out-of-order timestamps must be sorted descending (newest 3).
+    const conflictAndDupActivity = [
+      {
+        action: "ledger.record",
+        entity_type: "entry",
+        entity_id: "ent_conflict",
+        created_at: "2026-12-07T16:00:00+08:00",
+        summary: "双标识冲突记录（不可归属任一卡）",
+        key_id: "key_mcp_1",
+        actor_id: "key:key_cli_2",
+      },
+      {
+        action: "ledger.draft",
+        entity_type: "entry",
+        entity_id: "led_001",
+        created_at: "2026-12-07T14:10:00+08:00",
+        summary: "同事件 recentActivity 版本",
+        key_id: "key_mcp_1",
+      },
+      {
+        action: "ledger.query",
+        entity_type: "ledger",
+        entity_id: "ent_oldest",
+        created_at: "2026-12-01T08:00:00+08:00",
+        summary: "最旧记录（应排在第 4 条被截断）",
+        key_id: "key_mcp_1",
+      },
+      {
+        action: "ledger.record",
+        entity_type: "entry",
+        entity_id: "ent_newest",
+        created_at: "2026-12-07T18:30:00+08:00",
+        summary: "最新记录（应排第 1）",
+        key_id: "key_mcp_1",
+      },
+    ];
+    const k1Strict = filterKeyAttributedAudit(
+      "key_mcp_1",
+      conflictAndDupActivity,
+      makeSampleAuditEvents(),
+    );
+    const k2Strict = filterKeyAttributedAudit(
+      "key_cli_2",
+      conflictAndDupActivity,
+      [],
+    );
+    // Conflict event excluded from both A and B
+    expect(k1Strict.some((r) => r.summary.includes("双标识冲突"))).toBe(false);
+    expect(k2Strict).toEqual([]);
+    // Deduplicated across recentActivity + auditEvents (led_001 appears once) & sorted newest first (top 3)
+    expect(k1Strict.length).toBe(3);
+    expect(k1Strict[0]?.summary).toBe("最新记录（应排第 1）");
+    expect(k1Strict[1]?.summary).toBe("同事件 recentActivity 版本");
+    expect(k1Strict[2]?.occurredAt).toBe("2026-12-06T12:00:00+08:00");
+    expect(k1Strict.some((r) => r.summary.includes("最旧记录"))).toBe(false);
+  });
 });
 
 describe("FontSettingsCard & Right Floating Inspector Polish", () => {
-  test("FontSettingsCard renders all 4 offline SIL OFL 1.1 fonts, live tabular preview, and license compliance badge", () => {
+  test("FontSettingsCard renders all 4 offline SIL OFL 1.1 fonts, perforated proof-print preview, and license compliance badge", () => {
     expect(FONT_PRESETS.map((p) => p.id)).toEqual([
       "source-sans",
       "lxgw-wenkai",
@@ -548,7 +689,14 @@ describe("FontSettingsCard & Right Floating Inspector Polish", () => {
     expect(html.includes("霞鹜文楷 + Inter")).toBe(true);
     expect(html.includes("思源宋体 + Inter")).toBe(true);
     expect(html.includes("系统原生")).toBe(true);
+    expect(html.includes("齿孔试印票")).toBe(true);
+    expect(html.includes("ys-notched-ticket")).toBe(true);
+    expect(html.includes("ys-ticket-tear")).toBe(true);
+    expect(html.includes("2026-11-30")).toBe(true);
+    expect(html.includes("0123456789")).toBe(true);
     expect(html.includes("¥12,480.50")).toBe(true);
+    // "本月结余" appears only once inside the proof-print preview (no duplicate label)
+    expect(html.split("本月结余").length - 1).toBe(1);
     expect(html.includes("SIL OFL 1.1")).toBe(true);
     expect(html.includes('data-active-font="lxgw-wenkai"')).toBe(true);
     expect(html.includes('data-testid="font-preset-lxgw-wenkai"')).toBe(true);

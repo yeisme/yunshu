@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Calculator, CalendarClock, Repeat, Target } from "lucide-react";
+import { CalendarClock, Repeat, Target } from "@/lib/ink-icons";
+import { Calculator } from "lucide-react";
 import type { LoanScheduleRequest } from "@/mygo";
 import { BalanceSheet, type Liability, type LoanScheduleResult } from "@/mygo";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -15,6 +16,7 @@ import {
   SpatialCard,
   SpatialSegmentedControl,
 } from "@/components/yunshu/spatial";
+import { InstallmentVoucherBook } from "@/components/yunshu/recurring/InstallmentVoucherBook";
 import { parseDisplayAmountToMinor } from "@/components/yunshu/balance/balance-service";
 import { useGo, useWorkspace } from "@/lib/go";
 import { useIsMobile } from "@/lib/use-mobile";
@@ -212,13 +214,41 @@ function LoanAmortizationPanel() {
     result && result.original_months > result.actual_months
       ? result.original_months - result.actual_months
       : 0;
+  const parsedPrincipalForUi = parseDisplayAmountToMinor(principalStr, "CNY");
+  const principalMinorForUi = parsedPrincipalForUi.ok ? (parsedPrincipalForUi.minor ?? 0) : 0;
   const parsedPrepayForUi = prepayStr.trim()
     ? parseDisplayAmountToMinor(prepayStr, "CNY")
     : { ok: true as const, minor: 0 };
-  const prepayActive = parsedPrepayForUi.ok && (parsedPrepayForUi.minor ?? 0) > 0;
+  const prepayMinorForUi = parsedPrepayForUi.ok ? Math.max(0, parsedPrepayForUi.minor ?? 0) : 0;
+  const prepayActive = prepayMinorForUi > 0;
+  const totalMonthsForUi = Math.max(1, Math.min(600, Math.round(Number(monthsStr) || 12)));
+  const prepayMonthForUi = Math.max(
+    1,
+    Math.min(totalMonthsForUi, Math.round(Number(prepayMonthStr) || 1)),
+  );
+  const selectedLiabilityName = useMemo(() => {
+    if (selectedLiabilityId === "custom") return undefined;
+    return loanLiabilities.find((l) => l.liability_id === selectedLiabilityId)?.name;
+  }, [selectedLiabilityId, loanLiabilities]);
 
   return (
     <div className="flex flex-col gap-5" data-testid="loan-amortization-panel">
+      <InstallmentVoucherBook
+        result={result}
+        loading={loading}
+        currency="CNY"
+        liabilityName={selectedLiabilityName}
+        method={method}
+        prepayActive={prepayActive}
+        prepayMode={prepayMode}
+        prepayMonth={prepayMonthForUi}
+        prepayMinor={prepayMinorForUi}
+        principalMinor={principalMinorForUi}
+        onQuickPrepay={(amountYuan, nextMode) => {
+          setPrepayMode(nextMode);
+          setPrepayStr(amountYuan);
+        }}
+      />
       <div className="grid min-w-0 gap-4 lg:grid-cols-12" data-bento-grid="true">
         <SpatialCard variant="default" padding="hero" className="flex min-w-0 flex-col gap-4 lg:col-span-5">
           <div className="flex min-w-0 items-center gap-2">
@@ -505,8 +535,8 @@ export default function RecurringHubPage() {
 
   const subnavItems = useMemo<readonly TopbarSubnavItem[]>(
     () => [
-      { id: "subs", label: "订阅与周期账", icon: Repeat, testId: "recurring-segment-subs" },
-      { id: "loans", label: "账单与分期计划", icon: CalendarClock, testId: "recurring-segment-loans" },
+      { id: "subs", label: "订阅", icon: Repeat, testId: "recurring-segment-subs" },
+      { id: "loans", label: "账单分期", icon: CalendarClock, testId: "recurring-segment-loans" },
       { id: "goals", label: "储蓄目标", icon: Target, testId: "recurring-segment-goals" },
     ],
     [],
@@ -544,8 +574,8 @@ export default function RecurringHubPage() {
             value={tab}
             onChange={handleTab}
             options={[
-              { value: "subs", label: "订阅与周期账", icon: Repeat },
-              { value: "loans", label: "账单与分期计划", icon: CalendarClock },
+              { value: "subs", label: "订阅", icon: Repeat },
+              { value: "loans", label: "账单分期", icon: CalendarClock },
               { value: "goals", label: "储蓄目标", icon: Target },
             ]}
           />

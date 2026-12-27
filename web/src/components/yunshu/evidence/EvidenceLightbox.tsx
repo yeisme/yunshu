@@ -1,14 +1,6 @@
 import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
-import {
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  FileText,
-  ShieldCheck,
-  Trash2,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, FileText, ShieldCheck, Trash2 } from "@/lib/ink-icons";
+import { ZoomIn, ZoomOut } from "lucide-react";
 import type { AttachmentItem } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import {

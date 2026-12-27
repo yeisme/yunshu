@@ -6,7 +6,7 @@ import {
 } from "@/lib/derive/category-analytics";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { resolveCategoryColorIndex } from "@/lib/category-palette";
-import { money, percent } from "@/lib/format";
+import { currencyScale, currencyUnit, money, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
 import { buildSvgPolylinePath } from "@/components/yunshu/charts/NativeSvgCharts";
@@ -32,6 +32,8 @@ export function CategoryParetoChart({
   suite: CategoryAnalyticsSuite;
   onSelectCategory: (categoryId: string) => void;
 }) {
+  const scale = currencyScale(suite.currency);
+  const unit = currencyUnit(suite.currency);
   const t = useAccessibleChartTheme();
   const [wrapRef, measuredW] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
@@ -46,10 +48,10 @@ export function CategoryParetoChart({
       items.map((item) => ({
         ...item,
         shortName: item.name.length > 4 ? `${item.name.slice(0, 4)}…` : item.name,
-        yuan: item.amountMinor / 100,
+        yuan: item.amountMinor / scale,
         cumPct: Math.round((item.cumulativeShare ?? 0) * 1000) / 10,
       })),
-    [items],
+    [items, scale],
   );
 
   const drill = useChartDrilldown<CategoryBreakdownItem>(data.length, {
@@ -63,7 +65,7 @@ export function CategoryParetoChart({
         time: suite.rangeLabel,
         value: money(r.amountMinor, suite.currency),
         rawValue: r.amountMinor,
-        unit: "元",
+        unit,
         source: "Ledger.Entries · category",
         status: r.categoryId === UNCATEGORIZED_ID ? "partial" : "observed",
         statusLabel: `累计占比 ${percent(r.cumulativeShare, 1)}`,
@@ -155,7 +157,7 @@ export function CategoryParetoChart({
     >
       {/* 「80% 线」图例不放右上角：那里是累计曲线的 100% 终点和右轴「100%」刻度，三者挤在一起。
           图例挪到图下结论行（虚线样例 + 「前 N 类达到 80%」），右上角只留曲线与刻度。 */}
-      <ChartUnitBar unit="左轴：元 / 右轴：累计%" />
+      <ChartUnitBar unit={`左轴：${unit} / 右轴：累计%`} />
       {kbItem && (
         <div
           aria-live="polite"
@@ -196,7 +198,7 @@ export function CategoryParetoChart({
                 fontSize={11}
                 className="num"
               >
-                {formatChartMoneyAxis(Math.round(tickVal * 100))}
+                {formatChartMoneyAxis(Math.round(tickVal * scale), suite.currency)}
               </text>
             </g>
           );

@@ -1,5 +1,7 @@
+import { RowPrint } from "@/components/yunshu/RowPrint";
 import { useMemo, useState } from "react";
-import { BarChart3, ChevronRight, Layers, PieChart, ReceiptText, Store, Wallet } from "lucide-react";
+import { ChevronRight, PieChart, ReceiptText, Wallet, BarChart3, Layers } from "@/lib/ink-icons";
+import { Store } from "lucide-react";
 import type { EntryRow } from "@/mygo";
 import type { ManagedCategory } from "@/lib/categories";
 import {
@@ -10,7 +12,6 @@ import {
 import { resolveCategoryTokens } from "@/lib/category-palette";
 import { money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { EmptyState } from "@/components/yunshu/EmptyState";
 import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
@@ -417,7 +418,7 @@ export function MonthCategoryDetailPanel({
         iconTone: "info",
         label: "笔数 / 笔均",
         value: detail.covered ? `${detail.entryCount} 笔` : "—",
-        sublabel: detail.avgTicketMinor != null ? `笔均 ${moneyCompact(detail.avgTicketMinor)}` : "暂无已确认笔均",
+        sublabel: detail.avgTicketMinor != null ? `笔均 ${moneyCompact(detail.avgTicketMinor, currency)}` : "暂无已确认笔均",
       },
       {
         id: "month-top-cat",
@@ -472,7 +473,7 @@ export function MonthCategoryDetailPanel({
                 ? Math.max(12, Math.round((m.totalMinor / maxRecentMinor) * 100))
                 : 12;
             const amountHint =
-              m.covered && m.totalMinor != null ? moneyCompact(m.totalMinor) : "未覆盖";
+              m.covered && m.totalMinor != null ? moneyCompact(m.totalMinor, currency) : "未覆盖";
             return (
               <button
                 key={m.month}
@@ -783,12 +784,6 @@ export function MonthCategoryDetailPanel({
                 className="flex min-h-11 items-center justify-between gap-2.5 px-3.5 py-2"
               >
                 <span className="flex min-w-0 items-center gap-2.5">
-                  <BrandIcon
-                    merchant={item.merchant}
-                    categoryId={item.primaryCategoryId}
-                    size="sm"
-                    decorative
-                  />
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span className="truncate text-sm font-medium text-foreground">
                       {item.merchant}
@@ -803,6 +798,7 @@ export function MonthCategoryDetailPanel({
                       <span className="num shrink-0">· {item.count} 笔</span>
                     </span>
                   </span>
+                  <RowPrint merchant={item.merchant} categoryId={item.primaryCategoryId} />
                 </span>
                 <span className="num flex shrink-0 items-baseline gap-1.5">
                   <span className="text-sm font-medium text-foreground">

@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { Clock, PenLine, Repeat } from "lucide-react";
+import { Clock, PenLine, Repeat } from "@/lib/ink-icons";
 import type {
   SubscriptionSnapshot,
   SubscriptionWriteRequest,
@@ -665,7 +665,7 @@ export function SubscriptionFormDialog({
                 >
                   <SelectTrigger
                     id={currencyId}
-                    className="h-[58px] w-full rounded-[14px] text-sm font-medium max-sm:h-11"
+                    className="h-[58px] w-full rounded-xl text-sm font-medium max-sm:h-11"
                     data-testid="sub-currency-select"
                   >
                     <SelectValue />

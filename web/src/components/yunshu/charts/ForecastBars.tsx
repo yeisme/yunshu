@@ -1,3 +1,4 @@
+import { PaperBar } from "./PaperPlot";
 import { useId, useState } from "react";
 import type { ForecastDay } from "@/lib/derive/subscriptions";
 import { money, mmdd } from "@/lib/format";
@@ -380,8 +381,8 @@ export function ForecastBars({
                 const yTop = yAt(runningYuan);
                 const h = Math.max(1.5, yBottom - yTop);
                 return (
-                  <rect
-                    key={sIdx}
+                  <PaperBar
+                    forecast key={sIdx}
                     x={Number(barX.toFixed(1))}
                     y={Number(yTop.toFixed(1))}
                     width={Number(barW.toFixed(1))}

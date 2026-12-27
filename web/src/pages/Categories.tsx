@@ -1,8 +1,6 @@
+import { usePrivacy } from "@/lib/privacy";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  Activity,
-  AlertCircle,
-  BarChart3,
   CalendarDays,
   CheckCircle2,
   Compass,
@@ -10,12 +8,14 @@ import {
   PieChart,
   Plus,
   ShieldCheck,
-  Store,
-  Tags,
   TrendingUp,
   Wallet,
   X,
-} from "lucide-react";
+  AlertCircle,
+  BarChart3,
+  Tags,
+} from "@/lib/ink-icons";
+import { Activity, Store } from "lucide-react";
 import { Categories, Ledger, type EntryRow, type WriteResult } from "@/mygo";
 import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
@@ -28,13 +28,14 @@ import {
 import {
   CATEGORY_RANGE_OPTIONS,
   deriveCategoryAnalyticsSuite,
+  categoryCurrencyScope,
   type CategoryDirectionFilter,
   type CategoryMonthPoint,
   type CategoryRangeKey,
   type WeekdayHeatmapCell,
   type WeekdayHeatmapRow,
 } from "@/lib/derive/category-analytics";
-import { addMonths, money, percent, moneyCompact } from "@/lib/format";
+import { addMonths, money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -47,6 +48,7 @@ import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
 import { LoadError } from "@/components/yunshu/EmptyState";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
+import { flowCurrency } from "@/lib/cashflow-sankey";
 import { CashFlowSankeyChart } from "@/components/yunshu/charts/CashFlowSankeyChart";
 import { WeekdayCellDetailPanel } from "@/components/yunshu/sidebar/DrilldownAnalyticsPanels";
 import { MonthCategoryDetailPanel } from "@/components/yunshu/sidebar/MonthCategoryDetailPanel";
@@ -125,7 +127,9 @@ export default function CategoriesPage({
       sessionStorage.removeItem("yunshu.categoriesTab");
     }
   }, [embeddedInHub]);
-  const [rangeKey, setRangeKey] = useState<CategoryRangeKey>("6m");
+  const { masked } = usePrivacy();
+  const [preferredCurrency, setPreferredCurrency] = useState("");
+  const [rangeKey, setRangeKey] = useState<CategoryRangeKey>("mtd");
   const [direction, setDirection] = useState<CategoryDirectionFilter>("expense");
   const [structureMode, setStructureMode] = useState<StructureViewMode>("bars");
   const [trendMode, setTrendMode] = useState<TrendViewMode>("stacked");
@@ -180,6 +184,15 @@ export default function CategoriesPage({
     evidence?: ReactNode;
   } | null>(null);
 
+  // A custom sheet can contain a preformatted amount captured at click time.
+  // Close read-only analytics when masking, without discarding any edit form.
+  useEffect(() => {
+    if (!masked) return;
+    setMonthSheetKey(null);
+    setCustomSheet(null);
+    setDrillCategoryId(null);
+  }, [masked]);
+
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const tabRefs = useRef<Record<CategoriesTab, HTMLButtonElement | null>>({
@@ -231,25 +244,27 @@ export default function CategoriesPage({
 
   const rawRows = rowsRes.data;
   const allRows = useMergedEntryRows(rawRows ?? EMPTY_LEDGER_ROWS, info?.dataset);
-  const categoryRows = useMemo(() => categoryDetail.data ? mergeLedgerRows(allRows, categoryDetail.data) : allRows, [allRows, categoryDetail.data]);
   const formRows = fullHistory ? (rowsRes.data ? allRows : undefined) : formHistory.data;
 
   const sources = todayRes.data?.data.source_coverage.sources ?? [];
   const loadedFrom: string | null = null;
 
-  const suite = useMemo(
-    () =>
-      deriveCategoryAnalyticsSuite({
-        rows: allRows,
-        categories,
-        sources,
-        asOf,
-        rangeKey,
-        direction,
-        loadedFrom,
-      }),
-    [allRows, categories, sources, asOf, rangeKey, direction, loadedFrom],
-  );
+  const scope = useMemo(() => activeTab === "analytics"
+    ? categoryCurrencyScope(allRows, categories, rangeKey, asOf, preferredCurrency)
+    : { inRange: EMPTY_LEDGER_ROWS, rows: allRows, categories, currency: undefined },
+  [activeTab, allRows, categories, rangeKey, asOf, preferredCurrency]);
+  const categoryRows = useMemo(() => {
+    if (!categoryDetail.data) return scope.rows;
+    const matches = categoryDetail.data.filter(row => !scope.currency || flowCurrency(row) === scope.currency);
+    return mergeLedgerRows(scope.rows, matches);
+  }, [scope, categoryDetail.data]);
+
+  const suite = useMemo(() => deriveCategoryAnalyticsSuite({
+    rows: scope.rows, categories: scope.categories, sources, asOf, rangeKey, direction, loadedFrom,
+    currency: scope.currency,
+  }), [scope, sources, asOf, rangeKey, direction, loadedFrom]);
+
+  const topCategory = suite.breakdown.find((b) => b.amountMinor > 0) ?? null;
 
   const announce = (tone: "success" | "error", text: string) => {
     setFeedback({ tone, text });
@@ -344,13 +359,18 @@ export default function CategoriesPage({
   }
   const readError = todayRes.error ?? period.error ?? uncategorized.error ?? rowsRes.error ?? categoryDetail.error ?? entryDetail.error ?? formHistory.error;
   if (readError) return <LoadError error={readError} onRetry={reloadAll} />;
-  const uncategorizedCount = fullHistory && rowsRes.data ? suite.uncategorizedEntries.length
+  const uncategorizedCount = activeTab !== "analytics" && fullHistory && rowsRes.data ? suite.uncategorizedEntries.length
     : (uncategorized.data?.status_counts.confirmed ?? 0) + (uncategorized.data?.status_counts.pending ?? 0);
 
-  const topCategory = suite.breakdown.find((b) => b.amountMinor > 0) ?? null;
+  const switchCurrency = (code: string) => {
+    setPreferredCurrency(code);
+    setMonthSheetKey(null);
+    setCustomSheet(null);
+    setDrillCategoryId(null);
+  };
 
   return (
-    <div className="flex flex-col gap-4" data-testid="categories-page">
+    <div className="flex min-w-0 flex-col gap-4" data-testid="categories-page">
       <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="categories-live-region">
         {liveAnnouncement}
       </div>
@@ -360,9 +380,7 @@ export default function CategoriesPage({
       <div
         className={cn(
           "flex flex-wrap items-center gap-3",
-          embeddedInHub
-            ? "justify-end"
-            : "justify-between border-b border-border max-md:border-b-0 max-md:gap-0",
+          !embeddedInHub && "justify-between border-b border-border max-md:border-b-0 max-md:gap-0",
         )}
       >
         {!embeddedInHub && (
@@ -370,7 +388,7 @@ export default function CategoriesPage({
           role="tablist"
           aria-label="分类分区"
           data-testid="categories-tablist"
-          className="-mb-px flex items-center gap-1 max-md:mb-0 max-md:w-full max-md:border-b max-md:border-border"
+          className="-mb-px flex min-w-0 items-center gap-1 overflow-x-auto max-md:mb-0 max-md:w-full max-md:border-b max-md:border-border"
         >
           {TABS.map((tab, idx) => {
             const active = activeTab === tab.id;
@@ -406,7 +424,7 @@ export default function CategoriesPage({
                     className="num rounded-full border border-warning/40 bg-warning-bg px-1.5 py-0 text-2xs font-medium text-warning"
                     aria-label={`${uncategorizedCount} 笔未归类`}
                   >
-                    {uncategorizedCount}
+                    全账本 {uncategorizedCount} 笔待归类
                   </span>
                 )}
               </button>
@@ -418,8 +436,8 @@ export default function CategoriesPage({
         {/* 窄屏：操作区独占一整行；第一行 = 方向切换 + 新建分类（靠右），第二行 = 时间区间分段控件铺满（order 只改视觉，DOM/键盘序仍是 方向 → 区间 → 新建） */}
         <div
           className={cn(
-            "flex flex-wrap items-center gap-2 max-md:w-full max-md:empty:hidden",
-            embeddedInHub ? "pb-0" : "pb-2 max-md:pt-2.5",
+            "flex w-full min-w-0 flex-wrap items-center gap-2 empty:hidden",
+            !embeddedInHub && "pb-2 max-md:pt-2.5",
           )}
         >
           {activeTab === "analytics" && (
@@ -479,7 +497,7 @@ export default function CategoriesPage({
               variant="outline"
               onClick={() => openCreateCategory("expense")}
               data-testid="categories-toolbar-new-cat-btn"
-              className="max-md:order-2 max-md:ml-auto max-md:h-9"
+              className="ml-auto max-md:order-2 max-md:ml-auto max-md:h-9"
             >
               <Plus className="size-3.5" aria-hidden="true" />
               新建分类
@@ -524,14 +542,14 @@ export default function CategoriesPage({
       )}
 
       {/* 2. Tab 1：分类多维图表分析 */}
-      {needsOptIn ? <div role="tabpanel" id="categories-panel-analytics" aria-labelledby="categories-tab-analytics" data-testid="categories-panel-analytics" className="flex flex-wrap items-center gap-3 text-sm">
-        <span>
-          统计与对照区间共有 {activeCount} 笔已确认或待确认流水
-          {fastMonthlySummary.data
-            ? `（当月 SQL 快速聚合：${fastMonthlySummary.data.total_count} 笔 · 支出 ${money(fastMonthlySummary.data.total_expense_minor)} · ${fastMonthlySummary.data.items.length} 个分类）`
+      {needsOptIn ? <div role="tabpanel" id="categories-panel-analytics" aria-labelledby="categories-tab-analytics" data-testid="categories-panel-analytics" className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm">
+        <span className="min-w-0 text-muted-foreground">
+          所选时段和对比时段共 <span className="num font-medium text-foreground">{activeCount}</span> 笔账目
+          {fastMonthlySummary.data && !masked
+            ? `（本月共 ${fastMonthlySummary.data.total_count} 笔 · 支出 ${money(fastMonthlySummary.data.total_expense_minor)} · ${fastMonthlySummary.data.items.length} 个分类）`
             : ""}
         </span>
-        <Button size="sm" variant="outline" onClick={() => setRequestedPeriod(periodKey)}>加载完整分类图表</Button>
+        <Button size="sm" variant="outline" className="max-md:h-9" onClick={() => setRequestedPeriod(periodKey)}>加载完整分类图表</Button>
       </div> : !rowsRes.data && <div aria-busy="true"><Skeleton className="h-28 w-full" /></div>}
       {activeTab === "analytics" && rowsRes.data && (
         <div
@@ -539,121 +557,192 @@ export default function CategoriesPage({
           id="categories-panel-analytics"
           aria-labelledby="categories-tab-analytics"
           data-testid="categories-panel-analytics"
-          className="flex flex-col gap-4"
+          className="flex min-w-0 flex-col gap-4"
         >
-          {/* 顶部 4 格发丝线 KPI 条 */}
+          {/* 顶部 4 格暖纸分类副单条（衔接规划顶卡与资金流向沙盘） */}
           <div id="cat-overview" className="scroll-mt-28 max-md:scroll-mt-24">
-            <KpiStrip columns={4} data-testid="category-kpi-strip">
-            <KpiCell
-              className="border-b sm:border-r xl:border-b-0"
-              label={direction === "expense" ? "区间已确认支出" : "区间已确认收入"}
-              icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />}
-              value={suite.totalConfirmedMinor > 0 ? money(suite.totalConfirmedMinor, suite.currency) : "—"}
-              unknown={suite.totalConfirmedMinor === 0}
-              badge={
-                suite.totalDeltaRatio != null && suite.totalDeltaMinor != null ? (
-                  <DeltaBadge
-                    state={
-                      suite.totalDeltaMinor > 0
-                        ? "up"
-                        : suite.totalDeltaMinor < 0
-                          ? "down"
-                          : "flat"
-                    }
-                    ratio={suite.totalDeltaRatio}
-                  />
-                ) : (
-                  <DeltaBadge state="not_comparable" reason="不可比" />
-                )
-              }
-              conclusion={
-                suite.confirmedCount > 0
-                  ? `${suite.confirmedCount} 笔已确认${suite.pendingCount > 0 ? ` · 另有 ${suite.pendingCount} 笔待确认` : ""}`
-                  : "本区间暂无已确认记录"
-              }
-              footnote={`${suite.rangeLabel} · 待确认不计入`}
-            />
+            <KpiStrip
+              columns={4}
+              data-testid="category-kpi-strip"
+              className="border-border bg-[color-mix(in_oklab,var(--paper)_60%,var(--card))] shadow-xs"
+            >
+              <KpiCell
+                className="border-b bg-[color-mix(in_oklab,var(--primary)_4%,transparent)] sm:border-r xl:border-b-0"
+                label={direction === "expense" ? "区间已确认支出" : "区间已确认收入"}
+                icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                value={suite.totalConfirmedMinor > 0 ? money(suite.totalConfirmedMinor, suite.currency) : "—"}
+                unknown={suite.totalConfirmedMinor === 0}
+                badge={
+                  suite.totalDeltaRatio != null && suite.totalDeltaMinor != null ? (
+                    <DeltaBadge
+                      state={
+                        suite.totalDeltaMinor > 0
+                          ? "up"
+                          : suite.totalDeltaMinor < 0
+                            ? "down"
+                            : "flat"
+                      }
+                      ratio={suite.totalDeltaRatio}
+                      className={cn(
+                        "font-semibold [&_.opacity-80]:opacity-100",
+                        suite.totalDeltaMinor > 0 &&
+                          "text-[color-mix(in_oklab,var(--state-negative)_74%,var(--foreground))]",
+                        suite.totalDeltaMinor < 0 &&
+                          "text-[color-mix(in_oklab,var(--state-positive)_74%,var(--foreground))]",
+                      )}
+                    />
+                  ) : (
+                    <DeltaBadge state="not_comparable" reason="不可比" />
+                  )
+                }
+                conclusion={
+                  suite.confirmedCount > 0
+                    ? `${suite.confirmedCount} 笔已确认${suite.pendingCount > 0 ? ` · 另有 ${suite.pendingCount} 笔待确认` : ""}`
+                    : "本区间暂无已确认记录"
+                }
+                footnote={
+                  <span className="inline-flex flex-wrap items-center gap-x-1.5">
+                    <span className="num whitespace-nowrap">
+                      {suite.rangeLabel} · {suite.currency ?? "CNY"}
+                    </span>
+                    <span className="whitespace-nowrap">不含待确认</span>
+                  </span>
+                }
+              />
 
-            <KpiCell
-              className="border-b xl:border-r xl:border-b-0"
-              label={direction === "expense" ? "第一大支出分类" : "第一大收入分类"}
-              icon={<BarChart3 className="size-4" strokeWidth={1.75} aria-hidden="true" />}
-              compactValue
-              value={topCategory ? topCategory.name : "—"}
-              unknown={!topCategory}
-              unit={topCategory ? percent(topCategory.share, 1) : undefined}
-              conclusion={
-                topCategory
-                  ? `${money(topCategory.amountMinor, suite.currency)} · ${topCategory.entryCount} 笔`
-                  : "暂无活跃分类"
-              }
-              footnote={
-                topCategory ? (
-                  <button
-                    type="button"
-                    onClick={() => setDrillCategoryId(topCategory.categoryId)}
-                    className="rounded-sm font-medium text-info-text hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:inline-flex max-md:min-h-9 max-md:items-center"
-                  >
-                    均价 {topCategory.avgTicketMinor != null ? moneyCompact(topCategory.avgTicketMinor) : "—"} · 查看深度分析 →
-                  </button>
-                ) : (
-                  "确认账目后自动计算"
-                )
-              }
-            />
+              <KpiCell
+                className="border-b xl:border-r xl:border-b-0"
+                label={direction === "expense" ? "第一大支出分类" : "第一大收入分类"}
+                icon={<BarChart3 className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                compactValue
+                value={topCategory ? topCategory.name : "—"}
+                unknown={!topCategory}
+                unit={topCategory ? percent(topCategory.share, 1) : undefined}
+                conclusion={
+                  topCategory ? (
+                    <div className="flex flex-col gap-1.5">
+                      <span className="num">
+                        {masked ? "••••" : money(topCategory.amountMinor, suite.currency)} · {topCategory.entryCount} 笔
+                      </span>
+                      <div
+                        aria-hidden="true"
+                        className="ys-pencil-track h-2 w-full"
+                        data-testid="category-top1-meter"
+                      >
+                        <div
+                          className="ys-pencil-fill bg-primary/85 transition-all"
+                          style={{
+                            width: masked || topCategory.share == null
+                              ? "0%"
+                              : `${Math.min(100, Math.max(0, topCategory.share * 100))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    "暂无活跃分类"
+                  )
+                }
+                footnote={
+                  topCategory ? (
+                    <button
+                      type="button"
+                      onClick={() => setDrillCategoryId(topCategory.categoryId)}
+                      className="rounded-sm font-medium text-info-text hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:inline-flex max-md:min-h-9 max-md:items-center"
+                    >
+                      笔均 {masked ? "••••" : topCategory.avgTicketMinor != null ? moneyCompact(topCategory.avgTicketMinor) : "—"} · 查看明细 →
+                    </button>
+                  ) : (
+                    "确认账目后自动计算"
+                  )
+                }
+              />
 
-            <KpiCell
-              className="border-b sm:border-r sm:border-b-0"
-              label="归类覆盖率"
-              icon={<ShieldCheck className="size-4" strokeWidth={1.75} aria-hidden="true" />}
-              compactValue
-              value={suite.categorizedRatio != null ? percent(suite.categorizedRatio, 1) : "—"}
-              unknown={suite.categorizedRatio == null}
-              conclusion={
-                suite.uncategorizedCount > 0
-                  ? `未归类 ${money(suite.uncategorizedMinor, suite.currency)}（${suite.uncategorizedCount} 笔）`
-                  : suite.totalConfirmedMinor > 0
-                    ? `全部已确认${direction === "expense" ? "支出" : "收入"}均已归类`
-                    : "暂无待覆盖记录"
-              }
-              footnote={
-                uncategorizedCount > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("rules")}
-                    className="rounded-sm font-medium text-warning hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:inline-flex max-md:min-h-9 max-md:items-center"
-                  >
-                    {suite.uncategorizedCount > 0
-                      ? `去清理 ${uncategorizedCount} 笔未归类 →`
-                      : `另有 ${uncategorizedCount} 笔${direction === "expense" ? "收入/待确认" : "支出/待确认"}待归类 →`}
-                  </button>
-                ) : (
-                  "归类覆盖完整 · 统计无盲区"
-                )
-              }
-            />
+              <KpiCell
+                className="border-b sm:border-r sm:border-b-0"
+                label={direction === "expense" ? "已确认支出覆盖率" : "已确认收入覆盖率"}
+                icon={<ShieldCheck className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                compactValue
+                value={suite.categorizedRatio != null ? percent(suite.categorizedRatio, 1) : "—"}
+                unknown={suite.categorizedRatio == null}
+                conclusion={
+                  suite.uncategorizedCount > 0
+                    ? `未归类 ${masked ? "••••" : money(suite.uncategorizedMinor, suite.currency)}（${suite.uncategorizedCount} 笔）`
+                    : suite.totalConfirmedMinor > 0
+                      ? `本区间已确认${direction === "expense" ? "支出" : "收入"}全覆盖`
+                      : "暂无待覆盖记录"
+                }
+                footnote={
+                  uncategorizedCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("rules")}
+                      className="inline-flex items-center rounded-sm font-medium text-[color-mix(in_oklab,var(--state-warning)_62%,var(--foreground))] hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-9"
+                    >
+                      {suite.uncategorizedCount > 0
+                        ? `去清理 ${uncategorizedCount} 笔未归类 →`
+                        : `全账本另有 ${uncategorizedCount} 笔待归类 →`}
+                    </button>
+                  ) : (
+                    "归类覆盖完整 · 统计无盲区"
+                  )
+                }
+              />
 
-            <KpiCell
-              label="集中度与活跃类"
-              icon={<Layers className="size-4" strokeWidth={1.75} aria-hidden="true" />}
-              compactValue
-              value={suite.top3Share != null ? percent(suite.top3Share, 1) : "—"}
-              unknown={suite.top3Share == null}
-              unit={suite.top3Share != null ? "Top 3" : undefined}
-              conclusion={
-                suite.activeCategoryCount > 0
-                  ? `${suite.activeCategoryCount} / ${Math.max(suite.activeCategoryCount, suite.totalManagedCount)} 个分类有发生`
-                  : "暂无发生分类"
-              }
-              footnote={
-                suite.pareto80Count != null
-                  ? `前 ${suite.pareto80Count} 类构成 80% 总额`
-                  : "按已确认金额计算帕累托集中度"
-              }
-            />
-          </KpiStrip>
+              <KpiCell
+                label="前三类占比"
+                icon={<Layers className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                compactValue
+                value={suite.top3Share != null ? percent(suite.top3Share, 1) : "—"}
+                unknown={suite.top3Share == null}
+                conclusion={
+                  suite.activeCategoryCount > 0 ? (
+                    <div className="flex flex-col gap-1.5">
+                      <span className="num">
+                        {suite.activeCategoryCount} / {Math.max(suite.activeCategoryCount, suite.totalManagedCount)} 个分类有记录
+                      </span>
+                      {suite.top3Share != null && (
+                        <div
+                          aria-hidden="true"
+                          className="ys-pencil-track h-2 w-full"
+                          data-testid="category-top3-meter"
+                        >
+                          <div
+                            className="ys-pencil-fill bg-chart-2/85 transition-all"
+                            style={{
+                              width: masked
+                                ? "0%"
+                                : `${Math.min(100, Math.max(0, suite.top3Share * 100))}%`,
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    "暂无记录分类"
+                  )
+                }
+                footnote={
+                  suite.pareto80Count != null
+                    ? `前 ${suite.pareto80Count} 类构成 80% 总额`
+                    : "按已确认金额计算集中度"
+                }
+              />
+            </KpiStrip>
           </div>
 
+          <section id="cat-flow" aria-label="资金流向" className="scroll-mt-28 max-md:scroll-mt-24">
+            <CashFlowSankeyChart
+              entries={scope.inRange}
+              currency={scope.currency}
+              onCurrencyChange={switchCurrency}
+              period={`${suite.from} 至 ${suite.to}`}
+              onSelectCategoryId={(id, side) => { setDirection(side); setDrillCategoryId(id); }}
+              onSelectEntry={setInspectEntry}
+            />
+          </section>
+
+          {!masked && scope.rows.length > 0 && <>
           {/* 第一排双图（3:2）：结构 4 视图（排行条/增减归因/树图/环形） + 帕累托集中度 */}
           <div className="grid gap-4 xl:grid-cols-5">
             <Section
@@ -661,7 +750,7 @@ export default function CategoriesPage({
               className="xl:col-span-3"
               title="分类构成与同期对比"
               icon={PieChart}
-              description="从排行、较上期增减、树图与环形四种视角查看消费构成，点按分类即可下钻明细"
+              description="点选分类查看明细，切换图表可比较上期变化"
               action={
                 <ToggleGroup
                   type="single"
@@ -696,9 +785,9 @@ export default function CategoriesPage({
 
             <Section
               className="xl:col-span-2"
-              title="核心支出集中度"
+              title={direction === "expense" ? "核心支出集中度" : "核心收入集中度"}
               icon={TrendingUp}
-              description="柱条为单类金额，折线为累计占比，虚线标出 80% 核心支出分界"
+              description="柱条为单类金额，折线为累计占比，虚线标出累计 80% 的分界"
             >
               <CategoryParetoChart
                 suite={suite}
@@ -751,9 +840,9 @@ export default function CategoriesPage({
           <div className="grid gap-4 xl:grid-cols-2">
             <Section
               anchorId="cat-heatmap"
-              title="分类 × 星期消费热力"
+              title={direction === "expense" ? "分类 × 星期消费热力" : "分类 × 星期收入热力"}
               icon={CalendarDays}
-              description="默认按每类行内峰值着色识别周内节奏，可切全局金额视角；点按有数格查明细"
+              description="按星期查看每一类的收支，点选有金额的日期查看明细"
             >
               <CategoryWeekdayHeatmap
                 suite={suite}
@@ -763,9 +852,9 @@ export default function CategoriesPage({
             </Section>
 
             <Section
-              title="消费频次 × 单笔均价象限"
+              title={direction === "expense" ? "消费频次 × 单笔均价象限" : "收入频次 × 单笔均额象限"}
               icon={Compass}
-              description="支持对数/线性刻度与排除离群大类，气泡面积 = 总金额，直接定位高频习惯与低频刚性支出"
+              description="横轴是笔数，纵轴是笔均金额。圆越大，合计越高。"
             >
               <CategoryQuadrantScatter
                 suite={suite}
@@ -779,7 +868,7 @@ export default function CategoriesPage({
             <Section
               title="分类月度稳定性与预算参照"
               icon={Activity}
-              description="区分刚性固定与高度弹性支出；横条标示最小–最大极差、竖线为月均、蓝点为最新月，支持配置月度参考上限"
+              description="横条表示各月金额的范围，竖线是月均，圆点是最近一个月。"
             >
               <CategoryStabilityChart
                 suite={suite}
@@ -794,7 +883,7 @@ export default function CategoriesPage({
             <Section
               title="分类 × 商户集中度剖析"
               icon={Store}
-              description="识别每一类支出究竟高度依赖单一商户（如房租/平台）还是分散在多家商户，助力排查刚性锁死项"
+              description="查看各分类里金额最高的商户及其占比。"
             >
               <CategoryMerchantConcentrationChart
                 suite={suite}
@@ -802,36 +891,28 @@ export default function CategoriesPage({
               />
             </Section>
           </div>
-
-          {/* 第四排通栏（独立 div 包裹防止卡片墙）：资金流向桑基图 */}
-          <div className="grid gap-4">
-            <Section
-              anchorId="cat-flow"
-              title="资金流向（来源 → 账户 → 支出分类）"
-              icon={Layers}
-              description="仅汇总已确认账目流向；当所选区间无收入记录时，诚实展示「账户 → 支出分类」去向，不编造收入"
-            >
-              <CashFlowSankeyChart
-                entries={allRows.filter(
-                  (r) => (!suite.from || r.business_date >= suite.from) && (!suite.to || r.business_date <= suite.to),
-                )}
-                onSelectCategoryId={(cid) => setDrillCategoryId(cid)}
-              />
-            </Section>
-          </div>
+          </>}
         </div>
       )}
 
-      {/* 3. Tab 2：分类管理 */}
+      {/* 3. Tab 2：分类管理（V4 器物主角：黄铜扣预算信封 + 安静台面分类目录） */}
       {activeTab === "manage" && rowsRes.data && (
         <div
           role="tabpanel"
           id="categories-panel-manage"
           aria-labelledby="categories-tab-manage"
           data-testid="categories-panel-manage"
-          className="grid min-w-0 gap-4"
+          className="grid min-w-0 gap-5"
         >
-          {info && <BudgetManagementSection key={version} month={asOf.slice(0, 7)} categories={categories} dataset={info.dataset} />}
+          {info && (
+            <BudgetManagementSection
+              key={version}
+              month={asOf.slice(0, 7)}
+              categories={categories}
+              dataset={info.dataset}
+              onSelectCategory={(cid) => setDrillCategoryId(cid)}
+            />
+          )}
           <div id="cat-management" className="min-w-0 scroll-mt-28 max-md:scroll-mt-24">
             <CategoryManagementPanel
               categories={categories}
@@ -863,6 +944,7 @@ export default function CategoriesPage({
           id="categories-panel-rules"
           aria-labelledby="categories-tab-rules"
           data-testid="categories-panel-rules"
+          className="min-w-0"
         >
           <CategoryRulesPanel
             suite={suite}
@@ -885,7 +967,7 @@ export default function CategoriesPage({
         categoryId={fullHistory || categoryDetail.data ? drillCategoryId : null}
         suite={suite}
         rows={categoryRows}
-        categories={categories}
+        categories={scope.categories}
         sources={sources}
         asOf={asOf}
         loadedFrom={loadedFrom}
@@ -903,7 +985,7 @@ export default function CategoriesPage({
 
       {/* 月度分类构成旗舰下钻 / 星期单元格下钻侧边栏 */}
       <ChartDetailSheet
-        open={activeMonthPoint != null}
+        open={!masked && activeMonthPoint != null}
         onClose={() => setMonthSheetKey(null)}
         size="md"
         headerLeading={<YunshuIcon icon={CalendarDays} tone="accent" size="md" decorative />}
@@ -950,8 +1032,8 @@ export default function CategoriesPage({
           <MonthCategoryDetailPanel
             month={activeMonthPoint}
             months={suite.monthlyTrend.months}
-            allRows={allRows}
-            categories={categories}
+            allRows={scope.rows}
+            categories={scope.categories}
             direction={direction}
             currency={suite.currency}
             onSelectCategory={(cid) => {
@@ -964,7 +1046,7 @@ export default function CategoriesPage({
       </ChartDetailSheet>
 
       <ChartDetailSheet
-        open={customSheet != null}
+        open={!masked && customSheet != null}
         onClose={() => setCustomSheet(null)}
         headerLeading={customSheet?.headerLeading}
         title={customSheet?.title ?? ""}

@@ -9,14 +9,14 @@ import {
   Layers,
   Monitor,
   Moon,
-  Palette,
   RotateCcw,
   Scale,
   Sun,
-  Timer,
-} from "lucide-react";
+} from "@/lib/ink-icons";
+import { Timer } from "lucide-react";
 import type { TodayData } from "@/mygo";
 import { Switch } from "@/components/ui/switch";
+import { ObjectSurface } from "@/components/yunshu/objects";
 import {
   ACCENT_PRESETS,
   DEFAULT_CUSTOM_ACCENT_HEX,
@@ -24,6 +24,7 @@ import {
   normalizeHexColor,
   useTheme,
   type FontFamilyChoice,
+  type MotionChoice,
   type ThemeChoice,
 } from "@/lib/theme";
 import { money, timeHM } from "@/lib/format";
@@ -235,11 +236,7 @@ export function ThemeMiniPreview({ mode }: { mode: ThemeChoice }) {
       >
         {showSidebar && (
           <div className="ys-theme-thumb-sidebar">
-            <div className="ys-theme-thumb-dots">
-              <span className="ys-theme-thumb-dot" data-dot="close" />
-              <span className="ys-theme-thumb-dot" data-dot="min" />
-              <span className="ys-theme-thumb-dot" data-dot="max" />
-            </div>
+            <span className="ys-theme-thumb-brand" />
             <span className="ys-theme-thumb-nav-active" />
             <span className="ys-theme-thumb-nav-line w-4/5" />
             <span className="ys-theme-thumb-nav-line w-3/5" />
@@ -250,27 +247,11 @@ export function ThemeMiniPreview({ mode }: { mode: ThemeChoice }) {
             <span className="ys-theme-thumb-title" />
             {!halfOnly && <span className="ys-theme-thumb-pill" />}
           </div>
-          <div className={cn("grid gap-1", halfOnly ? "grid-cols-1" : "grid-cols-2")}>
-            <span className="ys-theme-thumb-card" />
-            {!halfOnly && <span className="ys-theme-thumb-card" />}
+          <div className="ys-theme-thumb-card">
+            <span />
+            {!halfOnly && <i className="ys-sketch ys-sketch-book" />}
           </div>
-          <div className="mt-auto flex h-3.5 items-end gap-0.5">
-            {tone === "light" ? (
-              <>
-                <span className="ys-theme-thumb-bar h-[46%]" />
-                <span className="ys-theme-thumb-bar h-[72%]" />
-                <span className="ys-theme-thumb-bar-accent h-[94%]" />
-                {!halfOnly && <span className="ys-theme-thumb-bar h-[60%]" />}
-              </>
-            ) : (
-              <>
-                <span className="ys-theme-thumb-bar h-[56%]" />
-                <span className="ys-theme-thumb-bar-accent h-[88%]" />
-                <span className="ys-theme-thumb-bar h-[68%]" />
-                {!halfOnly && <span className="ys-theme-thumb-bar h-[48%]" />}
-              </>
-            )}
-          </div>
+          <div className="ys-theme-thumb-pair"><span /><span /></div>
         </div>
       </div>
     );
@@ -292,6 +273,44 @@ export function ThemeMiniPreview({ mode }: { mode: ThemeChoice }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** 动效三档静态轨迹样张：弹簧过冲 / 轻缓收敛 / 阶跃直线（无动效不自动播放） */
+export function MotionCurvePreview({ mode }: { mode: MotionChoice }) {
+  const curvePath =
+    mode === "expressive"
+      ? "M4 17 C 14 17, 17 2.5, 25 4.5 C 32 6.5, 36 8.5, 42 7.5 C 48 6.8, 54 7.5, 60 7.5"
+      : mode === "subtle"
+        ? "M4 17 C 16 16.5, 24 8.5, 42 7.7 L 60 7.5"
+        : "M4 17 L 28 17 L 28 7.5 L 60 7.5";
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 64 20"
+      data-testid={`motion-curve-${mode}`}
+      className="h-5 w-full text-foreground"
+    >
+      <line
+        x1="4"
+        y1="7.5"
+        x2="60"
+        y2="7.5"
+        stroke="currentColor"
+        strokeOpacity="0.22"
+        strokeWidth="1"
+        strokeDasharray="2 2"
+      />
+      <path
+        d={curvePath}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="60" cy="7.5" r="2" fill="currentColor" />
+    </svg>
   );
 }
 
@@ -563,66 +582,45 @@ export function AppearanceSection({
   const themeModeSummary =
     choice === "system"
       ? `跟随系统 · 当前${effectiveResolved === "dark" ? "深色" : "浅色"}`
-      : effectiveResolved === "dark"
-        ? "深色 · 手动固定"
-        : "浅色 · 手动固定";
+      : `当前${effectiveResolved === "dark" ? "深色" : "浅色"}`;
 
   return (
-    <section id="settings-appearance" className="flex flex-col gap-2" data-testid="appearance-section">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-1">
-        <div className="flex flex-col gap-0.5">
-          <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
-            <Palette className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-            外观
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            选择后立即生效，无需保存；可用 <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-2xs text-foreground">⌘⇧L</kbd> 快速循环切换深浅色
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="num text-xs text-muted-foreground" data-testid="appearance-live-badge">
-            {themeModeSummary} · {accentDisplayLabel} · {densityLabel}
-          </span>
-          {isCustomized && resetAppearance && (
-            <button
-              type="button"
-              data-testid="settings-appearance-reset"
-              aria-label="恢复默认外观设置（跟随系统、系统蓝、舒适密度、弹簧灵动、开启纸感）"
-              onClick={() => {
-                resetAppearance();
-                announce("已恢复默认外观设置");
-              }}
-              className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              <RotateCcw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              恢复默认
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div className="divide-y divide-border-hairline border-t border-border-hairline">
+    <section id="settings-appearance" className="settings-section" data-testid="appearance-section">
+      <div className="divide-y divide-border-hairline">
         {/* 行 1：主题可视化预览块 */}
         <div
           id="settings-theme-row"
           tabIndex={-1}
-          className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6"
+          className="settings-preference"
         >
           <div className="flex flex-col gap-0.5">
             <span id="settings-theme-label" className="text-sm font-medium text-foreground">
               主题模式
             </span>
-            <span className="text-xs leading-5 text-muted-foreground">
-              {choice === "system"
-                ? `跟随系统偏好（目前为${effectiveResolved === "dark" ? "深色" : "浅色"}）`
-                : `已固定为${effectiveResolved === "dark" ? "深色" : "浅色"}界面`}
+            <span className="text-xs leading-5 text-muted-foreground" data-testid="appearance-live-badge">
+              {themeModeSummary}
             </span>
+            {isCustomized && resetAppearance && (
+              <button
+                type="button"
+                data-testid="settings-appearance-reset"
+                aria-label="恢复默认外观设置（跟随系统、系统蓝、舒适密度、弹簧灵动、开启纸感）"
+                onClick={() => {
+                  resetAppearance();
+                  announce("已恢复默认外观设置");
+                }}
+                className="inline-flex w-fit min-h-9 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <RotateCcw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                恢复默认
+              </button>
+            )}
           </div>
 
           <div
             role="radiogroup"
             aria-labelledby="settings-theme-label"
-            className="grid max-w-[468px] grid-cols-3 gap-3 max-md:gap-2"
+            className="grid max-w-[520px] grid-cols-3 gap-3 max-md:gap-2"
             data-testid="theme-preview-group"
           >
             {THEME_OPTIONS.map((opt, idx) => {
@@ -638,12 +636,7 @@ export function AppearanceSection({
                   data-testid={`settings-theme-option-${opt.key}`}
                   onClick={() => handleThemeSelect(opt.key)}
                   onKeyDown={(e) => handleThemeKeyDown(e, idx)}
-                  className={cn(
-                    "group flex min-h-11 flex-col gap-2 rounded-lg border p-2 text-left transition-colors max-md:p-1.5",
-                    selected
-                      ? "border-ring bg-muted/40 ring-1 ring-ring"
-                      : "border-border bg-background hover:border-foreground/30 hover:bg-muted/30",
-                  )}
+                  className="settings-choice group flex min-h-11 flex-col gap-2 border p-2 text-left max-md:p-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   <ThemeMiniPreview mode={opt.key} />
                   <span className="flex items-center justify-between gap-1 px-0.5">
@@ -653,7 +646,7 @@ export function AppearanceSection({
                     </span>
                     {selected && (
                       <span
-                        className="grid size-4 shrink-0 place-items-center rounded-full bg-ring text-primary-foreground"
+                        className="settings-choice-check grid size-4 shrink-0 place-items-center rounded-full"
                         aria-hidden="true"
                       >
                         <Check className="size-2.5" strokeWidth={2.5} aria-hidden="true" />
@@ -666,11 +659,11 @@ export function AppearanceSection({
           </div>
         </div>
 
-        {/* 行 2：强调色（5 个色圆点，选中带勾） */}
+        {/* 行 2：强调色与自定义色 */}
         <div
           id="settings-accent-row"
           tabIndex={-1}
-          className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6"
+          className="settings-preference"
         >
           <div className="flex flex-col gap-0.5">
             <span id="settings-accent-label" className="text-sm font-medium text-foreground">
@@ -678,8 +671,8 @@ export function AppearanceSection({
             </span>
             <span className="text-xs leading-5 text-muted-foreground">
               {setAccent
-                ? "用于焦点环、当前选中态与主图表高亮"
-                : "默认系统蓝；当前固定默认设置，后续版本开放切换"}
+                ? "用于控件、键盘焦点和图表"
+                : "当前为系统蓝"}
             </span>
           </div>
 
@@ -706,7 +699,7 @@ export function AppearanceSection({
                       onClick={() => handleAccentSelect(opt)}
                       onKeyDown={(e) => handleAccentKeyDown(e, idx)}
                       className={cn(
-                        "grid size-9 place-items-center rounded-full border transition-colors",
+                        "grid size-9 place-items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                         selected ? "border-ring bg-muted/40" : "border-transparent hover:bg-muted/50",
                         !setAccent && "cursor-not-allowed opacity-70",
                       )}
@@ -732,7 +725,7 @@ export function AppearanceSection({
 
             {setCustomAccentHex && (
               <div
-                className="flex max-w-[468px] flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/25 px-3 py-2"
+                className="flex max-w-[468px] flex-wrap items-center gap-2"
                 data-testid="settings-custom-accent-row"
               >
                 <label
@@ -829,7 +822,7 @@ export function AppearanceSection({
         <div
           id="settings-density-row"
           tabIndex={-1}
-          className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6"
+          className="settings-preference"
         >
           <div className="flex flex-col gap-0.5">
             <span id="settings-density-label" className="text-sm font-medium text-foreground">
@@ -837,8 +830,8 @@ export function AppearanceSection({
             </span>
             <span className="text-xs leading-5 text-muted-foreground">
               {setDensity
-                ? "调节列表行高与留白，不改变数据口径"
-                : "默认舒适密度；当前固定默认设置，后续版本开放切换"}
+                ? "调整列表行高和间距"
+                : "当前为舒适密度"}
             </span>
           </div>
 
@@ -847,7 +840,7 @@ export function AppearanceSection({
               role="radiogroup"
               aria-labelledby="settings-density-label"
               aria-disabled={!setDensity || undefined}
-              className="grid max-w-[380px] grid-cols-2 gap-3"
+              className="grid max-w-[420px] grid-cols-2 gap-3"
               data-testid="density-option-group"
             >
               {DENSITY_OPTIONS.map((opt, idx) => {
@@ -864,10 +857,7 @@ export function AppearanceSection({
                     onClick={() => handleDensitySelect(opt.key)}
                     onKeyDown={(e) => handleDensityKeyDown(e, idx)}
                     className={cn(
-                      "flex min-h-[58px] items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors",
-                      selected
-                        ? "border-ring bg-muted/40 ring-1 ring-ring"
-                        : "border-border bg-background hover:border-foreground/30 hover:bg-muted/30",
+                      "settings-choice flex min-h-[58px] items-center gap-2.5 border px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                       !setDensity && "cursor-not-allowed opacity-70",
                     )}
                   >
@@ -876,7 +866,7 @@ export function AppearanceSection({
                       <span className="flex items-center justify-between gap-1 text-xs font-medium text-foreground">
                         {opt.label}
                         {selected && (
-                          <Check className="size-3.5 shrink-0 text-ring" strokeWidth={2.25} aria-hidden="true" />
+                          <Check className="size-3.5 shrink-0 text-foreground" strokeWidth={2.25} aria-hidden="true" />
                         )}
                       </span>
                       <span className="truncate text-xs text-muted-foreground">{opt.hint}</span>
@@ -892,47 +882,82 @@ export function AppearanceSection({
             )}
           </div>
         </div>
-        <div className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6">
+        <div className="settings-preference">
           <span id="settings-motion-label" className="text-sm font-medium text-foreground">动效风格</span>
-          <div role="radiogroup" aria-labelledby="settings-motion-label" data-testid="motion-option-group" className="grid max-w-[468px] grid-cols-3 gap-2">
-            {MOTION_OPTIONS.map((opt) => (
-              <label key={opt.value} className="relative flex cursor-pointer">
-                <input
-                  type="radio"
-                  name="settings-motion"
-                  value={opt.value}
-                  data-testid={`motion-option-${opt.value}`}
-                  checked={motion === opt.value}
-                  onChange={() => {
-                    setMotion(opt.value);
-                    announce(`已切换动效风格为${opt.label}`);
-                  }}
-                  className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                />
-                <span className="flex min-h-[58px] w-full flex-col justify-center gap-0.5 rounded-lg border border-border bg-background px-2 py-2 text-xs transition-colors peer-checked:border-ring peer-checked:bg-muted/40 peer-checked:ring-1 peer-checked:ring-ring peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring">
-                  <span className="font-medium text-foreground">{opt.label}</span>
-                  <span className="text-muted-foreground">{opt.hint}</span>
-                </span>
-              </label>
-            ))}
+          <div role="radiogroup" aria-labelledby="settings-motion-label" data-testid="motion-option-group" className="grid max-w-[520px] grid-cols-3 gap-2.5">
+            {MOTION_OPTIONS.map((opt) => {
+              const selected = motion === opt.value;
+              return (
+                <label key={opt.value} className="relative flex cursor-pointer">
+                  <input
+                    type="radio"
+                    name="settings-motion"
+                    value={opt.value}
+                    data-testid={`motion-option-${opt.value}`}
+                    checked={selected}
+                    onChange={() => {
+                      setMotion(opt.value);
+                      announce(`已切换动效风格为${opt.label}`);
+                    }}
+                    className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  />
+                  <span className="settings-choice flex min-h-[76px] w-full flex-col justify-between gap-1.5 border px-3 py-2.5 text-xs peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring">
+                    <MotionCurvePreview mode={opt.value} />
+                    <span className="flex items-center justify-between gap-1">
+                      <span className="font-medium text-foreground">{opt.label}</span>
+                      {selected && (
+                        <span
+                          className="settings-choice-check grid size-4 shrink-0 place-items-center rounded-full"
+                          aria-hidden="true"
+                        >
+                          <Check className="size-2.5" strokeWidth={2.5} aria-hidden="true" />
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-muted-foreground">{opt.hint}</span>
+                  </span>
+                </label>
+              );
+            })}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6">
+        <div className="settings-preference">
           <div className="flex flex-col gap-0.5">
             <label htmlFor="settings-paper" className="text-sm font-medium text-foreground">票根纸感</label>
-            <span id="settings-paper-hint" className="text-xs leading-5 text-muted-foreground">为票根与漆盘叠加极淡纸纹，不影响数据</span>
+            <span id="settings-paper-hint" className="text-xs leading-5 text-muted-foreground">在票据表面显示细微纸纹</span>
           </div>
-          <Switch
-            id="settings-paper"
-            data-testid="paper-texture-switch"
-            aria-describedby="settings-paper-hint"
-            checked={paper === "on"}
-            onCheckedChange={(enabled) => {
-              setPaper(enabled ? "on" : "off");
-              announce(enabled ? "已开启票根纸感" : "已关闭票根纸感");
-            }}
-          />
+          <div className="flex flex-wrap items-center gap-4">
+            <Switch
+              id="settings-paper"
+              data-testid="paper-texture-switch"
+              aria-describedby="settings-paper-hint"
+              checked={paper === "on"}
+              onCheckedChange={(enabled) => {
+                setPaper(enabled ? "on" : "off");
+                announce(enabled ? "已开启票根纸感" : "已关闭票根纸感");
+              }}
+            />
+            <ObjectSurface
+              material="paper"
+              data-testid="paper-texture-swatch"
+              data-paper-preview={paper}
+              className="ys-ticket-notch-sm flex min-w-[208px] flex-col gap-1 border border-border-hairline px-3.5 py-2 text-xs"
+            >
+              <span className="flex items-baseline justify-between gap-3">
+                <span className="font-medium text-foreground">
+                  {paper === "on" ? "纸纹已启用" : "素面无纸纹"}
+                </span>
+                <span className="num font-semibold text-foreground">
+                  ¥128.00
+                </span>
+              </span>
+              <span className="ys-ticket-tear flex items-center justify-between gap-3 pt-1 text-2xs text-muted-foreground">
+                <span>齿孔实时纸样</span>
+                <span className="num font-mono">2026-11-30</span>
+              </span>
+            </ObjectSurface>
+          </div>
         </div>
       </div>
 

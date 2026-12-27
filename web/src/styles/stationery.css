@@ -1,0 +1,507 @@
+/* 手绘印版共用描线与两种套色。每张图独占留白，内容多时先收小插图。 */
+.ys-linocut {
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  color: var(--ledger-ink);
+  overflow: visible;
+  fill: none;
+}
+.ys-linocut .wash { fill: var(--plate-wash, var(--ledger-mint)); }
+.ys-linocut .spot { fill: var(--plate-spot, var(--ledger-cream)); }
+.ys-linocut .line, .ys-linocut .hatch { stroke: currentColor; }
+.ys-linocut .line { stroke-width: 1.65; }
+.ys-linocut .hatch { stroke-width: 1; opacity: .76; }
+.ys-enamel.ys-wallet-print,
+.ys-mat-enamel.ys-key-card {
+  background-color: color-mix(in oklab, var(--enamel) 21%, var(--paper));
+  --enamel-ink: var(--ledger-ink);
+  --enamel-ink-muted: color-mix(in srgb, var(--ledger-ink) 82%, transparent);
+  --enamel-rim: color-mix(in srgb, var(--ledger-ink) 18%, transparent);
+  box-shadow: inset 0 1px var(--paper-highlight), inset 0 -2px var(--paper-shadow-near);
+}
+.ys-mat-enamel.ys-key-card { --enamel: oklch(.58 .095 var(--obj-hue)); }
+:is(.ys-enamel.ys-wallet-print, .ys-mat-enamel.ys-key-card)::before,
+.ys-ticket-fibres,
+.ys-ticket-back::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--grain-url);
+  opacity: calc(var(--grain-opacity) * 2.6);
+}
+html[data-paper="off"] .ys-ticket-fibres,
+html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::before { display: none; }
+.ys-wallet-bridge, .ys-key-print {
+  position: absolute;
+  bottom: 15%;
+  right: 3%;
+  width: 46%;
+  max-height: 51%;
+  opacity: .58;
+  --plate-wash: color-mix(in oklab, var(--enamel) 30%, transparent);
+  --plate-spot: var(--ledger-cream);
+  color: color-mix(in oklab, var(--enamel), var(--ledger-ink));
+}
+.ys-key-print { width: 24%; left: 34%; top: 30%; opacity: .42; }
+.ys-wallet-print:has([data-usage]) .ys-wallet-bridge { width: 32%; top: 16%; opacity: .21; }
+.ys-wallet-print .ys-enamel-chip, .ys-key-card .ys-key-chip { background: var(--ledger-soft); }
+.ys-key-card .ys-key-scope-tick[data-granted="true"] {
+  background: var(--ledger-action);
+  color: var(--ledger-on-action);
+}
+.ys-certificate-mark {
+  flex: 1 1 0%;
+  min-height: 0;
+  width: 63%;
+  max-height: 27%;
+  align-self: center;
+  color: var(--ledger-green);
+}
+.ys-certificate-print > span { flex-shrink: 0; }
+.ys-pending-illustration {
+  flex: 1;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+  justify-items: center;
+  align-items: center;
+  gap: 5px;
+}
+.ys-pending-illustration .ys-sketch { height: 100%; max-height: 106px; }
+.ys-pending-barcode {
+  width: 65%;
+  height: 14px;
+  opacity: .74;
+  background: repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 3px, currentColor 3px 6px, transparent 6px 8px, currentColor 8px 9px, transparent 9px 13px, currentColor 13px 15px, transparent 15px 16px, currentColor 16px 17px, transparent 17px 18px, currentColor 18px 20px, transparent 20px 24px);
+}
+
+/* 商户颜色作套色，字、票面和虚线撕口都保留账册的纸墨。 */
+.ys-ticket.ys-ticket-pass, .ys-ticket.ys-ticket-back {
+  --ticket-tint: color-mix(in oklab, var(--ticket-brand-color) 19%, var(--paper));
+  --ticket-rim: color-mix(in srgb, var(--ledger-ink) 35%, transparent);
+  background-color: var(--ticket-tint);
+  color: var(--ledger-ink);
+  box-shadow: inset 0 1px 0 var(--paper-highlight), inset 0 0 0 1px var(--paper-edge);
+  isolation: isolate;
+}
+.ys-ticket-back::before { z-index: -1; }
+.ys-ticket-pass:has([data-print="post"]) { --ticket-tint: color-mix(in oklab, var(--ledger-sky) 63%, var(--paper)); }
+.ys-ticket-pass:has([data-print="radio"]) { --ticket-tint: color-mix(in oklab, var(--ledger-mint) 72%, var(--paper)); }
+.ys-ticket-pass:has([data-print="film"]) { --ticket-tint: color-mix(in oklab, var(--ledger-peach) 68%, var(--paper)); }
+.ys-ticket-pass:has([data-print="cloud"]) { --ticket-tint: color-mix(in oklab, var(--ledger-cream) 56%, var(--paper)); }
+.ys-ticket-back [data-ticket-note],
+.ys-ticket-pass :is([data-field="plan"], [data-field="stub-micro-row"]) {
+  color: color-mix(in srgb, var(--ledger-ink) 81%, transparent);
+}
+.ys-ticket-pass :is([data-field="date"], [data-field="kind"], [data-field="cadence"], [data-field="same-day"]),
+.ys-ticket-back [data-ticket-inset] {
+  background-color: color-mix(in srgb, var(--paper) 67%, transparent);
+  box-shadow: inset 0 0 0 1px var(--ledger-line);
+}
+.ys-ticket-pass [data-field="kind"][data-alert] { background-color: var(--state-danger-bg); color: var(--state-negative); }
+.ys-ticket-pass > span:has(.ys-ticket-perf) {
+  background: color-mix(in srgb, var(--paper) 45%, transparent);
+}
+.ys-ticket-pass > span:has(.ys-ticket-print) {
+  min-height: 0;
+  padding-top: 32px;
+  padding-bottom: 10px;
+}
+.ys-ticket-pass .ys-ticket-print {
+  --plate-wash: color-mix(in oklab, var(--ticket-brand-color) 40%, var(--paper));
+  --plate-spot: var(--ledger-cream);
+  flex: 1 1 0%;
+  width: 82%;
+  max-height: 48%;
+  min-height: 0;
+}
+.ys-ticket-pass .ys-ticket-print ~ span { flex-shrink: 0; }
+.ys-ticket-pass-fullscreen.ys-ticket-pass > span:has(.ys-ticket-print) { padding-top: 36px; }
+.ys-ticket-pass-fullscreen .ys-ticket-print { max-height: 57%; }
+.ys-ticket-card-center.ys-ticket-card {
+  filter: drop-shadow(0 2px 3px var(--paper-shadow-near)) drop-shadow(0 12px 18px var(--paper-shadow-far));
+}
+
+/* ── 总览三卡深度交互与精工打磨（TodayOverview / SummaryLeaf） ── */
+
+/* 保持卡片内交互控件位于 .ys-card-link::after 之上，同时让位于右下角 .ys-fold (z-index: 2) */
+.ys-summary-card :is(.ys-month-link, .ys-month-pace-btn, .ys-daily-inspect-chip, .ys-day-preview, .ys-review-actions, .ys-review-preview) {
+  position: relative;
+  z-index: 1;
+}
+.ys-month-card h2 button {
+  position: relative;
+  z-index: 1;
+}
+
+/* 左卡：本月支出节奏切换（较上月同期 ↔ 日均消费） */
+.ys-month-pace-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ledger-ink);
+  background: var(--ledger-soft);
+  box-shadow: inset 0 0 0 1px var(--ledger-line);
+  white-space: nowrap;
+}
+.ys-month-pace-btn:hover {
+  background: color-mix(in srgb, var(--ledger-ink) 12%, transparent);
+}
+.ys-month-pace-btn[aria-pressed="true"] {
+  background: var(--ledger-ink);
+  color: var(--ledger-canvas);
+  box-shadow: none;
+}
+
+/* 中卡：当日明细行内小票速览按钮 */
+.ys-daily-caption-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+  max-width: 100%;
+}
+.ys-daily-caption-row .ys-card-caption {
+  margin-top: 0;
+}
+.ys-daily-inspect-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ledger-ink);
+  background: var(--ledger-soft);
+  box-shadow: inset 0 0 0 1px var(--ledger-line);
+  opacity: .82;
+}
+.ys-daily-inspect-chip svg {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+}
+.ys-daily-card:is(:hover, :focus-within) .ys-daily-inspect-chip {
+  opacity: 1;
+}
+.ys-daily-inspect-chip:hover {
+  background: var(--ledger-ink);
+  color: var(--ledger-canvas);
+}
+
+/* 右卡：账目核对交互式待核对滑选柱 + 一键快捷入账 */
+.ys-review-card[data-long="true"] .ys-card-number {
+  font-size: 20px;
+}
+.ys-review-card[data-wide="true"] .ys-card-number {
+  font-size: 16px;
+}
+.ys-review-peek {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ys-review-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 7px;
+  margin-bottom: 4px;
+  max-width: 100%;
+}
+.ys-review-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 26px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.ys-review-quick-btn svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+.ys-review-confirm-btn {
+  background: var(--ledger-ink);
+  color: var(--ledger-canvas);
+}
+.ys-review-confirm-btn:hover:not(:disabled) {
+  opacity: .9;
+}
+.ys-review-confirm-btn:disabled {
+  opacity: .56;
+  cursor: wait;
+}
+.ys-review-inspect-btn {
+  background: var(--ledger-soft);
+  color: var(--ledger-ink);
+  box-shadow: inset 0 0 0 1px var(--ledger-line);
+}
+.ys-review-inspect-btn:hover {
+  background: color-mix(in srgb, var(--ledger-ink) 12%, transparent);
+}
+.ys-review-clear-btn {
+  width: 26px;
+  padding: 0;
+  background: transparent;
+  color: var(--caption);
+}
+.ys-review-clear-btn:hover {
+  background: var(--ledger-soft);
+  color: var(--ledger-ink);
+}
+
+.ys-review-preview {
+  display: flex;
+  align-items: end;
+  justify-content: space-around;
+  width: 100%;
+  margin-top: auto;
+  padding-top: 10px;
+}
+.ys-review-preview > span {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+.ys-review-preview i {
+  height: 32px;
+  width: clamp(9px, 1.2cqi, 16px);
+  border-radius: 999px;
+  transform-origin: bottom;
+  transform: scaleY(max(.16, var(--rbar, 0)));
+  background: color-mix(in oklab, var(--state-negative) 58%, var(--ledger-ink));
+  opacity: .52;
+}
+.ys-review-preview [data-direction="income"] i,
+.ys-review-preview [data-direction="refund"] i {
+  background: var(--ledger-green);
+}
+.ys-review-preview [data-direction="transfer"] i {
+  background: var(--ledger-blue);
+}
+.ys-review-preview :is([data-active="true"], [data-pinned="true"]) i {
+  opacity: 1;
+  transform: scaleY(max(.22, var(--rbar, 0))) scaleX(1.12);
+}
+.ys-review-preview b {
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+  font-size: 11px;
+  font-weight: 550;
+  border-radius: 999px;
+  color: var(--caption);
+}
+.ys-review-preview [data-active="true"] b {
+  background: var(--ledger-ink);
+  color: var(--ledger-canvas);
+}
+.ys-review-preview [data-pinned="true"] b {
+  background: var(--ledger-ink);
+  color: var(--ledger-canvas);
+  box-shadow: 0 0 0 2px var(--ledger-peach), 0 0 0 3.5px var(--ledger-ink);
+}
+.ys-review-preview input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+.ys-review-preview input::-webkit-slider-runnable-track {
+  background: transparent;
+  border: 0;
+}
+.ys-review-preview input::-moz-range-track {
+  background: transparent;
+  border: 0;
+}
+.ys-review-preview input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  background: transparent;
+  border: 0;
+}
+.ys-review-preview input::-moz-range-thumb {
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  background: transparent;
+  border: 0;
+}
+/* 焦点环仅在键盘导航 (:focus-visible) 显示，避免 :has() 样式重算开销 */
+.ys-summary .ys-review-preview > input:focus-visible {
+  outline: 2px solid var(--ledger-ink);
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+
+/* 有滑选柱时进度条收束为贴底 10 段细胶囊条，给右下角 44×44 折角留足安全区 */
+.ys-review-meter[data-compact="true"] {
+  margin-top: 8px;
+  padding-top: 8px;
+  padding-right: 26px;
+  border-top: 1px solid var(--ledger-line);
+}
+.ys-review-meter[data-compact="true"] .ys-meter-label {
+  font-size: 11.5px;
+}
+.ys-review-meter[data-compact="true"] .ys-meter-track {
+  height: 6px;
+  gap: 3px;
+  margin-top: 5px;
+}
+
+/* 背面 SummaryLeaf 可点击明细行（全行可点击，含金额列） */
+.ys-note-line[data-interactive="true"] {
+  position: relative;
+  margin: 0 -6px;
+  padding: 5px 6px;
+  border-radius: 8px;
+}
+.ys-note-line[data-interactive="true"]:is(:hover, :focus-within) {
+  background: var(--ledger-soft);
+}
+.ys-note-line-trigger {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ys-note-line-trigger::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+}
+.ys-note-line-trigger:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ys-review-preview i,
+  .ys-review-preview b,
+  .ys-day-preview i,
+  .ys-day-preview b,
+  .ys-review-quick-btn,
+  .ys-daily-inspect-chip,
+  .ys-month-pace-btn,
+  .ys-note-line[data-interactive="true"] {
+    transition: transform 160ms var(--ledger-spring), opacity 140ms ease, background-color 140ms ease, color 140ms ease;
+  }
+  .ys-day-preview [data-selected="true"] i {
+    transform: scaleY(max(.18, var(--bar))) scaleX(1.1);
+  }
+  .ys-review-quick-btn:active:not(:disabled),
+  .ys-month-pace-btn:active,
+  .ys-daily-inspect-chip:active {
+    transform: scale(.96);
+  }
+}
+
+@container today (max-width: 520px) {
+  .ys-summary-leaf .ys-review-preview {
+    margin-right: 8px;
+    width: calc(100% - 8px);
+  }
+  .ys-review-preview i {
+    width: 9px;
+    height: 26px;
+  }
+  .ys-review-preview b {
+    min-width: 18px;
+    height: 18px;
+    font-size: 11px;
+  }
+  .ys-review-quick-btn {
+    padding: 2px 7px;
+    font-size: 11px;
+  }
+}
+
+/* Art-2 真实双侧半圆齿孔开孔与撕线工具类（设置页纸样/试印票与总览蓝页共用；纸纹关闭只藏纸纤维，开孔与栏线常在）。 */
+.ys-notched-ticket,
+.ys-ticket-notch-sm {
+  --notch-r: 7px;
+  --notch-y: 50%;
+  position: relative;
+  isolation: isolate;
+  border-radius: 10px;
+  -webkit-mask-image:
+    radial-gradient(circle var(--notch-r) at 0 var(--notch-y), transparent calc(var(--notch-r) - 0.5px), black var(--notch-r)),
+    radial-gradient(circle var(--notch-r) at 100% var(--notch-y), transparent calc(var(--notch-r) - 0.5px), black var(--notch-r));
+  -webkit-mask-position: left top, right top;
+  -webkit-mask-size: 51% 100%, 51% 100%;
+  -webkit-mask-repeat: no-repeat, no-repeat;
+  mask-image:
+    radial-gradient(circle var(--notch-r) at 0 var(--notch-y), transparent calc(var(--notch-r) - 0.5px), black var(--notch-r)),
+    radial-gradient(circle var(--notch-r) at 100% var(--notch-y), transparent calc(var(--notch-r) - 0.5px), black var(--notch-r));
+  mask-position: left top, right top;
+  mask-size: 51% 100%, 51% 100%;
+  mask-repeat: no-repeat, no-repeat;
+}
+.ys-ticket-notch-sm {
+  --notch-r: 5px;
+  border-radius: 8px;
+}
+.ys-notched-ticket::before,
+.ys-ticket-notch-sm::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background-image: var(--grain-url);
+  opacity: 0.065;
+}
+html[data-paper="off"] :is(.ys-notched-ticket, .ys-ticket-notch-sm)::before,
+[data-paper-preview="off"]::before {
+  display: none;
+}
+.ys-ticket-tear {
+  border-top: 1px dashed color-mix(in srgb, currentColor 28%, transparent);
+}

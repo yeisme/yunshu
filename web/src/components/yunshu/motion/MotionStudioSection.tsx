@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Play, RotateCcw, Layers, Activity } from "lucide-react";
+import { RotateCcw, Layers } from "@/lib/ink-icons";
+import { Play, Activity } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { SpatialCard, SpatialSegmentedControl } from "@/components/yunshu/spatial/SpatialPrimitives";
+import { SpatialSegmentedControl } from "@/components/yunshu/spatial/SpatialPrimitives";
 import { EXTENDED_SPRINGS } from "@/lib/motion/physics";
 import { useMotionMode, useSpringValue } from "@/lib/motion/use-motion";
 import { FlipCard3D, SharedPillIndicator, Tilt3DCard } from "./SurfaceMotion";
@@ -31,10 +32,10 @@ import { ObjectsShowcase } from "@/components/yunshu/objects/ObjectsShowcase";
 type StudioCategory = "objects" | "physics" | "surface" | "feedback" | "text" | "list" | "nav";
 
 const STUDIO_TABS = [
-  { value: "objects", label: "器物与台面" },
-  { value: "surface", label: "空间卡片" },
-  { value: "feedback", label: "反馈与 SVG" },
-  { value: "physics", label: "物理引擎" },
+  { value: "objects", label: "票据" },
+  { value: "surface", label: "卡片" },
+  { value: "feedback", label: "反馈" },
+  { value: "physics", label: "弹簧" },
   { value: "text", label: "文字数字" },
   { value: "list", label: "列表手势" },
   { value: "nav", label: "导航浮层" },
@@ -88,12 +89,12 @@ export function MotionStudioSection({
   const [routeStep, setRouteStep] = useState(0);
 
   return (
-    <SpatialCard padding="default" data-testid="motion-studio-section">
+    <section className="settings-section" data-testid="motion-studio-section">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-foreground">动效预览</h3>
           <p className="text-xs text-muted-foreground">
-            当前生效档位：<span className="font-medium text-foreground">{mode}</span> · 零外部动效库依赖，全量支持减弱动态
+            {mode === "reduced" ? "已减少动态效果" : mode === "subtle" ? "轻微过渡" : "弹簧过渡"}
           </p>
         </div>
         <Button
@@ -101,9 +102,10 @@ export function MotionStudioSection({
           variant="outline"
           size="sm"
           onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
           data-testid="motion-studio-toggle"
         >
-          {expanded ? "收起预览" : "展开交互预览"}
+          {expanded ? "收起预览" : "查看预览"}
         </Button>
       </div>
 
@@ -122,14 +124,14 @@ export function MotionStudioSection({
           {tab === "surface" && (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <Tilt3DCard className="border border-border bg-card p-4">
-                <div className="text-xs font-medium text-muted-foreground">Tilt3DCard</div>
+                <div className="text-xs font-medium text-muted-foreground">卡片倾斜</div>
                 <p className="mt-1 text-sm font-semibold">3D 透视倾斜与镜面高光</p>
                 <p className="mt-2 text-xs text-muted-foreground">移动指针查看倾斜与高光</p>
               </Tilt3DCard>
 
               <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-muted-foreground">FlipCard3D & SharedPillIndicator</span>
+                  <span className="text-xs font-medium text-muted-foreground">卡片翻面</span>
                   <Button type="button" size="xs" variant="ghost" onClick={() => setFlipped((v) => !v)}>
                     翻转卡片
                   </Button>
@@ -168,8 +170,8 @@ export function MotionStudioSection({
                   <AnimatedCheckmark key={`ok-${checkKey}`} played size={28} />
                   <AnimatedCrossMark key={`err-${checkKey}`} played size={28} />
                   <div>
-                    <div className="text-xs font-medium">SVG 描边打钩 / 叉号</div>
-                    <div className="text-2xs text-muted-foreground">stroke-dashoffset 路径绘制</div>
+                    <div className="text-xs font-medium">成功与失败</div>
+                    <div className="text-2xs text-muted-foreground">查看操作完成时的反馈</div>
                   </div>
                 </div>
                 <Button type="button" size="xs" variant="outline" onClick={() => setCheckKey((k) => k + 1)}>
@@ -268,7 +270,7 @@ export function MotionStudioSection({
                 <>
                   <div className="flex items-center justify-between rounded-2xl border border-border bg-card p-4">
                     <div className="flex flex-col gap-1">
-                      <span className="text-xs text-muted-foreground">MorphingBadgeCount</span>
+                      <span className="text-xs text-muted-foreground">数字变化</span>
                       <div className="flex items-center gap-2 text-lg font-semibold">
                         <MorphingBadgeCount count={counterVal} max={99} />
                       </div>
@@ -283,7 +285,7 @@ export function MotionStudioSection({
                     </Button>
                   </div>
                   <div className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-4 text-xs">
-                    <span className="text-muted-foreground">HighlightSweep</span>
+                    <span className="text-muted-foreground">文字高亮</span>
                     <div className="flex flex-wrap items-center gap-2">
                       <HighlightSweep active>荧光笔标记</HighlightSweep>
                     </div>
@@ -298,7 +300,7 @@ export function MotionStudioSection({
               {extraListDemo ?? (
                 <>
                   <div className="rounded-2xl border border-border bg-card p-4">
-                    <div className="mb-2 text-xs font-medium text-muted-foreground">StaggerList / StaggerGrid</div>
+                    <div className="mb-2 text-xs font-medium text-muted-foreground">列表入场</div>
                     <StaggerList direction="up">
                       <div className="rounded-lg bg-muted/50 px-3 py-1.5 text-xs">列表项 A</div>
                       <div className="rounded-lg bg-muted/50 px-3 py-1.5 text-xs">列表项 B</div>
@@ -309,7 +311,7 @@ export function MotionStudioSection({
                       <span className="rounded-md bg-muted/40 p-1.5 text-center text-2xs">3</span>
                     </StaggerGrid>
                     <div className="mt-3 flex items-center justify-between">
-                      <span className="text-xs font-medium text-muted-foreground">AnimatedCollapseRow</span>
+                      <span className="text-xs font-medium text-muted-foreground">展开与收起</span>
                       <Button type="button" size="xs" variant="outline" onClick={() => setAccOpen((v) => !v)}>
                         {accOpen ? "折叠" : "展开"}
                       </Button>
@@ -320,7 +322,7 @@ export function MotionStudioSection({
                   </div>
                   <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4">
                     <SwipeToActionRow leftAction="归档" rightAction="删除">
-                      <div className="rounded-xl border border-border px-3 py-2 text-xs">左右滑动此行（SwipeToActionRow）</div>
+                      <div className="rounded-xl border border-border px-3 py-2 text-xs">左右滑动查看操作</div>
                     </SwipeToActionRow>
                     <CarouselStack
                       items={["卡 1", "卡 2", "卡 3"]}
@@ -340,13 +342,13 @@ export function MotionStudioSection({
                 <>
                   <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium text-muted-foreground">PageTransitionStage & TooltipSpring</span>
+                      <span className="text-xs font-medium text-muted-foreground">页面切换与提示</span>
                       <Button type="button" size="xs" variant="outline" onClick={() => setRouteStep((s) => s + 1)}>
                         切换路由 ({routeStep})
                       </Button>
                     </div>
                     <PageTransitionStage routeKey={String(routeStep)} direction="forward">
-                      <div className="rounded-xl bg-muted/50 p-3 text-xs">当前路由视图 #{routeStep}</div>
+                      <div className="rounded-xl bg-muted/50 p-3 text-xs">示例页面 {routeStep}</div>
                     </PageTransitionStage>
                     <div className="flex items-center gap-3">
                       <TooltipSpring open={tipOpen} content="快捷键 ⌘K">
@@ -358,10 +360,10 @@ export function MotionStudioSection({
                   </div>
                   <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4">
                     <ScrollEdgeFade orientation="vertical" className="h-20 overflow-y-auto rounded-xl border border-border p-2 text-xs text-muted-foreground">
-                      <div>顶部内容 · ScrollEdgeFade 动态边缘渐隐</div>
+                      <div>滚动时边缘渐隐</div>
                       <div className="mt-2">中间账目明细示例</div>
                       <div className="mt-2">底部摘要信息</div>
-                      <div className="mt-2">末尾节点</div>
+                      <div className="mt-2">最后一条记录</div>
                     </ScrollEdgeFade>
                   </div>
                 </>
@@ -370,6 +372,6 @@ export function MotionStudioSection({
           )}
         </div>
       </AnimatedCollapseRow>
-    </SpatialCard>
+    </section>
   );
 }

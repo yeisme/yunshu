@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Maximize2 } from "lucide-react";
+import { Maximize2 } from "@/lib/ink-icons";
 import { AnimatedAmount } from "@/components/yunshu/motion";
 import { AmbientGlow, type AmbientGlowHandle } from "@/components/yunshu/objects/AmbientGlow";
 import { resolveBrandCardTheme, type BrandCardTheme } from "@/lib/brand-cards";
@@ -159,7 +159,7 @@ export function DeckPaginationDots({
               aria-hidden="true"
               data-dot-active={active ? "true" : undefined}
               className={cn(
-                "block h-1.5 rounded-full transition-all duration-300",
+                "block h-1.5 rounded-full transition-[width,background-color] duration-300",
                 active
                   ? "w-6 ring-1 ring-foreground/15"
                   : "w-1.5 bg-foreground/35 hover:bg-foreground/60",

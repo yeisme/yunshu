@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Ledger, type EntryRow, type LedgerCategoryGroup, type LedgerPage, type LedgerPageQuery } from "@/mygo";
 import { addDays, addMonths } from "@/lib/format";
 
@@ -69,6 +69,7 @@ export function detailQueries(row: EntryRow): LedgerPageQuery[] {
 /** Drop stale data immediately when the workspace, filters or cutoff change. */
 export function useLedgerRead<T>(key: string | null, read: (signal: AbortSignal) => Promise<T>, retainFor?: string) {
   const [attempt, setAttempt] = useState(0);
+  const reload = useCallback(() => setAttempt(n => n + 1), []);
   const [result, setResult] = useState<{ key: string; attempt: number; retainFor?: string; data?: T; error?: Error }>();
   useEffect(() => {
     if (key === null) {
@@ -93,7 +94,7 @@ export function useLedgerRead<T>(key: string | null, read: (signal: AbortSignal)
   const displayed = current ?? (canRetain ? result : undefined);
   return {
     data: displayed?.data, loadedKey: displayed?.key, error: current?.error,
-    loading: key !== null && !current, reload: () => setAttempt(n => n + 1),
+    loading: key !== null && !current, reload,
   };
 }
 

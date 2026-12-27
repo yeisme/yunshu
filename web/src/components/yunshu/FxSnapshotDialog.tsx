@@ -6,7 +6,7 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { ArrowRightLeft, ShieldCheck } from "lucide-react";
+import { ShieldCheck, ArrowRightLeft } from "@/lib/ink-icons";
 import { FX, type FXSnapshotWriteResult } from "@/mygo";
 
 import {

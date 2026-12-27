@@ -1,7 +1,12 @@
-// 金额一律整数分传输、元显示（ui-contract §7）；非 CNY 打 ISO 代码，不猜汇率（aggregation §1）。
+import { currencyExponent, formatCurrencyAmount } from "./fx";
+
+// 按币种最小单位显示。人民币以分计，外币保留 ISO 代码和各自的小数位。
 
 const yuanFmt = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const intFmt = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 });
+
+export const currencyScale = (currency: string) => 10 ** (currencyExponent(currency) ?? 2);
+export const currencyUnit = (currency: string) => currency === "CNY" ? "元" : currency;
 
 export interface MoneyOptions {
   /** 显示正负号（差值用） */
@@ -11,8 +16,10 @@ export interface MoneyOptions {
 }
 
 export function money(minor: number | null | undefined, currency = "CNY", opts: MoneyOptions = {}): string {
-  if (minor == null || Number.isNaN(minor)) return "—";
-  const v = Math.abs(minor) / 100;
+  if (minor == null || !Number.isFinite(minor)) return "—";
+  const digits = currency === "CNY" ? 2 : currencyExponent(currency) ?? 2;
+  if (!opts.whole && digits !== 2) return formatCurrencyAmount(minor, currency, opts);
+  const v = Math.abs(minor) / (10 ** digits);
   const body = opts.whole ? intFmt.format(Math.round(v)) : yuanFmt.format(v);
   const unit = currency === "CNY" ? "¥" : `${currency} `;
   const sign = minor < 0 ? "−" : opts.sign && minor > 0 ? "+" : "";
@@ -22,11 +29,16 @@ export function money(minor: number | null | undefined, currency = "CNY", opts: 
 /** 图上标签：整元时省掉 .00，有分就显示到分（图表数值精度到分）。 */
 export function moneyLabel(minor: number | null | undefined, currency = "CNY"): string {
   if (minor == null) return "—";
-  return money(minor, currency, { whole: minor % 100 === 0 });
+  return money(minor, currency, { whole: minor % (10 ** (currencyExponent(currency) ?? 2)) === 0 });
 }
 
 /** 窄图柱顶标签：≥ 1 万元缩成「¥1.16万」，否则取整元。精确到分的数仍在悬停提示里。 */
-export function moneyCompact(minor: number): string {
+export function moneyCompact(minor: number, currency = "CNY"): string {
+  if (currency !== "CNY") {
+    const v = Math.abs(minor) / currencyScale(currency);
+    if (v < 10000) return moneyLabel(minor, currency);
+    return (minor < 0 ? "−" : "") + currency + " " + (v / 10000).toFixed(2) + "万";
+  }
   const v = Math.abs(minor) / 100;
   const sign = minor < 0 ? "−" : "";
   return v >= 10000 ? `${sign}¥${(v / 10000).toFixed(2)}万` : `${sign}¥${intFmt.format(Math.round(v))}`;

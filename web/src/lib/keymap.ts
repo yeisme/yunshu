@@ -54,32 +54,32 @@ export const KEYMAP_PRESET_META: readonly {
   {
     id: "standard",
     label: "标准模式",
-    description: "自动适配 macOS / Windows 习惯键位 + g 和弦页面跳转",
+    description: "使用系统常用快捷键。先按 G，再按字母切换页面。",
   },
   {
     id: "vim",
     label: "Vim 增强",
-    description: "标准键位 + / 唤起搜索、j / k 流水全表移动与待确认快速分拣",
+    description: "按 / 搜索，用 J 和 K 在流水中上下移动。",
   },
   {
     id: "compact",
-    label: "精简防误触",
-    description: "关闭单键 g 和弦，仅保留修饰组合键，适合高频中文输入场景",
+    label: "精简模式",
+    description: "关闭 G 开头的连续按键，减少打字时的误触。",
   },
 ] as const;
 
 export const KEYMAP_ACTIONS: readonly KeymapActionSpec[] = [
   {
     id: "open-search",
-    label: "全局命令与搜索面板",
-    description: "检索账目、账户、分类、外币与快捷命令（支持中文输入法直输）",
+    label: "搜索与命令",
+    description: "查找账目、账户、分类、外币或命令",
     group: "navigation",
     allowInEditable: true,
   },
   {
     id: "toggle-sidebar",
-    label: "收起 / 展开左侧导航胶囊",
-    description: "在展开导航与 64px 精简图标胶囊之间切换，释放宽屏空间",
+    label: "收起或展开侧栏",
+    description: "收起时只显示图标",
     group: "navigation",
     allowInEditable: true,
   },
@@ -91,14 +91,14 @@ export const KEYMAP_ACTIONS: readonly KeymapActionSpec[] = [
   },
   {
     id: "quick-entry",
-    label: "新建记一笔",
-    description: "打开记一笔表单（不跳过待确认与审计）",
+    label: "记一笔",
+    description: "打开记账窗口",
     group: "capture",
   },
   {
     id: "paste-quick-entry",
     label: "粘贴截图快记",
-    description: "读取剪贴板账单截图并自动定位到凭证区",
+    description: "将剪贴板中的截图粘贴为凭证",
     group: "capture",
   },
   {
@@ -109,19 +109,19 @@ export const KEYMAP_ACTIONS: readonly KeymapActionSpec[] = [
   },
   {
     id: "toggle-privacy",
-    label: "切换隐私遮罩",
-    description: "一键隐藏或恢复所有页面金额数字",
+    label: "隐藏或显示金额",
+    description: "对所有页面生效",
     group: "workspace",
   },
   {
     id: "open-account-switcher",
-    label: "打开工作区与账户切换器",
-    description: "切换默认账户、云同步身份与工作区状态",
+    label: "切换账本",
+    description: "打开侧栏底部的账本菜单",
     group: "workspace",
   },
   {
     id: "cycle-theme",
-    label: "切换浅色 / 深色主题",
+    label: "切换主题",
     description: "在浅色、深色与跟随系统之间循环切换",
     group: "workspace",
   },
@@ -163,7 +163,7 @@ export const KEYMAP_ACTIONS: readonly KeymapActionSpec[] = [
   },
   {
     id: "nav-7",
-    label: "切换到「设置」",
+    label: "切换到「Agent 与连接」",
     description: "左侧导航第 7 项",
     group: "navigation",
   },

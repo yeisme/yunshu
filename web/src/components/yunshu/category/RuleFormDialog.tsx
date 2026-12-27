@@ -8,7 +8,8 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { AlertTriangle, Clock, PenLine, Play, Plus, Tags } from "lucide-react";
+import { Clock, PenLine, Plus, AlertTriangle, Tags } from "@/lib/ink-icons";
+import { Play } from "lucide-react";
 import {
   Rules,
   type ClassificationRulePreviewResult,
@@ -595,7 +596,7 @@ export function RuleFormDialog({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                   <Tags className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                  实时影响试跑
+                  规则试跑预览
                 </span>
                 <Button
                   type="button"
@@ -727,7 +728,7 @@ export function RuleFormDialog({
                 </>
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  填写匹配值与目标分类后自动试跑，也可点击右上角「试跑影响预览」立即检查命中笔数与冲突。
+                  填写匹配值与目标分类后自动试跑，也可点击右上角查看命中笔数与冲突。
                 </p>
               )}
             </section>

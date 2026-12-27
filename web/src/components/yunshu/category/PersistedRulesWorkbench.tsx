@@ -1,16 +1,7 @@
+import { RowPrint } from "@/components/yunshu/RowPrint";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import {
-  AlertCircle,
-  AlertTriangle,
-  CheckCircle2,
-  Clock,
-  PenLine,
-  Play,
-  Plus,
-  Power,
-  Tags,
-  X,
-} from "lucide-react";
+import { CheckCircle2, Clock, PenLine, Plus, X, AlertCircle, AlertTriangle, Tags } from "@/lib/ink-icons";
+import { Play, Power } from "lucide-react";
 import {
   Rules,
   type ClassificationRulePreviewResult,
@@ -32,7 +23,6 @@ import { DomainApiErrorAlert } from "@/components/yunshu/shared/FormFeedback";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { EmptyState } from "@/components/yunshu/EmptyState";
 import { RuleFormDialog } from "./RuleFormDialog";
 import { cn } from "@/lib/utils";
@@ -346,14 +336,7 @@ export function PersistedRulesWorkbench({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    {r.matcher_type === "source_exact" ? (
-                      <span className="grid size-7 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
-                        <Tags className="size-3.5" aria-hidden="true" />
-                      </span>
-                    ) : (
-                      <BrandIcon merchant={r.matcher_value} categoryId={r.category_id} size="sm" decorative />
-                    )}
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-initial">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="truncate text-sm font-medium text-foreground">
                           {r.matcher_value}
@@ -381,6 +364,7 @@ export function PersistedRulesWorkbench({
                         优先级 {r.priority} · 命中 {r.confirmed_count} 笔 · 第 {r.revision} 版
                       </p>
                     </div>
+                    <RowPrint merchant={r.matcher_value} categoryId={r.category_id} />
                   </div>
 
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5 max-md:w-full max-md:justify-end">

@@ -1,7 +1,8 @@
-// 分类图表分析纯整数分推导层：
-// - 所有金额严格以整数分（minor）计算，绝不出现浮点金额误差
+// 分类图表按原币最小单位汇总。
+// - 所有金额严格以最小整数单位（minor）计算，绝不出现浮点金额误差
 // - 只将 status === "confirmed" 计入已确认总额；pending 单列不计入；voided / excluded 永远不计入
 // - 来源未覆盖的月份或对照区间严格标记为 gap / null（显示「—」与斜线纹理），绝不补 0 伪造趋势
+import { cashFlowCurrencies, flowCurrency } from "@/lib/cashflow-sankey";
 import type { EntryRow, Source } from "@/mygo";
 import type { CategoryGroupTag, CategoryKind, ManagedCategory } from "@/lib/categories";
 import { addDays, addMonths, money, percent } from "@/lib/format";
@@ -448,11 +449,31 @@ function medianOf(sortedNums: readonly number[]): number | null {
   return Math.round((lo + hi) / 2);
 }
 
+/** Choose one original currency for the comparison periods, the figures,
+ * and their drill-downs. Keep all in-range rows for the currency selector. */
+export function categoryCurrencyScope(rows: EntryRow[], categories: ManagedCategory[],
+  range: CategoryRangeKey, asOf: string, preferred: string) {
+  const bounds = resolvePeriodBounds(range, asOf, rows);
+  const inRange = rows.filter(r => r.business_date >= bounds.from && r.business_date <= bounds.to);
+  const available = cashFlowCurrencies(inRange);
+  const pending = inRange.find(row => row.status === "pending");
+  const currency = available.includes(preferred) ? preferred : available[0] ?? (pending ? flowCurrency(pending) : "CNY");
+  return {
+    inRange, currency,
+    rows: rows.filter(row => flowCurrency(row) === currency),
+    // Category budgets are denominated in CNY, never in a selected foreign currency.
+    categories: currency === "CNY" ? categories : categories.map(category => ({
+      ...category, monthly_budget_minor: null,
+    })),
+  };
+}
+
 /**
  * 一次派生完整分类分析工作台所需的全部指标与 6 类图表数据。
  */
 export function deriveCategoryAnalyticsSuite(params: {
   rows: EntryRow[];
+  currency?: string;
   categories: ManagedCategory[];
   sources: Source[];
   asOf: string;
@@ -948,7 +969,7 @@ export function deriveCategoryAnalyticsSuite(params: {
     prevTo: bounds.prevTo,
     prevComparable,
     direction,
-    currency: confirmedInRange[0]?.currency || "CNY",
+    currency: params.currency || confirmedInRange[0]?.currency || "CNY",
     totalConfirmedMinor,
     confirmedCount: confirmedInRange.length,
     pendingCount: pendingInRange.length,

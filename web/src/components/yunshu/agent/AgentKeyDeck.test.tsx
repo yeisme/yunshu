@@ -9,9 +9,11 @@ import {
   AgentKeyDeck,
   CREDENTIAL_KIND_HUE,
   computeQuotaScale,
+  formatAuditActionBadge,
   formatExpiryNote,
   formatNetworkZones,
   formatPermissionBoundary,
+  formatPermissionTokens,
   resolveCredentialHue,
   sanitizeDeckText,
   statusStampLabel,
@@ -132,6 +134,7 @@ describe("AgentKeyDeck helpers", () => {
 
     expect(computeQuotaScale(SAMPLE_CARDS[0]!)).toEqual({
       ratio: 0.21,
+      bounded: true,
       label: "今日 42 / 200",
       tone: "normal",
     });
@@ -139,8 +142,37 @@ describe("AgentKeyDeck helpers", () => {
     expect(computeQuotaScale(SAMPLE_CARDS[2]!).tone).toBe("negative");
     expect(computeQuotaScale(SAMPLE_CARDS[4]!)).toEqual({
       ratio: 1,
+      bounded: true,
       label: "访问 5 / 5 次",
       tone: "negative",
+    });
+
+    // Unlimited cards never show a fake fixed-ratio fill bar or mislabel cumulative uses as "今日"
+    expect(
+      computeQuotaScale({
+        ...SAMPLE_CARDS[0]!,
+        quotaUsed: undefined,
+        quotaLimit: null,
+        totalUses: 44,
+      }),
+    ).toEqual({
+      ratio: 0,
+      bounded: false,
+      label: "累计 44 次 · 不限额",
+      tone: "normal",
+    });
+    expect(
+      computeQuotaScale({
+        ...SAMPLE_CARDS[0]!,
+        quotaUsed: undefined,
+        quotaLimit: null,
+        totalUses: undefined,
+      }),
+    ).toEqual({
+      ratio: 0,
+      bounded: false,
+      label: "不限额",
+      tone: "normal",
     });
 
     expect(formatNetworkZones(["lan", "tailscale", "public"])).toBe("局域网、Tailscale、公网");
@@ -149,6 +181,21 @@ describe("AgentKeyDeck helpers", () => {
     const boundary = formatPermissionBoundary(SAMPLE_CARDS[0]!);
     expect(boundary.label).toBe("允许工具");
     expect(boundary.value).toBe("yunshu.ledger.query、yunshu.ledger.draft、yunshu.reports.generate 等 5 个工具");
+
+    const tokens = formatPermissionTokens(SAMPLE_CARDS[0]!);
+    expect(tokens.tokens).toEqual([
+      "yunshu.ledger.query",
+      "yunshu.ledger.draft",
+      "yunshu.reports.generate",
+    ]);
+    expect(tokens.overflowCount).toBe(2);
+
+    expect(formatAuditActionBadge("ledger.record")).toBe("写入草稿");
+    expect(formatAuditActionBadge("ledger.draft")).toBe("提草稿");
+    expect(formatAuditActionBadge("ledger.attach")).toBe("附凭证");
+    expect(formatAuditActionBadge("ledger.query")).toBe("查询");
+    expect(formatAuditActionBadge("reports.generate")).toBe("报表");
+    expect(formatAuditActionBadge("unknown.custom_op")).toBe("操作");
 
     expect(sanitizeDeckText("名\u0000\u202e称\ufeff")).toBe("名称");
   });
@@ -189,6 +236,8 @@ describe("AgentKeyDeck rendering & V3 craft contracts", () => {
     expect(html.includes('data-shape="landscape"')).toBe(true);
     expect(html.includes('data-material="enamel"')).toBe(true);
     expect(html.includes('data-material="porcelain"')).toBe(true);
+    expect(html.includes('data-back-kind="agent-key"')).toBe(true);
+    expect(html.includes('data-print="key"')).toBe(true);
     expect(html.includes("--obj-hue:245")).toBe(true);
     expect(html.includes('data-testid="agent-key-flip-card"')).toBe(true);
     expect(html.includes('data-testid="agent-key-card-front"')).toBe(true);
@@ -196,11 +245,16 @@ describe("AgentKeyDeck rendering & V3 craft contracts", () => {
     expect(html.includes('data-online="true"')).toBe(true);
     expect(html.includes('data-scope="R" data-granted="true"')).toBe(true);
     expect(html.includes('data-scope="C" data-granted="false"')).toBe(true);
+    expect(html.includes("border-dashed")).toBe(true);
+    expect(html.includes('x1="3" y1="19" x2="19" y2="3"')).toBe(true);
     expect(html.includes("今日 42 / 200")).toBe(true);
     expect(html.includes("14 天后到期")).toBe(true);
     expect(html.includes("等 5 个工具")).toBe(true);
+    expect(html.includes("+2")).toBe(true);
     expect(html.includes("等 4 个账户")).toBe(true);
     expect(html.includes("局域网、Tailscale")).toBe(true);
+    expect(html.includes("grid-cols-[auto_minmax(0,1fr)_auto]")).toBe(true);
+    expect(html.includes("提草稿")).toBe(true);
     expect(html.includes("创建草稿 · 楼下面馆")).toBe(true);
     expect(html.includes("第 4 条不应在背面显示")).toBe(false);
     expect(html.includes('data-testid="agent-key-action-bar"')).toBe(true);
@@ -274,6 +328,39 @@ describe("AgentKeyDeck rendering & V3 craft contracts", () => {
     );
     expect(guestDeck.includes("--obj-hue:38")).toBe(true);
     expect(guestDeck.includes('data-testid="agent-key-rotate-btn"')).toBe(false);
+  });
+
+  test("renders key-tooth notch instead of fake fill bar for unlimited keys and honest empty state on unattributed back", () => {
+    const unlimitedCard: AgentDeckCardItem = {
+      ...SAMPLE_CARDS[0]!,
+      quotaUsed: undefined,
+      quotaLimit: null,
+      totalUses: 44,
+      recentAudit: [],
+    };
+    const frontHtml = renderToStaticMarkup(
+      <ThemeProvider>
+        <AgentKeyCardFront item={unlimitedCard} center now={NOW} />
+      </ThemeProvider>,
+    );
+    expect(frontHtml.includes('data-testid="agent-key-unlimited-notch"')).toBe(true);
+    expect(frontHtml.includes('<svg aria-hidden="true" viewBox="0 0 120 8"')).toBe(true);
+    expect(frontHtml.includes("ys-key-quota-fill")).toBe(false);
+    expect(frontHtml.includes("累计 44 次 · 不限额")).toBe(true);
+    expect(frontHtml.includes("今日 44")).toBe(false);
+
+    const backHtml = renderToStaticMarkup(
+      <ThemeProvider>
+        <AgentKeyCardBack item={unlimitedCard} center />
+      </ThemeProvider>,
+    );
+    expect(backHtml.includes('data-back-kind="agent-key"')).toBe(true);
+    expect(backHtml.includes('data-testid="agent-key-back-audit-empty"')).toBe(true);
+    expect(backHtml.includes("本卡暂无可归属记录")).toBe(true);
+    // Ungranted C tile on back face renders high-contrast dashed border + diagonal hatch SVG with aria-hidden
+    expect(backHtml.includes('viewBox="0 0 16 16"')).toBe(true);
+    expect(backHtml.includes('x1="2" y1="14" x2="14" y2="2"')).toBe(true);
+    expect(backHtml.includes("overflow-hidden whitespace-nowrap")).toBe(true);
   });
 
   test("obeys strict UI-SYSTEM-V3 static craft contracts", () => {

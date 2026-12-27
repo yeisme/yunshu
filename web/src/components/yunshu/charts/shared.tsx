@@ -1,3 +1,4 @@
+import { currencyScale } from "@/lib/format";
 import {
   useEffect,
   useLayoutEffect,
@@ -9,7 +10,8 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { ChevronLeft, ChevronRight, type LucideIcon } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "@/lib/ink-icons";
+import { type LucideIcon } from "lucide-react";
 import { Tooltip } from "radix-ui";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
@@ -34,18 +36,20 @@ const INT_FMT = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 });
  * - 绝对值 >= 10,000 元缩写为 "¥1.2万" / "−¥1.2万"
  * - < 10,000 元显示整元 "¥4,500" / "−¥800"
  */
-export function formatChartMoneyAxis(minor: number | null | undefined): string {
+export function formatChartMoneyAxis(minor: number | null | undefined, currency = "CNY"): string {
   if (minor == null || !Number.isFinite(minor)) return "—";
-  const yuan = minor / 100;
-  if (Math.abs(yuan) < 0.005) return "¥0";
+  const yuan = minor / currencyScale(currency);
+  // Non-CNY axes print their code once in the unit bar.
+  const symbol = currency === "CNY" ? "¥" : "";
+  if (Math.abs(yuan) < 0.005) return symbol + "0";
   const sign = yuan < 0 ? "−" : "";
   const abs = Math.abs(yuan);
   if (abs >= 10000) {
     const wan = abs / 10000;
     const text = wan >= 100 ? String(Math.round(wan)) : wan.toFixed(1).replace(/\.0$/, "");
-    return `${sign}¥${text}万`;
+    return `${sign}${symbol}${text}万`;
   }
-  return `${sign}¥${INT_FMT.format(Math.round(abs))}`;
+  return `${sign}${symbol}${INT_FMT.format(Math.round(abs))}`;
 }
 
 /** 根据元尺度计算干净的人类可读步长 */
@@ -1058,7 +1062,7 @@ export function ChartTooltipCard({
   return (
     <div
       className={cn(
-        "pointer-events-none min-w-[180px] max-w-[280px] rounded-xl border border-border/80 bg-popover/95 px-3 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-md",
+        "ys-paper-tooltip pointer-events-none min-w-[180px] max-w-[280px] px-3 py-2 text-xs",
         className,
       )}
     >
@@ -1173,7 +1177,7 @@ export function ChartBarGradientDef({
   );
 }
 
-/** SVG 面积图柔和渐变定义（顶部微透光到底部淡出）。 */
+/** 倾斜铅笔线与轻底色，线条在不同屏宽下保持相同间距。 */
 export function ChartAreaGradientDef({
   id,
   color,
@@ -1186,10 +1190,10 @@ export function ChartAreaGradientDef({
   bottomOpacity?: number;
 }) {
   return (
-    <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stopColor={color} stopOpacity={topOpacity} />
-      <stop offset="100%" stopColor={color} stopOpacity={bottomOpacity} />
-    </linearGradient>
+    <pattern id={id} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(36)">
+      <rect width="6" height="6" fill={color} fillOpacity={bottomOpacity + topOpacity * .24} />
+      <path d="M1 0L1.15 6" stroke={color} strokeOpacity={topOpacity} strokeWidth="1.15" />
+    </pattern>
   );
 }
 

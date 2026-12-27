@@ -1,3 +1,4 @@
+import { currencyScale } from "@/lib/format";
 /**
  * Pure geometry and formatting rules shared by the category charts. No React and no DOM, so each
  * rule is unit-tested on its own (chart-math.test.ts).
@@ -15,8 +16,8 @@ export function deltaTone(delta: number | null | undefined, direction: "expense"
  * Phone heat-cell amount: whole yuan without grouping below 10k (4 digits ≈ 27px), "2.4万" above,
  * so an 11px figure still fits a ~32px cell.
  */
-export function phoneCellAmount(minor: number): string {
-  const yuan = Math.abs(minor) / 100;
+export function phoneCellAmount(minor: number, currency = "CNY"): string {
+  const yuan = Math.abs(minor) / currencyScale(currency);
   return yuan >= 10000 ? `${(yuan / 10000).toFixed(1)}万` : String(Math.round(yuan));
 }
 

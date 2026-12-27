@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { Clock, PenLine, Target } from "lucide-react";
+import { Clock, PenLine, Target } from "@/lib/ink-icons";
 import type { GoalSnapshot, GoalWriteRequest, GoalWriteResult } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { money } from "@/lib/format";

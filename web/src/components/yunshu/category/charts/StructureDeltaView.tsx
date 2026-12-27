@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { CategoryAnalyticsSuite } from "@/lib/derive/category-analytics";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
-import { money, moneyCompact, percent } from "@/lib/format";
+import { currencyUnit, money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ChartEmptyState, ChartTooltipRow, ChartUnitBar } from "@/components/yunshu/charts/shared";
 import { deltaTone } from "./chart-math";
@@ -97,7 +97,7 @@ export function StructureDeltaView({
       </div>
 
       <ChartUnitBar
-        unit="元（较上期差额）"
+        unit={currencyUnit(suite.currency) + "（较上期差额）"}
         right={
           <span>
             对比上期 {suite.prevFrom?.slice(0, 7)} 至 {suite.prevTo?.slice(0, 7)} · 按变动幅度降序
@@ -126,7 +126,7 @@ export function StructureDeltaView({
                 onBlur={() => setHovered((cur) => (cur?.item.categoryId === item.categoryId ? null : cur))}
                 onClick={() => onSelectCategory(item.categoryId)}
                 className={cn(
-                  "grid min-h-11 w-full grid-cols-[minmax(0,6.5rem)_1fr_auto] items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-all hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5",
+                  "grid min-h-11 w-full grid-cols-[minmax(0,6.5rem)_1fr_auto] items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5",
                   isSelected && "ys-selected-row",
                 )}
                 aria-label={`${item.name}，较上期${isUp ? "增加" : "减少"} ${money(Math.abs(item.deltaMinor), suite.currency)}，点击查看分类分析`}
@@ -147,8 +147,8 @@ export function StructureDeltaView({
                     </span>
                   </span>
                   <span className="num flex items-center justify-between text-2xs text-muted-foreground">
-                    <span>上期 {moneyCompact(item.prevMinor)}</span>
-                    <span>本期 {moneyCompact(item.currentMinor)}</span>
+                    <span>上期 {moneyCompact(item.prevMinor, suite.currency)}</span>
+                    <span>本期 {moneyCompact(item.currentMinor, suite.currency)}</span>
                   </span>
                 </span>
 

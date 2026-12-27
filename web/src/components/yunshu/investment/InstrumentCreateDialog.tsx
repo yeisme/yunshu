@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { TrendingUp } from "lucide-react";
+import { TrendingUp } from "@/lib/ink-icons";
 import { Investments } from "@/mygo";
 import { AccountSelect, useAccounts } from "@/components/yunshu/account";
 import { Button } from "@/components/ui/button";

@@ -1,34 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PulseWaveBeacon } from "@/components/yunshu/motion/FeedbackMotion";
 import {
-  AlertTriangle,
-  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
-  Cloud,
-  Copy,
-  Fingerprint,
-  GitMerge,
-  Globe,
   KeyRound,
   Laptop,
   LayoutGrid,
-  Lock,
-  LogOut,
   Plus,
-  Power,
-  QrCode,
-  Radio,
   RefreshCw,
-  Server,
   ShieldCheck,
   Smartphone,
+  AlertTriangle,
+  Copy,
+  Globe,
+  Lock,
   Terminal,
   Trash2,
-  Unlink,
   Wifi,
-} from "lucide-react";
+} from "@/lib/ink-icons";
+import { Camera, Fingerprint, GitMerge, LogOut, Power, QrCode, Server, Unlink } from "lucide-react";
 import {
   Sync,
   SyncHost,
@@ -47,8 +38,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { Notice, Panel } from "@/components/yunshu/kit";
-import { SpatialCard } from "@/components/yunshu/spatial";
+import { Notice } from "@/components/yunshu/kit";
 import {
   WidgetGalleryPreview,
   type WidgetSnapshotPreviewData,
@@ -343,7 +333,7 @@ export function ActiveSessionsPasskeysPanel({
         listPasskeys(opts),
       ]);
       if (sessRes.status === "rejected" && pkRes.status === "rejected") {
-        setUnavailableHint("当前未登录远程中枢会话，通过远程 Web 或宿主机登录后可管理活跃会话与 Passkey。");
+        setUnavailableHint("登录远程服务后，可在这里管理已登录的设备和通行密钥。");
         return;
       }
       if (sessRes.status === "fulfilled") setSessions(sessRes.value.sessions ?? []);
@@ -427,21 +417,20 @@ export function ActiveSessionsPasskeysPanel({
   };
 
   return (
-    <Panel
-      padding="default"
+    <section
       id="sync-sessions-passkeys"
       data-testid="sync-sessions-passkeys-panel"
       className="flex flex-col gap-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-start gap-2.5">
-          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
+          <span className="mt-0.5 flex shrink-0 items-center text-muted-foreground">
             <Fingerprint className="size-4" strokeWidth={1.75} aria-hidden="true" />
           </span>
           <div className="min-w-0">
             <h3 className="text-sm font-semibold text-foreground">活跃会话与 Passkey</h3>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              查看已授信登录会话并随时踢出异地设备，或绑定 Face ID / Touch ID 实现免密复登与 C 级步进确认。
+              管理已登录的设备，使用 Face ID 或 Touch ID 确认登录和敏感操作。
             </p>
           </div>
         </div>
@@ -592,7 +581,7 @@ export function ActiveSessionsPasskeysPanel({
 
         {passkeys.length === 0 ? (
           <p className="py-1 text-xs text-muted-foreground" data-testid="sync-passkeys-empty">
-            尚未绑定 Passkey；绑定后可一键刷脸/指纹复登及确认远程 C 级审批。
+            还没有绑定通行密钥。
           </p>
         ) : (
           <ul className="divide-y divide-border-hairline" data-testid="sync-passkeys-list">
@@ -636,7 +625,7 @@ export function ActiveSessionsPasskeysPanel({
           </ul>
         )}
       </div>
-    </Panel>
+    </section>
   );
 }
 
@@ -651,6 +640,7 @@ export function SyncCenterSection({
   const effectivePlatform =
     typeof window !== "undefined" && window.innerWidth < 768 ? "mobile" : defaults.platform;
   const [loading, setLoading] = useState(true);
+  const [sessionsMounted, setSessionsMounted] = useState(false);
   const [activeTab, setActiveTab] = useState<SyncCenterTab>(() =>
     resolveInitialSyncTab(null, null, effectivePlatform),
   );
@@ -1260,13 +1250,13 @@ export function SyncCenterSection({
   }> = [
     {
       id: "client",
-      label: "连接同步",
+      label: "连接设备",
       icon: Smartphone,
       badge: openConflicts.length > 0 ? `${openConflicts.length}` : isPaired ? "已连" : undefined,
     },
     {
       id: "host",
-      label: "本机宿主机",
+      label: "本机服务",
       icon: Laptop,
       badge: hostStatus?.running ? "运行中" : undefined,
     },
@@ -1279,50 +1269,19 @@ export function SyncCenterSection({
 
   return (
     <div id="sync" data-testid="sync-center-section" className="flex min-w-0 flex-col gap-4">
-      {/* 1. 顶部精简状态卡 */}
-      <SpatialCard padding="default" data-testid="sync-overview-card" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-            <span
-              data-testid="sync-client-badge"
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium",
-                isPaired
-                  ? openConflicts.length > 0
-                    ? "bg-warning-bg text-warning"
-                    : "bg-positive-bg text-positive"
-                  : "bg-muted text-muted-foreground",
-              )}
-            >
-              <Cloud className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>
-                {isPaired
-                  ? `已连 · ${syncStatus?.hub_name || "同步服务端"}`
-                  : "客户端：未连接"}
-              </span>
-            </span>
-            <span
-              data-testid="sync-host-badge"
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium",
-                hostStatus?.running
-                  ? "bg-positive-bg text-positive"
-                  : "bg-muted text-muted-foreground",
-              )}
-            >
-              {hostStatus?.running ? (
-                <PulseWaveBeacon active size={16} tone="positive" />
-              ) : (
-                <Radio className="size-3.5 shrink-0" aria-hidden="true" />
-              )}
-              <span>
-                {hostStatus?.running
-                  ? `宿主机运行中 · ${hostStatus.device_count} 台设备`
-                  : "宿主机：未开启"}
-              </span>
-            </span>
+      <section data-testid="sync-overview-card" className="settings-sync-summary">
+        <span className="ys-sketch ys-sketch-plane" aria-hidden />
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 data-testid="sync-client-badge" className="break-all text-lg font-semibold">
+              {isPaired ? `已连接 ${syncStatus?.hub_name || "同步服务"}` : "尚未连接同步服务"}
+            </h3>
+            <p data-testid="sync-host-badge" className="mt-1 flex items-center gap-2 text-[13px]">
+              {hostStatus?.running && <PulseWaveBeacon active size={16} tone="positive" />}
+              {hostStatus?.running ? `本机正在提供同步服务 · ${hostStatus.device_count} 台设备`
+                : isPaired ? "本机作为客户端使用" : "可以连接已有设备，或在本机开启同步服务。"}
+            </p>
           </div>
-
           <div className="flex flex-wrap items-center gap-2">
             {openConflicts.length > 0 && (
               <Button
@@ -1362,17 +1321,13 @@ export function SyncCenterSection({
             </Button>
           </div>
         </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          零注册端到端加密同步：一台设备作为宿主机（或 NAS 部署），其余手机与电脑扫码即可安全互通。
-        </p>
-      </SpatialCard>
+      </section>
 
-      {/* 2. 三段清晰分流导航：连接同步 | 本机宿主机 | 桌面组件 */}
       <div
         role="tablist"
         aria-label="同步管理功能切换"
         data-testid="sync-section-tabs"
-        className="grid grid-cols-3 gap-1 rounded-xl border border-border-hairline bg-muted/60 p-1"
+        className="settings-sync-tabs"
       >
         {sectionTabs.map((tab) => {
           const Icon = tab.icon;
@@ -1389,10 +1344,10 @@ export function SyncCenterSection({
                 setActiveTab(tab.id);
               }}
               className={cn(
-                "flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors",
+                "flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-full px-2 text-sm font-medium transition-colors",
                 FOCUS_RING,
                 active
-                  ? "bg-card text-foreground shadow-xs"
+                  ? "ys-selected-row text-foreground"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -1417,16 +1372,16 @@ export function SyncCenterSection({
 
       {/* 3A. 客户端配对与同步面板 */}
       {activeTab === "client" && (
-        <SpatialCard padding="default" data-testid="sync-client-card" className="flex flex-col gap-4">
+        <section data-testid="sync-client-card" className="flex min-w-0 flex-col gap-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-2.5">
-              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary">
+              <span className="mt-0.5 flex shrink-0 items-center text-muted-foreground">
                 <Smartphone className="size-4" aria-hidden="true" />
               </span>
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-foreground">连接同步服务</h3>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  扫码或填写地址与密码，将本机账本加密接入电脑宿主机或 NAS。
+                  扫描配对码，或输入电脑或 NAS 的地址和密码。
                 </p>
               </div>
             </div>
@@ -1639,7 +1594,7 @@ export function SyncCenterSection({
                   className={cn(
                     "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-medium transition-colors",
                     FOCUS_RING,
-                    pairTab === "scan" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground",
+                    pairTab === "scan" ? "ys-selected-row text-foreground" : "text-muted-foreground",
                   )}
                 >
                   <QrCode className="size-3.5" aria-hidden="true" />
@@ -1657,7 +1612,7 @@ export function SyncCenterSection({
                   className={cn(
                     "flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-medium transition-colors",
                     FOCUS_RING,
-                    pairTab === "manual" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground",
+                    pairTab === "manual" ? "ys-selected-row text-foreground" : "text-muted-foreground",
                   )}
                 >
                   <KeyRound className="size-3.5" aria-hidden="true" />
@@ -1901,21 +1856,21 @@ export function SyncCenterSection({
               <span className="min-w-0 break-all">{clientError}</span>
             </p>
           )}
-        </SpatialCard>
+        </section>
       )}
 
       {/* 3B. 本机宿主机面板 */}
       {activeTab === "host" && (
-        <SpatialCard padding="default" data-testid="sync-host-card" className="flex flex-col gap-4">
+        <section data-testid="sync-host-card" className="flex min-w-0 flex-col gap-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-2.5">
-              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-positive/12 text-positive">
+              <span className="mt-0.5 flex shrink-0 items-center text-muted-foreground">
                 <Laptop className="size-4" aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-foreground">本机同步宿主机</h3>
+                <h3 className="text-sm font-semibold text-foreground">在本机开启同步</h3>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  将当前电脑设为同步中心，自动发现局域网 / Tailscale 地址并生成配对二维码。
+                  开启后，其他设备可以扫描二维码加入。
                 </p>
               </div>
             </div>
@@ -2204,7 +2159,7 @@ export function SyncCenterSection({
                   FOCUS_RING,
                 )}
               >
-                <span>网络与安全选项（端口 / 公网域名 / PWA / 6 位确认码）</span>
+                <span>网络与安全设置</span>
                 <ChevronDown
                   className={cn("size-3.5 transition-transform duration-150", hostAdvancedOpen && "rotate-180")}
                   aria-hidden="true"
@@ -2313,7 +2268,7 @@ export function SyncCenterSection({
               )}
             >
               <span className="flex min-w-0 items-center gap-2">
-                <Terminal className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <Terminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="truncate">NAS / Linux / Docker 自托管命令</span>
               </span>
               <ChevronDown
@@ -2349,7 +2304,7 @@ export function SyncCenterSection({
               </div>
             )}
           </div>
-        </SpatialCard>
+        </section>
       )}
 
       {/* 3C. 手机桌面组件与快捷指令面板 */}
@@ -2361,7 +2316,7 @@ export function SyncCenterSection({
                 桌面组件与快捷指令
               </h3>
               <p className="text-xs text-muted-foreground">
-                iOS WidgetKit / Android Glance 与快捷指令共用脱敏快照，不暴露敏感明文。
+                手机桌面组件和快捷指令使用同一份脱敏快照。
               </p>
             </div>
             <Button
@@ -2388,11 +2343,14 @@ export function SyncCenterSection({
         </section>
       )}
 
-      {/* 3D. 安静台面：活跃会话与 Passkey 钥匙管理 */}
-      <ActiveSessionsPasskeysPanel
-        hubBaseUrl={shortcutOrigin || undefined}
-        onAnnounce={onAnnounce}
-      />
+      <details className="settings-about" onToggle={(event) => {
+        if (event.currentTarget.open) setSessionsMounted(true);
+      }}>
+        <summary>登录设备与通行密钥<ChevronDown size={17} aria-hidden /></summary>
+        {sessionsMounted && (
+          <ActiveSessionsPasskeysPanel hubBaseUrl={shortcutOrigin || undefined} onAnnounce={onAnnounce} />
+        )}
+      </details>
 
       <ConflictReviewDrawer
         open={conflictDrawerOpen}

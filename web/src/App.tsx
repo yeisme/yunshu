@@ -1,13 +1,14 @@
+import { navigateSettingsSection } from "@/lib/settings-navigation";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
-  Bot,
+  KeyRound,
   CalendarClock,
   Check,
   ChevronDown,
   Compass,
   Eye,
   EyeOff,
-  LayoutGrid,
+  Journal,
   Monitor,
   Moon,
   PanelLeftClose,
@@ -20,8 +21,8 @@ import {
   Sun,
   TrendingUp,
   WalletCards,
-  type LucideIcon,
-} from "lucide-react";
+} from "@/lib/ink-icons";
+import type { LucideIcon } from "lucide-react";
 import { Popover } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { PageSkeleton } from "@/components/yunshu/kit/PageSkeleton";
@@ -81,7 +82,7 @@ import {
   type KeymapActionId,
   type KeymapPlatform,
 } from "@/lib/keymap";
-import { useWorkspace } from "@/lib/go";
+import { invalidateQueryCache, useWorkspace } from "@/lib/go";
 import {
   EVENT_APPROVAL_UPDATED,
   EVENT_DEVICE_LOGIN_REQUESTED,
@@ -120,7 +121,6 @@ import type { MobileQuickEntryPrefill } from "@/components/yunshu/mobile/MobileQ
 import { SyncStatusPill, useSyncOverview } from "@/components/yunshu/sync/SyncStatusPill";
 
 const GlobalSearchPalette = lazy(() => import("@/components/yunshu/search/GlobalSearchPalette").then(m => ({ default: m.GlobalSearchPalette })));
-const AgentCopilotSheet = lazy(() => import("@/components/yunshu/agent/AgentCopilotSheet").then(m => ({ default: m.AgentCopilotSheet })));
 const ShortcutHelpDialog = lazy(() => import("@/components/yunshu/ShortcutHelpDialog").then(m => ({ default: m.ShortcutHelpDialog })));
 const MobileQuickEntrySheet = lazy(() => import("@/components/yunshu/mobile/MobileQuickEntrySheet").then(m => ({ default: m.MobileQuickEntrySheet })));
 const PwaAuthGate = lazy(() => import("@/components/yunshu/sync/PwaAuthGate").then(m => ({ default: m.PwaAuthGate })));
@@ -140,13 +140,13 @@ const SettingsPage = lazy(() => import("@/pages/Settings"));
 type Route = "overview" | "ledger" | "accounts" | "investments" | "recurring" | "planning" | "agents" | "settings";
 
 const NAV: { route: Route; label: string; shortLabel: string; icon: LucideIcon; group: string }[] = [
-  { route: "overview", label: "总览", shortLabel: "总览", icon: LayoutGrid, group: "主视图" },
+  { route: "overview", label: "总览", shortLabel: "总览", icon: Journal, group: "主视图" },
   { route: "ledger", label: "流水", shortLabel: "流水", icon: ReceiptText, group: "主视图" },
   { route: "accounts", label: "账户与净值", shortLabel: "账户", icon: WalletCards, group: "主视图" },
   { route: "investments", label: "投资", shortLabel: "投资", icon: TrendingUp, group: "主视图" },
   { route: "recurring", label: "周期与目标", shortLabel: "周期", icon: CalendarClock, group: "主视图" },
   { route: "planning", label: "规划与工具", shortLabel: "规划", icon: Compass, group: "主视图" },
-  { route: "agents", label: "Agent 与连接", shortLabel: "Agent", icon: Bot, group: "连接" },
+  { route: "agents", label: "Agent 与连接", shortLabel: "Agent", icon: KeyRound, group: "连接" },
   { route: "settings", label: "设置", shortLabel: "设置", icon: Settings2, group: "系统" },
 ];
 
@@ -842,7 +842,9 @@ export default function App() {
     if (bg) meta.setAttribute("content", bg);
   }, [resolvedTheme]);
 
-  const [mobileQuickEntryOpen, setMobileQuickEntryOpen] = useState(false);
+  // null keeps the chunk lazy, false lets the drawer finish its exit before unmounting.
+  const [mobileQuickEntryOpen, setMobileQuickEntryOpen] = useState<boolean | null>(null);
+  const [quickEntryVersion, setQuickEntryVersion] = useState(0);
   const [mobileQuickPrefill, setMobileQuickPrefill] = useState<MobileQuickEntryPrefill | null>(null);
   const [deviceLoginRequest, setDeviceLoginRequest] = useState<DeviceLoginRequestItem | null>(null);
   const [deviceApproveOpen, setDeviceApproveOpen] = useState(false);
@@ -953,21 +955,6 @@ export default function App() {
         const base = location.hash.slice(0, qIdx);
         history.replaceState(null, "", base || "#/overview");
       }
-      const section = params.get("section");
-      if (section && location.hash.startsWith("#/settings")) {
-        sessionStorage.setItem("yunshu.settingsScrollTarget", section);
-        if (
-          section === "appearance" ||
-          section === "profiles" ||
-          section === "sync" ||
-          section === "keymap" ||
-          section === "accounts" ||
-          section === "data" ||
-          section === "advanced"
-        ) {
-          window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: section } }));
-        }
-      }
     };
     const onOpenMobileQuick = (ev: Event) => {
       const detail = (ev as CustomEvent<MobileQuickEntryPrefill | undefined>).detail;
@@ -983,11 +970,7 @@ export default function App() {
           // ignore storage errors
         }
       }
-      sessionStorage.setItem("yunshu.settingsScrollTarget", "sync");
-      window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: "sync" } }));
-      if (!location.hash.startsWith("#/settings")) {
-        location.hash = "#/settings?section=sync";
-      }
+      navigateSettingsSection("sync");
     };
     parseQuickHash();
     window.addEventListener("hashchange", parseQuickHash);
@@ -1002,7 +985,6 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchMounted, setSearchMounted] = useState(false);
   if (searchOpen && !searchMounted) setSearchMounted(true);
-  const [copilotOpen, setCopilotOpen] = useState(false);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -1090,74 +1072,6 @@ export default function App() {
     setPendingLedgerAccountId(undefined);
   }, []);
 
-  const navigateSettingsSection = useCallback(
-    (sectionId?: string) => {
-      const directCategory =
-        sectionId === "appearance" ||
-        sectionId === "profiles" ||
-        sectionId === "sync" ||
-        sectionId === "keymap" ||
-        sectionId === "accounts" ||
-        sectionId === "data" ||
-        sectionId === "advanced"
-          ? sectionId
-          : sectionId === "settings-accounts" || sectionId === "settings-sources"
-            ? "accounts"
-            : sectionId === "settings-backup" || sectionId === "settings-export" || sectionId === "settings-updates"
-              ? "data"
-              : sectionId === "settings-panel-general"
-                ? "appearance"
-                : null;
-      if (sectionId) {
-        sessionStorage.setItem("yunshu.settingsScrollTarget", sectionId);
-      }
-      if (directCategory) {
-        window.dispatchEvent(
-          new CustomEvent("yunshu:select-settings-category", { detail: { category: directCategory } }),
-        );
-      }
-      if (route !== "settings") {
-        if (directCategory) {
-          location.hash = `#/settings?section=${directCategory}`;
-        } else {
-          go("settings");
-        }
-      } else if (sectionId) {
-        if (directCategory) {
-          const desired = `#/settings?section=${directCategory}`;
-          if (location.hash !== desired) history.replaceState(null, "", desired);
-        }
-        requestAnimationFrame(() => {
-          const el = document.getElementById(sectionId);
-          if (el) {
-            el.scrollIntoView({ behavior: "smooth", block: "start" });
-            sessionStorage.removeItem("yunshu.settingsScrollTarget");
-          }
-        });
-      }
-    },
-    [route, go],
-  );
-
-  // 设置页按需滚动定位（供 WorkspaceAccountMenu / 命令面板跳转具体分区）
-  useEffect(() => {
-    if (route !== "settings") return;
-    const targetId = sessionStorage.getItem("yunshu.settingsScrollTarget");
-    if (!targetId) return;
-    let attempts = 0;
-    const tryScroll = () => {
-      const el = document.getElementById(targetId);
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "start" });
-        sessionStorage.removeItem("yunshu.settingsScrollTarget");
-        return;
-      }
-      if (++attempts < 12) {
-        window.setTimeout(tryScroll, 80);
-      }
-    };
-    window.setTimeout(tryScroll, 60);
-  }, [route]);
   // 窄屏导航：换页回到页顶；再点当前页也回到页顶（iOS 标签栏惯例）。桌面侧栏同页再点平滑回顶。
   const goMobile = (r: Route) => {
     setMoreOpen(false);
@@ -1217,12 +1131,6 @@ export default function App() {
         e.preventDefault();
         clearChord();
         setSearchOpen((open) => !open);
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
-        e.preventDefault();
-        clearChord();
-        setCopilotOpen((open) => !open);
         return;
       }
       if (matchesKeyBinding(e, effectiveBindings["toggle-sidebar"], shellPlatform)) {
@@ -1395,7 +1303,7 @@ export default function App() {
   return (
     <PrivacyProvider>
     <TopbarSubnavProvider>
-    <div className="yunshu-shell flex min-h-svh bg-background" data-platform={devicePlatform} data-runtime={runtimeKind}>
+    <div className="yunshu-shell flex min-h-svh bg-background" data-route={route} data-platform={devicePlatform} data-runtime={runtimeKind}>
       <ThemeStatusLive themeShortcutLabel={themeShortcutLabel} />
       <MobilePullToRefresh />
       {/* 只在键盘聚焦时显示的「跳到正文」链接：阻止默认 hash 跳转以免覆盖路由，直接将焦点移至 #main */}
@@ -1499,7 +1407,7 @@ export default function App() {
                   title={sidebarCollapsed ? n.label : active ? `${n.label}（点击回到顶部）` : undefined}
                   data-testid={`nav-${n.route}`}
                   className={cn(
-                    "ys-nav-pill group/nav relative flex h-10 cursor-pointer items-center rounded-[12px] border border-transparent text-sm transition-all",
+                    "ys-nav-pill group/nav relative flex h-10 cursor-pointer items-center rounded-[12px] border border-transparent text-sm transition-colors",
                     sidebarCollapsed ? "size-10 justify-center px-0" : "gap-2.5 px-2.5",
                     active
                       ? "font-medium text-foreground"
@@ -1545,7 +1453,7 @@ export default function App() {
               title={sidebarCollapsed ? "设置" : route === "settings" ? "设置（点击回到顶部）" : undefined}
               data-testid="nav-settings"
               className={cn(
-                "ys-nav-pill group/nav relative flex h-10 cursor-pointer items-center rounded-[12px] border border-transparent text-sm transition-all",
+                "ys-nav-pill group/nav relative flex h-10 cursor-pointer items-center rounded-[12px] border border-transparent text-sm transition-colors",
                 sidebarCollapsed ? "size-10 justify-center px-0" : "gap-2.5 px-2.5",
                 route === "settings"
                   ? "font-medium text-foreground"
@@ -1611,11 +1519,14 @@ export default function App() {
             }}
           />
           <div className="flex min-w-0 items-center gap-2.5">
+            {route === "overview" && (
+              <span className="flex shrink-0 items-center gap-2 text-xl font-semibold md:hidden">
+                <YunshuMark />云枢
+              </span>
+            )}
             <h1 key={route} className="ys-title-swap truncate text-base leading-tight font-semibold tracking-tight md:text-xl">
               {TITLE[route]}
             </h1>
-            <span className="max-sm:hidden">
-            </span>
             <div className="app-titlebar-no-drag hidden min-w-0 lg:flex">
               <TopbarSubnavSlot />
             </div>
@@ -1632,6 +1543,8 @@ export default function App() {
               type="button"
               data-testid="global-search-trigger"
               aria-label="全局搜索"
+              aria-haspopup="dialog"
+              title={`全局搜索 (${searchShortcutLabel})`}
               onClick={() => setSearchOpen(true)}
               className={cn(
                 "ys-spatial-command-pill flex h-9 cursor-pointer items-center rounded-full text-xs text-muted-foreground",
@@ -1658,25 +1571,23 @@ export default function App() {
           </div>
 
           <div className="app-titlebar-no-drag ml-auto flex shrink-0 items-center gap-1.5 md:ml-0 md:gap-2">
-            {route !== "agents" && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                data-testid="topbar-copilot-trigger"
-                aria-label={isMac ? "打开智能副驾 (⌘J)" : "打开智能副驾 (Ctrl+J)"}
-                onClick={() => setCopilotOpen(true)}
-                className="hidden md:inline-flex"
-              >
-                <Bot className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
-                <span className="hidden lg:inline">智能副驾</span>
-              </Button>
-            )}
+            <button
+              type="button"
+              data-testid="mobile-search-orb"
+              aria-label="全局搜索"
+              aria-haspopup="dialog"
+              title={`全局搜索 (${searchShortcutLabel})`}
+              className="grid size-11 shrink-0 place-items-center rounded-full bg-muted md:hidden"
+              onClick={() => setSearchOpen(true)}
+            >
+              <Search className="size-5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
             {topbarCta ? (
               <Button
                 type="button"
                 size="sm"
                 data-testid="topbar-primary-cta"
+                className={route === "overview" ? "max-md:hidden" : undefined}
                 aria-label={topbarCta.label}
                 onClick={topbarCta.onClick}
               >
@@ -1704,11 +1615,7 @@ export default function App() {
                 hostStatus={hostStatus}
                 syncing={syncing}
                 variant="topbar"
-                onOpenSyncSettings={() => {
-                  sessionStorage.setItem("yunshu.settingsScrollTarget", "sync");
-                  window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: "sync" } }));
-                  location.hash = "#/settings?section=sync";
-                }}
+                onOpenSyncSettings={() => navigateSettingsSection("sync")}
               />
             </span>
             <PrivacyToggleButton shortcutLabel={privacyShortcutLabel} />
@@ -1788,7 +1695,7 @@ export default function App() {
           {info && route !== "settings" && (
             <AppErrorBoundary key={`eb:${scopeKey}:${route}`} scope={TITLE[route]} onNavigateHome={() => go("overview")}>
               <Suspense key={scopeKey} fallback={<PageSkeleton />}>
-                {route === "overview" && <TodayPage />}
+                {route === "overview" && <TodayPage quickEntryVersion={quickEntryVersion} />}
                 {route === "ledger" && (
                   <LedgerPage
                     initialAccountId={pendingLedgerAccountId}
@@ -1820,7 +1727,10 @@ export default function App() {
         moreBadge={openConflictsCount + pendingApprovalsCount}
         onNavigate={goMobile}
         onOpenMore={() => setMoreOpen(true)}
-        onOpenSearch={() => setSearchOpen(true)}
+        onQuickEntry={() => {
+          setMobileQuickPrefill(null);
+          setMobileQuickEntryOpen(true);
+        }}
       />
       <MobileMoreDrawer
         open={moreOpen}
@@ -1890,22 +1800,17 @@ export default function App() {
         )}
         {searchMounted && scopeKey && <GlobalSearchPalette key={scopeKey} open={searchOpen}
           onOpenChange={setSearchOpen} onNavigate={path => { location.hash = path; }} />}
-        {copilotOpen && (
-          <AgentCopilotSheet
-            open={copilotOpen}
-            onOpenChange={setCopilotOpen}
-            route={route}
-            onNavigateAgents={() => {
-              location.hash = "/agents";
-            }}
-          />
-        )}
         {shortcutHelpOpen && <ShortcutHelpDialog open onOpenChange={setShortcutHelpOpen}
           currentRoute={route} pendingChord={pendingChord} />}
-        {mobileQuickEntryOpen && (
+        {mobileQuickEntryOpen !== null && (
           <MobileQuickEntrySheet
             open={mobileQuickEntryOpen}
             onOpenChange={setMobileQuickEntryOpen}
+            onClosed={() => setMobileQuickEntryOpen(current => current === false ? null : current)}
+            onCreated={route === "overview" ? () => {
+              invalidateQueryCache();
+              setQuickEntryVersion(v => v + 1);
+            } : undefined}
             prefill={mobileQuickPrefill}
           />
         )}

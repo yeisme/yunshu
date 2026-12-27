@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ThemeProvider } from "@/lib/theme";
 import type { AccountCoverage } from "@/lib/derive/subscription-deck";
+import { resolveDecisionAccountCue } from "@/pages/Subs";
 import { AccountCoverageStrip } from "./AccountCoverageStrip";
 
 function render(state: AccountCoverage["state"], status: "ready" | "loading" | "error" = "ready", variable_count = 0) {
@@ -36,4 +39,28 @@ test("coverage distinguishes stale shortfall, insufficient data, variable dues a
     expect(html.includes(status === "error" ? "暂时读不到账户余额" : "正在读取扣款账户")).toBe(true);
     expect(html.includes("足够覆盖")).toBe(false);
   }
+});
+
+test("ART1-01 & ART1-12: decision rows distinguish bound vs historical account cues and keep RowPrint unwrapped", () => {
+  expect(resolveDecisionAccountCue("招商银行信用卡", "支付宝")).toEqual({
+    kind: "bound",
+    label: "招商银行信用卡",
+  });
+  expect(resolveDecisionAccountCue(null, "支付宝")).toEqual({
+    kind: "observed",
+    label: "上次 · 支付宝",
+  });
+  expect(resolveDecisionAccountCue(undefined, "  ")).toEqual({
+    kind: "none",
+    label: "未关联扣款账户",
+  });
+
+  const subsSrc = readFileSync(
+    fileURLToPath(new URL("../../../pages/Subs.tsx", import.meta.url)),
+    "utf8",
+  );
+  // RowPrint must sit directly in the flex row, never collapsed inside a shrink-0 wrapper
+  expect(/<span[^>]*shrink-0[^>]*>\s*<RowPrint/.test(subsSrc)).toBe(false);
+  expect(subsSrc.includes("<RowPrint merchant={s.merchant_name} categoryId={s.category_id} />")).toBe(true);
+  expect(subsSrc.includes('data-testid="subs-decisions-scroll-hint"')).toBe(true);
 });

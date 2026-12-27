@@ -1,5 +1,7 @@
+import { RingPaper } from "../../charts/PaperPlot";
+import { RowPrint } from "../../RowPrint";
 import { useMemo, useRef, useState } from "react";
-import { Layers } from "lucide-react";
+import { Layers } from "@/lib/ink-icons";
 import {
   UNCATEGORIZED_ID,
   type CategoryAnalyticsSuite,
@@ -7,7 +9,7 @@ import {
 } from "@/lib/derive/category-analytics";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { resolveCategoryColorIndex } from "@/lib/category-palette";
-import { money, moneyCompact, percent } from "@/lib/format";
+import { currencyUnit, money, moneyCompact, percent } from "@/lib/format";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import {
@@ -125,7 +127,7 @@ export function StructureDonutView({
 
   return (
     <div className="flex flex-col gap-3" data-testid="category-donut-view">
-      <ChartUnitBar unit="元 / %" right={<span>悬停或点按分类查看深度明细</span>} />
+      <ChartUnitBar unit={currencyUnit(suite.currency) + " / %"} right={<span>悬停或点按分类查看深度明细</span>} />
       {isMobile && (
         <MobileChartReadoutBar
           activeItem={
@@ -159,7 +161,8 @@ export function StructureDonutView({
             onMouseLeave={() => setHoveredId(null)}
           >
             <circle cx={100} cy={100} r={77} fill="none" stroke="var(--muted)" strokeWidth={28} />
-            {sliceArcs.map(({ slice: s, radius, circumference, arcLen, offset }, idx) => {
+            <RingPaper x={100} y={100} radius={77} thickness={28} />
+            {sliceArcs.map(({ slice: s, radius, circumference, arcLen, offset, midX, midY }, idx) => {
               const isActive = activeId === s.id;
               const isDimmed = activeId != null && !isActive;
               return (
@@ -173,13 +176,14 @@ export function StructureDonutView({
                   strokeWidth={isActive ? 31 : 28}
                   strokeDasharray={`${arcLen.toFixed(2)} ${circumference.toFixed(2)}`}
                   strokeDashoffset={offset.toFixed(2)}
-                  transform="rotate(-90 100 100)"
+                  data-raised={isActive || undefined}
+                  transform={`translate(${isActive ? (midX - 100) / 16 : 0} ${isActive ? (midY - 100) / 16 : 0}) rotate(-90 100 100)`}
                   opacity={isDimmed ? 0.28 : 1}
                   role={s.isOtherGroup ? undefined : "button"}
                   tabIndex={s.isOtherGroup ? undefined : 0}
                   aria-label={`${s.name}：${money(s.amountMinor, suite.currency)}，占比 ${percent(s.share, 1)}`}
                   className={cn(
-                    "outline-none transition-[stroke-width,opacity] duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring",
+                    "ys-ring-arc outline-none transition-[stroke-width,opacity] duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring",
                     s.isOtherGroup ? "cursor-default" : "cursor-pointer",
                   )}
                   onMouseEnter={() => hoverSlice(s.id)}
@@ -225,7 +229,7 @@ export function StructureDonutView({
               {focused ? focused.name : "已确认合计"}
             </span>
             <span className="num mt-0.5 text-base font-semibold text-foreground">
-              {moneyCompact(focused ? focused.amountMinor : suite.totalConfirmedMinor)}
+              {moneyCompact(focused ? focused.amountMinor : suite.totalConfirmedMinor, suite.currency)}
             </span>
             <span className="num text-2xs text-muted-foreground">
               {focused ? percent(focused.share, 1) : `${suite.activeCategoryCount} 类活跃`}
@@ -238,14 +242,8 @@ export function StructureDonutView({
             const isDimmed = activeId != null && activeId !== s.id;
             const inner = (
               <>
-                {s.isOtherGroup ? (
-                  <span className="grid size-5 shrink-0 place-items-center rounded-[6px] border border-border/60 bg-muted/50 text-muted-foreground" aria-hidden="true">
-                    <Layers className="size-3" strokeWidth={1.85} />
-                  </span>
-                ) : (
-                  <CategoryIconBadge categoryId={s.id} iconKey={s.iconKey} size="xs" />
-                )}
-                <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{s.name}</span>
+                <span className="min-w-0 truncate text-sm font-medium text-foreground">{s.name}</span>
+                <RowPrint categoryId={s.id} merchant={s.name} />
                 <span className="num shrink-0 text-xs text-muted-foreground max-sm:hidden">{s.entryCount} 笔</span>
                 <span className="num min-w-20 shrink-0 text-right text-sm font-medium text-foreground max-md:min-w-0">
                   {money(s.amountMinor, suite.currency)}
@@ -277,7 +275,7 @@ export function StructureDonutView({
                     onBlur={() => setHoveredId(null)}
                     onClick={() => onSelectCategory(s.id)}
                     className={cn(
-                      "flex min-h-9 w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-all hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                      "flex min-h-9 w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                       selectedCategoryId === s.id && "ys-selected-row",
                       activeId === s.id && selectedCategoryId !== s.id && "bg-muted/50",
                       isDimmed && "opacity-50",

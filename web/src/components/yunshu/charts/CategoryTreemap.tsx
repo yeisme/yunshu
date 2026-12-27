@@ -85,11 +85,13 @@ function computeTreemapLayout(
 /** 纯原生 SVG 分类面积树图：面积 = 金额，深浅双态克制分类语义色，「未归类」琥珀提醒处理。 */
 export function CategoryTreemap({
   rows,
-  unit = "元",
+  currency = "CNY",
+  unit = currency === "CNY" ? "元" : currency,
   height = 240,
   onPointSelect,
 }: {
   rows: CategoryShare[];
+  currency?: string;
   unit?: string;
   height?: number;
   onPointSelect?: ChartPointSelectHandler<CategoryShare>;
@@ -111,14 +113,14 @@ export function CategoryTreemap({
     chartId: "category-treemap",
     title: `分类树图 · ${r.name}`,
     time: "当前区间已确认",
-    value: money(r.amount_minor),
+    value: money(r.amount_minor, currency),
     rawValue: r.amount_minor,
     unit,
     source: "Ledger.Entries · category",
     status: r.category_id === "uncategorized" ? "partial" : "observed",
     statusLabel: r.category_id === "uncategorized" ? "未归类" : `${r.entry_count} 笔已确认`,
     breakdown: [
-      { label: "分类金额", value: money(r.amount_minor) },
+      { label: "分类金额", value: money(r.amount_minor, currency) },
       { label: "占比", value: percent(r.share) },
     ],
     formula: "agg-category-v1",
@@ -160,7 +162,7 @@ export function CategoryTreemap({
     <div ref={wrapRef} className="flex flex-col gap-2" data-testid="category-treemap">
       <ChartUnitBar
         unit={unit}
-        right={<span>面积 = 已确认金额，点击色块下钻分类明细</span>}
+        right={<span>面积代表已确认金额，点选分类查看明细</span>}
       />
 
       <div className="relative">
@@ -177,7 +179,7 @@ export function CategoryTreemap({
           >
             <ChartTooltipCard
               title={hoveredRect.row.name}
-              value={money(hoveredRect.row.amount_minor)}
+              value={money(hoveredRect.row.amount_minor, currency)}
               subtitle={
                 hoveredRect.row.category_id === "uncategorized"
                   ? "未归类 · 建议补充分类"
@@ -248,7 +250,7 @@ export function CategoryTreemap({
                   fontSize={11}
                   className="num"
                 >
-                  {money(rect.row.amount_minor)} · {percent(rect.row.share, 0)}
+                  {money(rect.row.amount_minor, currency)} · {percent(rect.row.share, 0)}
                 </text>
               ) : null}
             </g>

@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useId,
   useRef,
@@ -8,24 +9,18 @@ import {
   type ReactNode,
 } from "react";
 import {
-  AlertTriangle,
-  BarChart3,
   CalendarDays,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Database,
   Info,
-  Maximize2,
-  Minimize2,
-  PanelRight,
-  PictureInPicture2,
-  Pin,
-  PinOff,
   ShieldCheck,
-  type LucideIcon,
-} from "lucide-react";
+  AlertTriangle,
+  BarChart3,
+  Database,
+} from "@/lib/ink-icons";
+import { Maximize2, Minimize2, PanelRight, PictureInPicture2, Pin, PinOff, type LucideIcon } from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -246,6 +241,8 @@ export interface ChartDetailSheetProps {
   headerLeading?: ReactNode;
   /** 可选顶部 3D 翻面财务标本卡扩展数据（传入主数与规格表，避免重复顶栏标题） */
   collector?: ChartDetailCollectorProps;
+  /** 独立小票已有摘要和可翻阅的凭据背面，无需再插入一张空白摘要。 */
+  hideCollector?: boolean;
   /** 可选顶部 Hero 横幅插槽（品牌色金额卡 / 摘要横幅，与头部柔光自然衔接） */
   hero?: ReactNode;
   /** 可选头部微醺品牌色 token（如 OKLCH 品牌主色），仅做极轻表面晕染，不写死渐变 */
@@ -318,6 +315,13 @@ function parseComparableMagnitude(raw: string): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+// The caller clears its selection immediately. Keep the last page inside Radix's
+// exit animation so the sheet doesn't collapse into the fallback title/footer.
+const SheetPage = memo(
+  function SheetPage({ children }: { open: boolean; children: ReactNode }) { return <>{children}</>; },
+  (_, next) => !next.open,
+);
+
 /** Shared right-side / floating / mobile-bottom drilldown surface for chart and summary interactions. */
 export function ChartDetailSheet({
   open,
@@ -327,6 +331,7 @@ export function ChartDetailSheet({
   subtitle,
   headerLeading,
   collector,
+  hideCollector = false,
   hero,
   heroWashColor,
   size = "md",
@@ -711,6 +716,7 @@ export function ChartDetailSheet({
     >
       <SheetContent
         ref={contentRef}
+        inert={!open}
         side={sheetSide}
         size={size}
         customWidthPx={activeCustomWidthPx}
@@ -733,6 +739,7 @@ export function ChartDetailSheet({
           }, 0);
         }}
       >
+        <SheetPage open={open}>
         {/* 桌面贴靠模式左侧 6px 拖拽调节条（400–920px，双击恢复默认宽度） */}
         {!isMobile && !isFloating && (
           <div
@@ -880,7 +887,7 @@ export function ChartDetailSheet({
           </div>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {open && (headerLeading || resolvedTitle) && (
+          {open && !hideCollector && (headerLeading || resolvedTitle) && (
             <div className="px-5 pt-4 pb-1 max-md:px-4 max-md:pt-3.5">
               <InspectorCollectorCard
                 cardKey={`${collectorTitle}::${collectorKicker ?? ""}::${resolvedSubtitle ?? ""}`}
@@ -941,6 +948,7 @@ export function ChartDetailSheet({
         >
           {resolvedFooter}
         </SheetFooter>
+        </SheetPage>
       </SheetContent>
     </Sheet>
   );

@@ -5,7 +5,7 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { Archive, ChevronDown, Info, Landmark, PenLine, TriangleAlert } from "lucide-react";
+import { Archive, ChevronDown, Info, Landmark, PenLine, TriangleAlert } from "@/lib/ink-icons";
 import {
   BalanceSheet,
   Goals,

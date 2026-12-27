@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Landmark, PieChart, ShieldCheck, TrendingUp } from "lucide-react";
+import { Landmark, PieChart, ShieldCheck, TrendingUp } from "@/lib/ink-icons";
 import type { CoordinateResult, EnvelopeCoordinateResult } from "@/mygo";
 import { buildLoanScheduleRequest } from "./RecurringHub";
 import { resolveCoordinateEnvelopeState } from "./Goals";
@@ -103,7 +103,7 @@ describe("v2.2.1 Craft FE Core: Loans guard, Goals empty-state & Investments ico
     }
   });
 
-  test("resolveHoldingIconMeta maps each holding class to a distinct crisp Lucide icon", () => {
+  test("resolveHoldingIconMeta maps each holding class to a distinct ink drawing", () => {
     const deposit = resolveHoldingIconMeta({ asset_class: "fixed_income", name: "定期存款 · 1 年" });
     const shortBond = resolveHoldingIconMeta({ asset_class: "fixed_income", name: "短债基金 · 房" });
     const equity = resolveHoldingIconMeta({ asset_class: "equity", name: "宽基指数基金" });

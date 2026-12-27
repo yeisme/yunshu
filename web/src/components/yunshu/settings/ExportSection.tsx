@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Check, Download, FileSpreadsheet, FileText, Info } from "lucide-react";
+import { Check, Download, FileText, Info } from "@/lib/ink-icons";
+import { FileSpreadsheet } from "lucide-react";
 import type { CategoryShare, EntryRow, Source } from "@/mygo";
 import { addDays, addMonths, money, percent, timeHM } from "@/lib/format";
 import { Button } from "@/components/ui/button";
@@ -7,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Section } from "@/components/yunshu/Section";
 import { cn } from "@/lib/utils";
 import { buildCsv, formatShanghaiISO, mdCell, triggerTextDownload } from "@/lib/ledger-export";
 export { csvEscape, mdCell, formatShanghaiISO } from "@/lib/ledger-export";
@@ -269,13 +269,7 @@ export function ExportSection({
   };
 
   return (
-    <Section
-      title="导出账本"
-      icon={Download}
-      description="按时间范围与确认口径生成本地文件；导出不上传网络，数字保持整数分精度转换"
-      contentClassName="flex flex-col gap-4"
-      data-testid="export-section"
-    >
+    <div data-testid="export-section" className="flex min-w-0 flex-col gap-4 pb-4">
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end" data-testid="export-panel">
         <div className="flex flex-col gap-1.5">
           <label htmlFor="export-format-select" className="text-xs font-medium text-muted-foreground">
@@ -496,6 +490,6 @@ export function ExportSection({
           <span className="num">{statusMessage}</span>
         </div>
       )}
-    </Section>
+    </div>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Ban, Clock } from "lucide-react";
+import { Clock, Ban } from "@/lib/ink-icons";
 import type { AccountSnapshot, AccountWriteResult } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { Button } from "@/components/ui/button";

@@ -1,5 +1,6 @@
 import { Fragment } from "react";
-import { CircleCheck, TriangleAlert, OctagonAlert, type LucideIcon } from "lucide-react";
+import { CircleCheck, TriangleAlert } from "@/lib/ink-icons";
+import { OctagonAlert, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export type Tier = "green" | "yellow" | "red";

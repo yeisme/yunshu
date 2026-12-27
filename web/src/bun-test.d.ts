@@ -1,6 +1,10 @@
 declare module "bun:test" {
   export function describe(name: string, fn: () => void): void;
-  export function test(name: string, fn: () => void): void;
+  export function test(
+    name: string,
+    fn: () => void | Promise<void>,
+    options?: number | { timeout?: number },
+  ): void;
   export function expect<T>(value: T): {
     toBe(expected: T): void;
     toEqual(expected: unknown): void;

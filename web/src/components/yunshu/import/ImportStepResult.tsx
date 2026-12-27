@@ -1,4 +1,5 @@
-import { ArrowRight, CheckCircle2, FileWarning, RotateCcw } from "lucide-react";
+import { CheckCircle2, RotateCcw, ArrowRight } from "@/lib/ink-icons";
+import { FileWarning } from "lucide-react";
 import type { ImportResult } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { FailureReasonTable, PreviewCountCard } from "@/components/yunshu/import/ImportStepPreview";

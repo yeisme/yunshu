@@ -1,28 +1,32 @@
+import { RowPrint } from "@/components/yunshu/RowPrint";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Ban,
   BellRing,
   CalendarClock,
-  CalendarRange,
-  ChartGantt,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   CircleCheck,
   CircleHelp,
   Ellipsis,
-  Hourglass,
-  ListChecks,
-  OctagonAlert,
-  PauseCircle,
   PenLine,
   Plus,
   Receipt,
   Repeat,
-  Rows3,
   Search,
-  ImagePlus,
   TrendingUp,
   X,
+} from "@/lib/ink-icons";
+import {
+  CalendarRange,
+  ChartGantt,
+  Hourglass,
+  ImagePlus,
+  ListChecks,
+  OctagonAlert,
+  PauseCircle,
+  Rows3,
 } from "lucide-react";
 import { BalanceSheet, FX, Ledger, Subscriptions, type EntryRow, type SubscriptionSnapshot } from "@/mygo";
 import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
@@ -51,7 +55,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Section } from "@/components/yunshu/Section";
 import { Panel, formatList } from "@/components/yunshu/kit";
-import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
+import { GhostDeck, ObjectSurface } from "@/components/yunshu/objects";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import {
   Dialog,
@@ -256,6 +260,23 @@ function applySnapshotOverride(base: Subscription, snap: SubscriptionSnapshot, a
     annualized_minor: annualized,
     monthly_minor: monthly,
   };
+}
+
+/** 区分订阅决策行中的显式绑定扣款账户与历史扣款线索，避免与左侧未关联覆盖数口径矛盾 */
+export type DecisionAccountCue =
+  | { kind: "bound"; label: string }
+  | { kind: "observed"; label: string }
+  | { kind: "none"; label: string };
+
+export function resolveDecisionAccountCue(
+  explicitBoundAccount?: string | null,
+  lastAccountName?: string | null,
+): DecisionAccountCue {
+  const bound = explicitBoundAccount?.trim();
+  if (bound) return { kind: "bound", label: bound };
+  const observed = lastAccountName?.trim();
+  if (observed) return { kind: "observed", label: `上次 · ${observed}` };
+  return { kind: "none", label: "未关联扣款账户" };
 }
 
 /** 扣费状态的人话说法（详情抽屉用，窄屏与桌面同一口径；未知取值原样显示，不猜） */
@@ -599,6 +620,17 @@ export default function SubsPage() {
   const [iconDraft, setIconDraft] = useState<AppearanceDraft>({ icon_mode: "auto", icon_value: "", card_style: "auto" });
   const [iconSaving, setIconSaving] = useState(false);
   const [liveMsg, setLiveMsg] = useState("");
+  const [ticketDeckPref, setTicketDeckPref] = useState<boolean | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = window.localStorage.getItem("yunshu:subs-deck-expanded");
+      if (raw === "1") return true;
+      if (raw === "0") return false;
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  });
   const [irregularExpanded, setIrregularExpanded] = useState(false);
   const [methodologyOpen, setMethodologyOpen] = useState(false);
   const methodologyRef = useRef<HTMLDivElement>(null);
@@ -697,16 +729,13 @@ export default function SubsPage() {
     }
     return linked;
   }, [snapshotById, accounts.items]);
-  const decisionAccountNames = useMemo(() => {
-    const resolved = new Map<string, string>();
+  const decisionAccountCues = useMemo(() => {
+    const resolved = new Map<string, DecisionAccountCue>();
     for (const sub of mergedSubs) {
-      const explicit = accountNames.get(sub.subscription_id);
-      if (explicit) {
-        resolved.set(sub.subscription_id, explicit);
-        continue;
-      }
-      const observed = sub.last_account_name?.trim();
-      if (observed) resolved.set(sub.subscription_id, observed);
+      resolved.set(
+        sub.subscription_id,
+        resolveDecisionAccountCue(accountNames.get(sub.subscription_id), sub.last_account_name),
+      );
     }
     return resolved;
   }, [mergedSubs, accountNames]);
@@ -767,13 +796,22 @@ export default function SubsPage() {
   if (entries.data.length === 0 && mergedSubs.length === 0) {
     return (
       <div className="grid gap-4" data-testid="subs-page">
-        <EmptyState
-          variant="no_data"
-          title="还没有订阅 · 手工新建或导入账单自动识别"
-          description="连续两期扣费后会自动识别周期，也可以手动添加订阅。"
-          actionLabel="新建订阅"
-          onAction={() => openCreate()}
-        />
+        <Panel>
+          <GhostDeck
+            shape="portrait"
+            icon={Repeat}
+            objectLabel="订阅票根"
+            title="还没有订阅 · 手工新建或导入账单自动识别"
+            description="连续两期扣费后会自动识别周期，也可以手动添加订阅。"
+            testId="subs-ghost-empty"
+            actions={
+              <Button type="button" size="sm" onClick={() => openCreate()}>
+                <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                新建订阅
+              </Button>
+            }
+          />
+        </Panel>
         <SubscriptionFormDialog
           mode={formMode}
           open={formOpen}
@@ -1000,56 +1038,22 @@ export default function SubsPage() {
 
   const effectiveDue30dMinor =
     fcSubs.predicted_minor > 0 ? fcSubs.predicted_minor : (fastForecast.data?.due_in_30d_minor ?? 0);
-  const compactKpis = [
-    {
-      label: subsOnly.some(s => s.currency !== "CNY") ? "30 天预计扣费 · CNY" : "30 天预计扣费",
-      icon: CalendarClock,
-      value: effectiveDue30dMinor > 0 ? money(effectiveDue30dMinor) : "—",
-      unit: undefined as string | undefined,
-      unknown: effectiveDue30dMinor === 0,
-      primary: true,
-      badge: <Badge variant="outline" className="h-5 px-1.5 text-xs text-muted-foreground">不计入合计</Badge>,
-      summary: fcSubs.prev_actual_minor > 0
-        ? `实扣 ${money(fcSubs.prev_actual_minor)}`
-        : fastForecast.data && fastForecast.data.due_in_30d_count > 0
-          ? `30 天内 ${fastForecast.data.due_in_30d_count} 笔续费`
-          : "近 30 天无扣费",
-    },
-    {
-      label: "试用将转正",
-      icon: Hourglass,
-      value: `${trials.length}`,
-      unit: "个",
-      unknown: false,
-      primary: false,
-      badge: trials[0]?.next_renewal_at
-        ? <Badge variant="outline" className="h-5 border-info/40 px-1.5 text-xs text-info">{relDays(daysBetween(asOf, trials[0].next_renewal_at))}</Badge>
-        : undefined,
-      summary: trials[0] ? `${trials[0].merchant_name} · ${mmdd(trials[0].next_renewal_at ?? "")}` : "无试用中订阅",
-    },
-    {
-      label: "已退订，仍在扣",
-      icon: OctagonAlert,
-      value: `${afterCancel.length}`,
-      unit: "笔",
-      unknown: false,
-      primary: false,
-      badge: afterCancel.length
-        ? <span className="inline-flex h-5 items-center gap-1 rounded-full bg-negative-bg px-1.5 text-xs font-medium text-negative"><OctagonAlert className="size-3" strokeWidth={1.75} aria-hidden="true" />紧急</span>
-        : undefined,
-      summary: afterCancel[0] ? `${afterCancel[0].s.merchant_name} ${mmdd(afterCancel[0].c.date)} ${formatCurrencyAmount(afterCancel[0].c.amount_minor, afterCancel[0].s.currency)}` : "无退订后扣费",
-    },
-    {
-      label: "涨价",
-      icon: TrendingUp,
-      value: `${ups.length}`,
-      unit: "项",
-      unknown: false,
-      primary: false,
-      badge: cnyUps.length ? <span className="num text-xs font-medium text-negative">人民币每年多 {money(yearlyMore, "CNY", { whole: true })}</span> : undefined,
-      summary: ups[0] ? `${ups[0].s.merchant_name} ${mmdd(ups[0].p.date)} +${(((ups[0].p.to_minor - ups[0].p.from_minor) / ups[0].p.from_minor) * 100).toFixed(1)}%` : "未观察到涨价",
-    },
-  ];
+  const due30dLabel = subsOnly.some((s) => s.currency !== "CNY")
+    ? "未来 30 天预计 · CNY"
+    : "未来 30 天预计";
+  const hasAnyWatchAnomaly = trials.length > 0 || afterCancel.length > 0 || ups.length > 0;
+
+  const ticketDeckExpanded = ticketDeckPref !== null ? ticketDeckPref : deck.tickets.length > 0;
+  const toggleTicketDeck = (next: boolean) => {
+    setTicketDeckPref(next);
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("yunshu:subs-deck-expanded", next ? "1" : "0");
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   return (
     <div className="grid gap-4 md:pb-14" data-testid="subs-page">
@@ -1059,74 +1063,215 @@ export default function SubsPage() {
           <div
             role="status"
             data-testid="subs-live-feedback"
-            className="flex items-center gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
+            className="flex items-center justify-between gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
           >
-            <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
-            <span>{liveMsg}</span>
+            <div className="flex min-w-0 items-center gap-2">
+              <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+              <span>{liveMsg}</span>
+            </div>
+            <button
+              type="button"
+              aria-label="关闭提示"
+              onClick={() => setLiveMsg("")}
+              className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-positive/80 transition-colors hover:bg-positive/10 hover:text-positive focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
           </div>
         )}
       </div>
 
       <div id="subs-overview" data-testid="subs-ticket-desk" className="grid scroll-mt-28 items-start gap-4 xl:grid-cols-[7fr_5fr] max-md:scroll-mt-24">
-        <SubscriptionTicketHero
-          asOf={asOf}
-          {...deck}
-          month={month}
-          coverage={coverage}
-          coverageStatus={
-            accounts.error || balance.error || (needsFx && fx.error)
-              ? "error"
-              : accounts.loading || balance.loading || persisted.loading || (needsFx && fx.loading)
-                ? "loading"
-                : "ready"
-          }
-          subscriptionsById={new Map(ofKind.map((s) => [s.subscription_id, s]))}
-          accountNames={accountNames}
-          onOpen={(id) => {
-            const sub = ofKind.find((s) => s.subscription_id === id);
-            if (sub) openSubDrill(sub, { select: false });
-          }}
-          onBook={(id) => {
-            const sub = ofKind.find((s) => s.subscription_id === id);
-            if (sub) setBookTarget(sub);
-          }}
-          onEdit={(id) => {
-            const sub = ofKind.find((s) => s.subscription_id === id);
-            if (sub) openEdit(sub);
-          }}
-          onPause={(id) => {
-            const sub = ofKind.find((s) => s.subscription_id === id);
-            if (sub) openAction(sub, "pause");
-          }}
-        />
+        <div className="flex min-w-0 flex-col gap-2">
+          <div
+            data-testid="subs-ticket-binder-bar"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--folio-rule)] pb-1.5"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <ObjectSurface
+                material="brass"
+                aria-hidden="true"
+                className="inline-flex h-5 shrink-0 items-center rounded-sm px-2 text-2xs font-semibold tracking-wider shadow-none"
+              >
+                票根
+              </ObjectSurface>
+              <span className="truncate font-[family-name:var(--font-folio-serif)] text-xs font-semibold text-foreground">
+                订阅票根簿
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="num text-2xs text-muted-foreground">
+                {deck.tickets.length > 0
+                  ? `${deck.tickets.length} 张票根 · 30 天标尺联动`
+                  : "暂无待续票根"}
+              </span>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                data-testid="subs-deck-toggle"
+                aria-expanded={ticketDeckExpanded}
+                onClick={() => toggleTicketDeck(!ticketDeckExpanded)}
+                className="h-6 px-1.5 text-2xs text-muted-foreground hover:text-foreground"
+              >
+                {ticketDeckExpanded ? "收起票根" : "展开票根"}
+                {ticketDeckExpanded ? (
+                  <ChevronUp className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </Button>
+            </div>
+          </div>
+          {ticketDeckExpanded ? (
+            <SubscriptionTicketHero
+              asOf={asOf}
+              {...deck}
+              month={month}
+              coverage={coverage}
+              coverageStatus={
+                accounts.error || balance.error || (needsFx && fx.error)
+                  ? "error"
+                  : accounts.loading || balance.loading || persisted.loading || (needsFx && fx.loading)
+                    ? "loading"
+                    : "ready"
+              }
+              subscriptionsById={new Map(ofKind.map((s) => [s.subscription_id, s]))}
+              accountNames={accountNames}
+              onOpen={(id) => {
+                const sub = ofKind.find((s) => s.subscription_id === id);
+                if (sub) openSubDrill(sub, { select: false });
+              }}
+              onBook={(id) => {
+                const sub = ofKind.find((s) => s.subscription_id === id);
+                if (sub) setBookTarget(sub);
+              }}
+              onEdit={(id) => {
+                const sub = ofKind.find((s) => s.subscription_id === id);
+                if (sub) openEdit(sub);
+              }}
+              onPause={(id) => {
+                const sub = ofKind.find((s) => s.subscription_id === id);
+                if (sub) openAction(sub, "pause");
+              }}
+            />
+          ) : (
+            <div
+              data-testid="subs-deck-collapsed-bar"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-hairline bg-card px-4 py-3 text-xs text-muted-foreground"
+            >
+              <span className="num">
+                {deck.tickets.length > 0
+                  ? `已收起 ${deck.tickets.length} 张订阅票根，随时展开翻阅或快速记账`
+                  : "暂无待续订阅票根，添加订阅后将在此归档"}
+              </span>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => toggleTicketDeck(true)}
+              >
+                展开票根
+              </Button>
+            </div>
+          )}
+        </div>
         <div data-testid="subs-top-hero" className="grid min-w-0 gap-4">
-          <KpiStrip columns={2} data-testid="subs-kpi-grid">
-            {compactKpis.map((k, idx) => {
-              const Icon = k.icon;
-              const dividerCls =
-                idx === 0
-                  ? "border-b sm:border-r"
-                  : idx === 1
-                    ? "border-b"
-                    : idx === 2
-                      ? "border-b sm:border-r sm:border-b-0"
-                      : "";
-              return (
-                <KpiCell
-                  key={k.label}
-                  className={dividerCls}
-                  label={k.label}
-                  icon={<Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />}
-                  value={k.value}
-                  unit={k.unit}
-                  unknown={k.unknown}
-                  compactValue={!k.primary}
-                  badge={k.badge}
-                  footnote={k.summary}
-                />
-              );
-            })}
-          </KpiStrip>
+          {/* 暖纸「30 天对照联」：清晰分列未来预计与过去实扣，并将三项核查收作带手绘小印的精致核查栏 */}
+          <ObjectSurface
+            material="paper"
+            data-testid="subs-kpi-grid"
+            className="flex flex-col gap-3 rounded-2xl p-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-border-hairline pb-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <CalendarClock className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                30 天对照联
+              </span>
+              <Badge variant="outline" className="h-5 px-1.5 text-2xs text-muted-foreground">
+                不计入账本合计
+              </Badge>
+            </div>
+
+            <div className="grid grid-cols-2 divide-x divide-border-hairline">
+              <div className="flex min-w-0 flex-col gap-1 pr-3">
+                <span className="text-2xs text-muted-foreground">{due30dLabel}</span>
+                <span className="num text-2xl leading-tight font-semibold tracking-tight text-foreground">
+                  {effectiveDue30dMinor > 0 ? money(effectiveDue30dMinor) : "—"}
+                </span>
+                <span className="num text-2xs text-muted-foreground">
+                  {fastForecast.data && fastForecast.data.due_in_30d_count > 0
+                    ? `未来 30 天 ${fastForecast.data.due_in_30d_count} 笔续费`
+                    : deck.tickets.length > 0
+                      ? `排期 ${deck.tickets.length} 张票根`
+                      : "近 30 天无预计扣费"}
+                </span>
+              </div>
+              <div className="flex min-w-0 flex-col gap-1 pl-3.5">
+                <span className="text-2xs text-muted-foreground">过去 30 天实扣</span>
+                <span className="num text-2xl leading-tight font-semibold tracking-tight text-foreground">
+                  {fcSubs.prev_actual_minor > 0 ? money(fcSubs.prev_actual_minor) : "—"}
+                </span>
+                <span className="text-2xs text-muted-foreground">
+                  {fcSubs.prev_actual_minor > 0 ? "已确认账目实扣" : "暂无近 30 天实扣"}
+                </span>
+              </div>
+            </div>
+
+            <div
+              data-testid="subs-anomaly-check-strip"
+              className="flex flex-col gap-1.5 border-t border-dashed border-border-hairline pt-2.5 text-xs"
+            >
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className={cn("inline-flex items-center gap-1 whitespace-nowrap", trials.length > 0 ? "font-medium text-info-text" : "text-muted-foreground")}>
+                  {trials.length > 0 ? (
+                    <Hourglass className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <CircleCheck className="size-3.5 shrink-0 text-positive" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  <span className="num">试用转正 {trials.length}</span>
+                </span>
+                <span className={cn("inline-flex items-center gap-1 whitespace-nowrap", afterCancel.length > 0 ? "font-medium text-negative" : "text-muted-foreground")}>
+                  {afterCancel.length > 0 ? (
+                    <OctagonAlert className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <CircleCheck className="size-3.5 shrink-0 text-positive" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  <span className="num">已退订仍扣 {afterCancel.length}</span>
+                </span>
+                <span className={cn("inline-flex items-center gap-1 whitespace-nowrap", ups.length > 0 ? "font-medium text-negative" : "text-muted-foreground")}>
+                  {ups.length > 0 ? (
+                    <TrendingUp className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <CircleCheck className="size-3.5 shrink-0 text-positive" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  <span className="num">涨价 {ups.length}</span>
+                </span>
+              </div>
+
+              {hasAnyWatchAnomaly && (
+                <div className="flex flex-col gap-1 rounded-lg border border-border-hairline bg-background/70 px-2.5 py-2 text-2xs text-muted-foreground">
+                  {trials[0] && (
+                    <span className="num truncate text-info-text">
+                      试用：{trials[0].merchant_name} · {mmdd(trials[0].next_renewal_at ?? "")}
+                      {trials[0].next_renewal_at ? `（${relDays(daysBetween(asOf, trials[0].next_renewal_at))}）` : ""}
+                    </span>
+                  )}
+                  {afterCancel[0] && (
+                    <span className="num truncate text-negative">
+                      退订仍扣：{afterCancel[0].s.merchant_name} · {mmdd(afterCancel[0].c.date)} {formatCurrencyAmount(afterCancel[0].c.amount_minor, afterCancel[0].s.currency)}
+                    </span>
+                  )}
+                  {ups[0] && (
+                    <span className="num truncate text-negative">
+                      涨价：{ups[0].s.merchant_name} · {mmdd(ups[0].p.date)} +{(((ups[0].p.to_minor - ups[0].p.from_minor) / ups[0].p.from_minor) * 100).toFixed(1)}%
+                      {cnyUps.length ? `（人民币年多 ${money(yearlyMore, "CNY", { whole: true })}）` : ""}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          </ObjectSurface>
 
           <Section
             size="sm"
@@ -1152,17 +1297,20 @@ export default function SubsPage() {
                 description="暂无待处理的试用转正、涨价或手动续费。"
               />
             ) : (
-              <ul
-                id="subs-reminders-list"
-                data-testid="subs-decisions-feed"
-                className="flex max-h-[340px] flex-col divide-y divide-border/80 overflow-y-auto overscroll-contain pr-1 lg:max-h-[380px] xl:max-h-[420px]"
-              >
-                {reminders.map(({ s, f, sameDayCount }) => {
-                  const d = daysBetween(asOf, f.date);
-                  const cadenceShort = CADENCE_SHORT[s.billing_period];
-                  const cadenceUnit = CADENCE_UNIT[s.billing_period];
-                  const perYear = PER_YEAR[s.billing_period];
-                  const linkedAccount = decisionAccountNames.get(s.subscription_id) ?? null;
+              <>
+                <ul
+                  id="subs-reminders-list"
+                  data-testid="subs-decisions-feed"
+                  className="flex max-h-[364px] flex-col divide-y divide-border/80 overflow-y-auto overscroll-contain pr-1"
+                >
+                  {reminders.map(({ s, f, sameDayCount }) => {
+                    const d = daysBetween(asOf, f.date);
+                    const cadenceShort = CADENCE_SHORT[s.billing_period];
+                    const cadenceUnit = CADENCE_UNIT[s.billing_period];
+                    const perYear = PER_YEAR[s.billing_period];
+                    const accountCue =
+                      decisionAccountCues.get(s.subscription_id) ??
+                      resolveDecisionAccountCue(null, s.last_account_name);
 
                   const kindBadge =
                     f.kind === "after_cancel"
@@ -1209,22 +1357,19 @@ export default function SubsPage() {
                         : base;
                     }
                     if (f.kind === "manual") {
-                      const base = `到期手动续 ${compactAmount(f.amount_minor, s.currency)}`;
-                      const parts = [base];
-                      if (annualizedMinor != null) parts.push(`年化 ${compactAmount(annualizedMinor, s.currency)}`);
-                      if (sameDayCount >= 2) parts.push(`当日共 ${sameDayCount} 项`);
-                      return parts.join(" · ");
+                      return `到期手动续 ${compactAmount(f.amount_minor, s.currency)}`;
                     }
                     if (f.kind === "variable") {
                       return s.variable
-                        ? `金额不定（近几期 ${compactAmount(s.variable.min, s.currency)}–${compactAmount(s.variable.max, s.currency)}）`
+                        ? `金额不定（${compactAmount(s.variable.min, s.currency)}–${compactAmount(s.variable.max, s.currency)}）`
                         : "固定账单 · 金额不定";
                     }
-                    const parts = [`扣费 ${compactAmount(f.amount_minor, s.currency)}`];
-                    if (annualizedMinor != null) parts.push(`年化 ${compactAmount(annualizedMinor, s.currency)}`);
-                    if (sameDayCount >= 2) parts.push(`当日共 ${sameDayCount} 项`);
-                    return parts.join(" · ");
+                    return `本次 ${compactAmount(f.amount_minor, s.currency)}`;
                   })();
+                  const annualizedBadgeText =
+                    f.kind !== "after_cancel" && f.kind !== "trial_convert" && !f.price_up && f.kind !== "variable" && annualizedMinor != null
+                      ? `年化 ${compactAmount(annualizedMinor, s.currency)}`
+                      : null;
 
                   const subtitleText = s.plan_name
                     ? s.plan_name.includes(cadenceShort)
@@ -1249,23 +1394,13 @@ export default function SubsPage() {
                         aria-current={isDecisionSelected ? "true" : undefined}
                         onClick={() => openSubDrill(s)}
                         className={cn(
-                          "today-entry-row group flex min-h-14 w-full cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2.5 text-left transition-all hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                          "today-entry-row group flex min-h-[72px] w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-all hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                           isDecisionSelected && "ys-selected-row",
                         )}
                       >
-                        <span className="mt-0.5 shrink-0">
-                          <EntityAvatar
-                            entityType="subscription"
-                            entityId={s.subscription_id}
-                            fallbackQuery={s.merchant_name}
-                            categoryId={s.category_id}
-                            size="sm"
-                            decorative
-                          />
-                        </span>
-                        <div className="flex min-w-0 flex-1 flex-col gap-1">
-                          <span className="flex flex-wrap items-center gap-1.5">
-                            <span className="max-w-full truncate text-sm leading-tight font-medium text-foreground">
+                        <div className="flex min-w-0 flex-col gap-0.5">
+                          <span className="flex items-center gap-1.5 leading-5">
+                            <span className="max-w-full truncate text-sm leading-5 font-medium text-foreground">
                               {s.merchant_name}
                             </span>
                             <span
@@ -1277,25 +1412,32 @@ export default function SubsPage() {
                               {kindBadge.label}
                             </span>
                           </span>
-                          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-4 text-muted-foreground">
+                          <span className="flex items-center gap-x-1.5 text-xs leading-4 text-muted-foreground">
                             <span className="truncate">{subtitleText}</span>
                             <span
+                              data-account-cue={accountCue.kind}
                               className={cn(
                                 "inline-flex shrink-0 items-center rounded border px-1.5 py-0 text-2xs leading-4 whitespace-nowrap",
-                                linkedAccount
-                                  ? "border-border-hairline bg-muted/50 text-foreground/80"
+                                accountCue.kind === "bound"
+                                  ? "border-border-hairline bg-muted/50 text-foreground"
                                   : "border-dashed border-border-hairline text-muted-foreground",
                               )}
                             >
-                              {linkedAccount ?? "未关联扣款账户"}
+                              {accountCue.label}
                             </span>
                           </span>
-                          <span className="num text-xs leading-4 text-muted-foreground">
-                            {impactLine}
+                          <span className="num flex items-center gap-x-2 text-xs leading-4 text-muted-foreground">
+                            <span className="truncate whitespace-nowrap">{impactLine}</span>
+                            {annualizedBadgeText && (
+                              <span className="shrink-0 whitespace-nowrap text-muted-foreground">
+                                {annualizedBadgeText}
+                              </span>
+                            )}
                           </span>
                         </div>
-                        <div className="flex shrink-0 flex-col items-end gap-1 pt-0.5">
-                          <span className="inline-flex items-center gap-0.5 text-xs font-medium text-foreground">
+                        <RowPrint merchant={s.merchant_name} categoryId={s.category_id} />
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          <span className="inline-flex items-center gap-0.5 whitespace-nowrap text-xs font-medium text-foreground">
                             <span className="num">{mmdd(f.date)}</span>
                             <ChevronRight
                               className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
@@ -1308,14 +1450,24 @@ export default function SubsPage() {
                               urgencyCls,
                             )}
                           >
-                            {relDays(d)}
+                            {sameDayCount >= 2 ? `${relDays(d)} · 同日 ${sameDayCount} 项` : relDays(d)}
                           </span>
                         </div>
                       </button>
                     </li>
                   );
                 })}
-              </ul>
+                </ul>
+                {reminders.length > 5 && (
+                  <p
+                    data-testid="subs-decisions-scroll-hint"
+                    className="num flex items-center justify-between border-t border-dashed border-border-hairline pt-1.5 text-xs text-muted-foreground"
+                  >
+                    <span>列表可下滑查看全部 {reminders.length} 项</span>
+                    <span>其余 {reminders.length - 5} 项</span>
+                  </p>
+                )}
+              </>
             )}
           </Section>
         </div>

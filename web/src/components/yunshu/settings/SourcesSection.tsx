@@ -1,12 +1,10 @@
-import { Database, Landmark, Plug, PlugZap, RefreshCw, Wallet } from "lucide-react";
+import { RowPrint } from "@/components/yunshu/RowPrint";
+import { Landmark, Wallet, Database, Plug } from "@/lib/ink-icons";
+import { PlugZap } from "lucide-react";
 import type { AssetValuation, Liability, Source } from "@/mygo";
 import { ledgerFreshness, liabilityLinks, valuationFreshness, type FreshnessRow } from "@/lib/derive/settings";
 import { mmdd, timeHM } from "@/lib/format";
-import { Button } from "@/components/ui/button";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
-import { Section } from "@/components/yunshu/Section";
 import { FreshnessBar, FreshnessLegend, ageText, TIER_TEXT } from "@/components/yunshu/FreshnessBar";
-import { recognizeBrand } from "@/lib/brands";
 import { cn } from "@/lib/utils";
 
 const TIER_CLS: Record<string, string> = {
@@ -71,22 +69,9 @@ function FreshList({
         const never = r.tier === "never";
         const when = r.last_at ? (r.last_at.length > 10 ? `${mmdd(r.last_at)} ${timeHM(r.last_at)}` : mmdd(r.last_at)) : null;
         const tierLabel = r.tier_label ?? TIER_TEXT[r.tier];
-        const brandMatch = !never ? recognizeBrand(r.name) : { brand: null, via: "none" as const };
         const rowBody = (
           <>
             <div className="flex min-w-0 items-start gap-2.5">
-              {brandMatch.brand ? (
-                <BrandIcon merchant={r.name} match={brandMatch} size="md" decorative className="mt-0.5" />
-              ) : (
-                <span
-                  className={cn(
-                    "mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg",
-                    never ? "border border-dashed text-muted-foreground" : "bg-muted text-foreground",
-                  )}
-                >
-                  {never ? <Plug className="size-4" strokeWidth={1.75} aria-hidden /> : <Icon className="size-4" strokeWidth={1.75} aria-hidden />}
-                </span>
-              )}
               <div className="flex min-w-0 flex-col gap-0.5">
                 <span className="truncate text-sm font-medium">{r.name}</span>
                 <span className="num text-xs text-muted-foreground">
@@ -95,6 +80,7 @@ function FreshList({
                 </span>
                 {coverageLine(r)}
               </div>
+              <RowPrint merchant={r.name} icon={never ? Plug : Icon} />
             </div>
             <div className="order-last col-span-2 flex flex-col gap-1 sm:order-none sm:col-span-1">
               <FreshnessBar tier={r.tier} level={r.level} label={`${r.name}：${tierLabel}，${ageText(r.age_days)}，${r.threshold_why}`} />
@@ -147,7 +133,6 @@ export function SourcesSection({
   assets,
   liabilities,
   groupTitles = { ledger: "账单来源", valuation: "资产估值" },
-  onRefresh,
   onSelectSource,
   onSelectValuation,
 }: {
@@ -156,7 +141,6 @@ export function SourcesSection({
   assets: AssetValuation[] | null;
   liabilities: Liability[] | null;
   groupTitles?: { ledger: string; valuation: string };
-  onRefresh: () => void;
   onSelectSource?: (source: Source | null, row: FreshnessRow) => void;
   onSelectValuation?: (asset: AssetValuation | null, row: FreshnessRow) => void;
 }) {
@@ -171,18 +155,7 @@ export function SourcesSection({
   const valStale = valuations.filter((r) => r.tier === "stale").length;
 
   return (
-    <Section
-      title="数据来源"
-      icon={Database}
-      description="按「账单来源」与「资产估值」分组；覆盖滞后或超阈值标琥珀，点按单条查看明细"
-      action={
-        <Button size="sm" variant="outline" onClick={onRefresh}>
-          <RefreshCw className="size-4" strokeWidth={1.75} aria-hidden />
-          刷新
-        </Button>
-      }
-      contentClassName="flex flex-col gap-4"
-    >
+    <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-col gap-2" data-testid="sources-group-ledger">
         <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-1.5">
           <h3 className="text-xs font-semibold text-foreground">{groupTitles.ledger}</h3>
@@ -245,6 +218,6 @@ export function SourcesSection({
         </div>
       )}
       <FreshnessLegend />
-    </Section>
+    </div>
   );
 }

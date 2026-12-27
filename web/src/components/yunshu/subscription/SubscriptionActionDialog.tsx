@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Ban, Clock, PauseCircle } from "lucide-react";
+import { Clock, Ban } from "@/lib/ink-icons";
+import { PauseCircle } from "lucide-react";
 import type { SubscriptionSnapshot, SubscriptionWriteResult } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { money } from "@/lib/format";

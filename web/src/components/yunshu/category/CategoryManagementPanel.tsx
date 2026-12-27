@@ -1,24 +1,21 @@
 import { useMemo, useState } from "react";
 import {
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
-  BarChart3,
   ChevronDown,
-  Ellipsis,
   EyeOff,
-  GitMerge,
-  History,
-  Layers,
-  Lock,
   PenLine,
   Plus,
   RotateCcw,
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  BarChart3,
+  Ellipsis,
+  History,
+  Layers,
+  Lock,
   Tags,
-} from "lucide-react";
+} from "@/lib/ink-icons";
+import { ArrowDown, ArrowUp, ArrowUpDown, GitMerge } from "lucide-react";
 import type { EntryRow } from "@/mygo";
 import {
   CATEGORY_GROUP_LABEL,
@@ -601,7 +598,7 @@ export function CategoryManagementPanel({
                 onClick={() => onCreateFromPreset(availablePresets[0]!)}
                 className="inline-flex min-h-6 items-center font-medium text-warning hover:underline"
               >
-                一键预填新建「{availablePresets[0].name}」→
+                预填新建「{availablePresets[0].name}」→
               </button>
             ) : (
               "支持按支出 / 收入 / 转账三方向独立维护"
@@ -632,7 +629,7 @@ export function CategoryManagementPanel({
         description={
           isMobile
             ? "点按分类查看分析；右侧「⋯」可编辑、调序、合并或归档。归档不会删除历史账目，随时可恢复"
-            : "左侧 #序号旁可微调显示顺序，右侧操作列统一带明确中文标签；「停用并归档」不会删除历史账目且随时可恢复"
+            : "可调整显示顺序、合并或归档；归档不删除历史账目，后续可重新启用"
         }
         action={
           <Button

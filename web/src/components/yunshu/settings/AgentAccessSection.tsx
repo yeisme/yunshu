@@ -5,17 +5,15 @@ import {
   History,
   KeyRound,
   Lock,
-  PauseCircle,
-  PlayCircle,
   Plus,
   RefreshCw,
   RotateCw,
   Shield,
   ShieldAlert,
   ShieldCheck,
-  ShieldOff,
   Trash2,
-} from "lucide-react";
+} from "@/lib/ink-icons";
+import { PauseCircle, PlayCircle, ShieldOff } from "lucide-react";
 import {
   Accounts,
   AgentAuth,
