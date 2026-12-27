@@ -1,5 +1,5 @@
 import { navigateSettingsSection } from "@/lib/settings-navigation";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import {
   KeyRound,
   CalendarClock,
@@ -26,6 +26,7 @@ import type { LucideIcon } from "lucide-react";
 import { Popover } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { PageSkeleton } from "@/components/yunshu/kit/PageSkeleton";
+import { PageTransitionStage, resolveRouteDirection, type RouteDirection } from "@/components/yunshu/motion/NavigationMotion";
 import { installDeskLight } from "@/lib/motion/desk-light";
 import { Switch } from "@/components/ui/switch";
 import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
@@ -151,6 +152,7 @@ const NAV: { route: Route; label: string; shortLabel: string; icon: LucideIcon; 
   { route: "agents", label: "Agent 与连接", shortLabel: "Agent", icon: KeyRound, group: "连接" },
   { route: "settings", label: "设置", shortLabel: "设置", icon: Settings2, group: "系统" },
 ];
+const NAV_ORDER = NAV.map(({ route }) => route);
 
 const TITLE: Record<Route, string> = {
   overview: "总览",
@@ -186,21 +188,51 @@ const ROUTE_ALIASES: Record<string, Route> = {
 /** 窄屏底部标签栏常驻的 4 个旗舰入口；其余收进「更多」抽屉 */
 const MOBILE_PRIMARY: readonly Route[] = ["overview", "ledger", "accounts", "recurring"];
 
-function useRoute(): [Route, (r: Route) => void] {
+function useRoute() {
   const read = (): Route => {
     const raw = (location.hash.replace(/^#\/?/, "").split("?")[0] ?? "").replace(/\/+$/, "");
     return ROUTE_ALIASES[raw] ?? "overview";
   };
-  const [route, setRoute] = useState<Route>(read);
+  const [page, setPage] = useState<{ route: Route; routeDirection: RouteDirection }>(() => ({
+    route: read(),
+    routeDirection: "fade",
+  }));
   useEffect(() => {
-    const on = () => setRoute(read());
+    const on = () => {
+      const route = read();
+      // 方向与路由一起提交，避免加载分包、滚动或更新顶栏时改写正在播放的方向。
+      setPage((prev) => prev.route === route ? prev : {
+        route,
+        routeDirection: resolveRouteDirection(prev.route, route, NAV_ORDER),
+      });
+    };
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
   const navigate = useCallback((r: Route) => {
     location.hash = `/${r}`;
   }, []);
-  return [route, navigate];
+  return { ...page, go: navigate };
+}
+
+/** 顶栏通过事件打开页内弹窗，没有对应的 DialogTrigger。仅在焦点确实进入
+ * 弹窗且退场卸载后无人接管时回到原按钮，切页和连续打开下一个弹窗都不抢焦点。 */
+function restoreTopbarFocus(event: FocusEvent<HTMLButtonElement>) {
+  const trigger = event.currentTarget;
+  const dialog = event.relatedTarget instanceof Element
+    ? event.relatedTarget.closest('[data-slot="dialog-content"]')
+    : null;
+  if (!dialog?.parentElement) return;
+  const route = location.hash;
+  const observer = new MutationObserver(() => {
+    if (dialog.isConnected) return;
+    observer.disconnect();
+    if (trigger.isConnected && location.hash === route && document.activeElement === document.body &&
+        !document.querySelector('[role="dialog"][data-state="open"]')) {
+      trigger.focus({ preventScroll: true });
+    }
+  });
+  observer.observe(dialog.parentElement, { childList: true });
 }
 
 function themeIconFor(choice: ThemeChoice): LucideIcon {
@@ -747,7 +779,7 @@ function MobilePrivacyDrawerButton() {
 }
 
 export default function App() {
-  const [route, go] = useRoute();
+  const { route, routeDirection, go } = useRoute();
   const sidebarIndicator = useRef<HTMLSpanElement>(null);
 
   const { info, scopeKey } = useWorkspace();
@@ -773,29 +805,32 @@ export default function App() {
 
   useLayoutEffect(() => {
     const indicator = sidebarIndicator.current;
-    const nav = indicator?.parentElement;
-    if (!indicator || !nav) return;
-    const active = nav.querySelector<HTMLElement>('[aria-current="page"]');
+    const capsule = indicator?.parentElement;
+    if (!indicator || !capsule) return;
+    const active = capsule.querySelector<HTMLElement>('.ys-nav-pill[aria-current="page"]');
     if (!active) {
       indicator.hidden = true;
-      for (const prop of ["--nav-x", "--nav-y", "--nav-w", "--nav-h"]) nav.style.removeProperty(prop);
       return;
     }
+    // 主导航和底部设置共用胶囊坐标。ResizeObserver 在布局完成后、绘制前给出首帧。
     const measure = () => {
-      const height = active.offsetHeight;
-      if (!height) {
+      const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = active;
+      if (!offsetHeight) {
         indicator.hidden = true;
         return;
       }
-      nav.style.setProperty("--nav-x", `${active.offsetLeft}px`);
-      nav.style.setProperty("--nav-y", `${active.offsetTop}px`);
-      nav.style.setProperty("--nav-w", `${active.offsetWidth}px`);
-      nav.style.setProperty("--nav-h", `${height}px`);
+      indicator.style.left = `${offsetLeft}px`;
+      indicator.style.setProperty("--nav-w", `${offsetWidth}px`);
+      indicator.style.setProperty("--nav-h", `${offsetHeight}px`);
+      indicator.style.setProperty("--nav-y", `${offsetTop}px`);
       indicator.hidden = false;
     };
-    measure();
+    if (typeof ResizeObserver === "undefined") return measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(nav);
+    observer.observe(capsule);
+    for (const child of capsule.children) {
+      if (child !== indicator) observer.observe(child);
+    }
     return () => observer.disconnect();
   }, [route, sidebarCollapsed]);
 
@@ -1428,19 +1463,17 @@ export default function App() {
             </div>
           </div>
 
+          <span
+            ref={sidebarIndicator}
+            hidden
+            className="ys-nav-indicator"
+            data-testid="sidebar-nav-indicator"
+            aria-hidden="true"
+          />
           <nav
-            className={cn("relative flex flex-col gap-1", sidebarCollapsed && "w-full items-center")}
+            className={cn("flex flex-col gap-1", sidebarCollapsed && "w-full items-center")}
             aria-label="主导航"
           >
-            {route !== "settings" && (
-              <span
-                ref={sidebarIndicator}
-                hidden
-                className="ys-nav-indicator"
-                data-testid="sidebar-nav-indicator"
-                aria-hidden="true"
-              />
-            )}
             {NAV.filter((n) => n.route !== "settings").map((n) => {
               const Icon = n.icon;
               const active = route === n.route;
@@ -1637,6 +1670,7 @@ export default function App() {
                 className={route === "overview" ? "max-md:hidden" : undefined}
                 aria-label={topbarCta.label}
                 onClick={topbarCta.onClick}
+                onBlur={restoreTopbarFocus}
               >
                 <Plus className="size-3.5" strokeWidth={2} aria-hidden="true" />
                 <span className="max-sm:hidden">{topbarCta.label}</span>
@@ -1739,29 +1773,28 @@ export default function App() {
             </div>
           )}
           {/* 先确认数据集，切换后丢弃旧页面的结果、筛选和抽屉。设置页单独保留分区。 */}
-          {!info && route !== "settings" && <PageSkeleton label="正在打开账本" />}
-          {info && route !== "settings" && (
-            <AppErrorBoundary key={`eb:${scopeKey}:${route}`} scope={TITLE[route]} onNavigateHome={() => go("overview")}>
-              <Suspense key={scopeKey} fallback={<PageSkeleton />}>
-                {route === "overview" && <TodayPage quickEntryVersion={quickEntryVersion} />}
-                {route === "ledger" && (
-                  <LedgerPage
-                    initialAccountId={pendingLedgerAccountId}
-                    onConsumeInitialAccount={consumePendingLedgerAccount}
-                  />
-                )}
-                {route === "accounts" && <AssetsPage />}
-                {route === "investments" && <InvestmentsPage />}
-                {route === "recurring" && <RecurringHubPage />}
-                {route === "planning" && <PlanningHubPage />}
-                {route === "agents" && <AgentsHubPage />}
-              </Suspense>
-            </AppErrorBoundary>
-          )}
-          {route === "settings" && (
-            <AppErrorBoundary key="eb:settings" scope="设置" onNavigateHome={() => go("overview")}>
+          {!info && route !== "settings" ? <PageSkeleton label="正在打开账本" /> : (
+            <AppErrorBoundary
+              key={route === "settings" ? "eb:settings" : `eb:${scopeKey}:${route}`}
+              scope={TITLE[route]}
+              onNavigateHome={() => go("overview")}
+            >
               <Suspense fallback={<PageSkeleton />}>
-                <SettingsPage onOpenLedgerForAccount={openLedgerForAccount} />
+                <PageTransitionStage routeKey={route} direction={routeDirection}>
+                  {route === "overview" && <TodayPage quickEntryVersion={quickEntryVersion} />}
+                  {route === "ledger" && (
+                    <LedgerPage
+                      initialAccountId={pendingLedgerAccountId}
+                      onConsumeInitialAccount={consumePendingLedgerAccount}
+                    />
+                  )}
+                  {route === "accounts" && <AssetsPage />}
+                  {route === "investments" && <InvestmentsPage />}
+                  {route === "recurring" && <RecurringHubPage />}
+                  {route === "planning" && <PlanningHubPage />}
+                  {route === "agents" && <AgentsHubPage />}
+                  {route === "settings" && <SettingsPage onOpenLedgerForAccount={openLedgerForAccount} />}
+                </PageTransitionStage>
               </Suspense>
             </AppErrorBoundary>
           )}

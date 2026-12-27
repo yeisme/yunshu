@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, type ComponentType, type KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
 
 export interface SubNavOption<T extends string> {
@@ -25,6 +25,46 @@ export interface SubNavProps<T extends string> {
   testId?: string;
 }
 
+/** 点击与键盘共用同一条选中路径。受控值临时失效时，首个可用项仍可通过 Tab 进入。 */
+export function createSubNavControls<T extends string>(
+  options: readonly SubNavOption<T>[],
+  value: T,
+  onChange: (next: T) => void,
+  focus: (next: T) => void,
+) {
+  const enabled = options.filter((option) => !option.disabled);
+  const tabStop = enabled.some((option) => option.value === value) ? value : enabled[0]?.value;
+  function select(option: SubNavOption<T>) {
+    if (!option.disabled && option.value !== value) onChange(option.value);
+  }
+  function move(event: Pick<KeyboardEvent, "key" | "preventDefault">, current: T) {
+    const index = enabled.findIndex((option) => option.value === current);
+    if (index < 0) return;
+    let target: SubNavOption<T> | undefined;
+    switch (event.key) {
+      case "ArrowRight":
+      case "ArrowDown":
+        target = enabled[(index + 1) % enabled.length];
+        break;
+      case "ArrowLeft":
+      case "ArrowUp":
+        target = enabled[(index - 1 + enabled.length) % enabled.length];
+        break;
+      case "Home":
+        target = enabled[0];
+        break;
+      case "End":
+        target = enabled.at(-1);
+        break;
+    }
+    if (!target) return;
+    event.preventDefault();
+    focus(target.value);
+    select(target);
+  }
+  return { tabStop, select, move };
+}
+
 /**
  * 二级切换（UI-SYSTEM-V3 §2.2「SubNav」）：全站唯一的分段控件，顶栏插槽与页内共用。
  * 选中胶囊随选项弹簧滑动（微交互），方向键 / Home / End 在选项间移动并切换（roving tabindex）。
@@ -40,43 +80,44 @@ export function SubNav<T extends string>({
   testId,
 }: SubNavProps<T>) {
   const wrap = useRef<HTMLDivElement>(null);
+  const pill = useRef<HTMLSpanElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
-  const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
-
-  const measure = useCallback(() => {
-    const el = buttons.current.get(value);
-    if (!el) return;
-    const next = { x: el.offsetLeft, w: el.offsetWidth };
-    setPill((prev) => (prev && prev.x === next.x && prev.w === next.w ? prev : next));
-  }, [value]);
+  // 顶栏滚动时会重新构造 options，只有增删、重排才需要重新订阅尺寸。
+  const order = JSON.stringify(options.map((option) => option.value));
 
   useLayoutEffect(() => {
-    measure();
     const node = wrap.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => measure());
+    const indicator = pill.current;
+    if (!node || !indicator) return;
+    const active = buttons.current.get(value);
+    if (!active) {
+      indicator.hidden = true;
+      return;
+    }
+    const measure = () => {
+      // 以滚动容器为坐标系，按压缩放与横向滚动都不影响测量。
+      const { offsetLeft, offsetWidth } = active;
+      const width = node.clientWidth;
+      if (!width || !offsetWidth) {
+        indicator.hidden = true;
+        return;
+      }
+      indicator.style.setProperty("--pill-x", `${offsetLeft}px`);
+      indicator.style.setProperty("--pill-scale", String(offsetWidth / width));
+      indicator.hidden = false;
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
     observer.observe(node);
+    // 字体或前面选项的徽标变宽时，容器与当前选项可能都没有变宽。
+    for (const button of buttons.current.values()) observer.observe(button);
     return () => observer.disconnect();
-  }, [measure, options.length]);
+  }, [value, order, size, stretch]);
 
-  const enabled = options.filter((o) => !o.disabled);
-  const move = (e: KeyboardEvent<HTMLButtonElement>, current: T) => {
-    const idx = enabled.findIndex((o) => o.value === current);
-    const target =
-      e.key === "ArrowRight" || e.key === "ArrowDown"
-        ? enabled[(idx + 1) % enabled.length]
-        : e.key === "ArrowLeft" || e.key === "ArrowUp"
-          ? enabled[(idx - 1 + enabled.length) % enabled.length]
-          : e.key === "Home"
-            ? enabled[0]
-            : e.key === "End"
-              ? enabled[enabled.length - 1]
-              : undefined;
-    if (!target) return;
-    e.preventDefault();
-    buttons.current.get(target.value)?.focus();
-    if (target.value !== value) onChange(target.value);
-  };
+  const { tabStop, move, select } = createSubNavControls(options, value, onChange, (next) => {
+    buttons.current.get(next)?.focus();
+  });
 
   return (
     <div
@@ -90,13 +131,7 @@ export function SubNav<T extends string>({
       data-mobile-scroll={testId ?? "subnav"}
       className={cn("ys-subnav ys-scrollbar-none", className)}
     >
-      {pill && (
-        <span
-          aria-hidden="true"
-          className="ys-subnav-pill"
-          style={{ translate: `${pill.x}px 0`, width: pill.w }}
-        />
-      )}
+      <span ref={pill} hidden aria-hidden="true" className="ys-subnav-pill" />
       {options.map((opt) => {
         const active = opt.value === value;
         const Icon = opt.icon;
@@ -110,13 +145,11 @@ export function SubNav<T extends string>({
             type="button"
             role="tab"
             aria-selected={active}
-            tabIndex={active ? 0 : -1}
+            tabIndex={opt.value === tabStop ? 0 : -1}
             disabled={opt.disabled}
             data-active={active ? "true" : "false"}
             data-testid={opt.testId ?? (testId ? `${testId}-${opt.value}` : undefined)}
-            onClick={() => {
-              if (!opt.disabled && !active) onChange(opt.value);
-            }}
+            onClick={() => select(opt)}
             onKeyDown={(e) => move(e, opt.value)}
             className="ys-subnav-btn"
           >

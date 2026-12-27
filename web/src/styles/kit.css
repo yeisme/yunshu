@@ -5,6 +5,9 @@
 
 /* —— SubNav：全站唯一的分段控件（顶栏插槽 sm / 页内 md），选中胶囊弹簧滑动 —— */
 .ys-subnav {
+  --tab-glide: 180ms;
+  --tab-press: 90ms;
+  --tab-pressed: .98;
   position: relative;
   display: inline-flex;
   max-width: 100%;
@@ -33,15 +36,20 @@
   top: 3px;
   bottom: 3px;
   left: 0;
-  border-radius: 7px;
+  /* 固定基准宽度，缩放至实测项宽；按比例补偿水平方向圆角。 */
+  width: 100%;
+  border-radius: calc(7px / var(--pill-scale, 1)) / 7px;
+  transform-origin: left center;
+  transform: translate3d(var(--pill-x, 0px), 0, 0) scaleX(var(--pill-scale, 1));
+  transition: none;
   background-color: var(--card);
   box-shadow:
     0 1px 2px color-mix(in oklab, var(--foreground) 10%, transparent),
     inset 0 0 0 1px color-mix(in oklab, var(--foreground) 6%, transparent);
   pointer-events: none;
-  transition:
-    translate var(--dur-panel) var(--ease-spring-glide),
-    width var(--dur-panel) var(--ease-spring-glide);
+}
+.ys-subnav-pill[hidden] ~ .ys-subnav-btn[data-active="true"] {
+  background-color: var(--card);
 }
 .dark .ys-subnav-pill {
   background-color: color-mix(in oklab, var(--card) 70%, var(--foreground) 12%);
@@ -61,7 +69,7 @@
   white-space: nowrap;
   color: var(--muted-foreground);
   cursor: pointer;
-  transition: color var(--dur-micro) var(--ease-standard);
+  transition: none;
 }
 .ys-subnav[data-size="sm"] .ys-subnav-btn {
   height: 1.75rem;
@@ -74,9 +82,11 @@
     font-size: 0.75rem;
   }
 }
-.ys-subnav-btn[data-active="true"],
-.ys-subnav-btn:hover:not(:disabled) {
+.ys-subnav-btn[data-active="true"] {
   color: var(--foreground);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ys-subnav-btn:hover:not(:disabled) { color: var(--foreground); }
 }
 .ys-subnav-btn:disabled {
   cursor: default;
@@ -99,12 +109,22 @@
   color: var(--primary);
   background-color: color-mix(in oklab, var(--primary) 12%, transparent);
 }
-html[data-motion="reduced"] .ys-subnav-pill {
-  transition: none;
+html[data-motion="subtle"] .ys-subnav {
+  --tab-glide: 90ms;
+  --tab-press: 45ms;
+  --tab-pressed: .99;
 }
-@media (prefers-reduced-motion: reduce) {
-  .ys-subnav-pill {
-    transition: none;
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) .ys-subnav-pill {
+    transition: transform var(--tab-glide) var(--ease-spring-glide);
+  }
+  html:not([data-motion="reduced"]) .ys-subnav-btn {
+    transition:
+      color var(--tab-glide) var(--ease-standard),
+      transform var(--tab-press) var(--ease-emphasized);
+  }
+  html:not([data-motion="reduced"]) .ys-subnav-btn:active:not(:disabled) {
+    transform: scale(var(--tab-pressed));
   }
 }
 

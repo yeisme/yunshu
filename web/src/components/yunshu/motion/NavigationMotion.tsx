@@ -17,44 +17,33 @@ import { cn } from "@/lib/utils";
  * - 浮层（面板、抽屉、Tooltip）关闭时：等退场动画播完再卸载（useChoreography），
  *   期间 inert + aria-hidden，焦点不会落入隐藏区域；reduced 直接卸载 / 挂载，无过渡。
  * - 进入与退出对称：transform-origin 由触发点方位决定，位移方向与 side 一致。
- * - 不用 scale(0)：面板最小从 scale(0.96) 起，内容始终可读。
+ * - 面板最小从 scale(0.96) 起，内容始终可读。
  * - 背板 / 遮罩使用令牌（color-mix + var(--background)），不写十六进制色值。
- * - 样式随模块注入（React 19 <style href> 去重），只引用项目令牌。
+ * - 路由入场统一在 motion.css 编排，浮层样式随模块注入（React 19 <style href> 去重）。
  */
 
 /* ---------------- 模块样式 ---------------- */
 
 const CSS = `
-/* 路由切换舞台：两层交叉淡入 + 方向性微位移。 */
-.ys-nm-stage { position: relative; display: block; }
-.ys-nm-page { animation: ys-nm-page-in var(--m-glide) var(--ease-out-quart) both; }
-.ys-nm-stage[data-direction="forward"] .ys-nm-page { --from-x: 16px; --from-y: 0; }
-.ys-nm-stage[data-direction="back"] .ys-nm-page { --from-x: -16px; --from-y: 0; }
-.ys-nm-stage[data-direction="fade"] .ys-nm-page { --from-x: 0; --from-y: 6px; }
-.ys-nm-stage[data-motion="subtle"] .ys-nm-page { --from-x: calc(var(--from-x) * 0.5); --from-y: calc(var(--from-y) * 0.5); animation-duration: var(--m-expand); }
-.ys-nm-stage[data-motion="reduced"] .ys-nm-page { animation: none; }
-@keyframes ys-nm-page-in { from { opacity: 0; transform: translate3d(var(--from-x, 0), var(--from-y, 0), 0); } to { opacity: 1; transform: none; } }
-
 /* 命令面板：缩放 + 遮罩入场，origin 顶部居中（从触发点展开）。 */
-.ys-nm-palette-backdrop { position: fixed; inset: 0; background-color: color-mix(in oklab, var(--foreground) 32%, transparent); animation: ys-nm-fade var(--m-in) var(--m-ease) both; }
-.ys-nm-palette { position: fixed; inset-inline: 0; top: 12vh; margin-inline: auto; width: min(92vw, 40rem); transform-origin: 50% 0; animation: ys-nm-palette-in var(--m-glide) var(--ease-spring-glide) both; }
-.ys-nm-palette-wrap[data-phase="exit"] .ys-nm-palette-backdrop { animation: ys-nm-fade var(--m-out) var(--m-ease) both reverse; }
-.ys-nm-palette-wrap[data-phase="exit"] .ys-nm-palette { animation: ys-nm-palette-out var(--m-out) var(--m-ease) both forwards; }
-.ys-nm-palette-wrap[data-motion="subtle"] .ys-nm-palette { animation-duration: var(--m-expand); }
+.ys-nm-palette-backdrop { position: fixed; inset: 0; background-color: color-mix(in oklab, var(--foreground) 32%, transparent); animation: ys-nm-fade var(--dur-overlay-md) var(--ease-standard) both; }
+.ys-nm-palette { position: fixed; inset-inline: 0; top: 12vh; margin-inline: auto; width: min(92vw, 40rem); transform-origin: 50% 0; animation: ys-nm-palette-in var(--dur-overlay-md) var(--ease-emphasized) both; }
+.ys-nm-palette-wrap[data-phase="exit"] .ys-nm-palette-backdrop { animation: ys-nm-fade var(--dur-exit-md) var(--ease-exit) both reverse; }
+.ys-nm-palette-wrap[data-phase="exit"] .ys-nm-palette { animation: ys-nm-palette-out var(--dur-exit-md) var(--ease-exit) both; }
+.ys-nm-palette-wrap[data-motion="subtle"] .ys-nm-palette { --palette-y: -4px; --palette-scale: .98; }
 .ys-nm-palette-wrap[data-motion="reduced"] .ys-nm-palette, .ys-nm-palette-wrap[data-motion="reduced"] .ys-nm-palette-backdrop { animation: none; }
 @keyframes ys-nm-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes ys-nm-palette-in { from { opacity: 0; transform: translate3d(0, -8px, 0) scale(0.96); } to { opacity: 1; transform: none; } }
-@keyframes ys-nm-palette-out { to { opacity: 0; transform: translate3d(0, -6px, 0) scale(0.98); } }
+@keyframes ys-nm-palette-in { from { opacity: 0; transform: translate3d(0, var(--palette-y, -8px), 0) scale(var(--palette-scale, .96)); } to { opacity: 1; transform: none; } }
+@keyframes ys-nm-palette-out { to { opacity: 0; transform: translate3d(0, var(--palette-y, -6px), 0) scale(.98); } }
 
 /* 抽屉：背板渐变 + 面板弹簧滑入。 */
-.ys-nm-drawer-backdrop { position: fixed; inset: 0; background-color: color-mix(in oklab, var(--foreground) 32%, transparent); animation: ys-nm-fade var(--m-in) var(--m-ease) both; }
-.ys-nm-drawer { position: fixed; display: flex; flex-direction: column; background-color: var(--card); box-shadow: 0 0 0 1px var(--border), 0 12px 32px color-mix(in oklab, var(--foreground) 14%, transparent); animation: ys-nm-drawer-in var(--m-glide) var(--ease-spring-glide) both; }
+.ys-nm-drawer-backdrop { position: fixed; inset: 0; background-color: color-mix(in oklab, var(--foreground) 32%, transparent); animation: ys-nm-fade var(--dur-overlay-md) var(--ease-standard) both; }
+.ys-nm-drawer { position: fixed; display: flex; flex-direction: column; background-color: var(--card); box-shadow: 0 0 0 1px var(--border), 0 12px 32px color-mix(in oklab, var(--foreground) 14%, transparent); animation: ys-nm-drawer-in var(--dur-overlay-lg) var(--ease-emphasized) both; }
 .ys-nm-drawer-wrap[data-side="right"] .ys-nm-drawer { top: 0; right: 0; bottom: 0; width: min(88vw, 22rem); --dx: 100%; --dy: 0; }
 .ys-nm-drawer-wrap[data-side="left"] .ys-nm-drawer { top: 0; left: 0; bottom: 0; width: min(88vw, 22rem); --dx: -100%; --dy: 0; }
 .ys-nm-drawer-wrap[data-side="bottom"] .ys-nm-drawer { left: 0; right: 0; bottom: 0; max-height: 82vh; border-radius: 16px 16px 0 0; --dx: 0; --dy: 100%; }
-.ys-nm-drawer-wrap[data-phase="exit"] .ys-nm-drawer { animation: ys-nm-drawer-out var(--m-out) var(--m-ease) both forwards; }
-.ys-nm-drawer-wrap[data-phase="exit"] .ys-nm-drawer-backdrop { animation: ys-nm-fade var(--m-out) var(--m-ease) both reverse; }
-.ys-nm-drawer-wrap[data-motion="subtle"] .ys-nm-drawer { animation-duration: var(--m-expand); }
+.ys-nm-drawer-wrap[data-phase="exit"] .ys-nm-drawer { animation: ys-nm-drawer-out var(--dur-exit-lg) var(--ease-exit) both; }
+.ys-nm-drawer-wrap[data-phase="exit"] .ys-nm-drawer-backdrop { animation: ys-nm-fade var(--dur-exit-md) var(--ease-exit) both reverse; }
 .ys-nm-drawer-wrap[data-motion="reduced"] .ys-nm-drawer, .ys-nm-drawer-wrap[data-motion="reduced"] .ys-nm-drawer-backdrop { animation: none; }
 @keyframes ys-nm-drawer-in { from { transform: translate3d(var(--dx), var(--dy), 0); } to { transform: none; } }
 @keyframes ys-nm-drawer-out { to { transform: translate3d(var(--dx), var(--dy), 0); } }
@@ -66,7 +55,8 @@ const CSS = `
 .ys-nm-tooltip-wrap[data-side="bottom"] .ys-nm-tooltip { top: calc(100% + 0.5rem); left: 50%; --tx: -50%; --ty: 4px; --ax: -2px; }
 .ys-nm-tooltip-wrap[data-side="left"] .ys-nm-tooltip { right: calc(100% + 0.5rem); top: 50%; --tx: -4px; --ty: -50%; --ax: -4px; }
 .ys-nm-tooltip-wrap[data-side="right"] .ys-nm-tooltip { left: calc(100% + 0.5rem); top: 50%; --tx: 4px; --ty: -50%; --ax: 4px; }
-.ys-nm-tooltip-wrap[data-phase="exit"] .ys-nm-tooltip { animation: ys-nm-tip-out var(--m-out) var(--m-ease) both forwards; }
+.ys-nm-tooltip-wrap[data-phase="exit"] .ys-nm-tooltip { animation: ys-nm-tip-out var(--m-out) var(--m-ease) both; }
+.ys-nm-tooltip-wrap[data-motion="subtle"] { --m-in: 80ms; --m-out: 60ms; }
 .ys-nm-tooltip-wrap[data-motion="reduced"] .ys-nm-tooltip { animation: none; }
 @keyframes ys-nm-tip-in { from { opacity: 0; transform: translate3d(var(--tx), var(--ty), 0); } to { opacity: 1; transform: translate3d(var(--tx), var(--ty), 0); } }
 @keyframes ys-nm-tip-out { to { opacity: 0; transform: translate3d(calc(var(--tx) + var(--ax)), var(--ty), 0); } }
@@ -81,26 +71,37 @@ function useStyles() {
 
 /* ---------------- PageTransitionStage ---------------- */
 
+export type RouteDirection = "forward" | "back" | "fade";
+
+export function resolveRouteDirection(
+  prevRoute: string | null | undefined,
+  nextRoute: string,
+  navOrder: readonly string[],
+): RouteDirection {
+  if (prevRoute == null || prevRoute === nextRoute) return "fade";
+  const prev = navOrder.indexOf(prevRoute);
+  const next = navOrder.indexOf(nextRoute);
+  if (prev < 0 || next < 0) return "fade";
+  return next > prev ? "forward" : "back";
+}
+
 export interface PageTransitionStageProps {
   /** 路由标识；变化即播放一次过渡 */
   routeKey: string;
-  direction?: "forward" | "back" | "fade";
+  direction?: RouteDirection;
   children: ReactNode;
   className?: string;
 }
 
-/** 路由切换方向性交叉淡入 + 微位移。key 重挂载触发进入；SR 焦点由调用方管理。 */
-export function PageTransitionStage({ routeKey, direction = "forward", children, className }: PageTransitionStageProps) {
+/** 只挂载当前页面。相同路由的内容更新保留表单、焦点和入场进度。 */
+export function PageTransitionStage({ routeKey, direction = "fade", children, className }: PageTransitionStageProps) {
   const mode = useMotionMode();
   return (
-    <>
-      {useStyles()}
-      <div className={cn("ys-nm-stage", className)} data-motion={mode} data-direction={direction} data-route-key={routeKey}>
-        <div className="ys-nm-page" key={routeKey}>
-          {children}
-        </div>
+    <div className={cn("ys-nm-stage", className)} data-motion={mode} data-direction={direction} data-route-key={routeKey}>
+      <div className="ys-nm-page" key={routeKey}>
+        {children}
       </div>
-    </>
+    </div>
   );
 }
 
@@ -113,16 +114,18 @@ export interface CommandPaletteRevealProps {
 }
 
 /** 浮层通用逻辑：退场播完再卸载；关闭期间 inert + aria-hidden。 */
-function usePresence(open: boolean, enterMs = 240, exitMs = 180) {
+function usePresence(open: boolean, enterMs: number, exitMs: number) {
   const mode = useMotionMode();
-  const phase = useChoreography(open, { enterMs, exitMs });
-  const mounted = open || (phase === "exit" && mode !== "reduced");
-  return { mode, phase, mounted };
+  const factor = mode === "subtle" ? .5 : 1;
+  const phase = useChoreography(open, { enterMs: enterMs * factor, exitMs: exitMs * factor });
+  // useChoreography 的 effect 在提交后才置为 exit，关闭的第一帧仍需保留原节点。
+  const mounted = open || (mode !== "reduced" && phase !== "idle");
+  return { mode, phase: open ? (phase === "exit" ? "enter" : phase) : "exit", mounted };
 }
 
 /** 命令面板缩放 + 遮罩入场。 */
 export function CommandPaletteReveal({ open, children, className }: CommandPaletteRevealProps) {
-  const { mode, phase, mounted } = usePresence(open);
+  const { mode, phase, mounted } = usePresence(open, 240, 150);
   return (
     <>
       {useStyles()}
@@ -155,7 +158,7 @@ export interface DrawerSlideSpringProps {
 
 /** 抽屉滑入与背板渐变。side 决定位移方向；reduced 无过渡。 */
 export function DrawerSlideSpring({ open, side = "right", children, className }: DrawerSlideSpringProps) {
-  const { mode, phase, mounted } = usePresence(open);
+  const { mode, phase, mounted } = usePresence(open, 280, 180);
   return (
     <>
       {useStyles()}
