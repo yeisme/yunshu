@@ -163,6 +163,8 @@ type Manager struct {
 	syncProvider func(ctx context.Context) (*WidgetSyncSummary, error)
 
 	mu            sync.Mutex
+	stopped       bool
+	inflightWg    sync.WaitGroup
 	debounceTimer *time.Timer
 	debounceStart time.Time
 	cached        *WidgetSnapshotV1
@@ -545,6 +547,9 @@ func (m *Manager) Status(ctx context.Context) (RefreshStatus, error) {
 func (m *Manager) Invalidate(reason string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.stopped {
+		return
+	}
 	now := m.clock()
 	if m.debounceStart.IsZero() {
 		m.debounceStart = now
@@ -562,9 +567,15 @@ func (m *Manager) Invalidate(reason string) {
 	}
 	m.debounceTimer = time.AfterFunc(delay, func() {
 		m.mu.Lock()
+		if m.stopped {
+			m.mu.Unlock()
+			return
+		}
 		m.debounceStart = time.Time{}
 		m.debounceTimer = nil
+		m.inflightWg.Add(1)
 		m.mu.Unlock()
+		defer m.inflightWg.Done()
 		_, _ = m.RefreshIfChanged(context.Background(), RefreshOptions{Trigger: trigger})
 	})
 }
@@ -574,15 +585,17 @@ func (m *Manager) ScheduleRefresh(ctx context.Context) {
 	m.Invalidate("schedule")
 }
 
-// Stop cancels any pending debounced refresh timer.
+// Stop cancels any pending debounced refresh timer and waits for in-flight refreshes.
 func (m *Manager) Stop() {
 	m.mu.Lock()
+	m.stopped = true
 	if m.debounceTimer != nil {
 		m.debounceTimer.Stop()
 		m.debounceTimer = nil
 	}
 	m.debounceStart = time.Time{}
 	m.mu.Unlock()
+	m.inflightWg.Wait()
 }
 
 func (m *Manager) snapshotExists() bool {
