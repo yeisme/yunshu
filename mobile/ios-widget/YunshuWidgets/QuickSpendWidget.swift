@@ -52,7 +52,7 @@ struct QuickSpendWidgetView: View {
                 Spacer()
                 if snap.today.pendingCount > 0 {
                     Text("\(snap.today.pendingCount) 待核")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .font(.system(size: 10, weight: .semibold))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(YunshuPalette.warning.opacity(0.16), in: Capsule())
@@ -61,10 +61,10 @@ struct QuickSpendWidgetView: View {
             }
 
             Text(snap.today.state == "empty" ? "待记账" : snap.today.monthExpenseText)
-                .font(.system(size: 22, weight: .bold, design: .rounded))
+                .font(.system(size: 22, weight: .bold))
                 .monospacedDigit()
                 .lineLimit(1)
-                .minimumScaleFactor(0.72)
+                .minimumScaleFactor(0.55)
 
             Spacer(minLength: 2)
 
@@ -106,10 +106,10 @@ struct QuickSpendWidgetView: View {
                 }
 
                 Text(snap.today.state == "empty" ? "待记账" : snap.today.monthExpenseText)
-                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .font(.system(size: 24, weight: .bold))
                     .monospacedDigit()
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.55)
 
                 Spacer(minLength: 2)
 

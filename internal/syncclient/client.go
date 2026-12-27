@@ -68,6 +68,18 @@ type Client struct {
 	accessExp   time.Time
 	cachedKEK   []byte
 	cachedDK    []byte
+	// hubActive overrides sync_state.hub_url after a failover so the remaining
+	// requests of the same cycle (push, pull, blobs) already use the new
+	// candidate address. It is scoped to hubID so a re-pair can never inherit it.
+	hubActive  activeHub
+	failoverAt time.Time
+}
+
+// activeHub is the in-memory pointer to the address currently serving the
+// paired hub, set by Pair and by a successful failover.
+type activeHub struct {
+	hubID string
+	url   string
 }
 
 // New constructs a sync Client for st using dependency-injected options (including Clock).
@@ -110,7 +122,42 @@ func (c *Client) currentProxyConfig() netproxy.ProxyConfig {
 }
 
 func (c *Client) httpClientForState(state localSyncState, timeout time.Duration) (*http.Client, error) {
-	return NewHTTPClient(c.currentProxyConfig(), state.CertFP, timeout)
+	httpClient, err := NewHTTPClient(c.currentProxyConfig(), state.CertFP, timeout)
+	if err != nil {
+		return nil, err
+	}
+	// Every request issued for this state (JSON RPC, pull, blob) answers a
+	// transport-layer failure with one candidate failover + one retry (§4.4.5).
+	httpClient.Transport = &failoverTransport{client: c, state: state, base: httpClient.Transport}
+	return httpClient, nil
+}
+
+// hubURLForState returns the address currently serving the paired hub: the
+// failover-selected override when it belongs to the same hub_id, else the
+// persisted sync_state.hub_url.
+func (c *Client) hubURLForState(state localSyncState) string {
+	c.mu.Lock()
+	active := c.hubActive
+	c.mu.Unlock()
+	if active.url != "" && active.hubID != "" && active.hubID == state.HubID {
+		return active.url
+	}
+	return state.HubURL
+}
+
+// setActiveHubURL remembers the address selected by pairing or failover.
+func (c *Client) setActiveHubURL(hubID, hubURL string) {
+	c.mu.Lock()
+	c.hubActive = activeHub{hubID: hubID, url: hubURL}
+	c.mu.Unlock()
+}
+
+// clearActiveHubURL drops the in-memory address override (disconnect/re-pair).
+func (c *Client) clearActiveHubURL() {
+	c.mu.Lock()
+	c.hubActive = activeHub{}
+	c.failoverAt = time.Time{}
+	c.mu.Unlock()
 }
 
 // ParsePairingURI validates and decodes a yunshu-sync://v2 URI.
@@ -142,7 +189,7 @@ func (c *Client) Pair(ctx context.Context, cfg PairConfig) (SyncStatus, error) {
 		return SyncStatus{}, errors.New("syncclient: hub_url or candidate_urls is required")
 	}
 
-	probe, err := ProbeBestURL(ctx, candidates, cfg.CertFP, c.currentProxyConfig(), c.clock)
+	probe, outcomes, err := c.selectPairingCandidate(ctx, candidates, cfg.CertFP)
 	if err != nil {
 		return SyncStatus{}, fmt.Errorf("probe hub: %w", err)
 	}
@@ -310,6 +357,9 @@ func (c *Client) Pair(ctx context.Context, cfg PairConfig) (SyncStatus, error) {
 		if err := EnsureSyncSchemaTx(ctx, tx); err != nil {
 			return err
 		}
+		if err := c.persistCandidatesTx(ctx, tx, outcomes, c.nowShanghai().Format(time.RFC3339)); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO sync_state(
 				profile_id, hub_id, hub_url, hub_name, cert_fp, device_id, session_id,
@@ -348,9 +398,30 @@ func (c *Client) Pair(ctx context.Context, cfg PairConfig) (SyncStatus, error) {
 	}
 	c.cachedKEK = kek
 	c.cachedDK = dataKey
+	c.hubActive = activeHub{hubID: health.HubID, url: probe.URL}
+	c.failoverAt = time.Time{}
 	c.mu.Unlock()
 
 	return c.Status(ctx)
+}
+
+// selectPairingCandidate probes every pairing candidate and returns the best
+// roaming-safe one together with all probed outcomes, which are persisted as the
+// profile's candidate set.
+func (c *Client) selectPairingCandidate(ctx context.Context, candidates []string, certFP string) (ProbeResult, []ProbeOutcome, error) {
+	outcomes := ProbeRanked(ctx, candidates, certFP, c.currentProxyConfig(), c.clock, ProbeOptions{})
+	if len(outcomes) == 0 {
+		return ProbeResult{}, nil, fmt.Errorf("%w: no valid candidate URLs", ErrInvalidPairingURI)
+	}
+	best, ok := bestProbeOutcome(outcomes)
+	if !ok {
+		last := outcomes[len(outcomes)-1]
+		if last.Err != nil {
+			return last.Result, outcomes, last.Err
+		}
+		return last.Result, outcomes, errors.New("syncclient: all hub candidate URLs unreachable")
+	}
+	return best.Result, outcomes, nil
 }
 
 // PushPull runs a complete bidirectional sync cycle:
@@ -484,6 +555,7 @@ func (c *Client) Disconnect(ctx context.Context, clearRemote bool) error {
 		_ = c.custody.Delete(c.profileID, state.HubID)
 	}
 	c.clearMemorySecrets()
+	c.clearActiveHubURL()
 
 	return c.store.WithTx(ctx, func(tx *sql.Tx) error {
 		if err := EnsureSyncSchemaTx(ctx, tx); err != nil {
@@ -722,7 +794,7 @@ func (c *Client) refreshAccessToken(ctx context.Context, state localSyncState) (
 		return "", err
 	}
 	var resp RefreshResponse
-	if err := doJSONRequest(ctx, httpClient, http.MethodPost, state.HubURL+"/v1/vault/refresh", "", RefreshRequest{
+	if err := doJSONRequest(ctx, httpClient, http.MethodPost, c.hubURLForState(state)+"/v1/vault/refresh", "", RefreshRequest{
 		RefreshToken: bundle.RefreshToken,
 	}, false, &resp); err != nil {
 		if errors.Is(err, ErrDeviceRevoked) {
@@ -776,7 +848,7 @@ func (c *Client) doAuthJSON(ctx context.Context, state localSyncState, method, p
 	if err != nil {
 		return err
 	}
-	fullURL := state.HubURL + path
+	fullURL := c.hubURLForState(state) + path
 	return c.doWithAuthRetry(ctx, state, func(token string) error {
 		return doJSONRequest(ctx, httpClient, method, fullURL, token, reqBody, compress, respDst)
 	})

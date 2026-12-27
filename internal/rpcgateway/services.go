@@ -24,7 +24,7 @@ import (
 // serviceRoutes maps Service.Method -> target ("r:AppMethod", "w:AppMethod", or "DesktopMethod").
 // Services in desktopFallbackServices also resolve Service.<Method> -> desktop.Service.<Method> directly.
 var serviceRoutes = map[string]map[string]string{
-	"Ledger":        {"CreateEntry": "w:RecordEntry", "UpdateEntry": "w:EditEntry", "VoidEntry": "w:VoidEntry", "ConfirmEntries": "w:ConfirmEntries"},
+	"Ledger":        {"CreateEntry": "w:RecordEntry", "CreateEntryConfirmed": "w:RecordAndConfirmEntry", "UpdateEntry": "w:EditEntry", "VoidEntry": "w:VoidEntry", "ConfirmEntries": "w:ConfirmEntries"},
 	"Categories":    {"MonthlySummaryFast": "CategoriesMonthlySummaryFast", "ListCategories": "r:ListCategories", "GetCategory": "r:GetCategory", "CreateCategory": "w:CreateCategory", "UpdateCategory": "w:UpdateCategory", "ArchiveCategory": "w:ArchiveCategory", "RestoreCategory": "w:RestoreCategory", "MergeCategory": "w:MergeCategory", "ReorderCategories": "w:ReorderCategories"},
 	"Category":      {"List": "r:ListCategories", "Get": "r:GetCategory", "Create": "w:CreateCategory", "Update": "w:UpdateCategory", "Archive": "w:ArchiveCategory", "Restore": "w:RestoreCategory", "Merge": "w:MergeCategory", "Reorder": "w:ReorderCategories"},
 	"Subscriptions": {"ListSubscriptions": "r:ListSubscriptions", "GetSubscription": "r:GetSubscription", "CreateSubscription": "w:CreateSubscription", "UpdateSubscription": "w:EditSubscription", "PauseSubscription": "w:PauseSubscription", "CancelSubscription": "w:CancelSubscription", "ForecastFast": "SubscriptionsForecastFast"},

@@ -8,14 +8,27 @@ import (
 )
 
 const (
-	// SnapshotSchemaVersion is the current widget_snapshot.json schema version (CONTRACT.md §3).
+	// SnapshotSchemaVersion is the current widget_snapshot.json schema version.
+	// v2 extensions are additive and keep schema_version == 1 (design §5.3.1).
 	SnapshotSchemaVersion = 1
 	// DefaultStaleAfterSec marks snapshots older than 1 hour stale on OS widgets.
 	DefaultStaleAfterSec = 3600
+	// SnapshotTimezone is the only business calendar used by snapshot derivation.
+	SnapshotTimezone = "Asia/Shanghai"
+	// DefaultUpcomingHorizonDays is the v2 default billing window (7 or 14 allowed).
+	DefaultUpcomingHorizonDays = 14
+	// Producer values written into the snapshot for diagnostics.
+	ProducerDesktop = "desktop"
+	ProducerYunshud = "yunshud"
+	ProducerCLI     = "cli"
+	ProducerMobile  = "mobile"
 )
 
 // WidgetSnapshotV1 is the shared atomic JSON contract written to widget_snapshot.json
-// and consumed by iOS WidgetKit, Android Jetpack Glance, and the in-app gallery preview (CONTRACT.md §3).
+// and consumed by iOS WidgetKit, Android Jetpack Glance, and the in-app gallery preview.
+//
+// v2 fields are appended at the end of every object so v1 readers keep working
+// (design §5.3.1 rule 3).
 type WidgetSnapshotV1 struct {
 	SchemaVersion int                  `json:"schema_version"`
 	GeneratedAt   string               `json:"generated_at"`
@@ -24,14 +37,20 @@ type WidgetSnapshotV1 struct {
 	Currency      string               `json:"currency"`
 	PrivacyMasked bool                 `json:"privacy_masked"`
 	Today         WidgetTodayCard      `json:"today"`
-	Plan          WidgetBudgetCard     `json:"-"` // Serialized under JSON key "budget" per CONTRACT.md §3.
+	Plan          WidgetBudgetCard     `json:"-"` // Serialized under JSON key "budget".
 	UpcomingBills []WidgetUpcomingItem `json:"upcoming_bills"`
 	RecentEntries []WidgetEntryItem    `json:"recent_entries"`
 	QuickPresets  []WidgetQuickPreset  `json:"quick_presets"`
 	SyncSummary   WidgetSyncSummary    `json:"sync_summary"`
+
+	// v2 additions.
+	ContentRev          string `json:"content_rev"`
+	Timezone            string `json:"timezone"`
+	Producer            string `json:"producer"`
+	UpcomingHorizonDays int    `json:"upcoming_horizon_days"`
 }
 
-// MarshalJSON produces exact CONTRACT.md §3 field names including "budget".
+// MarshalJSON produces exact field names including "budget" and appends v2 keys last.
 func (s WidgetSnapshotV1) MarshalJSON() ([]byte, error) {
 	upcoming := s.UpcomingBills
 	if upcoming == nil {
@@ -44,6 +63,18 @@ func (s WidgetSnapshotV1) MarshalJSON() ([]byte, error) {
 	presets := s.QuickPresets
 	if presets == nil {
 		presets = []WidgetQuickPreset{}
+	}
+	timezone := s.Timezone
+	if timezone == "" {
+		timezone = SnapshotTimezone
+	}
+	horizon := s.UpcomingHorizonDays
+	if horizon != 7 && horizon != 14 {
+		horizon = DefaultUpcomingHorizonDays
+	}
+	producer := s.Producer
+	if producer == "" {
+		producer = ProducerDesktop
 	}
 	return marshalOrderedObject([]orderedField{
 		{"schema_version", s.SchemaVersion},
@@ -58,51 +89,41 @@ func (s WidgetSnapshotV1) MarshalJSON() ([]byte, error) {
 		{"recent_entries", recent},
 		{"quick_presets", presets},
 		{"sync_summary", s.SyncSummary},
+		{"content_rev", s.ContentRev},
+		{"timezone", timezone},
+		{"producer", producer},
+		{"upcoming_horizon_days", horizon},
 	})
 }
 
-// UnmarshalJSON decodes CONTRACT.md §3 widget_snapshot.json back into WidgetSnapshotV1.
+// UnmarshalJSON decodes widget_snapshot.json (v1 or v2) back into WidgetSnapshotV1.
 func (s *WidgetSnapshotV1) UnmarshalJSON(data []byte) error {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
 	*s = WidgetSnapshotV1{}
-	if err := decodeOptionalField(raw, "schema_version", &s.SchemaVersion); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "generated_at", &s.GeneratedAt); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "as_of_date", &s.AsOfDate); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "stale_after_sec", &s.StaleAfterSec); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "currency", &s.Currency); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "privacy_masked", &s.PrivacyMasked); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "today", &s.Today); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "budget", &s.Plan); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "upcoming_bills", &s.UpcomingBills); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "recent_entries", &s.RecentEntries); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "quick_presets", &s.QuickPresets); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "sync_summary", &s.SyncSummary); err != nil {
-		return err
+	for key, dst := range map[string]any{
+		"schema_version":        &s.SchemaVersion,
+		"generated_at":          &s.GeneratedAt,
+		"as_of_date":            &s.AsOfDate,
+		"stale_after_sec":       &s.StaleAfterSec,
+		"currency":              &s.Currency,
+		"privacy_masked":        &s.PrivacyMasked,
+		"today":                 &s.Today,
+		"budget":                &s.Plan,
+		"upcoming_bills":        &s.UpcomingBills,
+		"recent_entries":        &s.RecentEntries,
+		"quick_presets":         &s.QuickPresets,
+		"sync_summary":          &s.SyncSummary,
+		"content_rev":           &s.ContentRev,
+		"timezone":              &s.Timezone,
+		"producer":              &s.Producer,
+		"upcoming_horizon_days": &s.UpcomingHorizonDays,
+	} {
+		if err := decodeOptionalField(raw, key, dst); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -112,12 +133,23 @@ func (s *WidgetSnapshotV1) UnmarshalJSON(data []byte) error {
 type WidgetTodayCard struct {
 	State             string `json:"state"` // empty | partial | complete
 	MonthExpenseMinor *int64 `json:"month_expense_minor,omitempty"`
-	MonthSpendText    string `json:"-"` // Serialized as "month_expense_text" per CONTRACT.md §3.
+	MonthSpendText    string `json:"-"` // Serialized as "month_expense_text".
 	TodayExpenseMinor *int64 `json:"today_expense_minor,omitempty"`
-	TodaySpendText    string `json:"-"` // Serialized as "today_expense_text" per CONTRACT.md §3.
+	TodaySpendText    string `json:"-"` // Serialized as "today_expense_text".
 	SafeToSpendMinor  *int64 `json:"safe_to_spend_minor,omitempty"`
 	SafeToSpendText   string `json:"safe_to_spend_text"`
 	PendingCount      int    `json:"pending_count"`
+
+	// v2 additions.
+	DailyAllowanceMinor *int64 `json:"daily_allowance_minor,omitempty"`
+	DailyAllowanceText  string `json:"daily_allowance_text"`
+	DailySafeMinor      *int64 `json:"daily_safe_minor,omitempty"`
+	DailySafeText       string `json:"daily_safe_text"`
+	DailySafeState      string `json:"daily_safe_state"` // unknown | available | over_today | exhausted
+	TodayEntryCount     int    `json:"today_entry_count"`
+	ExcludedCount       int    `json:"excluded_count"`
+	LastAccountID       string `json:"last_account_id"`
+	LastAccountName     string `json:"last_account_name"`
 }
 
 func (c WidgetTodayCard) MarshalJSON() ([]byte, error) {
@@ -139,6 +171,21 @@ func (c WidgetTodayCard) MarshalJSON() ([]byte, error) {
 		orderedField{"safe_to_spend_text", c.SafeToSpendText},
 		orderedField{"pending_count", c.PendingCount},
 	)
+	if c.DailyAllowanceMinor != nil {
+		fields = append(fields, orderedField{"daily_allowance_minor", *c.DailyAllowanceMinor})
+	}
+	fields = append(fields, orderedField{"daily_allowance_text", c.DailyAllowanceText})
+	if c.DailySafeMinor != nil {
+		fields = append(fields, orderedField{"daily_safe_minor", *c.DailySafeMinor})
+	}
+	fields = append(fields,
+		orderedField{"daily_safe_text", c.DailySafeText},
+		orderedField{"daily_safe_state", c.DailySafeState},
+		orderedField{"today_entry_count", c.TodayEntryCount},
+		orderedField{"excluded_count", c.ExcludedCount},
+		orderedField{"last_account_id", c.LastAccountID},
+		orderedField{"last_account_name", c.LastAccountName},
+	)
 	return marshalOrderedObject(fields)
 }
 
@@ -148,29 +195,28 @@ func (c *WidgetTodayCard) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*c = WidgetTodayCard{}
-	if err := decodeOptionalField(raw, "state", &c.State); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "month_expense_minor", &c.MonthExpenseMinor); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "month_expense_text", &c.MonthSpendText); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "today_expense_minor", &c.TodayExpenseMinor); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "today_expense_text", &c.TodaySpendText); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "safe_to_spend_minor", &c.SafeToSpendMinor); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "safe_to_spend_text", &c.SafeToSpendText); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "pending_count", &c.PendingCount); err != nil {
-		return err
+	for key, dst := range map[string]any{
+		"state":                 &c.State,
+		"month_expense_minor":   &c.MonthExpenseMinor,
+		"month_expense_text":    &c.MonthSpendText,
+		"today_expense_minor":   &c.TodayExpenseMinor,
+		"today_expense_text":    &c.TodaySpendText,
+		"safe_to_spend_minor":   &c.SafeToSpendMinor,
+		"safe_to_spend_text":    &c.SafeToSpendText,
+		"pending_count":         &c.PendingCount,
+		"daily_allowance_minor": &c.DailyAllowanceMinor,
+		"daily_allowance_text":  &c.DailyAllowanceText,
+		"daily_safe_minor":      &c.DailySafeMinor,
+		"daily_safe_text":       &c.DailySafeText,
+		"daily_safe_state":      &c.DailySafeState,
+		"today_entry_count":     &c.TodayEntryCount,
+		"excluded_count":        &c.ExcludedCount,
+		"last_account_id":       &c.LastAccountID,
+		"last_account_name":     &c.LastAccountName,
+	} {
+		if err := decodeOptionalField(raw, key, dst); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -183,6 +229,75 @@ type WidgetBudgetCard struct {
 	UsedPercent   int                      `json:"used_percent"`
 	RemainingText string                   `json:"remaining_text"`
 	TopCategories []WidgetCategoryProgress `json:"top_categories"`
+
+	// v2 additions.
+	UsedBP          int    `json:"used_bp"`
+	MonthElapsedBP  int    `json:"month_elapsed_bp"`
+	MonthElapsedPct int    `json:"month_elapsed_pct"`
+	DayOfMonth      int    `json:"day_of_month"`
+	DaysInMonth     int    `json:"days_in_month"`
+	DaysLeft        int    `json:"days_left"`
+	Pace            string `json:"pace"` // unknown | under | on_track | ahead | over
+	RemainingMinor  *int64 `json:"remaining_minor,omitempty"`
+}
+
+func (b WidgetBudgetCard) MarshalJSON() ([]byte, error) {
+	fields := []orderedField{{"state", b.State}}
+	if b.LimitMinor != nil {
+		fields = append(fields, orderedField{"limit_minor", *b.LimitMinor})
+	}
+	if b.SpentMinor != nil {
+		fields = append(fields, orderedField{"spent_minor", *b.SpentMinor})
+	}
+	cats := b.TopCategories
+	if cats == nil {
+		cats = []WidgetCategoryProgress{}
+	}
+	fields = append(fields,
+		orderedField{"used_percent", b.UsedPercent},
+		orderedField{"remaining_text", b.RemainingText},
+		orderedField{"top_categories", cats},
+		orderedField{"used_bp", b.UsedBP},
+		orderedField{"month_elapsed_bp", b.MonthElapsedBP},
+		orderedField{"month_elapsed_pct", b.MonthElapsedPct},
+		orderedField{"day_of_month", b.DayOfMonth},
+		orderedField{"days_in_month", b.DaysInMonth},
+		orderedField{"days_left", b.DaysLeft},
+		orderedField{"pace", b.Pace},
+	)
+	if b.RemainingMinor != nil {
+		fields = append(fields, orderedField{"remaining_minor", *b.RemainingMinor})
+	}
+	return marshalOrderedObject(fields)
+}
+
+func (b *WidgetBudgetCard) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*b = WidgetBudgetCard{}
+	for key, dst := range map[string]any{
+		"state":             &b.State,
+		"limit_minor":       &b.LimitMinor,
+		"spent_minor":       &b.SpentMinor,
+		"used_percent":      &b.UsedPercent,
+		"remaining_text":    &b.RemainingText,
+		"top_categories":    &b.TopCategories,
+		"used_bp":           &b.UsedBP,
+		"month_elapsed_bp":  &b.MonthElapsedBP,
+		"month_elapsed_pct": &b.MonthElapsedPct,
+		"day_of_month":      &b.DayOfMonth,
+		"days_in_month":     &b.DaysInMonth,
+		"days_left":         &b.DaysLeft,
+		"pace":              &b.Pace,
+		"remaining_minor":   &b.RemainingMinor,
+	} {
+		if err := decodeOptionalField(raw, key, dst); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // WidgetCategoryProgress summarizes one category budget bar in the BudgetRunway widget.
@@ -192,9 +307,13 @@ type WidgetCategoryProgress struct {
 	UsedPercent int    `json:"used_percent"`
 	SpentText   string `json:"spent_text"`
 	Status      string `json:"status"` // ok | warning | exceeded
+
+	// v2 additions.
+	UsedBP       int `json:"used_bp"`
+	CategoryTone int `json:"category_tone"` // -1..7
 }
 
-// WidgetUpcomingItem represents one upcoming subscription renewal or recurring bill within 14 days.
+// WidgetUpcomingItem represents one upcoming subscription renewal or recurring bill within the horizon.
 type WidgetUpcomingItem struct {
 	ID          string `json:"id"`
 	Kind        string `json:"kind"` // subscription | recurring | liability
@@ -202,8 +321,12 @@ type WidgetUpcomingItem struct {
 	DueDate     string `json:"due_date"`
 	DaysLeft    int    `json:"days_left"`
 	AmountMinor *int64 `json:"amount_minor,omitempty"`
-	DisplayText string `json:"-"` // Serialized as "amount_text" per CONTRACT.md §3.
+	DisplayText string `json:"-"` // Serialized as "amount_text".
 	Currency    string `json:"currency"`
+
+	// v2 additions.
+	DeepLink string `json:"deep_link"`
+	Urgency  string `json:"urgency"` // due_today | within_3d | later
 }
 
 func (u WidgetUpcomingItem) MarshalJSON() ([]byte, error) {
@@ -220,6 +343,8 @@ func (u WidgetUpcomingItem) MarshalJSON() ([]byte, error) {
 	fields = append(fields,
 		orderedField{"amount_text", u.DisplayText},
 		orderedField{"currency", u.Currency},
+		orderedField{"deep_link", u.DeepLink},
+		orderedField{"urgency", u.Urgency},
 	)
 	return marshalOrderedObject(fields)
 }
@@ -230,29 +355,21 @@ func (u *WidgetUpcomingItem) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*u = WidgetUpcomingItem{}
-	if err := decodeOptionalField(raw, "id", &u.ID); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "kind", &u.Kind); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "title", &u.Title); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "due_date", &u.DueDate); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "days_left", &u.DaysLeft); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "amount_minor", &u.AmountMinor); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "amount_text", &u.DisplayText); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "currency", &u.Currency); err != nil {
-		return err
+	for key, dst := range map[string]any{
+		"id":           &u.ID,
+		"kind":         &u.Kind,
+		"title":        &u.Title,
+		"due_date":     &u.DueDate,
+		"days_left":    &u.DaysLeft,
+		"amount_minor": &u.AmountMinor,
+		"amount_text":  &u.DisplayText,
+		"currency":     &u.Currency,
+		"deep_link":    &u.DeepLink,
+		"urgency":      &u.Urgency,
+	} {
+		if err := decodeOptionalField(raw, key, dst); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -264,9 +381,14 @@ type WidgetEntryItem struct {
 	CategoryName string `json:"category_name"`
 	Direction    string `json:"direction"`
 	AmountMinor  *int64 `json:"amount_minor,omitempty"`
-	DisplayText  string `json:"-"` // Serialized as "amount_text" per CONTRACT.md §3.
+	DisplayText  string `json:"-"` // Serialized as "amount_text".
 	Status       string `json:"status"`
 	BusinessDate string `json:"business_date"`
+
+	// v2 additions.
+	CategoryID   string `json:"category_id"`
+	CategoryTone int    `json:"category_tone"` // -1..7
+	OccurredAt   string `json:"occurred_at"`
 }
 
 func (e WidgetEntryItem) MarshalJSON() ([]byte, error) {
@@ -283,6 +405,9 @@ func (e WidgetEntryItem) MarshalJSON() ([]byte, error) {
 		orderedField{"amount_text", e.DisplayText},
 		orderedField{"status", e.Status},
 		orderedField{"business_date", e.BusinessDate},
+		orderedField{"category_id", e.CategoryID},
+		orderedField{"category_tone", e.CategoryTone},
+		orderedField{"occurred_at", e.OccurredAt},
 	)
 	return marshalOrderedObject(fields)
 }
@@ -293,40 +418,83 @@ func (e *WidgetEntryItem) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*e = WidgetEntryItem{}
-	if err := decodeOptionalField(raw, "entry_id", &e.EntryID); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "merchant", &e.Merchant); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "category_name", &e.CategoryName); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "direction", &e.Direction); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "amount_minor", &e.AmountMinor); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "amount_text", &e.DisplayText); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "status", &e.Status); err != nil {
-		return err
-	}
-	if err := decodeOptionalField(raw, "business_date", &e.BusinessDate); err != nil {
-		return err
+	for key, dst := range map[string]any{
+		"entry_id":      &e.EntryID,
+		"merchant":      &e.Merchant,
+		"category_name": &e.CategoryName,
+		"direction":     &e.Direction,
+		"amount_minor":  &e.AmountMinor,
+		"amount_text":   &e.DisplayText,
+		"status":        &e.Status,
+		"business_date": &e.BusinessDate,
+		"category_id":   &e.CategoryID,
+		"category_tone": &e.CategoryTone,
+		"occurred_at":   &e.OccurredAt,
+	} {
+		if err := decodeOptionalField(raw, key, dst); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
 // WidgetQuickPreset defines one quick-entry deep-link button shown on home screen widgets.
+// label must never contain an amount: the UI concatenates the amount itself.
 type WidgetQuickPreset struct {
 	ID         string `json:"id"`
 	Label      string `json:"label"`
 	Direction  string `json:"direction"`
 	CategoryID string `json:"category_id"`
 	DeepLink   string `json:"deep_link"`
+
+	// v2 additions.
+	AmountMinor  *int64 `json:"amount_minor,omitempty"`
+	AccountID    string `json:"account_id"`
+	Confirm      bool   `json:"confirm"`
+	CategoryTone int    `json:"category_tone"` // -1..7
+}
+
+func (p WidgetQuickPreset) MarshalJSON() ([]byte, error) {
+	fields := []orderedField{
+		{"id", p.ID},
+		{"label", p.Label},
+		{"direction", p.Direction},
+		{"category_id", p.CategoryID},
+		{"deep_link", p.DeepLink},
+	}
+	if p.AmountMinor != nil {
+		fields = append(fields, orderedField{"amount_minor", *p.AmountMinor})
+	}
+	fields = append(fields,
+		orderedField{"account_id", p.AccountID},
+		orderedField{"confirm", p.Confirm},
+		orderedField{"category_tone", p.CategoryTone},
+	)
+	return marshalOrderedObject(fields)
+}
+
+func (p *WidgetQuickPreset) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*p = WidgetQuickPreset{}
+	for key, dst := range map[string]any{
+		"id":            &p.ID,
+		"label":         &p.Label,
+		"direction":     &p.Direction,
+		"category_id":   &p.CategoryID,
+		"deep_link":     &p.DeepLink,
+		"amount_minor":  &p.AmountMinor,
+		"account_id":    &p.AccountID,
+		"confirm":       &p.Confirm,
+		"category_tone": &p.CategoryTone,
+	} {
+		if err := decodeOptionalField(raw, key, dst); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // WidgetSyncSummary surfaces sync status metadata without leaking credentials.
@@ -336,6 +504,44 @@ type WidgetSyncSummary struct {
 	LastSyncedAt       string `json:"last_synced_at"`
 	PendingPushCount   int    `json:"pending_push_count"`
 	OpenConflictsCount int    `json:"open_conflicts_count"`
+
+	// v2 additions. HubReachable is nil (explicit JSON null) only for local_only.
+	HubReachable *bool  `json:"hub_reachable"`
+	Issue        string `json:"issue"` // none | conflict | revoked | error | disconnected
+}
+
+func (s WidgetSyncSummary) MarshalJSON() ([]byte, error) {
+	return marshalOrderedObject([]orderedField{
+		{"mode", s.Mode},
+		{"status", s.Status},
+		{"last_synced_at", s.LastSyncedAt},
+		{"pending_push_count", s.PendingPushCount},
+		{"open_conflicts_count", s.OpenConflictsCount},
+		{"hub_reachable", s.HubReachable},
+		{"issue", s.Issue},
+	})
+}
+
+func (s *WidgetSyncSummary) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*s = WidgetSyncSummary{}
+	for key, dst := range map[string]any{
+		"mode":                 &s.Mode,
+		"status":               &s.Status,
+		"last_synced_at":       &s.LastSyncedAt,
+		"pending_push_count":   &s.PendingPushCount,
+		"open_conflicts_count": &s.OpenConflictsCount,
+		"hub_reachable":        &s.HubReachable,
+		"issue":                &s.Issue,
+	} {
+		if err := decodeOptionalField(raw, key, dst); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // WidgetPrefs stores user-configurable widget settings (persisted to widget_prefs.json).
@@ -343,49 +549,39 @@ type WidgetPrefs struct {
 	PrivacyMasked bool                `json:"privacy_masked"`
 	Currency      string              `json:"currency,omitempty"`
 	QuickPresets  []WidgetQuickPreset `json:"quick_presets"`
+
+	// v2 additions (bound to the app layer by Lane 9).
+	LockScreenAmounts   bool `json:"lock_screen_amounts"`
+	UpcomingHorizonDays int  `json:"upcoming_horizon_days"` // 7 or 14
 }
 
 // DefaultQuickPresets returns the 4 standard quick-add presets matching the mobile widget gallery.
 func DefaultQuickPresets() []WidgetQuickPreset {
 	return []WidgetQuickPreset{
-		{
-			ID:         "preset_food",
-			Label:      "餐饮",
-			Direction:  "expense",
-			CategoryID: "cat_food",
-			DeepLink:   "yunshu://quick-add?direction=expense&category=cat_food",
-		},
-		{
-			ID:         "preset_transport",
-			Label:      "交通",
-			Direction:  "expense",
-			CategoryID: "cat_transport",
-			DeepLink:   "yunshu://quick-add?direction=expense&category=cat_transport",
-		},
-		{
-			ID:         "preset_shopping",
-			Label:      "购物",
-			Direction:  "expense",
-			CategoryID: "cat_shopping",
-			DeepLink:   "yunshu://quick-add?direction=expense&category=cat_shopping",
-		},
-		{
-			ID:         "preset_income",
-			Label:      "记收入",
-			Direction:  "income",
-			CategoryID: "",
-			DeepLink:   "yunshu://quick-add?direction=income",
-		},
+		{ID: "preset_food", Label: "餐饮", Direction: "expense", CategoryID: "cat_food", Confirm: true},
+		{ID: "preset_transport", Label: "交通", Direction: "expense", CategoryID: "cat_transport", Confirm: true},
+		{ID: "preset_shopping", Label: "购物", Direction: "expense", CategoryID: "cat_shopping", Confirm: true},
+		{ID: "preset_income", Label: "记收入", Direction: "income", Confirm: true},
 	}
 }
 
 // DefaultWidgetPrefs returns safe defaults for new profiles.
 func DefaultWidgetPrefs() WidgetPrefs {
 	return WidgetPrefs{
-		PrivacyMasked: false,
-		Currency:      "CNY",
-		QuickPresets:  DefaultQuickPresets(),
+		PrivacyMasked:       false,
+		Currency:            "CNY",
+		QuickPresets:        DefaultQuickPresets(),
+		LockScreenAmounts:   false,
+		UpcomingHorizonDays: DefaultUpcomingHorizonDays,
 	}
+}
+
+// NormalizeHorizonDays clamps the billing window to the only two legal values.
+func NormalizeHorizonDays(days int) int {
+	if days == 7 {
+		return 7
+	}
+	return DefaultUpcomingHorizonDays
 }
 
 type orderedField struct {

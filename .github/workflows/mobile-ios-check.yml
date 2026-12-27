@@ -1,0 +1,44 @@
+name: Mobile iOS Check
+
+"on":
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: &mobile-paths
+      - "mobile/ios-widget/**"
+      - "internal/widgets/**"
+      - "testdata/widgets/**"
+      - "web/mygo.config.ts"
+      - "tools/mobile/**"
+      - ".github/workflows/mobile-ios-check.yml"
+  pull_request:
+    paths: *mobile-paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-check:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Show Xcode toolchain
+        run: |
+          xcode-select -p
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun swiftc --version
+      - name: Type-check WidgetKit sources against the iOS SDK
+        # 只做类型检查：不需要签名、不需要设备，能在无 secrets 的 fork PR 上运行。
+        run: |
+          set -o pipefail
+          xcrun --sdk iphoneos swiftc -typecheck -parse-as-library \
+            -target arm64-apple-ios17.0 \
+            mobile/ios-widget/YunshuWidgets/*.swift
+      - name: Swift widget logic vs shared vectors
+        run: ./tools/mobile/native-logic-test.sh swift

@@ -232,6 +232,7 @@ type Handler struct {
 	onShortcutsQuickCapture   ShortcutsQuickCaptureFunc
 	updateProxy               *UpdateProxy
 	quickCaptureStructured    QuickCaptureStructuredFunc
+	widgetSnapshotProvider    WidgetSnapshotFunc
 	requestLimiter            *RequestRateLimiter
 	allowLegacyPlaintextLogin bool
 	allowedOrigins            []string
@@ -510,6 +511,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleSyncPull(rw, r)
 	case path == "/v1/shortcuts/quick-capture":
 		h.handleShortcutsQuickCapture(rw, r)
+	case path == "/v1/widgets/snapshot":
+		h.handleWidgetsSnapshot(rw, r)
 	case path == "/v1/automation/tokens":
 		h.handleAutomationTokens(rw, r)
 	case strings.HasPrefix(path, "/v1/automation/tokens/") && strings.HasSuffix(path, "/revoke"):
@@ -533,6 +536,9 @@ func (h *Handler) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.quickCaptureStructured != nil {
 		caps = append(caps, "shortcuts.v2")
+	}
+	if h.widgetSnapshotProvider != nil {
+		caps = append(caps, "widgets.v1")
 	}
 	caps = append(caps, "automation_tokens.v1", "auth.v3", "device_login.v3", "passkey.v2")
 	meta, err := h.store.GetMeta(r.Context())

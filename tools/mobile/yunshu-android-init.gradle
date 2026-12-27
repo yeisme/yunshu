@@ -1,0 +1,34 @@
+// Project-scoped Gradle init script loaded by tools/mobile/build-android.sh
+// when building MyGo's generated :mygo Android library module with Jetpack Glance widgets.
+//
+// 1. Wires Kotlin 2.1.20's embedded Compose compiler plugin onto every declarable
+//    kotlinCompilerPluginClasspath* configuration of :mygo so Glance @Composable
+//    functions lower with real Composer/$changed bytecode.
+// 2. Appends mobile/android-widget/proguard-rules.pro to :mygo's consumerProguardFiles
+//    so R8 preserves Glance widgets, YunshuWidgetUpdater (invoked via Class.forName
+//    from YunshuMobilePlugin), and WidgetDisplayLogic.
+gradle.projectsLoaded { g ->
+    if (g.rootProject.name != "mygo-android") return
+    g.rootProject.subprojects { proj ->
+        if (proj.path != ":mygo") return
+        proj.plugins.withId("org.jetbrains.kotlin.android") {
+            proj.configurations.matching {
+                it.name.startsWith("kotlinCompilerPluginClasspath") && it.canBeDeclared
+            }.all { cfg ->
+                proj.dependencies.add(
+                    cfg.name,
+                    "org.jetbrains.kotlin:kotlin-compose-compiler-plugin-embeddable:2.1.20"
+                )
+            }
+        }
+        proj.plugins.withId("com.android.library") {
+            def rulesPath = System.getenv("YUNSHU_ANDROID_PROGUARD_RULES")
+            if (rulesPath != null && !rulesPath.isEmpty()) {
+                def rulesFile = new File(rulesPath)
+                if (rulesFile.isFile()) {
+                    proj.android.defaultConfig.consumerProguardFiles(rulesFile)
+                }
+            }
+        }
+    }
+}

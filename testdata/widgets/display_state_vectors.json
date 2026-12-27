@@ -1,0 +1,278 @@
+{
+  "schema": "yunshu.widgets.display_state_vectors.v1",
+  "owner": "Lane 3",
+  "note": "Four-platform shared display-state machine (design-mobile-sync-widgets-v2 §5.4). TS/Kotlin/Swift implementations must be word-for-word equivalent. Generated harness files live in testdata/widgets/generated/.",
+  "algorithm": {
+    "base": "snapshot missing/unparseable/schema_version != 1 -> unavailable; today.state == empty && budget.state == empty -> empty; else normal",
+    "rolled_over": "base != unavailable && as_of_date != shanghaiDate(now)",
+    "aged": "base != unavailable && sync.mode == paired && (now - generated_at) > stale_after_sec (strictly greater)",
+    "stale": "rolled_over || aged",
+    "status_slot": "open_conflicts > 0 -> conflict; sync.status == revoked -> revoked; sync.status == error -> sync_error; stale -> stale; pending_push > 0 || sync.status == syncing -> syncing; sync.mode == paired -> ok; else none",
+    "runway_tone": "budget.state != complete -> neutral; used_bp >= 10000 || pace == over -> over; pace == ahead -> warning; else accent",
+    "masked": "privacy_masked",
+    "show_pending_badge": "pending_count > 0"
+  },
+  "cases": [
+    {
+      "id": "normal_local",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-15T09:30:00+08:00",
+        "as_of_date": "2026-12-15",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "complete", "pending_count": 1},
+        "budget": {"state": "complete", "used_bp": 5419, "pace": "on_track"},
+        "sync_summary": {"mode": "local_only", "status": "idle", "last_synced_at": "", "pending_push_count": 0, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "normal", "rolled_over": false, "aged": false, "stale": false, "status_slot": "none", "runway_tone": "accent", "masked": false, "show_pending_badge": true}
+    },
+    {
+      "id": "normal_paired_ok",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-15T09:50:00+08:00",
+        "as_of_date": "2026-12-15",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "complete", "pending_count": 0},
+        "budget": {"state": "complete", "used_bp": 5419, "pace": "on_track"},
+        "sync_summary": {"mode": "paired", "status": "idle", "last_synced_at": "2026-12-15T09:55:00+08:00", "pending_push_count": 0, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "normal", "rolled_over": false, "aged": false, "stale": false, "status_slot": "ok", "runway_tone": "accent", "masked": false, "show_pending_badge": false}
+    },
+    {
+      "id": "empty",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-15T09:30:00+08:00",
+        "as_of_date": "2026-12-15",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "empty", "pending_count": 0},
+        "budget": {"state": "empty", "used_bp": 0, "pace": "unknown"},
+        "sync_summary": {"mode": "local_only", "status": "idle", "last_synced_at": "", "pending_push_count": 0, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "empty", "rolled_over": false, "aged": false, "stale": false, "status_slot": "none", "runway_tone": "neutral", "masked": false, "show_pending_badge": false}
+    },
+    {
+      "id": "masked",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-15T09:30:00+08:00",
+        "as_of_date": "2026-12-15",
+        "stale_after_sec": 3600,
+        "privacy_masked": true,
+        "today": {"state": "complete", "pending_count": 1},
+        "budget": {"state": "complete", "used_bp": 5419, "pace": "on_track"},
+        "sync_summary": {"mode": "local_only", "status": "idle", "last_synced_at": "", "pending_push_count": 0, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "normal", "rolled_over": false, "aged": false, "stale": false, "status_slot": "none", "runway_tone": "accent", "masked": true, "show_pending_badge": true}
+    },
+    {
+      "id": "rolled_over_local",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-14T22:00:00+08:00",
+        "as_of_date": "2026-12-14",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "complete", "pending_count": 0},
+        "budget": {"state": "complete", "used_bp": 5419, "pace": "on_track"},
+        "sync_summary": {"mode": "local_only", "status": "idle", "last_synced_at": "", "pending_push_count": 0, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "normal", "rolled_over": true, "aged": false, "stale": true, "status_slot": "stale", "runway_tone": "accent", "masked": false, "show_pending_badge": false}
+    },
+    {
+      "id": "aged_paired",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-15T08:00:00+08:00",
+        "as_of_date": "2026-12-15",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "complete", "pending_count": 0},
+        "budget": {"state": "complete", "used_bp": 5419, "pace": "on_track"},
+        "sync_summary": {"mode": "paired", "status": "idle", "last_synced_at": "2026-12-15T08:00:00+08:00", "pending_push_count": 0, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "normal", "rolled_over": false, "aged": true, "stale": true, "status_slot": "stale", "runway_tone": "accent", "masked": false, "show_pending_badge": false}
+    },
+    {
+      "id": "aged_local_not_stale",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-15T05:00:00+08:00",
+        "as_of_date": "2026-12-15",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "complete", "pending_count": 0},
+        "budget": {"state": "complete", "used_bp": 5419, "pace": "on_track"},
+        "sync_summary": {"mode": "local_only", "status": "idle", "last_synced_at": "", "pending_push_count": 0, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "normal", "rolled_over": false, "aged": false, "stale": false, "status_slot": "none", "runway_tone": "accent", "masked": false, "show_pending_badge": false}
+    },
+    {
+      "id": "conflict_beats_stale",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-14T20:00:00+08:00",
+        "as_of_date": "2026-12-14",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "complete", "pending_count": 0},
+        "budget": {"state": "complete", "used_bp": 5419, "pace": "on_track"},
+        "sync_summary": {"mode": "paired", "status": "idle", "last_synced_at": "2026-12-14T20:00:00+08:00", "pending_push_count": 0, "open_conflicts_count": 2}
+      },
+      "expect": {"base": "normal", "rolled_over": true, "aged": true, "stale": true, "status_slot": "conflict", "runway_tone": "accent", "masked": false, "show_pending_badge": false}
+    },
+    {
+      "id": "revoked",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-15T09:30:00+08:00",
+        "as_of_date": "2026-12-15",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "complete", "pending_count": 0},
+        "budget": {"state": "complete", "used_bp": 5419, "pace": "on_track"},
+        "sync_summary": {"mode": "paired", "status": "revoked", "last_synced_at": "2026-12-15T09:00:00+08:00", "pending_push_count": 0, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "normal", "rolled_over": false, "aged": false, "stale": false, "status_slot": "revoked", "runway_tone": "accent", "masked": false, "show_pending_badge": false}
+    },
+    {
+      "id": "sync_error",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-15T09:30:00+08:00",
+        "as_of_date": "2026-12-15",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "complete", "pending_count": 0},
+        "budget": {"state": "complete", "used_bp": 5419, "pace": "on_track"},
+        "sync_summary": {"mode": "paired", "status": "error", "last_synced_at": "2026-12-15T07:00:00+08:00", "pending_push_count": 0, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "normal", "rolled_over": false, "aged": false, "stale": false, "status_slot": "sync_error", "runway_tone": "accent", "masked": false, "show_pending_badge": false}
+    },
+    {
+      "id": "syncing",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-15T09:30:00+08:00",
+        "as_of_date": "2026-12-15",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "complete", "pending_count": 0},
+        "budget": {"state": "complete", "used_bp": 5419, "pace": "on_track"},
+        "sync_summary": {"mode": "paired", "status": "idle", "last_synced_at": "2026-12-15T09:31:00+08:00", "pending_push_count": 3, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "normal", "rolled_over": false, "aged": false, "stale": false, "status_slot": "syncing", "runway_tone": "accent", "masked": false, "show_pending_badge": false}
+    },
+    {
+      "id": "over_budget",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-15T09:30:00+08:00",
+        "as_of_date": "2026-12-15",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "complete", "pending_count": 0},
+        "budget": {"state": "complete", "used_bp": 10350, "pace": "over"},
+        "sync_summary": {"mode": "local_only", "status": "idle", "last_synced_at": "", "pending_push_count": 0, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "normal", "rolled_over": false, "aged": false, "stale": false, "status_slot": "none", "runway_tone": "over", "masked": false, "show_pending_badge": false}
+    },
+    {
+      "id": "ahead",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-15T09:30:00+08:00",
+        "as_of_date": "2026-12-15",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "complete", "pending_count": 0},
+        "budget": {"state": "complete", "used_bp": 5419, "pace": "ahead"},
+        "sync_summary": {"mode": "local_only", "status": "idle", "last_synced_at": "", "pending_push_count": 0, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "normal", "rolled_over": false, "aged": false, "stale": false, "status_slot": "none", "runway_tone": "warning", "masked": false, "show_pending_badge": false}
+    },
+    {
+      "id": "no_budget",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-15T09:30:00+08:00",
+        "as_of_date": "2026-12-15",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "partial", "pending_count": 0},
+        "budget": {"state": "partial", "used_bp": 0, "pace": "unknown"},
+        "sync_summary": {"mode": "local_only", "status": "idle", "last_synced_at": "", "pending_push_count": 0, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "normal", "rolled_over": false, "aged": false, "stale": false, "status_slot": "none", "runway_tone": "neutral", "masked": false, "show_pending_badge": false}
+    },
+    {
+      "id": "unavailable",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": null,
+      "expect": {"base": "unavailable", "rolled_over": false, "aged": false, "stale": false, "status_slot": "none", "runway_tone": "neutral", "masked": false, "show_pending_badge": false}
+    },
+    {
+      "id": "pending_zero",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-15T09:30:00+08:00",
+        "as_of_date": "2026-12-15",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "complete", "pending_count": 0},
+        "budget": {"state": "complete", "used_bp": 5419, "pace": "on_track"},
+        "sync_summary": {"mode": "local_only", "status": "idle", "last_synced_at": "", "pending_push_count": 0, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "normal", "rolled_over": false, "aged": false, "stale": false, "status_slot": "none", "runway_tone": "accent", "masked": false, "show_pending_badge": false}
+    },
+    {
+      "id": "boundary_exact_age",
+      "now": "2026-12-15T10:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-15T09:00:00+08:00",
+        "as_of_date": "2026-12-15",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "complete", "pending_count": 0},
+        "budget": {"state": "complete", "used_bp": 5419, "pace": "on_track"},
+        "sync_summary": {"mode": "paired", "status": "idle", "last_synced_at": "2026-12-15T09:59:00+08:00", "pending_push_count": 0, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "normal", "rolled_over": false, "aged": false, "stale": false, "status_slot": "ok", "runway_tone": "accent", "masked": false, "show_pending_badge": false}
+    },
+    {
+      "id": "midnight",
+      "now": "2026-12-16T00:00:00+08:00",
+      "snapshot": {
+        "schema_version": 1,
+        "generated_at": "2026-12-15T22:00:00+08:00",
+        "as_of_date": "2026-12-15",
+        "stale_after_sec": 3600,
+        "privacy_masked": false,
+        "today": {"state": "complete", "pending_count": 0},
+        "budget": {"state": "complete", "used_bp": 5419, "pace": "on_track"},
+        "sync_summary": {"mode": "local_only", "status": "idle", "last_synced_at": "", "pending_push_count": 0, "open_conflicts_count": 0}
+      },
+      "expect": {"base": "normal", "rolled_over": true, "aged": false, "stale": true, "status_slot": "stale", "runway_tone": "accent", "masked": false, "show_pending_badge": false}
+    }
+  ]
+}

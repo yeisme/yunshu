@@ -659,6 +659,8 @@ export function SyncCenterSection({
   const [widgetPrefs, setWidgetPrefs] = useState<WidgetPrefs>({
     privacy_masked: false,
     quick_presets: [],
+    lock_screen_amounts: false,
+    upcoming_horizon_days: 14,
   });
   const [widgetBusy, setWidgetBusy] = useState(false);
 
@@ -874,9 +876,34 @@ export function SyncCenterSection({
         void applyScannedPairingURI(detail.uri);
       }
     };
+    const onOpenSyncConflicts = () => {
+      try {
+        sessionStorage.removeItem("yunshu.openSyncConflicts");
+      } catch {
+        // ignore
+      }
+      setActiveTab("client");
+      setConflictDrawerOpen(true);
+    };
+    const onOpenSyncScan = () => {
+      setActiveTab("client");
+    };
     consumeStoredPair();
+    try {
+      if (sessionStorage.getItem("yunshu.openSyncConflicts") === "1") {
+        onOpenSyncConflicts();
+      }
+    } catch {
+      // ignore
+    }
     window.addEventListener("yunshu:open-sync-pair", onOpenSyncPair);
-    return () => window.removeEventListener("yunshu:open-sync-pair", onOpenSyncPair);
+    window.addEventListener("yunshu:open-sync-conflicts", onOpenSyncConflicts);
+    window.addEventListener("yunshu:open-sync-scan", onOpenSyncScan);
+    return () => {
+      window.removeEventListener("yunshu:open-sync-pair", onOpenSyncPair);
+      window.removeEventListener("yunshu:open-sync-conflicts", onOpenSyncConflicts);
+      window.removeEventListener("yunshu:open-sync-scan", onOpenSyncScan);
+    };
   }, [applyScannedPairingURI]);
 
   const handleStartHost = async () => {

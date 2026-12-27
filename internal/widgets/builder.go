@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"yunshu/internal/app"
+	"yunshu/internal/ledger"
 	"yunshu/internal/model"
 	"yunshu/internal/store"
 )
@@ -24,13 +26,18 @@ type BuildOptions struct {
 	StaleAfterSec int
 	ProfileID     string
 	SyncSummary   *WidgetSyncSummary
+	// v2 additions.
+	ContentRev  string // filled from the persisted fingerprint by the Manager
+	Producer    string // desktop | yunshud | cli | mobile
+	HorizonDays int    // 7 or 14
 }
 
 // BuildSnapshot constructs a fresh WidgetSnapshotV1 from real SQLite data, enforcing:
 //   - Asia/Shanghai business calendar dates via injected Clock
-//   - Single reporting currency (never adds across mixed currencies)
 //   - Unknown != 0 (nil *_minor pointers & explicit state="empty"|"partial"|"complete")
-//   - PrivacyMasked=true strips all *_minor pointers and masks all display strings as "¥••••"
+//   - PrivacyMasked=true strips all *_minor pointers and masks KNOWN amounts only
+//     (unknown placeholders like "未设预算" / "金额待定" are preserved, design §5.3.1 rule 5)
+//   - CNY reporting currency uses the effective-RMB dataset path (design §5.3.4)
 func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (WidgetSnapshotV1, error) {
 	if st == nil {
 		return WidgetSnapshotV1{}, errors.New("widgets: store is required")
@@ -47,32 +54,38 @@ func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (Wid
 	monthStr := asOf.Format("2006-01")
 	monthStart := monthStr + "-01"
 
-	ccy := strings.ToUpper(strings.TrimSpace(opts.Currency))
-	if len(ccy) != 3 {
-		ccy = "CNY"
-	}
+	ccy := normalizeCurrency(opts.Currency)
 	staleAfter := opts.StaleAfterSec
 	if staleAfter <= 0 {
 		staleAfter = DefaultStaleAfterSec
 	}
-	presets := opts.QuickPresets
-	if len(presets) == 0 {
-		presets = DefaultQuickPresets()
+	horizonDays := NormalizeHorizonDays(opts.HorizonDays)
+	presets := normalizePresets(opts.QuickPresets)
+	profileID := profileIDOr(opts.ProfileID)
+	producer := strings.TrimSpace(opts.Producer)
+	switch producer {
+	case ProducerDesktop, ProducerYunshud, ProducerCLI, ProducerMobile:
+	default:
+		producer = ProducerDesktop
 	}
-	profileID := strings.TrimSpace(opts.ProfileID)
-	if profileID == "" {
-		profileID = "default"
-	}
+	cal := MonthCalendar(asOf)
 
-	// Ensure dataset snapshot loads cleanly (validates store consistency at asOf).
-	if _, err := st.Dataset(asOf); err != nil {
+	// The immutable dataset snapshot is the single source of effective-RMB amounts.
+	ds, err := st.Dataset(asOf)
+	if err != nil {
 		return WidgetSnapshotV1{}, fmt.Errorf("widgets: load dataset: %w", err)
 	}
 
 	appSvc := app.New(st, app.WithClock(opts.Clock))
 	budgetReport, err := appSvc.BudgetStatus(ctx, monthStr)
 	if err != nil {
-		return WidgetSnapshotV1{}, fmt.Errorf("widgets: budget status: %w", err)
+		// A ledger holding an unconvertible currency still has to render a widget:
+		// degrade to "budget unknown" (partial) instead of failing the whole snapshot.
+		// Unknown != 0, so the card reports 未设预算 rather than a fake ¥0.
+		if app.ErrorCode(err) != app.CodeCurrencyMixed {
+			return WidgetSnapshotV1{}, fmt.Errorf("widgets: budget status: %w", err)
+		}
+		budgetReport = app.BudgetStatusReport{Month: monthStr, Categories: []app.BudgetProgress{}}
 	}
 	subsResult, err := appSvc.QuerySubscriptions(ctx, app.SubscriptionQuery{
 		Status:   "all",
@@ -85,46 +98,69 @@ func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (Wid
 	var (
 		monthExpenseMinor int64
 		todayExpenseMinor int64
-		ccyConfirmedCount int
+		monthCounted      int
+		excludedCount     int
 		pendingCount      int
+		todayEntryCount   int
+		lastAccountID     string
+		lastAccountName   string
 		recentEntries     []WidgetEntryItem
 		syncSummary       WidgetSyncSummary
 		upcomingBills     []WidgetUpcomingItem
 	)
 
 	err = st.WithReadTx(ctx, func(tx *sql.Tx) error {
-		// 1. Single-currency confirmed expense/refund aggregates for current month & today.
-		rows, err := tx.QueryContext(ctx, `
-			SELECT business_date, direction, amount_minor
-			FROM ledger_entries
-			WHERE status = 'confirmed'
-			  AND currency = ?
-			  AND business_date >= ? AND business_date <= ?
-			  AND direction IN ('expense', 'refund')`,
-			ccy, monthStart, asOfDate)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var bDate, dir string
-			var amt int64
-			if err := rows.Scan(&bDate, &dir, &amt); err != nil {
-				rows.Close()
+		if ccy == "CNY" {
+			// F5 fix: effective-RMB口径, identical to Today().Data.Mtd.TotalMinor.
+			if mtd := ds.MonthSpend().TotalMinor; mtd != nil {
+				monthExpenseMinor = *mtd
+			}
+			monthCounted = countConvertibleMonthEntries(ds, asOf)
+			todayExpenseMinor, _, _ = ds.Sum(dayStart(asOf), dayStart(asOf).AddDate(0, 0, 1), nil)
+			totalConfirmed, cerr := countConfirmedMonthRows(ctx, tx, asOf)
+			if cerr != nil {
+				return cerr
+			}
+			if totalConfirmed > monthCounted {
+				excludedCount = totalConfirmed - monthCounted
+			}
+		} else {
+			// v1 same-currency SQL path is preserved for non-CNY reporting currencies.
+			rows, qerr := tx.QueryContext(ctx, `
+				SELECT business_date, direction, amount_minor, currency
+				FROM ledger_entries
+				WHERE status = 'confirmed'
+				  AND business_date >= ? AND business_date <= ?
+				  AND direction IN ('expense', 'refund')`,
+				monthStart, asOfDate)
+			if qerr != nil {
+				return qerr
+			}
+			for rows.Next() {
+				var bDate, dir, entryCcy string
+				var amt int64
+				if err := rows.Scan(&bDate, &dir, &amt, &entryCcy); err != nil {
+					rows.Close()
+					return err
+				}
+				if entryCcy != ccy {
+					excludedCount++
+					continue
+				}
+				monthCounted++
+				delta := amt
+				if dir == "refund" {
+					delta = -amt
+				}
+				monthExpenseMinor += delta
+				if bDate == asOfDate {
+					todayExpenseMinor += delta
+				}
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
 				return err
 			}
-			ccyConfirmedCount++
-			delta := amt
-			if dir == "refund" {
-				delta = -amt
-			}
-			monthExpenseMinor += delta
-			if bDate == asOfDate {
-				todayExpenseMinor += delta
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
 		}
 		if monthExpenseMinor < 0 {
 			monthExpenseMinor = 0
@@ -133,15 +169,32 @@ func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (Wid
 			todayExpenseMinor = 0
 		}
 
-		// 2. Pending entries count.
+		// Pending review count (all namespaces, unchanged from v1).
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM ledger_entries WHERE status = 'pending'`).Scan(&pendingCount); err != nil {
 			return err
 		}
+		// Confirmed expense+refund entries booked on the snapshot business date.
+		if err := tx.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM ledger_entries
+			WHERE status = 'confirmed' AND business_date = ? AND direction IN ('expense','refund')`,
+			asOfDate).Scan(&todayEntryCount); err != nil {
+			return err
+		}
+		// Most recent manual entry's account (design §5.3.2 last_account_*).
+		if err := tx.QueryRowContext(ctx, `
+			SELECT COALESCE(e.account_id, ''), COALESCE(a.name, '')
+			FROM ledger_entries e
+			LEFT JOIN ledger_accounts a ON a.account_id = e.account_id
+			WHERE e.source_id GLOB 'src_manual_[0-9]*'
+			ORDER BY e.rowid DESC LIMIT 1`).Scan(&lastAccountID, &lastAccountName); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 
-		// 3. Recent 5 active (confirmed or pending) entries.
+		// Recent 5 active (confirmed or pending) entries.
 		recentRows, err := tx.QueryContext(ctx, `
 			SELECT e.entry_id, COALESCE(e.merchant_name, ''), COALESCE(c.name, '未分类'),
-			       e.direction, e.amount_minor, e.currency, e.status, e.business_date
+			       e.direction, e.amount_minor, e.currency, e.status, e.business_date,
+			       COALESCE(e.category_id, ''), e.occurred_at
 			FROM ledger_entries e
 			LEFT JOIN category c ON c.category_id = e.category_id
 			WHERE e.status IN ('confirmed', 'pending')
@@ -151,9 +204,9 @@ func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (Wid
 			return err
 		}
 		for recentRows.Next() {
-			var id, merchant, catName, dir, entryCcy, status, bDate string
+			var id, merchant, catName, dir, entryCcy, status, bDate, catID, occurredAt string
 			var amt int64
-			if err := recentRows.Scan(&id, &merchant, &catName, &dir, &amt, &entryCcy, &status, &bDate); err != nil {
+			if err := recentRows.Scan(&id, &merchant, &catName, &dir, &amt, &entryCcy, &status, &bDate, &catID, &occurredAt); err != nil {
 				recentRows.Close()
 				return err
 			}
@@ -170,6 +223,9 @@ func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (Wid
 				DisplayText:  formatSignedMoney(amt, entryCcy, dir),
 				Status:       status,
 				BusinessDate: bDate,
+				CategoryID:   catID,
+				CategoryTone: CategoryTone(catID, ""),
+				OccurredAt:   occurredAt,
 			})
 		}
 		recentRows.Close()
@@ -177,7 +233,7 @@ func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (Wid
 			return err
 		}
 
-		// 4. Recurring expense cashflows due in next 14 days (in addition to subscriptions).
+		// Recurring expense cashflows due inside the horizon window.
 		if hasTableTx(ctx, tx, "recurring_cashflow") {
 			rRows, rerr := tx.QueryContext(ctx, `
 				SELECT recurring_id, label, amount_minor, currency, cadence, anchor_date, end_date
@@ -192,7 +248,7 @@ func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (Wid
 						rRows.Close()
 						return err
 					}
-					due, daysLeft, ok := nextRecurringDue(anchor, endDate.String, cadence, asOf, 14)
+					due, daysLeft, ok := nextRecurringDue(anchor, endDate.String, cadence, asOf, horizonDays)
 					if !ok {
 						continue
 					}
@@ -206,13 +262,15 @@ func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (Wid
 						AmountMinor: &amtCopy,
 						DisplayText: FormatMoney(amt, rCcy),
 						Currency:    rCcy,
+						DeepLink:    recurringDeepLink(rid),
+						Urgency:     Urgency(daysLeft),
 					})
 				}
 				rRows.Close()
 			}
 		}
 
-		// 5. Sync summary (from opts or local sync_* tables when installed).
+		// Sync summary (from opts or local sync_* tables when installed).
 		if opts.SyncSummary != nil {
 			syncSummary = *opts.SyncSummary
 		} else {
@@ -224,8 +282,8 @@ func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (Wid
 		return WidgetSnapshotV1{}, err
 	}
 
-	// Build upcoming subscription bills within [asOfDate, asOfDate + 14 days].
-	todayMidnight := time.Date(asOf.Year(), asOf.Month(), asOf.Day(), 0, 0, 0, 0, model.Shanghai)
+	// Subscription renewals inside [asOfDate, asOfDate + horizon].
+	todayMidnight := dayStart(asOf)
 	for _, sub := range subsResult.Items {
 		if sub.LifecycleStatus == "ended" || sub.LifecycleStatus == "suspected_stopped" {
 			continue
@@ -237,9 +295,9 @@ func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (Wid
 		if !ok {
 			continue
 		}
-		dueMidnight := time.Date(dueTime.Year(), dueTime.Month(), dueTime.Day(), 0, 0, 0, 0, model.Shanghai)
+		dueMidnight := dayStart(dueTime)
 		daysLeft := int(dueMidnight.Sub(todayMidnight).Hours() / 24)
-		if daysLeft < 0 || daysLeft > 14 {
+		if daysLeft < 0 || daysLeft > horizonDays {
 			continue
 		}
 		title := sub.MerchantName
@@ -262,6 +320,8 @@ func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (Wid
 			AmountMinor: amtPtr,
 			DisplayText: amtText,
 			Currency:    sub.Currency,
+			DeepLink:    subscriptionDeepLink(sub.SubscriptionID),
+			Urgency:     Urgency(daysLeft),
 		})
 	}
 	sort.Slice(upcomingBills, func(i, j int) bool {
@@ -274,20 +334,28 @@ func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (Wid
 		upcomingBills = upcomingBills[:5]
 	}
 
-	// Build Budget card strictly in reporting currency (never mix currencies).
-	budgetCard := buildBudgetCard(budgetReport, ccy, monthExpenseMinor)
+	// Budget card strictly in the reporting currency (never mix currencies).
+	budgetCard := buildBudgetCard(budgetReport, ccy, monthExpenseMinor, cal)
 
-	// Build Today card strictly obeying Unknown != 0.
+	// Today card strictly obeying Unknown != 0.
 	todayCard := WidgetTodayCard{
 		State:           "empty",
 		MonthSpendText:  "—",
 		TodaySpendText:  "—",
 		SafeToSpendText: "—",
 		PendingCount:    pendingCount,
+
+		DailyAllowanceText: "未设预算",
+		DailySafeText:      "未设预算",
+		DailySafeState:     "unknown",
+		TodayEntryCount:    todayEntryCount,
+		ExcludedCount:      excludedCount,
+		LastAccountID:      lastAccountID,
+		LastAccountName:    lastAccountName,
 	}
 
 	hasOverallBudget := budgetCard.LimitMinor != nil
-	if ccyConfirmedCount > 0 || hasOverallBudget {
+	if monthCounted > 0 || hasOverallBudget {
 		mCopy := monthExpenseMinor
 		tCopy := todayExpenseMinor
 		todayCard.MonthExpenseMinor = &mCopy
@@ -304,11 +372,26 @@ func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (Wid
 			todayCard.SafeToSpendText = FormatMoney(safe, ccy)
 			todayCard.State = "complete"
 		} else {
-			// No overall budget configured -> safe-to-spend is genuinely unknown (nil, never fake 0).
+			// No overall budget configured -> safe-to-spend is genuinely unknown.
 			todayCard.SafeToSpendMinor = nil
 			todayCard.SafeToSpendText = "未设预算"
 			todayCard.State = "partial"
 		}
+	}
+
+	var limitForDaily int64
+	if hasOverallBudget {
+		limitForDaily = *budgetCard.LimitMinor
+	}
+	daily := DailySafe(hasOverallBudget, limitForDaily, monthExpenseMinor, todayExpenseMinor, cal.DaysLeft)
+	todayCard.DailySafeState = daily.State
+	if daily.AllowanceMinor != nil {
+		todayCard.DailyAllowanceMinor = daily.AllowanceMinor
+		todayCard.DailyAllowanceText = FormatMoney(*daily.AllowanceMinor, ccy)
+	}
+	if daily.SafeMinor != nil {
+		todayCard.DailySafeMinor = daily.SafeMinor
+		todayCard.DailySafeText = FormatMoney(*daily.SafeMinor, ccy)
 	}
 
 	if recentEntries == nil {
@@ -330,7 +413,12 @@ func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (Wid
 		UpcomingBills: upcomingBills,
 		RecentEntries: recentEntries,
 		QuickPresets:  presets,
-		SyncSummary:   syncSummary,
+		SyncSummary:   finalizeSyncSummary(syncSummary),
+
+		ContentRev:          opts.ContentRev,
+		Timezone:            SnapshotTimezone,
+		Producer:            producer,
+		UpcomingHorizonDays: horizonDays,
 	}
 
 	if opts.PrivacyMasked {
@@ -339,26 +427,47 @@ func BuildSnapshot(ctx context.Context, st *store.Store, opts BuildOptions) (Wid
 	return snap, nil
 }
 
-// ApplyPrivacyMask returns a privacy-hardened copy of snap where all *_minor pointers are nil
-// (omitted from JSON) and all monetary display strings are masked as "¥••••" (or "<sym>••••").
+// ApplyPrivacyMask returns a privacy-hardened copy of snap (design §5.3.2 / I2):
+//   - every *_minor becomes nil, i.e. is omitted from JSON at any nesting level
+//   - every KNOWN monetary display string becomes maskCurrencyText(ccy)
+//   - unknown placeholders ("未设预算", "金额待定", "—") are preserved verbatim
+//   - quick-preset deep links are rebuilt without any amount parameter
 func ApplyPrivacyMask(snap WidgetSnapshotV1) WidgetSnapshotV1 {
 	masked := maskCurrencyText(snap.Currency)
 	snap.PrivacyMasked = true
 
+	if snap.Today.MonthExpenseMinor != nil {
+		snap.Today.MonthSpendText = masked
+	}
+	if snap.Today.TodayExpenseMinor != nil {
+		snap.Today.TodaySpendText = masked
+	}
+	if snap.Today.SafeToSpendMinor != nil {
+		snap.Today.SafeToSpendText = masked
+	}
+	if snap.Today.DailyAllowanceMinor != nil {
+		snap.Today.DailyAllowanceText = masked
+	}
+	if snap.Today.DailySafeMinor != nil {
+		snap.Today.DailySafeText = masked
+	}
 	snap.Today.MonthExpenseMinor = nil
 	snap.Today.TodayExpenseMinor = nil
 	snap.Today.SafeToSpendMinor = nil
-	snap.Today.MonthSpendText = masked
-	snap.Today.TodaySpendText = masked
-	snap.Today.SafeToSpendText = masked
+	snap.Today.DailyAllowanceMinor = nil
+	snap.Today.DailySafeMinor = nil
 
+	// Unknown placeholders ("未设预算" / "未设总预算") stay verbatim: only KNOWN
+	// amounts are masked (design §5.3.1 rule 5).
+	switch {
+	case snap.Plan.RemainingMinor != nil && *snap.Plan.RemainingMinor < 0:
+		snap.Plan.RemainingText = "已超支 " + masked
+	case snap.Plan.RemainingMinor != nil:
+		snap.Plan.RemainingText = "剩余 " + masked
+	}
 	snap.Plan.LimitMinor = nil
 	snap.Plan.SpentMinor = nil
-	if snap.Plan.State != "empty" {
-		snap.Plan.RemainingText = "剩余 " + masked
-	} else {
-		snap.Plan.RemainingText = masked
-	}
+	snap.Plan.RemainingMinor = nil
 	if len(snap.Plan.TopCategories) > 0 {
 		cats := make([]WidgetCategoryProgress, len(snap.Plan.TopCategories))
 		for i, c := range snap.Plan.TopCategories {
@@ -371,8 +480,10 @@ func ApplyPrivacyMask(snap WidgetSnapshotV1) WidgetSnapshotV1 {
 	if len(snap.UpcomingBills) > 0 {
 		bills := make([]WidgetUpcomingItem, len(snap.UpcomingBills))
 		for i, b := range snap.UpcomingBills {
+			if b.AmountMinor != nil {
+				b.DisplayText = maskCurrencyText(b.Currency)
+			}
 			b.AmountMinor = nil
-			b.DisplayText = maskCurrencyText(b.Currency)
 			bills[i] = b
 		}
 		snap.UpcomingBills = bills
@@ -381,20 +492,38 @@ func ApplyPrivacyMask(snap WidgetSnapshotV1) WidgetSnapshotV1 {
 	if len(snap.RecentEntries) > 0 {
 		entries := make([]WidgetEntryItem, len(snap.RecentEntries))
 		for i, e := range snap.RecentEntries {
+			if e.AmountMinor != nil {
+				e.DisplayText = masked
+			}
 			e.AmountMinor = nil
-			e.DisplayText = masked
 			entries[i] = e
 		}
 		snap.RecentEntries = entries
 	}
+
+	if len(snap.QuickPresets) > 0 {
+		presets := make([]WidgetQuickPreset, len(snap.QuickPresets))
+		for i, p := range snap.QuickPresets {
+			p.AmountMinor = nil
+			p.DeepLink = presetDeepLink(p.Direction, p.CategoryID, p.AccountID, nil, p.Confirm)
+			presets[i] = p
+		}
+		snap.QuickPresets = presets
+	}
 	return snap
 }
 
-func buildBudgetCard(report app.BudgetStatusReport, ccy string, singleCcyMonthExpense int64) WidgetBudgetCard {
+func buildBudgetCard(report app.BudgetStatusReport, ccy string, monthExpense int64, cal Calendar) WidgetBudgetCard {
 	card := WidgetBudgetCard{
-		State:         "empty",
-		RemainingText: "未设预算",
-		TopCategories: []WidgetCategoryProgress{},
+		State:           "empty",
+		RemainingText:   "未设预算",
+		TopCategories:   []WidgetCategoryProgress{},
+		DaysInMonth:     cal.DaysInMonth,
+		DayOfMonth:      cal.Day,
+		DaysLeft:        cal.DaysLeft,
+		MonthElapsedBP:  ElapsedBP(cal.Day, cal.DaysInMonth),
+		MonthElapsedPct: ElapsedPercent(cal.Day, cal.DaysInMonth),
+		Pace:            "unknown",
 	}
 
 	var matchingCats []app.BudgetProgress
@@ -421,11 +550,13 @@ func buildBudgetCard(report app.BudgetStatusReport, ccy string, singleCcyMonthEx
 			name = c.CategoryID
 		}
 		card.TopCategories = append(card.TopCategories, WidgetCategoryProgress{
-			CategoryID:  c.CategoryID,
-			Name:        name,
-			UsedPercent: roundBPToPercent(c.UsageBp),
-			SpentText:   FormatMoney(c.SpentMinor, ccy),
-			Status:      c.Status,
+			CategoryID:   c.CategoryID,
+			Name:         name,
+			UsedPercent:  roundBPToPercent(c.UsageBp),
+			SpentText:    FormatMoney(c.SpentMinor, ccy),
+			Status:       c.Status,
+			UsedBP:       c.UsageBp,
+			CategoryTone: CategoryTone(c.CategoryID, ""),
 		})
 	}
 
@@ -434,15 +565,9 @@ func buildBudgetCard(report app.BudgetStatusReport, ccy string, singleCcyMonthEx
 		if effLimit <= 0 {
 			effLimit = report.Overall.LimitMinor
 		}
-		spent := singleCcyMonthExpense
+		spent := monthExpense
 		rem := effLimit - spent
-		usedPct := 0
-		if effLimit > 0 {
-			usedPct = int((spent*100 + effLimit/2) / effLimit)
-			if usedPct < 0 {
-				usedPct = 0
-			}
-		}
+		usedBP := RatioBP(spent, effLimit)
 		remText := "剩余 " + FormatMoney(rem, ccy)
 		if rem < 0 {
 			remText = "已超支 " + FormatMoney(-rem, ccy)
@@ -450,14 +575,151 @@ func buildBudgetCard(report app.BudgetStatusReport, ccy string, singleCcyMonthEx
 		card.State = "complete"
 		card.LimitMinor = &effLimit
 		card.SpentMinor = &spent
-		card.UsedPercent = usedPct
+		card.RemainingMinor = &rem
+		card.UsedPercent = roundBPToPercent(usedBP)
+		card.UsedBP = usedBP
 		card.RemainingText = remText
+		card.Pace = Pace(true, usedBP, card.MonthElapsedBP)
 	} else if len(card.TopCategories) > 0 {
 		card.State = "partial"
 		card.RemainingText = "未设总预算"
 	}
 
 	return card
+}
+
+// countConvertibleMonthEntries counts entries that MonthSpend actually aggregates.
+func countConvertibleMonthEntries(ds *ledger.Dataset, asOf time.Time) int {
+	if ds == nil {
+		return 0
+	}
+	start := time.Date(asOf.Year(), asOf.Month(), 1, 0, 0, 0, 0, model.Shanghai)
+	end := start.AddDate(0, 1, 0)
+	if asOf.Before(end) {
+		end = asOf
+	}
+	_, n, _ := ds.Sum(start, end.Add(time.Nanosecond), nil)
+	return n
+}
+
+// countConfirmedMonthRows counts every confirmed expense/refund row inside the
+// same instant window used by MonthSpend, including non-convertible currencies.
+func countConfirmedMonthRows(ctx context.Context, tx *sql.Tx, asOf time.Time) (int, error) {
+	start := time.Date(asOf.Year(), asOf.Month(), 1, 0, 0, 0, 0, model.Shanghai)
+	var n int
+	err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM ledger_entries
+		WHERE status = 'confirmed'
+		  AND direction IN ('expense','refund')
+		  AND occurred_at_epoch_ms >= ? AND occurred_at_epoch_ms <= ?`,
+		start.UnixMilli(), asOf.UnixMilli()).Scan(&n)
+	return n, err
+}
+
+func dayStart(t time.Time) time.Time {
+	sh := t.In(model.Shanghai)
+	return time.Date(sh.Year(), sh.Month(), sh.Day(), 0, 0, 0, 0, model.Shanghai)
+}
+
+func subscriptionDeepLink(id string) string {
+	return "yunshu://subscriptions?id=" + url.QueryEscape(id)
+}
+
+func recurringDeepLink(id string) string {
+	return "yunshu://recurring?id=" + url.QueryEscape(id)
+}
+
+// presetDeepLink builds the quick-add deep link. amount may be nil (unknown).
+// Parameter order is stable so masked snapshots stay byte-identical apart from
+// the dropped amount_minor parameter.
+func presetDeepLink(direction, categoryID, accountID string, amount *int64, confirm bool) string {
+	var b strings.Builder
+	b.WriteString("yunshu://quick-add?direction=")
+	b.WriteString(url.QueryEscape(direction))
+	if categoryID != "" {
+		b.WriteString("&category=")
+		b.WriteString(url.QueryEscape(categoryID))
+	}
+	if accountID != "" {
+		b.WriteString("&account=")
+		b.WriteString(url.QueryEscape(accountID))
+	}
+	if amount != nil {
+		b.WriteString("&amount_minor=")
+		b.WriteString(strconv.FormatInt(*amount, 10))
+	}
+	if confirm {
+		b.WriteString("&confirm=1")
+	}
+	b.WriteString("&source=widget")
+	return b.String()
+}
+
+// normalizePresets fills deep links, tones and confirm defaults for every preset.
+func normalizePresets(in []WidgetQuickPreset) []WidgetQuickPreset {
+	if len(in) == 0 {
+		in = DefaultQuickPresets()
+	}
+	out := make([]WidgetQuickPreset, len(in))
+	for i, p := range in {
+		p.Direction = strings.TrimSpace(p.Direction)
+		if p.Direction == "" {
+			p.Direction = "expense"
+		}
+		p.CategoryID = strings.TrimSpace(p.CategoryID)
+		p.AccountID = strings.TrimSpace(p.AccountID)
+		p.CategoryTone = PresetTone(p.CategoryID, p.Direction)
+		p.DeepLink = presetDeepLink(p.Direction, p.CategoryID, p.AccountID, p.AmountMinor, p.Confirm)
+		// The label must never carry an amount (design §5.3.2).
+		p.Label = strings.TrimSpace(p.Label)
+		out[i] = p
+	}
+	return out
+}
+
+func normalizePrefs(prefs WidgetPrefs) WidgetPrefs {
+	out := prefs
+	out.Currency = normalizeCurrency(prefs.Currency)
+	out.UpcomingHorizonDays = NormalizeHorizonDays(prefs.UpcomingHorizonDays)
+	out.QuickPresets = normalizePresets(prefs.QuickPresets)
+	return out
+}
+
+// finalizeSyncSummary derives hub_reachable (null when unknown) and issue.
+func finalizeSyncSummary(s WidgetSyncSummary) WidgetSyncSummary {
+	if strings.TrimSpace(s.Mode) == "" {
+		s.Mode = "local_only"
+	}
+	if strings.TrimSpace(s.Status) == "" {
+		s.Status = "idle"
+	}
+	switch {
+	case s.OpenConflictsCount > 0:
+		s.Issue = "conflict"
+	case s.Status == "revoked":
+		s.Issue = "revoked"
+	case s.Status == "error":
+		s.Issue = "error"
+	case s.Mode != "paired" || s.Status == "disconnected":
+		s.Issue = "disconnected"
+	default:
+		s.Issue = "none"
+	}
+
+	switch {
+	case s.Mode != "paired":
+		s.HubReachable = nil
+	case s.Status == "revoked" || s.Status == "error" || s.Status == "disconnected":
+		reachable := false
+		s.HubReachable = &reachable
+	case (s.Status == "idle" || s.Status == "syncing") && strings.TrimSpace(s.LastSyncedAt) != "":
+		reachable := true
+		s.HubReachable = &reachable
+	default:
+		reachable := false
+		s.HubReachable = &reachable
+	}
+	return s
 }
 
 func roundBPToPercent(bp int) int {
@@ -549,7 +811,7 @@ func nextRecurringDue(anchorStr, endStr, cadence string, asOf time.Time, horizon
 			hasEnd = true
 		}
 	}
-	today := time.Date(asOf.Year(), asOf.Month(), asOf.Day(), 0, 0, 0, 0, model.Shanghai)
+	today := dayStart(asOf)
 	maxDate := today.AddDate(0, 0, horizonDays)
 
 	cur := anchor

@@ -1,0 +1,134 @@
+name: Mobile Android APK
+
+"on":
+  workflow_dispatch:
+    inputs:
+      signing:
+        description: "release=使用仓库签名密钥；debug=调试签名（不可覆盖升级）"
+        type: choice
+        options: [release, debug]
+        default: release
+  push:
+    branches: [main]
+    paths: &mobile-paths
+      - "mobile/android-widget/**"
+      - "internal/mobilebridge/**"
+      - "internal/widgets/**"
+      - "testdata/widgets/**"
+      - "web/src/**"
+      - "web/mygo.config.ts"
+      - "tools/mobile/**"
+      - ".github/workflows/mobile-android.yml"
+  pull_request:
+    paths: *mobile-paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  widget-logic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Select runner-preinstalled JDK 17
+        run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      - name: Kotlin widget logic vs shared vectors
+        run: ./tools/mobile/native-logic-test.sh kotlin
+
+  apk:
+    needs: widget-logic
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # 注意：这里不设 CGO_ENABLED=0。MyGo 构建 android 时自行设置 CGO_ENABLED=1（NDK clang），
+    # 这是 §0.1 I5 唯一允许的例外；桌面/服务端/CLI 仍必须保持 CGO_ENABLED=0（下一步会校验）。
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Select runner-preinstalled JDK 17
+        # runner 机器变量在 shell 中可见，但不在 ${{ env }} 上下文中，所以必须在 step 里导出
+        run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@v7
+        with: { go-version-file: web/go.mod, cache: true }
+      - uses: actions/setup-node@v7
+        with: { node-version: "26.13.1" }
+      - uses: oven-sh/setup-bun@v2.2.0
+        with: { bun-version: "1.4.5" }
+      - name: Guard desktop/server/CLI stay CGO_ENABLED=0
+        run: |
+          grep -q "CGO_ENABLED: '0'" .github/workflows/ci.yml
+      - name: Install JS dependencies and expose the pinned MyGo CLI
+        # mygo 来自 web/package.json 的 mygo-cli devDependency（web/node_modules/.bin）。
+        run: |
+          cd web
+          bun install --frozen-lockfile
+          echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Pin Android SDK components (runner preinstalled SDK; no third-party actions)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-35" "build-tools;35.0.0" "ndk;${ANDROID_NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+        env:
+          # NDK r27c；需要随 MyGo 升级时用仓库变量 ANDROID_NDK_VERSION 覆盖（见 mobile/README.md）。
+          ANDROID_NDK_VERSION: ${{ vars.ANDROID_NDK_VERSION || '27.2.12479018' }}
+      - name: Determine signing mode
+        # fork 发起的 PR 永远拿不到 secrets：只构建 + 验证类与资源，产物标注不可覆盖升级。
+        run: |
+          mode=debug
+          suffix=-debugsigned
+          retention=3
+          if [[ "${{ github.event_name }}" == "push" ]] || { [[ "${{ github.event_name }}" == "workflow_dispatch" ]] && [[ "${{ inputs.signing }}" == "release" ]]; }; then
+            mode=release
+            suffix=
+            retention=14
+          fi
+          {
+            echo "SIGNING_MODE=$mode"
+            echo "ARTIFACT_SUFFIX=$suffix"
+            echo "ARTIFACT_RETENTION=$retention"
+          } >> "$GITHUB_ENV"
+          echo "signing mode: $mode (artifact suffix: '${suffix}')" >> "$GITHUB_STEP_SUMMARY"
+      - name: Decode signing key (release only, never on fork PRs)
+        if: env.SIGNING_MODE == 'release'
+        env:
+          KEYSTORE_B64: ${{ secrets.YUNSHU_ANDROID_KEYSTORE_B64 }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "::error::missing YUNSHU_ANDROID_KEYSTORE_B64"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/yunshu-release.jks"
+          echo "YUNSHU_ANDROID_KEYSTORE=$RUNNER_TEMP/yunshu-release.jks" >> "$GITHUB_ENV"
+      - name: Build APK
+        env:
+          YUNSHU_ANDROID_KEY_ALIAS: ${{ secrets.YUNSHU_ANDROID_KEY_ALIAS }}
+          MYGO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.MYGO_ANDROID_KEYSTORE_PASSWORD }}
+          MYGO_ANDROID_KEY_PASSWORD: ${{ secrets.MYGO_ANDROID_KEY_PASSWORD }}
+          YUNSHU_ANDROID_VERSION_CODE: ${{ github.run_number }}
+        run: ./tools/mobile/build-android.sh --apk
+      - name: Verify APK (receivers, classes, resources, minSdk, signer)
+        env:
+          # 只在 release 模式比对证书指纹；fork PR 的调试签名没有固定指纹。
+          YUNSHU_ANDROID_CERT_SHA256: ${{ env.SIGNING_MODE == 'release' && vars.YUNSHU_ANDROID_CERT_SHA256 || '' }}
+        run: ./tools/mobile/verify-android-apk.sh web/build/android/*.apk
+      - name: Checksums
+        run: sha256sum web/build/android/*.apk | tee web/build/android/SHA256SUMS
+      - name: Warn when the artifact cannot be upgraded in place
+        if: env.SIGNING_MODE != 'release'
+        run: |
+          {
+            echo "### ⚠️ 调试签名产物"
+            echo ""
+            echo "本产物使用调试签名，**不可覆盖升级**，请勿安装到已有账本的设备上。"
+            echo "仅用于验证 receiver / 类 / 资源是否进入 APK。"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: yunshu-android-${{ github.sha }}${{ env.ARTIFACT_SUFFIX }}
+          path: |
+            web/build/android/*.apk
+            web/build/android/SHA256SUMS
+          if-no-files-found: error
+          retention-days: ${{ fromJSON(env.ARTIFACT_RETENTION) }}

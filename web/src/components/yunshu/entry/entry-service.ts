@@ -2,6 +2,7 @@
 import {
 
   Ledger,
+  type RecordConfirmResult,
   type AccountSnapshot,
   type EntryRow,
   type EntrySettlement,
@@ -362,6 +363,10 @@ export interface WriteCallContext {
 
 export async function createEntry(req: WriteRequest, _ctx: WriteCallContext): Promise<WriteResult> {
   return Ledger.createEntry(req);
+}
+
+export async function createEntryConfirmed(req: WriteRequest, _ctx: WriteCallContext): Promise<RecordConfirmResult> {
+  return Ledger.createEntryConfirmed(req);
 }
 
 export async function updateEntry(entryId: string, req: WriteRequest, _ctx: WriteCallContext): Promise<WriteResult> {

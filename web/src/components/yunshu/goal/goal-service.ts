@@ -106,6 +106,7 @@ export function useGoalSnapshots(dataset: string | undefined, workspaceVersion =
   const localVersion = useSyncExternalStore(subscribe, getVersion, getVersion);
   const [items, setItems] = useState<GoalSnapshot[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
   const [tick, setTick] = useState(0);
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
@@ -113,15 +114,17 @@ export function useGoalSnapshots(dataset: string | undefined, workspaceVersion =
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setError(null);
     listGoals(dataset).then(
       (rows) => {
         if (!alive) return;
         setItems(rows);
         setLoading(false);
       },
-      () => {
+      (err: unknown) => {
         if (!alive) return;
         setItems([]);
+        setError(err instanceof Error ? err : new Error(String(err)));
         setLoading(false);
       },
     );
@@ -130,5 +133,5 @@ export function useGoalSnapshots(dataset: string | undefined, workspaceVersion =
     };
   }, [dataset, workspaceVersion, localVersion, tick]);
 
-  return { items, loading, reload };
+  return { items, loading, error, reload };
 }

@@ -32,8 +32,15 @@ struct BudgetRunwayWidgetView: View {
     var body: some View {
         let snap = entry.snapshot
         let budget = snap.budget
-        let clampedPct = max(0, min(100, budget.usedPercent))
-        let tint = YunshuPalette.progressTint(percent: budget.usedPercent)
+        let display = snap.displayState(referenceDate: entry.date)
+        let tint: Color = {
+            switch display.runwayTone {
+            case "over": return YunshuPalette.negative
+            case "warning": return YunshuPalette.warningText
+            case "accent": return YunshuPalette.accentText
+            default: return YunshuPalette.ink2
+            }
+        }()
 
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -48,16 +55,14 @@ struct BudgetRunwayWidgetView: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(YunshuPalette.wellBackground(for: scheme))
-                        Capsule()
-                            .fill(tint)
-                            .frame(width: geo.size.width * CGFloat(clampedPct) / 100.0)
-                    }
-                }
-                .frame(height: 8)
+                YunshuRunwayView(
+                    usedBp: budget.usedBp ?? budget.usedPercent * 100,
+                    monthElapsedBp: budget.monthElapsedBp ?? 0,
+                    height: family == .systemLarge ? 10 : 8,
+                    tone: display.runwayTone,
+                    empty: budget.state != "complete",
+                    masked: display.masked
+                )
 
                 HStack {
                     Text(budget.remainingText)
@@ -65,11 +70,22 @@ struct BudgetRunwayWidgetView: View {
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                     Spacer()
+                    if let dailySafe = snap.today.dailySafeText, !dailySafe.isEmpty, dailySafe != "—" {
+                        Text("今日可花 \(dailySafe)")
+                            .font(.caption2.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(YunshuPalette.ink)
+                    }
                     if snap.privacyMasked {
-                        Image(systemName: "eye.slash")
+                        Image(systemName: "lock.fill")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
+                }
+                if let excluded = snap.today.excludedCount, excluded > 0 {
+                    Text("另有 \(excluded) 笔外币未计入")
+                        .font(.system(size: 11))
+                        .foregroundStyle(YunshuPalette.ink2)
                 }
             }
 
@@ -92,7 +108,7 @@ struct BudgetRunwayWidgetView: View {
                             }
                             .frame(height: 5)
                             Text("\(cat.spentText) · \(cat.usedPercent)%")
-                                .font(.system(size: 10, design: .rounded))
+                                .font(.system(size: 10))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)

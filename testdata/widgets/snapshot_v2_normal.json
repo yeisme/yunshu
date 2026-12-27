@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-15T10:02:11+08:00",
+  "as_of_date": "2026-12-15",
+  "stale_after_sec": 3600,
+  "currency": "CNY",
+  "privacy_masked": false,
+  "today": {
+    "state": "complete",
+    "month_expense_minor": 325140, "month_expense_text": "¥3,251.40",
+    "today_expense_minor": 3850, "today_expense_text": "¥38.50",
+    "safe_to_spend_minor": 274860, "safe_to_spend_text": "¥2,748.60",
+    "pending_count": 2,
+    "daily_allowance_minor": 16394, "daily_allowance_text": "¥163.94",
+    "daily_safe_minor": 12544, "daily_safe_text": "¥125.44", "daily_safe_state": "available",
+    "today_entry_count": 3, "excluded_count": 0,
+    "last_account_id": "acct_wechat", "last_account_name": "微信支付"
+  },
+  "budget": {
+    "state": "complete", "limit_minor": 600000, "spent_minor": 325140, "used_percent": 54,
+    "remaining_text": "剩余 ¥2,748.60",
+    "top_categories": [
+      {"category_id": "cat_food", "name": "餐饮", "used_percent": 82, "spent_text": "¥1,230.00", "status": "warning", "used_bp": 8200, "category_tone": 1},
+      {"category_id": "cat_transport", "name": "交通", "used_percent": 35, "spent_text": "¥280.00", "status": "ok", "used_bp": 3500, "category_tone": 5},
+      {"category_id": "cat_shopping", "name": "购物", "used_percent": 21, "spent_text": "¥420.00", "status": "ok", "used_bp": 2100, "category_tone": 2}
+    ],
+    "used_bp": 5419, "month_elapsed_bp": 4838, "month_elapsed_pct": 48,
+    "day_of_month": 15, "days_in_month": 31, "days_left": 17,
+    "pace": "ahead", "remaining_minor": 274860
+  },
+  "upcoming_bills": [
+    {"id": "sub_icloud", "kind": "subscription", "title": "iCloud+ · 200GB", "due_date": "2026-12-15", "days_left": 0, "amount_minor": 2100, "amount_text": "¥21.00", "currency": "CNY", "deep_link": "yunshu://subscriptions?id=sub_icloud", "urgency": "due_today"},
+    {"id": "rcf_rent", "kind": "recurring", "title": "房租", "due_date": "2026-12-17", "days_left": 2, "amount_minor": 450000, "amount_text": "¥4,500.00", "currency": "CNY", "deep_link": "yunshu://recurring?id=rcf_rent", "urgency": "within_3d"},
+    {"id": "sub_netflix", "kind": "subscription", "title": "Netflix", "due_date": "2026-12-21", "days_left": 6, "amount_minor": 6800, "amount_text": "¥68.00", "currency": "CNY", "deep_link": "yunshu://subscriptions?id=sub_netflix", "urgency": "later"}
+  ],
+  "recent_entries": [
+    {"entry_id": "led_03", "merchant": "全家便利店", "category_name": "购物", "direction": "expense", "amount_minor": 1600, "amount_text": "-¥16.00", "status": "confirmed", "business_date": "2026-12-15", "category_id": "cat_shopping", "category_tone": 2, "occurred_at": "2026-12-15T12:41:00+08:00"},
+    {"entry_id": "led_02", "merchant": "地铁", "category_name": "交通", "direction": "expense", "amount_minor": 400, "amount_text": "-¥4.00", "status": "confirmed", "business_date": "2026-12-15", "category_id": "cat_transport", "category_tone": 5, "occurred_at": "2026-12-15T09:02:00+08:00"},
+    {"entry_id": "led_01", "merchant": "瑞幸咖啡", "category_name": "餐饮", "direction": "expense", "amount_minor": 1850, "amount_text": "-¥18.50", "status": "confirmed", "business_date": "2026-12-15", "category_id": "cat_food", "category_tone": 1, "occurred_at": "2026-12-15T08:31:00+08:00"},
+    {"entry_id": "led_00", "merchant": "盒马", "category_name": "购物", "direction": "expense", "amount_minor": 8630, "amount_text": "-¥86.30", "status": "confirmed", "business_date": "2026-12-14", "category_id": "cat_shopping", "category_tone": 2, "occurred_at": "2026-12-14T19:20:00+08:00"},
+    {"entry_id": "led_p1", "merchant": "美团外卖", "category_name": "餐饮", "direction": "expense", "amount_minor": 3200, "amount_text": "-¥32.00", "status": "pending", "business_date": "2026-12-14", "category_id": "cat_food", "category_tone": 1, "occurred_at": "2026-12-14T12:10:00+08:00"}
+  ],
+  "quick_presets": [
+    {"id": "preset_food", "label": "餐饮", "direction": "expense", "category_id": "cat_food", "deep_link": "yunshu://quick-add?direction=expense&category=cat_food&account=acct_wechat&confirm=1&source=widget", "account_id": "acct_wechat", "confirm": true, "category_tone": 1},
+    {"id": "preset_coffee", "label": "咖啡", "direction": "expense", "category_id": "cat_food", "deep_link": "yunshu://quick-add?direction=expense&category=cat_food&account=acct_wechat&amount_minor=1800&confirm=1&source=widget", "amount_minor": 1800, "account_id": "acct_wechat", "confirm": true, "category_tone": 1},
+    {"id": "preset_transport", "label": "交通", "direction": "expense", "category_id": "cat_transport", "deep_link": "yunshu://quick-add?direction=expense&category=cat_transport&confirm=1&source=widget", "account_id": "", "confirm": true, "category_tone": 5},
+    {"id": "preset_income", "label": "记收入", "direction": "income", "category_id": "", "deep_link": "yunshu://quick-add?direction=income&confirm=1&source=widget", "account_id": "", "confirm": true, "category_tone": 6}
+  ],
+  "sync_summary": {"mode": "paired", "status": "idle", "last_synced_at": "2026-12-15T10:01:47+08:00", "pending_push_count": 0, "open_conflicts_count": 0, "hub_reachable": true, "issue": "none"},
+  "content_rev": "9f2c4e1ab07d3355",
+  "timezone": "Asia/Shanghai",
+  "producer": "desktop",
+  "upcoming_horizon_days": 14
+}

@@ -20,6 +20,8 @@ object YunshuWidgetUpdater {
             runCatching { QuickSpendGlanceWidget().updateAll(appContext) }
             runCatching { BudgetRunwayGlanceWidget().updateAll(appContext) }
             runCatching { UpcomingBillsGlanceWidget().updateAll(appContext) }
+            runCatching { QuickCapsuleGlanceWidget().updateAll(appContext) }
+            runCatching { PanoramaGlanceWidget().updateAll(appContext) }
         }
     }
 }
