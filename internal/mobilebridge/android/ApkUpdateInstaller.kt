@@ -13,6 +13,12 @@ import java.io.FileInputStream
 import java.security.MessageDigest
 
 /**
+ * Dedicated FileProvider subclass so Yunshu's APK updater does not collide with
+ * MyGo's built-in androidx.core.content.FileProvider during Android Manifest merging.
+ */
+class YunshuUpdateFileProvider : FileProvider()
+
+/**
  * Verifies a Go-downloaded, Ed25519-validated APK on Android (SHA-256 + signing certificate pinning)
  * and hands it off to Android PackageInstaller via FileProvider.
  */
