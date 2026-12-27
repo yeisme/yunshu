@@ -22,6 +22,7 @@ import (
 	"yunshu/internal/obs"
 	"yunshu/internal/profiles"
 	"yunshu/internal/store"
+	"yunshu/internal/widgets"
 )
 
 type completeRunner struct {
@@ -71,6 +72,7 @@ var groupUsage = map[string]string{
 	"report":       "用法: yunshu report daily-check|monthly-review|subscriptions|anomalies|export <report-id> --format markdown|csv|json",
 	"audit":        "用法: yunshu audit list|show <audit-id>|verify|diagnostics",
 	"ledger":       "用法: yunshu ledger list|add|edit|void|confirm|attach --entry <id> --url <url> [--mode archive|link] [--role receipt]",
+	"widgets":      "用法: yunshu widgets refresh [--force] [--timeout 5s] [--json] | status [--check] [--json]",
 }
 
 const rootUsage = `yunshu — 云枢本地财务 CLI
@@ -110,6 +112,7 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   account balances|reconcile|transfer
   invest portfolio|trade|refresh
   tags list|add
+  widgets refresh|status
 
 全局选项: --db <path> | --hub <URL> | --context <name> | --json。默认人类可读，--json 输出 Envelope。账目写操作默认只预览，提交需显式 --yes，C 级确认使用 --confirm <token>（远程模式支持 --wait 等待异步审批）。`
 
@@ -129,7 +132,7 @@ func (r *completeRunner) previewCacheKey(previewHash string) string {
 	return completePreviewCacheKey(p, previewHash)
 }
 
-func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
+func runYunshu(ctx context.Context, args []string, opts cli.Options) (code int) {
 	remaining, dbPath, proxyDir, remoteHub, remoteCtx, jsonOut, err := completeGlobals(args)
 	if err != nil {
 		return cli.Run(ctx, args, opts)
@@ -209,6 +212,12 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 		return authCode
 	}
 	r.auth = authRes
+	opts.AgentAuthenticated = authRes != nil && authRes.Authenticated
+	defer func() {
+		if code == cli.ExitOK && isMutatingCLIGroup(remaining[0]) {
+			maybeRefreshWidgets(ctx, r, remaining)
+		}
+	}()
 	if dbPath == "" && strings.TrimSpace(os.Getenv("YUNSHU_DB")) == "" && usesActiveProfile(remaining) {
 		if r.dbPath, err = activeProfileDB(clock); err != nil {
 			return r.fail(err)
@@ -267,6 +276,73 @@ func (r *completeRunner) groupTable() map[string]subHandler {
 		"tasks":        r.cmdTasks,
 		"proxy":        r.cmdProxy,
 		"sync":         r.cmdSync,
+		"widgets":      r.cmdWidgets,
+	}
+}
+
+func isMutatingCLIGroup(group string) bool {
+	switch group {
+	case "version", "today", "audit", "report", "balance", "shock", "annual", "help", "auth", "proxy", "widgets", "whoami", "context", "login", "logout":
+		return false
+	default:
+		return true
+	}
+}
+
+func maybeRefreshWidgets(ctx context.Context, r *completeRunner, args []string) {
+	if len(args) > 1 {
+		switch args[1] {
+		case "list", "show", "inspect", "status", "preview", "verify", "diagnostics", "candidates", "export", "balances", "portfolio", "snapshot", "assets", "liabilities", "health", "baseline":
+			return
+		}
+	}
+	for _, a := range args[1:] {
+		if a == "--dry-run" || strings.HasPrefix(a, "--dry-run=") {
+			return
+		}
+	}
+	mode := strings.ToLower(strings.TrimSpace(os.Getenv("YUNSHU_WIDGETS_REFRESH")))
+	if mode == "off" || args[0] == "widgets" {
+		return
+	}
+	p, err := r.resolveDBPath()
+	if err != nil {
+		return
+	}
+	if mode == "defer" {
+		dirtyPath := filepath.Join(filepath.Dir(p), "widgets", widgets.DirtyFileName)
+		if err := os.MkdirAll(filepath.Dir(dirtyPath), 0o700); err == nil {
+			_ = os.WriteFile(dirtyPath, []byte("dirty\n"), 0o600)
+		}
+		return
+	}
+	st, err := store.OpenStore(p)
+	if err != nil {
+		return
+	}
+	defer st.Close()
+	m, err := widgets.NewManager(st, widgets.ManagerOptions{Clock: r.clock, Producer: widgets.ProducerCLI})
+	if err != nil {
+		return
+	}
+	timeout := 3 * time.Second
+	if raw := os.Getenv("YUNSHU_WIDGETS_REFRESH_TIMEOUT"); raw != "" {
+		if d, e := time.ParseDuration(raw); e == nil && d > 0 {
+			if d > 30*time.Second {
+				d = 30 * time.Second
+			}
+			timeout = d
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if _, err = m.RefreshIfChanged(ctx, widgets.RefreshOptions{Trigger: "cli:" + args[0] + func() string {
+		if len(args) > 1 {
+			return " " + args[1]
+		}
+		return ""
+	}()}); err != nil {
+		fmt.Fprintf(r.stderr, "warning: widgets refresh skipped: %v\n", err)
 	}
 }
 

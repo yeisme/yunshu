@@ -118,6 +118,8 @@ import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/Mobil
 import { MobileInstallPromptCard } from "@/components/yunshu/mobile/InstallGuideSheet";
 import { MobilePullToRefresh } from "@/components/yunshu/mobile/MobilePullToRefresh";
 import type { MobileQuickEntryPrefill } from "@/components/yunshu/mobile/MobileQuickEntrySheet";
+import { OfflineQueueBar } from "@/components/yunshu/mobile/OfflineQueueBar";
+import { parseQuickAddLink } from "@/lib/quick-add-link";
 import { SyncStatusPill, useSyncOverview } from "@/components/yunshu/sync/SyncStatusPill";
 
 const GlobalSearchPalette = lazy(() => import("@/components/yunshu/search/GlobalSearchPalette").then(m => ({ default: m.GlobalSearchPalette })));
@@ -164,14 +166,17 @@ const TITLE: Record<Route, string> = {
 const ROUTE_ALIASES: Record<string, Route> = {
   overview: "overview",
   today: "overview",
+  "quick-add": "overview",
   ledger: "ledger",
   accounts: "accounts",
   balance: "accounts",
   investments: "investments",
   recurring: "recurring",
   subs: "recurring",
+  subscriptions: "recurring",
   goals: "recurring",
   planning: "planning",
+  budgets: "planning",
   categories: "planning",
   agents: "agents",
   agent: "agents",
@@ -941,19 +946,61 @@ export default function App() {
 
   useEffect(() => {
     const parseQuickHash = () => {
-      const qIdx = location.hash.indexOf("?");
-      if (qIdx < 0) return;
-      const params = new URLSearchParams(location.hash.slice(qIdx + 1));
-      if (params.get("quick") === "1") {
-        const dir = params.get("direction");
+      const hashPath = location.hash.split("?")[0] ?? "";
+      const params = new URLSearchParams(
+        location.hash.includes("?") ? location.hash.slice(location.hash.indexOf("?") + 1) : "",
+      );
+      if (
+        location.href.startsWith("yunshu://sync/conflicts") ||
+        hashPath === "#/sync/conflicts" ||
+        (location.hash.startsWith("#/settings") && params.get("section") === "sync" && params.get("conflicts") === "1")
+      ) {
+        setMobileQuickEntryOpen(false);
+        try {
+          sessionStorage.setItem("yunshu.settingsScrollTarget", "sync");
+          sessionStorage.setItem("yunshu.openSyncConflicts", "1");
+        } catch {
+          // ignore storage errors
+        }
+        window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: "sync" } }));
+        window.dispatchEvent(new CustomEvent("yunshu:open-sync-conflicts"));
+        if (!location.hash.startsWith("#/settings")) {
+          location.hash = "#/settings?section=sync";
+        }
+        return;
+      }
+      if (location.href.startsWith("yunshu://sync/scan") || hashPath === "#/sync/scan") {
+        setMobileQuickEntryOpen(false);
+        try {
+          sessionStorage.setItem("yunshu.settingsScrollTarget", "sync");
+          sessionStorage.setItem("yunshu.syncTab", "client");
+        } catch {
+          // ignore storage errors
+        }
+        window.dispatchEvent(new CustomEvent("yunshu:select-settings-category", { detail: { category: "sync" } }));
+        window.dispatchEvent(new CustomEvent("yunshu:open-sync-scan"));
+        if (!location.hash.startsWith("#/settings")) {
+          location.hash = "#/settings?section=sync";
+        }
+        return;
+      }
+      const parsed = parseQuickAddLink(location.href);
+      if (parsed) {
         setMobileQuickPrefill({
-          direction: dir === "income" || dir === "refund" || dir === "transfer" ? dir : "expense",
-          categoryId: params.get("category") || undefined,
-          amountStr: params.get("amount") || undefined,
+          direction: parsed.direction,
+          categoryId: parsed.categoryId,
+          accountId: parsed.accountId,
+          amountMinor: parsed.amountMinor,
+          currency: parsed.currency,
+          merchant: parsed.merchant,
+          note: parsed.note,
+          confirmOnSave: parsed.confirmOnSave,
+          date: parsed.date,
         });
         setMobileQuickEntryOpen(true);
-        const base = location.hash.slice(0, qIdx);
-        history.replaceState(null, "", base || "#/overview");
+        const qIdx = location.hash.indexOf("?");
+        const base = qIdx >= 0 ? location.hash.slice(0, qIdx) : location.hash;
+        history.replaceState(null, "", base === "#/quick-add" ? "#/overview" : base || "#/overview");
       }
     };
     const onOpenMobileQuick = (ev: Event) => {
@@ -1635,6 +1682,7 @@ export default function App() {
             layoutPrefs.wideCanvasMode === "full" ? "max-w-none" : "max-w-[1880px]",
           )}
         >
+          <OfflineQueueBar />
           {pwaUpdateWorker && (
             <div className="mb-4" data-testid="pwa-update-banner">
               <Notice

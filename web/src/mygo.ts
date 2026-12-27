@@ -519,6 +519,20 @@ export interface AuditListQuery {
   limit?: number;
 }
 
+export interface AutomationToken {
+  token_id: string;
+  label: string;
+  scopes: string[];
+  force_masked: boolean;
+  created_by_device_id?: string;
+  status: string;
+  created_at: string;
+  expires_at?: string;
+  last_used_at?: string;
+  last_ip?: string;
+  revoked_at?: string;
+}
+
 export interface BalancePayload {
   assumption_set_id: string;
   data_note: string;
@@ -1118,6 +1132,28 @@ export interface CreateAgentKeyRequest {
   allow_sensitive: boolean;
   allow_render: boolean;
   expires_at?: string;
+}
+
+export interface CreateAutomationTokenRequest {
+  label: string;
+  scopes: string[];
+  force_masked: boolean;
+  ttl_days: number | null;
+}
+
+export interface CreateAutomationTokenResponse {
+  token_id: string;
+  label: string;
+  scopes: string[];
+  force_masked: boolean;
+  created_by_device_id?: string;
+  status: string;
+  created_at: string;
+  expires_at?: string;
+  last_used_at?: string;
+  last_ip?: string;
+  revoked_at?: string;
+  token: string;
 }
 
 export interface CurrencyExposureItem {
@@ -3037,6 +3073,17 @@ export interface ReceiptOCRResult {
   warnings: string[];
 }
 
+export interface RecordConfirmResult {
+  entry_id: string;
+  status: string;
+  revision: number;
+  idempotent_replay: boolean;
+  trace_id: string;
+  entry: EntrySnapshot;
+  record: WriteResult;
+  confirm: WriteResult;
+}
+
 export interface RelayRequest {
   method: string;
   url: string;
@@ -3950,15 +3997,9 @@ export interface WeekPoint {
 export interface WidgetPrefs {
   privacy_masked: boolean;
   currency?: string;
-  quick_presets: WidgetQuickPreset[];
-}
-
-export interface WidgetQuickPreset {
-  id: string;
-  label: string;
-  direction: string;
-  category_id: string;
-  deep_link: string;
+  quick_presets: unknown[];
+  lock_screen_amounts: boolean;
+  upcoming_horizon_days: number;
 }
 
 /** WorkspaceInfo describes the selected dataset and the available choices. */
@@ -4050,6 +4091,8 @@ export const Ledger = {
    * and changelog written atomically in a single SQLite transaction.
    */
   createEntry: bind<[WriteRequest], WriteResult>("Ledger.CreateEntry", (req: WriteRequest) => [req]),
+  /** CreateEntryConfirmed 保存并直接确认：同一事务写入 entry.record 与 entry.confirm 两条审计事件；外部 Agent、MCP、导入渠道不可用。 */
+  createEntryConfirmed: bind<[WriteRequest], RecordConfirmResult>("Ledger.CreateEntryConfirmed", (req: WriteRequest) => [req]),
   /** DailyExpense is aggregation §4: every day of the month as observed|no_record|future|unavailable. */
   dailyExpense: bind<[], DailyPoint[]>("Ledger.DailyExpense", () => []),
   /**
@@ -4543,10 +4586,16 @@ export const SyncProxy = {
  * public pairing QR metadata, paired device management, and Web/PWA gateway controls.
  */
 export const SyncHost = {
+  /** CreateAutomationToken creates a host automation token and returns its plaintext once. */
+  createAutomationToken: bind<[CreateAutomationTokenRequest], CreateAutomationTokenResponse>("SyncHost.CreateAutomationToken", (req: CreateAutomationTokenRequest) => [req]),
+  /** ListAutomationTokens lists host automation token metadata without secrets. */
+  listAutomationTokens: bind<[], AutomationToken[]>("SyncHost.ListAutomationTokens", () => []),
   /** ListDevices lists all devices registered with the embedded Sync Hub. */
   listDevices: bind<[], DeviceRecord[]>("SyncHost.ListDevices", () => []),
   /** PairingInfo returns the public yunshu-sync://v2 URI, SVG QR, and metadata (zero secrets). */
   pairingInfo: bind<[], PairingInfo>("SyncHost.PairingInfo", () => []),
+  /** RevokeAutomationToken revokes a host automation token by id. */
+  revokeAutomationToken: bind<[string], void>("SyncHost.RevokeAutomationToken", (tokenID: string) => [tokenID]),
   /** RevokeDevice immediately revokes a paired device and all of its active sessions. */
   revokeDevice: bind<[string], void>("SyncHost.RevokeDevice", (deviceID: string) => [deviceID]),
   /** SetPassword initializes the Sync Hub vault or rotates its master password. */

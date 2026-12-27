@@ -164,6 +164,8 @@ jobs:
             .github/workflows/package.yml \
             .github/workflows/web-release.yml \
             .github/workflows/pages.yml \
+            .github/workflows/mobile-android.yml \
+            .github/workflows/mobile-ios-check.yml \
             deploy/docker-compose.yml
       - name: Run contract checks
         shell: bash

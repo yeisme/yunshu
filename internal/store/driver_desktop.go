@@ -1,4 +1,4 @@
-//go:build !ios && !android
+//go:build !ios
 
 package store
 
@@ -6,16 +6,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 
 	"modernc.org/sqlite"
 )
 
 const sqliteDriverName = "sqlite"
-
-func defaultMobileSafeUserConfigDir() (string, error) {
-	return os.UserConfigDir()
-}
 
 func installSnapshot(source, dest string) error {
 	ctx := context.Background()

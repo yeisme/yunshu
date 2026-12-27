@@ -87,4 +87,26 @@ describe("WidgetGalleryPreview", () => {
     expect(/#[0-9a-f]{3,8}\b/i.test(src)).toBe(false);
     expect(src.includes("animate-" + "spin")).toBe(false);
   });
+
+  test("renders six widget forms, six state controls, lock screen ring, and templates", () => {
+    const html = renderToStaticMarkup(
+      <WidgetGalleryPreview snapshot={SAMPLE_SNAPSHOT} privacyMasked={false} />,
+    );
+    for (const label of ["极速记账胶囊", "今日与月度脉搏", "预算跑道与时间游标", "即将扣款倒计时", "账本全景卡", "锁屏微件", "正常", "空态", "隐私遮罩", "陈旧", "超支", "同步冲突"]) {
+      expect(html.includes(label)).toBe(true);
+    }
+    expect(html.includes("复制 Scriptable 脚本")).toBe(true);
+    expect(html.includes("复制 HTTP Shortcuts 配置")).toBe(true);
+    expect(html.includes("复制快捷指令步骤")).toBe(true);
+    expect(html.includes("var(--w-track)")).toBe(true);
+    expect(html.includes("var(--w-accent)")).toBe(true);
+  });
+
+  test("masked data removes minor values and lock screen has no currency output", () => {
+    const masked = renderToStaticMarkup(
+      <WidgetGalleryPreview snapshot={SAMPLE_SNAPSHOT} privacyMasked />,
+    );
+    expect(masked.includes("_minor")).toBe(false);
+    expect(masked.includes("aria-hidden=\"true\"")).toBe(true);
+  });
 });

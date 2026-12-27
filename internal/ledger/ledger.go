@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"time"
 	"yunshu/internal/model"
@@ -107,6 +108,71 @@ func (d *Dataset) covered(day time.Time) bool {
 	return false
 }
 
+// Auto-generated per-day bookkeeping sources, one row per day (see app/entry.go:453 and
+// app/mcp_workflows_ledger.go:334). They are collapsed for display only (R5).
+var (
+	manualDailySourcePattern   = regexp.MustCompile(`^src_manual_\d{4}-\d{2}-\d{2}$`)
+	reversalDailySourcePattern = regexp.MustCompile(`^src_reversal_\d{4}-\d{2}-\d{2}$`)
+)
+
+// isEventSource reports whether the source records bookkeeping events rather than an external
+// data feed. An event source (source_type "manual") says "the user wrote something down on that
+// day"; it never claims how far a feed reaches, so it can never be lagging (R1).
+func isEventSource(s model.Source) bool { return s.SourceType == "manual" }
+
+// displaySources collapses the auto-generated per-day event sources into one display row each
+// (R5). Every other source keeps its own row and its original order; merged rows come last.
+func displaySources(sources []model.Source) []model.Source {
+	out := make([]model.Source, 0, len(sources)+2)
+	var manual, reversal *model.Source
+	for _, s := range sources {
+		switch {
+		case manualDailySourcePattern.MatchString(s.SourceID):
+			mergeDailySource(&manual, s, "src_manual", "手工记账")
+		case reversalDailySourcePattern.MatchString(s.SourceID):
+			mergeDailySource(&reversal, s, "src_reversal", "账目冲销")
+		default:
+			out = append(out, s)
+		}
+	}
+	for _, merged := range []*model.Source{manual, reversal} {
+		if merged != nil {
+			out = append(out, *merged)
+		}
+	}
+	return out
+}
+
+func mergeDailySource(acc **model.Source, s model.Source, id, name string) {
+	if *acc == nil {
+		m := model.Source{SourceID: id, Name: name, SourceType: s.SourceType, Status: "active"}
+		if m.SourceType == "" {
+			m.SourceType = "manual"
+		}
+		*acc = &m
+	}
+	m := *acc
+	m.CoverageStart = earlierTime(m.CoverageStart, s.CoverageStart)
+	m.CoverageEnd = laterTime(m.CoverageEnd, s.CoverageEnd)
+	m.LastSuccessAt = laterTime(m.LastSuccessAt, s.LastSuccessAt)
+}
+
+func earlierTime(current, candidate *string) *string {
+	if candidate == nil || (current != nil && *current <= *candidate) {
+		return current
+	}
+	v := *candidate
+	return &v
+}
+
+func laterTime(current, candidate *string) *string {
+	if candidate == nil || (current != nil && *current >= *candidate) {
+		return current
+	}
+	v := *candidate
+	return &v
+}
+
 func (d *Dataset) coveredRange(from, to time.Time) bool {
 	for day := day0(from); day.Before(to); day = day.AddDate(0, 0, 1) {
 		if d.covered(day) {
@@ -130,6 +196,9 @@ func (d *Dataset) MonthSpend() model.MtdExpense {
 	coverage := "complete"
 	var warn []string
 	for _, s := range d.sources {
+		if isEventSource(s) {
+			continue // R1: 手工记账是事件，不存在覆盖滞后
+		}
 		if s.CoverageEnd == nil || *s.CoverageEnd < d.asOf.Format("2006-01-02") {
 			coverage = "partial"
 			warn = append(warn, s.Name+" 只覆盖到 "+deref(s.CoverageEnd))
@@ -494,17 +563,22 @@ func (d *Dataset) Entries(from, to, status string, limit int) model.EntriesPage 
 }
 
 func (d *Dataset) coverage() model.SourceCoverage {
-	sc := model.SourceCoverage{Sources: d.sources, Required: len(d.sources)}
+	sc := model.SourceCoverage{Sources: displaySources(d.sources)}
 	asOf := d.asOf.Format("2006-01-02")
 	for _, s := range d.sources {
+		if isEventSource(s) {
+			continue // R4: 只统计馈送型来源
+		}
+		sc.Required++
 		if s.CoverageEnd != nil && *s.CoverageEnd >= asOf {
 			sc.Covered++
 		}
 	}
 	switch {
-	case sc.Required == 0:
+	case len(d.sources) == 0:
 		sc.State = "empty"
 	case sc.Covered == sc.Required:
+		// R3、R4: 只有手工源（Required == Covered == 0）也是 complete
 		sc.State = "complete"
 	default:
 		sc.State = "partial"
