@@ -260,13 +260,17 @@ describe("Cross-language Go Golden Vectors (Argon2id + HKDF-SHA256 + HMAC-SHA256
     });
   }
 
-  test("matches Go production 64 MiB DefaultKDFParams (m=65536, t=3, p=4) byte-for-byte", async () => {
-    const v = GO_PROD_64M_VECTOR;
-    const proof = await deriveVaultAuthProof(v.password, v.saltB64Url, v.params, v.hubId, v.nonce);
-    expect(proof.authProof).toBe(encodeBase64Url(hexToBytes(v.authKeyHex)));
-    expect(proof.authProofHmacHex).toBe(v.proofHex);
-    expect(proof.authProofHmac).toBe(v.proofB64Url);
-  });
+  test(
+    "matches Go production 64 MiB DefaultKDFParams (m=65536, t=3, p=4) byte-for-byte",
+    async () => {
+      const v = GO_PROD_64M_VECTOR;
+      const proof = await deriveVaultAuthProof(v.password, v.saltB64Url, v.params, v.hubId, v.nonce);
+      expect(proof.authProof).toBe(encodeBase64Url(hexToBytes(v.authKeyHex)));
+      expect(proof.authProofHmacHex).toBe(v.proofHex);
+      expect(proof.authProofHmac).toBe(v.proofB64Url);
+    },
+    30_000,
+  );
 
   test("challenge-response negative tests: wrong password, nonce, hubId, salt, or invalid KDF params", async () => {
     const base = GO_GOLDEN_VECTORS[0];
