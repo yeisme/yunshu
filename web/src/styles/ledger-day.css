@@ -686,8 +686,8 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
   background: var(--ledger-action);
 }
 
-/* 总览折角。整张卡片维持正面尺寸，背页在自己的纸幅内排版。 */
-.ys-summary-leaf { position: relative; min-width: 0; isolation: isolate; }
+/* 两面共用同一网格轨道。普通账页翻面不改高度，长金额或多币种分组仍可撑开整行。 */
+.ys-summary-leaf { position: relative; min-width: 0; min-height: 260px; isolation: isolate; }
 .ys-summary-leaf > .ys-flip,
 .ys-summary-leaf .ys-summary-card { height: 100%; }
 .ys-summary-leaf .ys-summary-card {
@@ -705,12 +705,12 @@ body:has([role="dialog"][data-state="open"]) .ys-dock {
 }
 html[data-paper="off"] .ys-summary-card::before { display: none; }
 .ys-summary-leaf .ys-summary-note {
-  position: absolute;
-  inset: 0;
+  container: note / inline-size;
   min-height: 0;
-  padding: clamp(14px, 1.5cqi, 20px);
-  font-size: 14px;
-  gap: 10px;
+  padding: 14px clamp(14px, 1.5cqi, 20px);
+  font-size: 13px;
+  line-height: 1.35;
+  gap: 8px;
 }
 .ys-summary-leaf .ys-month-pace { padding-right: 24px; }
 /* 正面底距严格限定在 .ys-flip-front，确保三张背面 .ys-summary-note 脚注基线严格对齐 ≤1px。 */
@@ -718,52 +718,116 @@ html[data-paper="off"] .ys-summary-card::before { display: none; }
 .ys-note-heading {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
   width: 100%;
   min-height: 26px;
   font-weight: 670;
   font-size: 16px;
 }
+.ys-note-heading > :last-child { margin-left: auto; }
 .ys-note-body {
-  min-height: 0;
   width: 100%;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
+  flex: none;
 }
 .ys-note-line {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 1px 8px;
-  padding: 5px 0;
+  padding: 3px 0;
   border-top: 1px dashed color-mix(in srgb, currentColor 21%, transparent);
 }
-.ys-note-line dt { flex: 1 1 auto; width: min(40%, 9em); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.ys-note-line dt { display: flex; align-items: center; gap: 6px; flex: 1 1 6em; min-width: 0; white-space: nowrap; }
+.ys-note-line dt .ys-ink { width: 14px; height: 14px; stroke-width: 1.75; }
+.ys-note-line dt [data-ink="rise"], .ys-note-line dt [data-ink="return"] { color: var(--ledger-green); }
+.ys-note-line dt [data-ink="fall"] { color: var(--seal-ink); }
 .ys-note-line dd { font-weight: 650; margin-left: auto; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .ys-note-line[data-total] {
   font-weight: 700;
   border-top: 3px double color-mix(in srgb, currentColor 42%, transparent);
-  padding-top: 7px;
+  padding-top: 5px;
   margin-top: 2px;
 }
 .ys-note-line[data-total] dd {
-  font-size: 20px;
+  font-size: 18px;
   line-height: 1.2;
   letter-spacing: -.03em;
 }
-.ys-note-footer {
+.ys-note-summary, .ys-note-daily-band, .ys-note-review-band {
+  position: relative;
+  width: 100%;
+  margin-block: auto;
+  font-size: 12px;
+  font-weight: 550;
+}
+.ys-note-meter {
   display: flex;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+}
+.ys-note-meter i:first-child { background: var(--first-ink, var(--seal-ink)); }
+.ys-note-meter i:last-child { flex: 1; background: var(--second-ink, var(--ledger-green)); }
+.ys-note-review-band .ys-note-meter {
+  margin-top: 6px;
+  --first-ink: var(--ledger-green);
+  --second-ink: var(--seal-ink);
+}
+.ys-note-meter[data-masked="true"] i {
+  flex: 1;
+  background: color-mix(in oklab, var(--ledger-ink) 20%, transparent);
+}
+.ys-note-meter[data-masked="true"] { gap: 2px; }
+.ys-note-chips, .ys-note-daily-band, .ys-note-review-band {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  align-items: baseline;
+  gap: 4px 8px;
+}
+.ys-note-meter + .ys-note-chips { margin-top: 8px; }
+.ys-note-chips span {
+  border-radius: 999px;
+  padding: 3px 9px;
+  background: var(--ledger-soft);
+  overflow-wrap: anywhere;
+}
+.ys-note-daily-band, .ys-note-review-band {
   justify-content: space-between;
-  gap: 6px 10px;
+  padding: 10px;
+  border: 1px dashed color-mix(in srgb, currentColor 26%, transparent);
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--ledger-canvas) 22%, transparent);
+}
+.ys-note-review-band { row-gap: 0; }
+.ys-note-review-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 30px;
+  margin-top: 8px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--ledger-ink);
+  color: var(--ledger-canvas);
+  font-weight: 600;
+}
+.ys-note-footer {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
   width: 100%;
   min-height: 24px;
   margin-top: auto;
-  padding-right: 40px;
+  padding-right: 32px;
   line-height: 1.4;
+}
+.ys-summary-note :is(.ys-note-summary, .ys-note-daily-band, .ys-note-review-band, .ys-note-ticket) + .ys-note-footer {
+  margin-top: 0;
 }
 .ys-note-footer .ys-note-caption {
   margin-top: 0;
@@ -771,6 +835,7 @@ html[data-paper="off"] .ys-summary-card::before { display: none; }
 }
 .ys-note-seal {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
@@ -788,11 +853,13 @@ html[data-paper="off"] .ys-summary-card::before { display: none; }
   --notch-y: 50%;
   position: relative;
   display: grid;
+  flex: 1;
+  align-content: center;
   justify-items: center;
   gap: 6px;
   width: 100%;
   margin: auto 0;
-  padding: 12px 16px;
+  padding: 12px;
   border-radius: 10px;
   border: 1px dashed color-mix(in srgb, currentColor 32%, transparent);
   background: color-mix(in srgb, var(--ledger-canvas) 38%, transparent);
@@ -813,20 +880,26 @@ html[data-paper="off"] .ys-summary-card::before { display: none; }
 .ys-note-review-stamp {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  align-self: flex-start;
+  gap: 3px;
   margin: 8px 0 0;
-  padding: 5px 12px;
+  padding: 4px 6px;
   border-radius: 7px;
   border: 1.5px solid color-mix(in srgb, currentColor 36%, transparent);
   background: color-mix(in srgb, var(--ledger-canvas) 30%, transparent);
-  color: color-mix(in srgb, currentColor 86%, transparent);
+  color: color-mix(in oklab, var(--seal-ink) 48%, var(--ledger-ink));
   font-size: 12px;
   font-weight: 650;
-  transform: rotate(-2.5deg);
+  transform: rotate(-1.5deg);
 }
 .ys-note-caption { color: var(--caption); font-size: 12px; line-height: 1.4; margin-top: auto; padding-right: 40px; }
-button.ys-note-caption { text-decoration: underline; text-underline-offset: 3px; }
+button.ys-note-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .ys-fold {
   position: absolute;
   z-index: 2;
@@ -880,23 +953,46 @@ button.ys-note-caption { text-decoration: underline; text-underline-offset: 3px;
   }
 }
 @container today (max-width: 839px) {
+  .ys-summary-leaf { min-height: 236px; }
   .ys-summary-leaf[data-leaf="month"] { grid-column: 1 / -1; }
-  .ys-summary-leaf .ys-summary-note { gap: 6px; padding: 14px 18px; }
-  .ys-note-line { padding: 3px 0; }
+  .ys-summary-leaf .ys-summary-note { gap: 6px; padding: 12px 16px; }
 }
 @container today (max-width: 520px) {
-  .ys-summary-leaf .ys-summary-note { gap: 5px; padding: 12px 14px 20px; font-size: 12px; }
-  .ys-summary-leaf .ys-month-card.ys-summary-note { padding: 12px 20px; font-size: 13px; }
+  .ys-summary-leaf .ys-summary-note { gap: 5px; padding: 10px 12px; font-size: 12px; }
+  .ys-summary-leaf .ys-month-card.ys-summary-note { padding-inline: 16px; font-size: 13px; }
   .ys-note-heading { font-size: 14px; }
-  .ys-note-stamp { height: 32px; }
-  .ys-note-heading svg { flex-shrink: 0; }
-  .ys-note-caption { font-size: 11px; }
-  .ys-summary-leaf:not([data-leaf="month"]) .ys-note-line { padding: 3px 0; gap: 1px 4px; line-height: 1.25; }
-  .ys-summary-leaf:not([data-leaf="month"]) .ys-note-line dt { width: 100%; }
-  .ys-summary-leaf:not([data-leaf="month"]) .ys-flip-front .ys-summary-card { min-height: 200px; }
-  .ys-summary-leaf:not([data-leaf="month"]) .ys-note-caption { text-wrap: balance; padding-right: 12px; }
+  .ys-note-caption, .ys-note-chips { font-size: 11px; }
+  .ys-note-chips span { padding-inline: 6px; }
   .ys-summary-leaf .ys-flip-front :is(.ys-daily-card, .ys-review-card) { padding-bottom: 31px; }
   .ys-summary-leaf .ys-day-preview { margin-right: 8px; width: calc(100% - 8px); }
+}
+@container today (max-width: 445px) {
+  /* 两列小卡中的币种与金额可各占一行，翻面前就预留两组明细的位置。 */
+  .ys-summary-leaf:has(.ys-review-preview) { min-height: 260px; }
+}
+@container note (max-width: 256px) {
+  .ys-note-heading { gap: 4px; font-size: 14px; }
+  .ys-note-daily-band, .ys-note-review-band { padding: 6px; font-size: 11px; }
+  .ys-note-review-stamp { font-size: 11px; padding: 2px 4px; margin-top: 0; }
+  .ys-note-review-band .ys-note-meter { order: 1; margin-top: 4px; }
+  .ys-note-review-action { order: 2; width: 100%; margin-top: 5px; }
+  .ys-note-line dt { gap: 4px; }
+}
+@container note (max-width: 185px) {
+  .ys-note-heading { gap: 3px; font-size: 13px; }
+  .ys-note-heading .ys-ink { width: 14px; height: 14px; }
+  .ys-note-caption { font-size: 11px; }
+  .ys-note-line dt { flex-basis: 100%; }
+  .ys-note-line { line-height: 1.25; }
+  .ys-review-card .ys-note-line { column-gap: 4px; }
+  .ys-review-card .ys-note-line dt { flex-basis: auto; }
+  .ys-note-review-band { justify-content: center; }
+  .ys-note-review-band .ys-note-meter { order: 0; }
+  .ys-note-review-stamp { margin-top: 4px; }
+  .ys-note-seal { padding-inline: 5px; }
+}
+@container note (max-width: 132px) {
+  .ys-note-review-stamp > svg { display: none; }
 }
 
 /* 页边速写只占文字与金额之间的空白。长商户名和窄列优先。 */

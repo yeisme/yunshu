@@ -1,4 +1,4 @@
-import { DailyNote, MonthNote, ReviewNote, SummaryLeaf, type SummaryIssue } from "./SummaryLeaf";
+import { computeDailyAvgMinor, DailyNote, MonthNote, ReviewNote, SummaryLeaf, type SummaryIssue } from "./SummaryLeaf";
 import { useEffect, useState, type CSSProperties } from "react";
 import { ArrowUpRight, Check, ChevronRight, Eye, EyeOff, Minus, TrendingDown, TrendingUp, X } from "@/lib/ink-icons";
 import { AnimatedAmount } from "@/components/yunshu/motion";
@@ -44,18 +44,15 @@ const directionLabel: Record<string, string> = {
   transfer: "转账",
 };
 
-/** Average daily spending across elapsed business days of the current month. */
-export function computeDailyAvgMinor(totalMinor: number | null | undefined, asOfDate: string | null | undefined) {
-  if (totalMinor == null || !Number.isFinite(totalMinor)) return null;
-  const elapsedDays = Math.max(1, Number(asOfDate?.slice(8, 10)) || 1);
-  return { elapsedDays, avgMinor: Math.round(totalMinor / elapsedDays) };
-}
+export { computeDailyAvgMinor };
 
 /** Both counts cover the full ledger up to as_of. Excluded and voided rows stay outside the denominator. */
 export function reviewProgress(confirmed: number, pending: number) {
   if (![confirmed, pending].every(n => Number.isSafeInteger(n) && n >= 0) || confirmed + pending === 0) return null;
   const ratio = confirmed / (confirmed + pending);
   return {
+    confirmed,
+    ratio,
     // Do not advertise completion while even one entry is still waiting.
     label: pending > 0 && ratio >= 0.9995 ? ">99.9%" : percent(ratio, 1).replace(".0%", "%"),
     fills: segments.map(i => Math.max(0, Math.min(1, ratio * 10 - i))),
@@ -143,7 +140,7 @@ function ReviewCard({
 
   return (
     <SummaryLeaf kind="review" label="待核对构成" disabled={!data}
-      reverse={data && <ReviewNote pending={data.pending} onClick={onReview} />}>
+      reverse={data && <ReviewNote pending={data.pending} progress={progress} onClick={onReview} />}>
       <section className="ys-summary-card ys-review-card" data-long={headline.length > 7} data-wide={headline.length > 10}>
         <span className="ys-sketch ys-sketch-bank" aria-hidden />
         <button type="button" className="ys-card-link" aria-controls="today-queue" onClick={onReview} aria-label="账目核对，前往待核对队列">
@@ -246,16 +243,17 @@ function ReviewCard({
         )}
 
         {progress && data && (
-          <div className="ys-review-meter" role="progressbar" aria-label="账目核对进度" aria-valuemin={0}
-            aria-valuemax={data.pending.count + data.confirmed_count} aria-valuenow={data.confirmed_count}
-            aria-valuetext={`已入账 ${data.confirmed_count} 笔，完成 ${progress.label}`}>
+          <div className="ys-review-meter" data-compact={bars.length > 0} role="progressbar" aria-label="账目核对进度"
+            aria-valuemin={masked ? undefined : 0} aria-valuemax={masked ? undefined : data.pending.count + progress.confirmed}
+            aria-valuenow={masked ? undefined : progress.confirmed}
+            aria-valuetext={masked ? "进度已隐藏" : `已入账 ${progress.confirmed} 笔，完成 ${progress.label}`}>
             <div className="ys-meter-label num">
-              <span>已入账 {data.confirmed_count} 笔</span>
-              <strong>{progress.label}</strong>
+              <span>已入账 {masked ? PRIVACY_MASK_TEXT : progress.confirmed} 笔</span>
+              <strong>{masked ? PRIVACY_MASK_TEXT : progress.label}</strong>
             </div>
             <div className="ys-meter-track" aria-hidden="true">
               {progress.fills.map((fill, i) => (
-                <i key={i} style={{ "--fill": fill } as CSSProperties} />
+                <i key={i} style={{ "--fill": masked ? 0 : fill } as CSSProperties} />
               ))}
             </div>
           </div>
@@ -411,14 +409,14 @@ export function TodayOverview({
             {asOf ? asOf.slice(0, 4) + " 年 " + Number(asOf.slice(5, 7)) + " 月" : "本月复盘"}
             <ChevronRight aria-hidden />
           </button>
-          <div className="ys-month-pace" data-testid="today-pace-verdict" data-tone={paceMode === "dailyAvg" ? "neutral" : pace.tone}>
+          <div className="ys-month-pace" data-testid="today-pace-verdict" data-tone={masked || paceMode === "dailyAvg" ? "neutral" : pace.tone}>
             {mtd?.total_minor != null ? <>
               {paceMode === "dailyAvg" ? (
                 <>
                   <strong>日均消费</strong>
                   <span className="num">{dailyAvgText} · {elapsedDays} 天</span>
                 </>
-              ) : (
+              ) : masked ? <strong>较上月同期 {PRIVACY_MASK_TEXT}</strong> : (
                 <>
                   <strong><Trend aria-hidden />{pace.headline}</strong>
                   {pace.detail && <span className="num">{pace.detail}</span>}

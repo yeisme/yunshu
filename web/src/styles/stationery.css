@@ -47,6 +47,35 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
 .ys-key-print { width: 24%; left: 34%; top: 30%; opacity: .42; }
 .ys-wallet-print:has([data-usage]) .ys-wallet-bridge { width: 32%; top: 16%; opacity: .21; }
 .ys-wallet-print .ys-enamel-chip, .ys-key-card .ys-key-chip { background: var(--ledger-soft); }
+/* 保留扇面卡的旋转余量。独张只需为卡边、投影和焦点环留空。 */
+.ys-wallet-stage:not(.ys-wallet-single):not([data-mobile-stage]) {
+  overflow-y: clip;
+  mask-image: linear-gradient(currentColor calc(100% - 26px * var(--fan-scale, 1)), transparent);
+}
+@media (min-width: 1024px) {
+  .ys-wallet-stage:not([data-mobile-stage]) {
+    height: calc(var(--deck-h, 281px) - 20px);
+  }
+  .ys-wallet-stage.ys-wallet-single:not([data-mobile-stage]) {
+    height: calc(var(--card-h, 215px) * var(--fan-scale, 1) + 20px);
+  }
+  html:not([data-paper="off"]) .ys-wallet-single::before {
+    content: "";
+    position: absolute;
+    inset: 0 2%;
+    pointer-events: none;
+    background:
+      radial-gradient(circle, var(--ledger-line) .8px, transparent 1px) center / 16px 16px,
+      linear-gradient(90deg, transparent, color-mix(in oklab, var(--ledger-mint) 34%, var(--ledger-quiet)), transparent);
+    mask-image: radial-gradient(ellipse 50% 65% at center, currentColor 50%, transparent);
+  }
+  .ys-wallet-stage:not([data-mobile-stage]) .ys-deck-fan { top: 8px; }
+}
+.ys-mat-porcelain:is([data-back-kind="wallet"], [data-back-kind="certificate"], [data-back-kind="agent-key"]) {
+  --foreground: var(--ledger-ink);
+  --muted-foreground: color-mix(in oklab, var(--ledger-ink) 86%, var(--paper));
+}
+[data-back-kind="certificate"] .ys-double-frame-inner { padding: 10px 12px; }
 .ys-key-card .ys-key-scope-tick[data-granted="true"] {
   background: var(--ledger-action);
   color: var(--ledger-on-action);
@@ -387,18 +416,34 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
 }
 
 /* 背面 SummaryLeaf 可点击明细行（全行可点击，含金额列） */
+.ys-note-watermark {
+  position: absolute;
+  bottom: 9%;
+  right: 4%;
+  width: min(32%, 130px);
+  opacity: .12;
+  --plate-wash: var(--ledger-green);
+  --plate-spot: var(--ledger-cream);
+}
+html[data-paper="off"] .ys-note-watermark { display: none; }
+.ys-note-ticket > .ys-ink { color: var(--ledger-blue); }
+.ys-review-card .ys-note-ticket > .ys-ink { color: var(--ledger-green); }
 .ys-note-line[data-interactive="true"] {
   position: relative;
-  margin: 0 -6px;
-  padding: 5px 6px;
+  margin: 0 -4px;
+  padding: 6px 4px;
   border-radius: 8px;
+}
+@container note (max-width: 185px) {
+  .ys-note-line[data-interactive="true"] { padding-block: 3px; }
 }
 .ys-note-line[data-interactive="true"]:is(:hover, :focus-within) {
   background: var(--ledger-soft);
 }
 .ys-note-line-trigger {
   display: block;
-  width: 100%;
+  min-width: 0;
+  flex: 1;
   padding: 0;
   border: 0;
   background: none;
@@ -421,7 +466,24 @@ html[data-paper="off"] :is(.ys-wallet-print, .ys-key-card, .ys-ticket-back)::bef
   text-underline-offset: 3px;
 }
 
+/* 仅背页打开时落纸。翻回即撤销，系统或应用减弱动态时直接使用静态排版。 */
+@keyframes ys-note-settle {
+  from { opacity: .35; transform: translateY(var(--note-lift)); }
+}
 @media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) .ys-summary-leaf[data-open="true"] .ys-note-stagger {
+    animation: ys-note-settle var(--note-duration, 260ms) var(--ease-out-quart)
+      calc(var(--note-step, 20ms) * var(--note-order, 2)) backwards;
+  }
+  .ys-summary-note { --note-lift: 4px; }
+  .ys-note-meter { --note-order: 3; }
+  .ys-note-footer { --note-order: 4; }
+  .ys-note-seal, .ys-note-review-stamp { --note-order: 5; }
+  html[data-motion="subtle"] .ys-summary-note {
+    --note-lift: 2px;
+    --note-step: 10ms;
+    --note-duration: 130ms;
+  }
   .ys-review-preview i,
   .ys-review-preview b,
   .ys-day-preview i,
