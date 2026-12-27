@@ -1,6 +1,9 @@
 import { StationeryPrint } from "../StationeryPrint";
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowUpRight, Plus, TrendingUp, ArrowDownRight, RotateCw, ScrollText } from "@/lib/ink-icons";
+import {
+  ArrowDownRight, ArrowUpRight, CalendarClock, ChartPie, Clock, Coins, FileCheck2, History, Layers,
+  PiggyBank, Plus, ReceiptText, RotateCw, Scale, ScrollText, TrendingUp, TriangleAlert,
+} from "@/lib/ink-icons";
 import {
   Investments,
   type AssetValuation,
@@ -188,6 +191,13 @@ export function resolveCertificateTradesState(args: {
   return "empty_instrument";
 }
 
+function CertificateLabel({ icon: Icon, children }: { icon: typeof Scale; children: ReactNode }) {
+  return <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+    <Icon className="size-3.5" strokeWidth={1.75} aria-hidden />
+    {children}
+  </span>;
+}
+
 function HoldingCertificateFace({
   item,
   center,
@@ -298,12 +308,46 @@ function HoldingCertificateFace({
   );
 
   const weightPct = item.weightRatio != null ? Math.min(100, Math.max(0, item.weightRatio * 100)) : null;
+  const source = item.valuationSource === "manual" ? "manual_checkin"
+    : item.valuationSource === "market_quote" ? "market" : item.valuationSource;
   const checkInStamp =
     item.valuationStatus === "stale"
       ? "估值待更新"
       : item.valuationAt
         ? `${mmdd(item.valuationAt.slice(0, 10))} 盘点`
         : "最新快照";
+
+  const weightFooter = <>
+    {/* 完整幼苗浅印置于中段安全留白内，不裁叶、不穿压下方占比标尺 */}
+    <span className="flex min-h-0 flex-1 items-center justify-center py-0.5">
+      <StationeryPrint
+        className="pointer-events-none h-full max-h-16 w-auto max-w-full opacity-[0.22]"
+        subject="sapling"
+      />
+    </span>
+
+    <span className="flex flex-col gap-1 border-t border-border/60 pt-1.5">
+      <span className="flex items-center justify-between gap-2">
+        <CertificateLabel icon={ChartPie}>组合市值占比</CertificateLabel>
+        <span className="num font-mono font-semibold text-foreground">
+          {masked
+            ? PRIVACY_MASK_TEXT
+            : item.weightRatio != null
+              ? percent(item.weightRatio, 1)
+              : "—"}
+        </span>
+      </span>
+      <span
+        aria-hidden="true"
+        className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+      >
+        <span
+          className="block h-full rounded-full bg-[var(--ledger-green)]"
+          style={{ width: masked || weightPct == null ? "0%" : `${weightPct}%` }}
+        />
+      </span>
+    </span>
+  </>;
 
   const backFace = (
     <ObjectSurface
@@ -313,11 +357,11 @@ function HoldingCertificateFace({
       className="flex size-full flex-col p-2 text-left"
     >
       <span className="ys-double-frame relative z-1 size-full rounded-xl">
-        <span className="ys-double-frame-inner relative flex size-full flex-col justify-between gap-2 rounded-lg p-3">
+        <span className="ys-double-frame-inner relative flex size-full flex-col gap-1.5 rounded-lg">
           {/* 顶行：沿用正面拉丝黄铜铭牌号 + 凭证存根标题 */}
-          <span className="flex items-center justify-between gap-2 border-b border-dashed border-border pb-1.5">
+          <span className="flex items-center justify-between gap-2 border-b border-dashed border-border pb-1">
             <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
-              <ScrollText className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+              <ScrollText className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               <span className="truncate">{item.name}</span>
             </span>
             <ObjectSurface
@@ -330,9 +374,9 @@ function HoldingCertificateFace({
           </span>
 
           {/* 中上区：成本与估值来源存根栏 */}
-          <span className="grid gap-1 text-2xs">
-            <span className="flex items-baseline justify-between gap-2 border-b border-border/50 pb-1">
-              <span className="shrink-0 text-muted-foreground">投入成本</span>
+          <span className="grid gap-0.5 text-2xs leading-4">
+            <span className="flex items-center justify-between gap-2 border-b border-border/50 pb-0.5">
+              <CertificateLabel icon={Coins}>投入成本</CertificateLabel>
               <span className="num font-medium text-foreground">
                 {masked
                   ? PRIVACY_MASK_TEXT
@@ -342,9 +386,9 @@ function HoldingCertificateFace({
               </span>
             </span>
             {item.shares && (
-              <span className="flex items-baseline justify-between gap-2 border-b border-border/50 pb-1">
-                <span className="shrink-0 text-muted-foreground">持有份额 / 均价</span>
-                <span className="num text-foreground">
+              <span className="flex flex-wrap items-center justify-between gap-x-1 border-b border-border/50 pb-0.5">
+                <CertificateLabel icon={Layers}>持有份额 / 均价</CertificateLabel>
+                <span className="num ml-auto text-foreground">
                   {masked
                     ? PRIVACY_MASK_TEXT
                     : `${item.shares} 份 · ${formatCurrencyAmount(item.avgCostMinor, item.currency)}`}
@@ -352,19 +396,17 @@ function HoldingCertificateFace({
               </span>
             )}
             {item.dividendTotalMinor != null && item.dividendTotalMinor > 0 && (
-              <span className="flex items-baseline justify-between gap-2 border-b border-border/50 pb-1">
-                <span className="shrink-0 text-muted-foreground">累计分红</span>
-                <span className="num font-medium text-positive">
+              <span className="flex items-center justify-between gap-2 border-b border-border/50 pb-0.5">
+                <CertificateLabel icon={PiggyBank}>累计分红</CertificateLabel>
+                <span className="num font-medium text-[var(--ledger-green)]">
                   {masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(item.dividendTotalMinor, item.currency)}
                 </span>
               </span>
             )}
-            <span className="flex items-baseline justify-between gap-2">
-              <span className="shrink-0 text-muted-foreground">估值来源</span>
+            <span className="flex items-center justify-between gap-2">
+              <CertificateLabel icon={Scale}>估值来源</CertificateLabel>
               <span className="truncate font-medium text-foreground">
-                {item.valuationSource
-                  ? VALUATION_SOURCE_LABEL[item.valuationSource] ?? item.valuationSource
-                  : "估值快照"}
+                {source ? VALUATION_SOURCE_LABEL[source] ?? source : "估值快照"}
               </span>
             </span>
           </span>
@@ -380,7 +422,7 @@ function HoldingCertificateFace({
             if (tradesView === "loading") {
               return (
                 <span className="flex flex-1 flex-col justify-center rounded-md border border-dashed border-border/75 px-2.5 py-2 text-2xs text-muted-foreground">
-                  正在读取交易流水…
+                  <CertificateLabel icon={Clock}>正在读取交易流水…</CertificateLabel>
                 </span>
               );
             }
@@ -391,12 +433,10 @@ function HoldingCertificateFace({
                   className="flex flex-1 flex-col justify-between gap-2 rounded-md border border-dashed border-negative/40 bg-negative-bg/35 p-2.5 text-2xs"
                 >
                   <span className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-negative">成交记录读取失败</span>
+                    <CertificateLabel icon={TriangleAlert}>成交记录读取失败</CertificateLabel>
                     <span className="num font-mono text-muted-foreground">{checkInStamp}</span>
                   </span>
-                  <span className="leading-relaxed text-muted-foreground">
-                    未能获取该标的近期成交流水，持仓估值仍以最新快照为准。
-                  </span>
+                  <span className="leading-snug text-muted-foreground">持仓估值仍以最新快照为准。</span>
                   {onRetryTrades && (
                     <button
                       type="button"
@@ -407,7 +447,7 @@ function HoldingCertificateFace({
                       }}
                       className="inline-flex h-7 w-fit cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2.5 text-2xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                     >
-                      <RotateCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                      <RotateCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                       重试读取
                     </button>
                   )}
@@ -418,16 +458,18 @@ function HoldingCertificateFace({
               return (
                 <span
                   data-testid={center ? "holding-cert-trade-stub" : undefined}
-                  className="flex flex-1 flex-col gap-1 border-t border-dashed border-border pt-1.5 text-2xs"
+                  className="flex min-h-0 flex-1 flex-col gap-1 border-t border-dashed border-border pt-2 text-2xs"
                 >
                   <span className="flex items-center justify-between text-muted-foreground">
-                    <span className="font-medium">近期成交存根</span>
+                    <CertificateLabel icon={History}>近期成交存根</CertificateLabel>
                     <span className="num font-mono">{checkInStamp}</span>
                   </span>
-                  <span className="grid grid-cols-[auto_auto_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 pt-0.5">
+                  <span className="grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 pt-0.5">
                     {trades.slice(0, 3).map((tr) => (
                       <span key={tr.trade_id} className="contents">
-                        <span className="num font-mono text-muted-foreground">{mmdd(tr.trade_date)}</span>
+                        <CertificateLabel icon={CalendarClock}>
+                          <span className="num font-mono">{mmdd(tr.trade_date)}</span>
+                        </CertificateLabel>
                         <span className="font-medium text-foreground">{formatTradeTypeLabel(tr.trade_type)}</span>
                         <span className="num text-right font-mono font-medium text-foreground">
                           {masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(tr.amount_minor, tr.currency)}
@@ -435,63 +477,38 @@ function HoldingCertificateFace({
                       </span>
                     ))}
                   </span>
+                  {weightFooter}
                 </span>
               );
             }
             return (
               <span
                 data-testid={center ? "holding-cert-snapshot-stub" : undefined}
-                className="flex flex-1 flex-col justify-between gap-1.5 rounded-md border border-dashed border-border/80 bg-background/45 p-2.5 text-2xs"
+                className="flex min-h-0 flex-1 flex-col gap-1 rounded-md border border-dashed border-border/80 bg-background/45 p-2 text-2xs"
               >
                 <span className="flex items-center justify-between gap-2">
                   <span
                     className={cn(
-                      "num inline-flex items-center rounded-sm border px-1.5 py-0.5 font-mono text-2xs font-medium",
+                      "num inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-2xs font-medium text-foreground",
                       item.valuationStatus === "stale"
-                        ? "border-warning/45 text-warning"
-                        : "border-primary/35 text-primary",
+                        ? "border-warning/45"
+                        : "border-primary/35",
                     )}
                   >
+                    <FileCheck2 className="size-3.5" strokeWidth={1.75} aria-hidden />
                     {checkInStamp}
                   </span>
                   <span className="text-muted-foreground">{item.liquidity || classLabel}</span>
                 </span>
 
-                <span className="leading-relaxed text-muted-foreground">
+                <span className="flex items-center gap-1 leading-snug text-muted-foreground">
+                  <ReceiptText className="size-3.5" strokeWidth={1.75} aria-hidden />
                   {tradesView === "empty_instrument"
                     ? "暂无逐笔成交 · 可点下方「记交易」补录"
                     : "手动盘点持仓 · 无独立交易流水"}
                 </span>
 
-                {/* 完整幼苗浅印置于中段安全留白内，不裁叶、不穿压下方占比标尺 */}
-                <span className="flex flex-1 items-center justify-center py-0.5">
-                  <StationeryPrint
-                    className="pointer-events-none h-12 w-auto max-w-full opacity-[0.22]"
-                    subject="sapling"
-                  />
-                </span>
-
-                <span className="flex flex-col gap-1 border-t border-border/60 pt-1.5">
-                  <span className="flex items-baseline justify-between gap-2">
-                    <span className="text-muted-foreground">组合市值占比</span>
-                    <span className="num font-mono font-semibold text-foreground">
-                      {masked
-                        ? PRIVACY_MASK_TEXT
-                        : item.weightRatio != null
-                          ? percent(item.weightRatio, 1)
-                          : "—"}
-                    </span>
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
-                  >
-                    <span
-                      className="block h-full rounded-full bg-primary/80 transition-all"
-                      style={{ width: masked || weightPct == null ? "0%" : `${weightPct}%` }}
-                    />
-                  </span>
-                </span>
+                {weightFooter}
               </span>
             );
           })()}

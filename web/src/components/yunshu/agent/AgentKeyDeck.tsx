@@ -4,8 +4,11 @@ import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } fro
 import {
   Ban,
   ChevronDown,
+  Clock,
   Copy,
+  FileUp,
   Globe,
+  History,
   KeyRound,
   Pause,
   Play,
@@ -16,8 +19,8 @@ import {
   ShieldCheck,
   Terminal,
   Ticket,
+  Wallet,
 } from "@/lib/ink-icons";
-import { Inbox, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SubNav, formatList, type SubNavOption } from "@/components/yunshu/kit";
 import {
@@ -119,11 +122,11 @@ export const CREDENTIAL_KIND_HUE: Record<AgentDeckCredentialKind, number> = {
   guest_pass: 38,
 };
 
-const CREDENTIAL_KIND_META: Record<AgentDeckCredentialKind, { label: string; icon: LucideIcon }> = {
+const CREDENTIAL_KIND_META: Record<AgentDeckCredentialKind, { label: string; icon: typeof KeyRound }> = {
   mcp: { label: "MCP", icon: Plug },
   cli: { label: "CLI", icon: Terminal },
   both: { label: "MCP + CLI", icon: KeyRound },
-  ingress: { label: "收件令牌", icon: Inbox },
+  ingress: { label: "收件令牌", icon: FileUp },
   guest_pass: { label: "访客通行证", icon: Ticket },
 };
 
@@ -507,7 +510,8 @@ export interface AgentKeyCardBackProps {
 export function AgentKeyCardBack({ item, center }: AgentKeyCardBackProps) {
   const boundary = formatPermissionBoundary(item);
   const boundaryTokens = formatPermissionTokens(item);
-  const accountsText = formatAccountsBoundary(item.allowedAccounts);
+  const BoundaryIcon = item.kind === "guest_pass" ? Wallet : CREDENTIAL_KIND_META[item.kind].icon;
+  const accountsText = item.kind === "guest_pass" ? "只读访客" : sanitizeDeckText(formatAccountsBoundary(item.allowedAccounts));
   const zonesText = formatNetworkZones(item.allowedZones);
   const recentLines = (item.recentAudit ?? []).slice(0, 3);
   const cleanName = sanitizeDeckText(item.name || "未命名钥匙卡");
@@ -517,7 +521,7 @@ export function AgentKeyCardBack({ item, center }: AgentKeyCardBackProps) {
       material="porcelain"
       data-back-kind="agent-key"
       data-testid={center ? "agent-key-card-back" : undefined}
-      className="ys-key-back flex size-full flex-col justify-between gap-1.5 px-3.5 py-2.5 text-left"
+      className="ys-key-back flex size-full flex-col justify-between gap-1 px-3.5 py-2.5 text-left"
     >
       {/* 背面抬头：钥匙小版画铭牌 + 名称 + 延续正面 R / D / C 权限格（高对比虚线与斜刻线） */}
       <span className="ys-key-back-divider flex items-center justify-between gap-2 border-b border-dashed pb-1">
@@ -567,19 +571,27 @@ export function AgentKeyCardBack({ item, center }: AgentKeyCardBackProps) {
       </span>
 
       {/* 权限命令单行紧凑排布 + 账户/网段同排并列，确保下方 3 条审计永不被裁切 */}
-      <span className="flex flex-col gap-1 text-2xs">
+      <span className="flex flex-col gap-0.5 text-2xs leading-4">
         <span className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap">
-          <span className="shrink-0 text-muted-foreground">{boundaryTokens.label}</span>
+          <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+            <BoundaryIcon className="size-3.5" strokeWidth={1.75} aria-hidden />
+            {boundaryTokens.label}
+          </span>
           {boundaryTokens.tokens.length > 0 ? (
             <>
-              {boundaryTokens.tokens.map((tok, idx) => (
-                <span
-                  key={`${tok}-${idx}`}
-                  className="inline-flex min-w-0 items-center rounded border border-border-hairline bg-muted/40 px-1 py-0.5 font-mono text-2xs leading-none text-foreground"
-                >
-                  <bdi className="truncate">{sanitizeDeckText(tok)}</bdi>
-                </span>
-              ))}
+              {boundaryTokens.tokens.map((tok, idx) => {
+                const name = sanitizeDeckText(tok);
+                // Preserve the distinguishing suffix of long dotted tool names when space is tight.
+                const tool = (item.kind === "mcp" || item.kind === "both") && /^[\w-]+(?:\.[\w-]+)+$/.test(name);
+                return (
+                  <span
+                    key={`${tok}-${idx}`} title={name}
+                    className="inline-flex min-w-0 items-center rounded border border-border-hairline bg-muted/40 px-1 py-0.5 font-mono text-2xs leading-none text-foreground"
+                  >
+                    <bdi className="truncate" dir={tool ? "rtl" : "auto"}>{name}</bdi>
+                  </span>
+                );
+              })}
               {boundaryTokens.overflowCount > 0 && (
                 <span className="num shrink-0 text-2xs text-muted-foreground">
                   +{boundaryTokens.overflowCount}
@@ -595,25 +607,23 @@ export function AgentKeyCardBack({ item, center }: AgentKeyCardBackProps) {
         </span>
 
         <span className="grid grid-cols-2 gap-2 leading-4">
-          {item.kind !== "guest_pass" ? (
-            <span className="flex min-w-0 items-baseline gap-1">
-              <span className="shrink-0 text-muted-foreground">可见账户</span>
-              <span className="min-w-0 truncate font-medium text-foreground">
-                <bdi>{sanitizeDeckText(accountsText)}</bdi>
-              </span>
+          <span className="flex min-w-0 items-center gap-1">
+            <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+              {item.kind === "guest_pass"
+                ? <Ticket className="size-3.5" strokeWidth={1.75} aria-hidden />
+                : <Wallet className="size-3.5" strokeWidth={1.75} aria-hidden />}
+              {item.kind === "guest_pass" ? "通行权限" : "可见账户"}
             </span>
-          ) : (
-            <span className="flex min-w-0 items-baseline gap-1">
-              <span className="shrink-0 text-muted-foreground">通行权限</span>
-              <span className="min-w-0 truncate font-medium text-foreground">只读访客</span>
+            <span className="min-w-0 truncate font-medium text-foreground" title={accountsText}>
+              <bdi>{accountsText}</bdi>
             </span>
-          )}
-          <span className="flex min-w-0 items-baseline gap-1">
-            <span className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground">
-              <Globe className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          </span>
+          <span className="flex min-w-0 items-center gap-1">
+            <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+              <Globe className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               允许网段
             </span>
-            <span className="min-w-0 truncate font-medium text-foreground">{zonesText}</span>
+            <span className="min-w-0 truncate font-medium text-foreground" title={zonesText}>{zonesText}</span>
           </span>
         </span>
       </span>
@@ -622,7 +632,7 @@ export function AgentKeyCardBack({ item, center }: AgentKeyCardBackProps) {
       <span className="ys-key-back-divider flex flex-col gap-0.5 border-t border-dashed pt-1">
         <span className="flex items-center justify-between gap-2 text-2xs leading-4 text-muted-foreground">
           <span className="inline-flex items-center gap-1">
-            <ShieldCheck className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <ShieldCheck className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             本卡审计记录
           </span>
           <span className="num">{recentLines.length > 0 ? `${recentLines.length} 条` : "仅本卡归属"}</span>
@@ -630,17 +640,19 @@ export function AgentKeyCardBack({ item, center }: AgentKeyCardBackProps) {
         {recentLines.length === 0 ? (
           <span
             data-testid={center ? "agent-key-back-audit-empty" : undefined}
-            className="text-2xs leading-4 text-muted-foreground"
+            className="inline-flex items-center gap-1 text-2xs leading-4 text-muted-foreground"
           >
+            <History className="size-3.5" strokeWidth={1.75} aria-hidden />
             本卡暂无可归属记录
           </span>
         ) : (
           recentLines.map((line, idx) => (
             <span
               key={line.id ?? `${line.action}-${line.occurredAt}-${idx}`}
-              className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-2 text-2xs leading-4"
+              className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 text-2xs leading-4"
             >
-              <span className="shrink-0 font-medium text-foreground">
+              <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                <Clock className="size-3.5" strokeWidth={1.75} aria-hidden />
                 {formatAuditActionBadge(line.action)}
               </span>
               <span className="min-w-0 truncate text-muted-foreground">

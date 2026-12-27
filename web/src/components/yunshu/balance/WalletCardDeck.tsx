@@ -1,11 +1,17 @@
 import { StationeryPrint } from "../StationeryPrint";
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import {
+  CalendarClock,
   ChevronDown,
   ChevronUp,
+  Clock,
+  ClockAlert,
   CreditCard,
+  Globe,
   Landmark,
+  PenLine,
   Plus,
+  ReceiptText,
   ShieldCheck,
   TriangleAlert,
   Wallet,
@@ -161,7 +167,7 @@ export function resolveWalletCalibrationState(
     kind: "uncalibrated",
     sourceLabel: "待校准",
     frontTag: "待校准",
-    guidance: "点下方「校准余额」，按核对日填写真实余额",
+    guidance: "点「校准余额」，按核对日填写真实余额",
     footerLabel: "尚未校准 · 按核对日填写真实余额",
   };
 }
@@ -303,16 +309,28 @@ export function buildWalletDeckItems(
   return out;
 }
 
+function WalletDetail({ icon: Icon, label, children }: { icon: typeof Scale; label: string; children: ReactNode }) {
+  return <span className="flex min-w-0 items-center justify-between gap-2">
+    <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground">
+      <Icon className="size-3.5" strokeWidth={1.75} aria-hidden />
+      <span className="truncate">{label}</span>
+    </span>
+    <span className="num shrink-0 font-medium text-foreground">{children}</span>
+  </span>;
+}
+
 function WalletEnamelDeckFace({
   item,
   appearance,
   center,
   flipped,
+  canReconcile,
 }: {
   item: WalletDeckItem;
   appearance?: EntityAppearance;
   center: boolean;
   flipped: boolean;
+  canReconcile: boolean;
 }) {
   const issuer = [item.institution, item.name].filter(Boolean).join(" ");
   const enamel = useEnamelSurface(normalizeCardStyle(appearance?.card_style), issuer);
@@ -324,8 +342,10 @@ function WalletEnamelDeckFace({
   const calibration = resolveWalletCalibrationState(item);
   const uncalibrated = !calibration.calibrated;
   const sourceLabel = calibration.sourceLabel;
-  const latestValuationAt = item.assets.find((a) => a.valuation_at)?.valuation_at ?? null;
-  const uncalibratedInkCls = "font-semibold text-[color-mix(in_oklab,var(--state-warning)_58%,var(--foreground))]";
+  const latestValuationAt = item.assets.reduce((latest, asset) =>
+    asset.valuation_at && asset.valuation_at > latest ? asset.valuation_at : latest, "");
+  const showGuidance = uncalibrated || (!isCredit && !item.assets.length && canReconcile);
+  const StatusIcon = uncalibrated ? ClockAlert : item.missingFx || item.stale ? TriangleAlert : ShieldCheck;
 
   const frontFace = (
     <ObjectSurface
@@ -430,15 +450,15 @@ function WalletEnamelDeckFace({
       material="porcelain"
       data-back-kind="wallet"
       data-testid={center ? "wallet-deck-card-back" : undefined}
-      className="relative flex size-full flex-col justify-between gap-2 p-3.5 text-left"
+      className="relative flex size-full flex-col justify-between gap-1 px-3.5 py-2.5 text-left text-2xs leading-4"
     >
       <StationeryPrint
         className="pointer-events-none absolute right-2 bottom-7 z-0 w-24 opacity-[0.11]"
         subject="bridge"
       />
-      <span className="relative z-1 flex items-center justify-between gap-2 border-b border-dashed border-border pb-1.5">
+      <span className="relative z-1 flex items-center justify-between gap-2 border-b border-dashed border-border pb-1">
         <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
-          <ShieldCheck className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+          <Landmark className="size-3.5" strokeWidth={1.75} aria-hidden />
           <span className="truncate">{item.name}</span>
         </span>
         <span className="num shrink-0 font-mono text-2xs text-muted-foreground">
@@ -446,72 +466,54 @@ function WalletEnamelDeckFace({
         </span>
       </span>
 
-      <span className="relative z-1 grid gap-1 text-2xs">
-        <span className="flex items-baseline justify-between gap-2 border-b border-border/50 pb-1">
-          <span className="shrink-0 text-muted-foreground">余额来源</span>
-          <span
-            className={cn(
-              "min-w-0 truncate font-medium",
-              uncalibrated ? uncalibratedInkCls : "text-foreground",
-            )}
-          >
-            {sourceLabel}
-          </span>
-        </span>
-
+      <span className="relative z-1 grid gap-0.5">
+        <WalletDetail icon={Scale} label="余额来源">{sourceLabel}</WalletDetail>
         {isCredit ? (
           <>
-            <span className="flex items-baseline justify-between gap-2">
-              <span className="shrink-0 text-muted-foreground">本期已出账</span>
-              <span className="num font-medium text-foreground">
-                <WalletAmount minor={item.billedMinor} currency={item.currency} />
-              </span>
-            </span>
-            <span className="flex items-baseline justify-between gap-2">
-              <span className="shrink-0 text-muted-foreground">未出账消费</span>
-              <span className="num text-foreground">
-                <WalletAmount minor={item.unbilledMinor} currency={item.currency} />
-              </span>
-            </span>
-            {item.statementDay != null && (
-              <span className="flex items-baseline justify-between gap-2">
-                <span className="shrink-0 text-muted-foreground">账单日 / 还款日</span>
-                <span className="num text-foreground">
-                  {item.statementDay} 日 / {item.dueDay ?? "—"} 日
-                </span>
-              </span>
+            <WalletDetail icon={ReceiptText} label="本期已出账">
+              <WalletAmount minor={item.billedMinor} currency={item.currency} />
+            </WalletDetail>
+            <WalletDetail icon={CreditCard} label="未出账消费">
+              <WalletAmount minor={item.unbilledMinor} currency={item.currency} />
+            </WalletDetail>
+            {(item.statementDay != null || item.dueDay != null) && (
+              <WalletDetail icon={CalendarClock} label="账单日 / 还款日">
+                {item.statementDay == null ? "—" : `${item.statementDay} 日`} / {item.dueDay == null ? "—" : `${item.dueDay} 日`}
+              </WalletDetail>
             )}
           </>
         ) : item.assets.length > 0 ? (
           item.assets.slice(0, 2).map((asset) => (
-            <span key={asset.asset_id} className="flex items-baseline justify-between gap-2">
-              <span className="min-w-0 truncate text-muted-foreground">{asset.name}</span>
-              <span className="num shrink-0 text-foreground">
-                {VALUATION_SOURCE_LABEL[asset.valuation_source] ?? asset.valuation_source}
-                {asset.valuation_at ? ` · ${mmdd(asset.valuation_at.slice(0, 10))}` : ""}
-              </span>
-            </span>
+            <WalletDetail key={asset.asset_id} icon={Landmark} label={asset.name}>
+              {VALUATION_SOURCE_LABEL[asset.valuation_source === "manual" ? "manual_checkin" : asset.valuation_source] ?? asset.valuation_source}
+              {asset.valuation_at ? ` · ${mmdd(asset.valuation_at)}` : ""}
+            </WalletDetail>
           ))
-        ) : (
-          <span className="text-muted-foreground">
-            {item.foreignValues[0]
-              ? `原币 ${masked ? PRIVACY_MASK_TEXT : formatCurrencyAmount(item.foreignValues[0].originalMinor, item.foreignValues[0].currency)}`
-              : calibration.guidance}
-          </span>
-        )}
+        ) : item.foreignValues[0] ? (
+          <WalletDetail icon={Globe} label="原币">
+            <WalletAmount minor={item.foreignValues[0].originalMinor} currency={item.foreignValues[0].currency} />
+          </WalletDetail>
+        ) : null}
       </span>
 
-      <span className="relative z-1 flex items-center justify-between gap-2 border-t border-dashed border-border pt-1.5 text-2xs text-muted-foreground">
-        <span className={cn("truncate", uncalibrated && uncalibratedInkCls)}>
-          {uncalibrated
-            ? calibration.footerLabel
-            : item.missingFx
-              ? "部分外币缺汇率快照"
-              : item.stale
-                ? "存在过期估值，建议盘点"
-                : calibration.footerLabel}
+      {showGuidance && (
+        <span data-testid={center ? "wallet-calibration-guide" : undefined}
+          className="relative z-1 inline-flex items-center gap-1 rounded-md bg-[var(--ledger-soft)] px-1.5 py-0.5 font-medium text-foreground">
+          <PenLine className="size-3.5" strokeWidth={1.75} aria-hidden />
+          {canReconcile ? calibration.guidance : "校准时按核对日填写真实余额"}
         </span>
-        <span className="num shrink-0 font-mono">
+      )}
+
+      <span className="relative z-1 flex items-center justify-between gap-1 border-t border-dashed border-border pt-1 text-muted-foreground">
+        <span className="inline-flex min-w-0 items-center gap-1">
+          <StatusIcon className="size-3.5" strokeWidth={1.75} aria-hidden />
+          <span className="truncate">
+            {uncalibrated ? "尚未校准" : item.missingFx ? "部分外币缺汇率快照"
+              : item.stale ? "存在过期估值，建议盘点" : calibration.footerLabel}
+          </span>
+        </span>
+        <span className="num inline-flex shrink-0 items-center gap-1">
+          {(latestValuationAt || item.dueOn) && <Clock className="size-3.5" strokeWidth={1.75} aria-hidden />}
           {latestValuationAt
             ? `盘点 ${mmdd(latestValuationAt.slice(0, 10))}`
             : item.dueOn
@@ -693,7 +695,7 @@ export function WalletCardDeck({
       aria-label="账户卡包"
       data-testid={testId}
       data-collapsed="false"
-      className={cn("flex w-full min-w-0 flex-col gap-3", className)}
+      className={cn("flex w-full min-w-0 flex-col gap-3 lg:gap-1.5", className)}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <div className="flex flex-wrap items-center gap-2">
@@ -728,6 +730,7 @@ export function WalletCardDeck({
       </div>
 
       <ObjectDeck
+        className={cn("ys-wallet-stage", items.length === 1 && "ys-wallet-single")}
         items={items}
         getKey={(item) => item.accountId}
         selected={clampedSelected}
@@ -750,6 +753,7 @@ export function WalletCardDeck({
             appearance={appearances.get(item.accountId)}
             center={center}
             flipped={flipped}
+            canReconcile={!!onReconcile}
           />
         )}
       />

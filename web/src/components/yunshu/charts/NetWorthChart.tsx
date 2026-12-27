@@ -1,9 +1,9 @@
 import { ReadingRule } from "./PaperPlot";
 import { useEffect, useId, useMemo, useState } from "react";
-import { Landmark, TrendingDown, TrendingUp, Layers } from "@/lib/ink-icons";
-import { Camera } from "lucide-react";
+import { ArrowUpRight, Compass, EyeOff, FileCheck2, Landmark, Layers, Scale, TrendingDown, TrendingUp } from "@/lib/ink-icons";
 import type { AttachmentItem, NetWorthPoint } from "@/mygo";
-import { money } from "@/lib/format";
+import { money, moneyLabel, percent } from "@/lib/format";
+import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
@@ -21,7 +21,6 @@ import {
   ChartEmptyState,
   ChartFloatingTooltip,
   ChartFocusBar,
-  ChartSparseSummary,
   ChartTooltipCard,
   ChartTooltipRow,
   ChartUnitBar,
@@ -60,6 +59,61 @@ const AREA_CLASS_KEY: Record<"cash" | "fixed" | "equity" | "locked" | "use", key
 
 const NET_WORTH_SERIES_KEYS = ["nw", "assets", "liab"] as const;
 
+/** Both snapshots use the same absolute scale. Negative net worth stays signed. */
+function NetWorthBaseline({ points, masked, insideButton, onInspect }: {
+  points: NetWorthPoint[]; masked: boolean; insideButton: boolean; onInspect: (index: number) => void;
+}) {
+  const peak = Math.max(1, ...points.flatMap(p => [Math.abs(p.assets_minor), Math.abs(p.liabilities_minor), Math.abs(p.nw_minor)]));
+  const Row = insideButton || masked ? "span" : "button";
+  return (
+    <figure className={cn("m-0 grid min-h-0 gap-1.5", points.length === 2 && "@2xl:grid-cols-2")} aria-label="净值盘点"
+      data-testid="networth-baseline" data-sparse-tier="too_sparse">
+      {points.map((point, index) => {
+        const Icon = index === 0 ? Compass : Scale;
+        const values = [
+          { label: "资产", amount: point.assets_minor, ink: "var(--ledger-green)" },
+          { label: "负债", amount: point.liabilities_minor, ink: "var(--seal-ink)" },
+          { label: "净值", amount: point.nw_minor, ink: "var(--ledger-blue)" },
+        ];
+        return (
+          <Row key={point.d} type={Row === "button" ? "button" : undefined}
+            className={cn("grid min-w-0 gap-2 rounded-lg bg-[var(--ledger-quiet)] px-3 py-2 text-left text-xs text-foreground",
+              !masked && "cursor-pointer hover:bg-[var(--ledger-selected)] focus-visible:ring-2 focus-visible:ring-ring")}
+            onClick={masked ? undefined : e => {
+              if (insideButton) e.stopPropagation();
+              onInspect(index);
+            }}>
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <Icon className="size-4" strokeWidth={1.75} aria-hidden />
+              <strong>{index === 0 ? "首期基准" : "最新估值"}</strong>
+              <span className="num">{point.d}</span>
+              {point.flags.length > 0 && <span className="font-medium">估值有缺项</span>}
+              {!masked && <ArrowUpRight className="ml-auto size-3.5" strokeWidth={1.75} aria-hidden />}
+            </span>
+            <span className="grid grid-cols-3 gap-3">
+              {values.map(({ label, amount, ink }) => (
+                <span key={label} className="flex min-w-0 flex-col gap-1">
+                  <span className="flex flex-wrap items-baseline justify-between gap-x-1">
+                    {label}
+                    <b className="num min-w-0 font-semibold [overflow-wrap:anywhere]">
+                      {masked ? PRIVACY_MASK_TEXT : moneyLabel(amount)}
+                    </b>
+                  </span>
+                  <span className="mt-auto h-1.5 overflow-hidden rounded-full bg-[var(--ledger-line)]" aria-hidden>
+                    {!masked && <span className="block h-full rounded-full"
+                      style={{ backgroundColor: ink, width: percent(Math.abs(amount) / peak, 2) }} />}
+                  </span>
+                </span>
+              ))}
+            </span>
+          </Row>
+        );
+      })}
+      <figcaption className="col-span-full text-xs text-muted-foreground">补充更多月末估值后自动绘出趋势曲线</figcaption>
+    </figure>
+  );
+}
+
 /** 净值曲线：资产按类别堆叠在 0 上方、负债画在 0 下方、净值一条线；支持时间窗口、口径切换、盘点事件标点与下钻凭证查看。 */
 export function NetWorthChart({
   points,
@@ -80,6 +134,7 @@ export function NetWorthChart({
   initialHoveredIndex?: number | null;
 }) {
   const theme = useAccessibleChartTheme();
+  const { masked } = usePrivacy();
   const isMobile = useIsMobile();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
@@ -106,7 +161,8 @@ export function NetWorthChart({
   );
 
   const { visiblePoints, maxOffset, clampedOffset } = useMemo(() => {
-    if (windowMode === "ALL" || basisPoints.length === 0) {
+    // The compact view has no window switcher. Its row and drill indices must stay in sync after a data refresh.
+    if (windowMode === "ALL" || basisPoints.length < 3) {
       return { visiblePoints: basisPoints, maxOffset: 0, clampedOffset: 0 };
     }
     const defaultWindowed = filterNetWorthSeriesByWindow(basisPoints, windowMode);
@@ -235,7 +291,7 @@ export function NetWorthChart({
     onPointSelect,
     buildPayload: (idx) => {
       const pt = visiblePoints[idx];
-      if (!pt) return null;
+      if (!pt || masked) return null;
       const globalIdx = basisPoints.indexOf(pt);
       return buildPayload(pt, globalIdx >= 0 ? globalIdx : idx);
     },
@@ -252,7 +308,7 @@ export function NetWorthChart({
         data-testid="networth-checkin-markers"
       >
         <span className="inline-flex items-center gap-1 text-muted-foreground">
-          <Camera className="size-3.5" aria-hidden="true" />
+          <FileCheck2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
           估值盘点节点：
         </span>
         {withCheckins.map((pt) => (
@@ -337,15 +393,8 @@ export function NetWorthChart({
   }
 
   if (points.length < 3) {
-    const summaryItems = basisPoints.map((p, idx) => ({
-      key: p.d,
-      label: p.d,
-      valueText: money(p.nw_minor, "CNY", { whole: true }),
-      note: `资产 ${money(p.assets_minor, "CNY", { whole: true })} · 负债 ${money(p.liabilities_minor, "CNY", { whole: true })}`,
-      payload: buildPayload(p, idx),
-    }));
     return (
-      <div ref={wrapRef} className="flex flex-col gap-2">
+      <div ref={wrapRef} className="@container flex min-h-0 flex-col gap-2">
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="净值口径切换">
           <button
             type="button"
@@ -376,18 +425,18 @@ export function NetWorthChart({
             仅看可动用/不含锁定
           </button>
         </div>
-        <ChartSparseSummary
-          items={summaryItems}
-          ariaLabel="净值估值稀疏摘要"
-          insideButton={insideButton}
-          summaryText={`只有 ${points.length} 个估值点，少于 3 个点暂不拉伸为空图。补充更多月末估值后再显示曲线。`}
-          onSelect={(idx, pl) => drill.triggerAt(idx, pl)}
-        />
-        {renderCheckinMarkers(basisPoints)}
-        {drill.sheetElement}
-        {checkinProofSheet}
+        <NetWorthBaseline points={basisPoints} masked={masked} insideButton={insideButton} onInspect={drill.triggerAt} />
+        {!masked && renderCheckinMarkers(basisPoints)}
+        {!masked && drill.sheetElement}
+        {!masked && checkinProofSheet}
       </div>
     );
+  }
+
+  if (masked) {
+    return <div ref={wrapRef} className="flex items-center gap-2 py-3 text-sm text-muted-foreground">
+      <EyeOff className="size-4" strokeWidth={1.75} aria-hidden />净值曲线已隐藏
+    </div>;
   }
 
   const minLiab = Math.min(0, ...rows.map((r) => r.liab));
