@@ -3,8 +3,9 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PrivacyProvider } from "@/lib/privacy";
 import { ThemeProvider } from "@/lib/theme";
-import type { EntityAppearance } from "@/mygo";
+import type { EntityAppearance, NetWorthPoint } from "@/mygo";
 import type { WalletCard } from "@/lib/derive/wallet";
+import { NetWorthChart } from "../charts/NetWorthChart";
 import type { SpatialAccountBalanceItem } from "./SpatialAccountsGrid";
 import {
   WalletCardDeck,
@@ -52,6 +53,115 @@ function makeWalletCard(overrides: Partial<WalletCard> = {}): WalletCard {
     ...overrides,
   };
 }
+
+// The shared chart theme reads CSS variables synchronously, even during SSR.
+function renderChart(chart: ReactNode) {
+  const global = globalThis as Record<string, unknown>;
+  const { document, getComputedStyle } = global;
+  try {
+    global.document = { documentElement: {} };
+    global.getComputedStyle = () => ({ getPropertyValue: () => "" });
+    return renderWithProviders(chart);
+  } finally {
+    if (document === undefined) delete global.document;
+    else global.document = document;
+    if (getComputedStyle === undefined) delete global.getComputedStyle;
+    else global.getComputedStyle = getComputedStyle;
+  }
+}
+
+const baseline: NetWorthPoint = {
+  d: "2026-11-30", assets_minor: 8000000, liabilities_minor: 2000000, nw_minor: 6000000,
+  cash_minor: 4000000, fixed_minor: 500000, equity_minor: 2000000, locked_minor: 1000000,
+  self_use_minor: 500000, flags: [], checkin_ids: ["valuation-1"],
+};
+
+describe("net worth baseline", () => {
+  test("one snapshot is a compact three-part comparison with basis controls and proof links", () => {
+    const html = renderChart(<NetWorthChart points={[baseline]} height={480} />);
+    for (const token of [
+      'data-testid="networth-baseline"', 'data-ink="compass"', "min-h-0", "首期基准", baseline.d,
+      "¥80,000", "¥20,000", "¥60,000", "width:100.00%", "width:25.00%", "width:75.00%",
+      "补充更多月末估值后自动绘出趋势曲线", "networth-toggle-exclude-self-use", "networth-toggle-exclude-locked",
+      "networth-checkin-marker-2026-11-30",
+    ]) expect(html.includes(token)).toBe(true);
+    expect(/净值与资产负债堆叠曲线|min-h-\[|480px|networth-window-/.test(html)).toBe(false);
+  });
+
+  test("two dates share a scale, keep negative net worth signed and yield to the chart at three", () => {
+    const second = { ...baseline, d: "2026-12-31", liabilities_minor: 10000000, nw_minor: -2000000,
+      flags: ["缺估值"], checkin_ids: [] };
+    const pair = renderChart(<NetWorthChart points={[baseline, second]} />);
+    expect(pair.includes('data-ink="scale"')).toBe(true);
+    expect(pair.includes("最新估值")).toBe(true);
+    expect(pair.includes("估值有缺项")).toBe(true);
+    expect(pair.includes("−¥20,000")).toBe(true);
+    expect(pair.match(/width:[\d.]+%/g)).toEqual([
+      "width:80.00%", "width:20.00%", "width:60.00%", "width:80.00%", "width:100.00%", "width:20.00%",
+    ]);
+    const full = renderChart(<NetWorthChart points={[baseline, second, { ...baseline, d: "2027-01-31" }]} />);
+    expect(full.includes("净值与资产负债堆叠曲线")).toBe(true);
+    expect(full.includes("networth-baseline")).toBe(false);
+  });
+
+  test("the opening estimate preserves cents on both sides of the balance sheet", () => {
+    const point = { ...baseline, assets_minor: 8000003, liabilities_minor: 2000001, nw_minor: 6000002 };
+    const html = renderChart(<NetWorthChart points={[point]} />);
+    expect(html.includes("¥80,000.03")).toBe(true);
+    expect(html.includes("¥20,000.01")).toBe(true);
+    expect(html.includes("¥60,000.02")).toBe(true);
+  });
+
+  test("empty snapshots stay unavailable while an observed zero does not divide by zero", () => {
+    const empty = renderChart(<NetWorthChart points={[]} />);
+    expect(empty.includes("暂无月末净值估值快照")).toBe(true);
+    expect(empty.includes("首期基准")).toBe(false);
+    const zero = renderChart(<NetWorthChart points={[{
+      ...baseline, nw_minor: 0, assets_minor: 0, liabilities_minor: 0, cash_minor: 0,
+      fixed_minor: 0, equity_minor: 0, locked_minor: 0, self_use_minor: 0, checkin_ids: [],
+    }]} />);
+    expect(zero.match(/width:0\.00%/g)?.length).toBe(3);
+    expect(/NaN|Infinity|无数据/.test(zero)).toBe(false);
+  });
+
+  test("masked snapshots and credit backs expose neither monetary values nor relative sizes", () => {
+    const global = globalThis as Record<string, unknown>;
+    const before = global.window;
+    try {
+      global.window = {
+        matchMedia: () => ({ matches: false }),
+        localStorage: { getItem: (key: string) => key === "yunshu:privacy-mask" ? "1" : null },
+      };
+      const chart = renderChart(<NetWorthChart points={[baseline]} />);
+      const other = { ...baseline, nw_minor: -21300, liabilities_minor: 8021300 };
+      expect(chart).toBe(renderChart(<NetWorthChart points={[other]} />));
+      expect(chart.match(/••••/g)?.length).toBe(3);
+      expect(/¥|width:[\d.]+%|networth-checkin-marker/.test(chart)).toBe(false);
+      const dense = renderChart(<NetWorthChart points={[
+        baseline, { ...other, d: "2026-12-31" }, { ...baseline, d: "2027-01-31" },
+      ]} />);
+      expect(dense.includes("净值曲线已隐藏")).toBe(true);
+      expect(/¥|净值与资产负债堆叠曲线|networth-checkin-marker/.test(dense)).toBe(false);
+      const credit = {
+        account_id: "credit", account_type: "card", currency: "CNY", name: "信用卡", status: "active",
+        last4: "7706", credit_limit_minor: 100000, billed_minor: 12900, unbilled_minor: 3500, computed_balance_minor: -16400,
+      };
+      const renderCredit = (row: SpatialAccountBalanceItem) => renderWithProviders(
+        <WalletCardDeck items={buildWalletDeckItems([], [row])} appearances={new Map()} initialFlipped />,
+      );
+      const wallet = renderCredit(credit);
+      expect(wallet).toBe(renderCredit({
+        ...credit, last4: "3456", credit_limit_minor: 200000, billed_minor: 185000,
+        unbilled_minor: 7000, computed_balance_minor: -192000,
+      }));
+      expect(wallet.includes("本期已出账")).toBe(true);
+      expect(/¥|7706|wallet-deck-credit-meter/.test(wallet)).toBe(false);
+    } finally {
+      if (before === undefined) delete global.window;
+      else global.window = before;
+    }
+  });
+});
 
 describe("WalletCardDeck helpers & SSR contract", () => {
   test("buildWalletDeckItems merges wallet cards with live credit balances and excludes archived accounts", () => {
@@ -161,6 +271,13 @@ describe("WalletCardDeck helpers & SSR contract", () => {
       expect(html.includes(token)).toBe(true);
     }
     expect(html.split("</button>").every((part) => (part.match(/<button\b/g)?.length ?? 0) <= 1)).toBe(true);
+    const back = html.split('data-back-kind="wallet"')[1]!.split("</button>")[0]!;
+    expect(Array.from(back.matchAll(/data-ink="([^"]+)"/g), match => match[1])).toEqual([
+      "bank", "scale", "receipt", "credit", "schedule", "pen", "wait",
+    ]);
+    expect(back.includes("18 日 / 5 日")).toBe(true);
+    expect(back.includes("wallet-calibration-guide")).toBe(true);
+    expect(html.includes("ys-wallet-single")).toBe(true);
   });
 
   test("renders landscape GhostDeck empty state when items is empty", () => {
@@ -208,6 +325,9 @@ describe("WalletCardDeck helpers & SSR contract", () => {
     expect(uncalHtml.includes("（none）")).toBe(false);
     expect(uncalHtml.includes("可以对账")).toBe(false);
     expect(uncalHtml.includes("¥0")).toBe(false);
+    const readOnly = renderWithProviders(<WalletCardDeck items={uncalItems} appearances={new Map()} initialFlipped />);
+    expect(readOnly.includes("按核对日填写真实余额")).toBe(true);
+    expect(readOnly.includes("点「校准余额」")).toBe(false);
 
     // 2. Asset-linked card even when anchor_source is "none" -> calibrated via linked valuation, never self-contradicts
     const assetLinkedCard = makeWalletCard({
@@ -253,6 +373,14 @@ describe("WalletCardDeck helpers & SSR contract", () => {
     expect(linkedHtml.includes("关联 1 项估值资产")).toBe(true);
     expect(linkedHtml.includes("关联估值 · 可以对账")).toBe(true);
     expect(linkedHtml.includes("待校准")).toBe(false);
+    expect(linkedHtml.includes('data-ink="verified"')).toBe(true);
+    expect(linkedHtml.includes('data-ink="clock"')).toBe(true);
+    expect(linkedHtml.includes("wallet-calibration-guide")).toBe(false);
+    const newest = { ...assetLinkedCard.assets[0]!, asset_id: "newer", valuation_at: "2026-12-20" };
+    const twoAssets = buildWalletDeckItems([{ ...assetLinkedCard, assets: [...assetLinkedCard.assets, newest] }]);
+    const twoHtml = renderWithProviders(<WalletCardDeck items={twoAssets} appearances={new Map()} initialFlipped />);
+    expect(twoHtml.includes("盘点 12-20")).toBe(true);
+    expect(twoHtml.includes("盘点 11-30")).toBe(false);
 
     // 3. Opening zero balance
     const zeroBalance: SpatialAccountBalanceItem = {

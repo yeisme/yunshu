@@ -2,12 +2,22 @@ import { RowPrint } from "@/components/yunshu/RowPrint";
 import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
+  Archive,
+  BookOpen,
   Building2,
+  CalendarClock,
+  Car,
   ChartLine,
   ChartNoAxesCombined,
   CircleCheck,
+  CreditCard,
+  EyeOff,
+  FileCheck2,
   HeartPulse,
+  House,
+  KeyRound,
   Landmark,
+  Laptop,
   PenLine,
   Plus,
   TriangleAlert,
@@ -16,7 +26,6 @@ import {
   Plug,
   X,
 } from "@/lib/ink-icons";
-import { Camera, type LucideIcon } from "lucide-react";
 import {
   Accounts,
   BalanceSheet,
@@ -31,7 +40,6 @@ import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { useEntityAppearances } from "@/lib/appearance-service";
 import { deriveWallet } from "@/lib/derive/wallet";
 import { useAccounts } from "@/components/yunshu/account/account-service";
-import { ICONS } from "@/lib/icons";
 import { mmdd, money, percent } from "@/lib/format";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { formatRate } from "@/lib/fx";
@@ -78,30 +86,33 @@ import { WalletCardDeck, buildWalletDeckItems } from "@/components/yunshu/balanc
 
 const pick = (m: HealthMetrics, k: "debt_ratio" | "dti" | "emergency_months" | "liquidity_ratio"): Indicator => m[k];
 
-const ASSET_ICON: Record<string, LucideIcon> = {
-  cash: ICONS.asset.cash,
-  fixed_income: ICONS.asset.fixed,
-  equity: ICONS.asset.equity,
-  mixed: ICONS.asset.equity,
-  locked: ICONS.asset.locked,
-  self_use: ICONS.asset.selfUse,
+const ASSET_ICON: Record<string, typeof Wallet> = {
+  cash: Wallet,
+  fixed_income: Archive,
+  equity: ChartLine,
+  mixed: ChartLine,
+  locked: KeyRound,
+  self_use: Laptop,
 };
 
-const LIAB_ICON: Record<string, LucideIcon> = {
-  credit_card: ICONS.liability.credit_card,
-  bnpl: ICONS.liability.installment,
-  consumer_loan: ICONS.liability.installment,
-  mortgage: ICONS.liability.mortgage,
-  auto_loan: ICONS.liability.car_loan,
-  student_loan: ICONS.liability.student_loan,
-  other: ICONS.liability.other,
+const LIAB_ICON: Record<string, typeof Wallet> = {
+  credit_card: CreditCard,
+  bnpl: CalendarClock,
+  consumer_loan: CalendarClock,
+  mortgage: House,
+  auto_loan: Car,
+  student_loan: BookOpen,
+  other: Landmark,
 };
+
+const kpiCell = "gap-1.5 px-3.5 py-3 [&>div:first-child]:min-h-6 [&>div:first-child]:items-center";
+const kpiIcon = { className: "size-4", strokeWidth: 1.75, "aria-hidden": true } as const;
 
 const ROW_BTN =
   "flex min-h-14 w-full items-start gap-3 rounded-lg px-2 py-3 text-left transition-colors active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset";
 
 function AssetRow({ a, selected = false, onOpen }: { a: AssetValuation; selected?: boolean; onOpen: () => void }) {
-  const Icon = ASSET_ICON[a.asset_class] ?? ICONS.asset.cash;
+  const Icon = ASSET_ICON[a.asset_class] ?? Wallet;
   const isForeign = Boolean(a.currency && a.currency !== "CNY");
   const isFxUnavailable = isForeign && a.valuation_status === "unavailable";
 
@@ -141,7 +152,7 @@ function AssetRow({ a, selected = false, onOpen }: { a: AssetValuation; selected
           </span>
           {isForeign && a.original_value_minor != null && (
             <span className="num text-xs text-muted-foreground">
-              原币 {money(a.original_value_minor, a.currency)}
+              原币 <WalletAmount minor={a.original_value_minor} currency={a.currency} />
               {a.fx_rate_num && a.fx_rate_den ? ` · ${formatRate(a.currency ?? "CNY", "CNY", a.fx_rate_num, a.fx_rate_den)}` : ""}
             </span>
           )}
@@ -176,12 +187,18 @@ function isLiabilityFxMissing(l: Liability): boolean {
   );
 }
 
+function LiabilityApr({ liability, withLabel = false }: { liability: Liability; withLabel?: boolean }) {
+  const { masked } = usePrivacy();
+  if (liability.apr == null && liability.type === "credit_card") return "免息";
+  const value = liability.apr == null ? "—" : masked ? PRIVACY_MASK_TEXT : percent(liability.apr, 2);
+  return withLabel ? `实际年化 ${value}` : value;
+}
+
 function LiabilityRow({ l, selected = false, onOpen }: { l: Liability; selected?: boolean; onOpen: () => void }) {
-  const LiabilityIcon = LIAB_ICON[l.type] ?? ICONS.liability.other;
+  const LiabilityIcon = LIAB_ICON[l.type] ?? Landmark;
   const unlinked = l.link_status === "unlinked";
   const isForeign = Boolean(l.currency && l.currency !== "CNY");
   const fxMissing = isLiabilityFxMissing(l);
-  const apr = l.apr == null ? (l.type === "credit_card" ? "免息" : "实际年化 —") : `实际年化 ${percent(l.apr, 2)}`;
 
   return (
     <li>
@@ -224,13 +241,13 @@ function LiabilityRow({ l, selected = false, onOpen }: { l: Liability; selected?
           </span>
           <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
             <span className="num">
-              {LIABILITY_TYPE_LABEL[l.type] ?? l.type} · {apr}
+              {LIABILITY_TYPE_LABEL[l.type] ?? l.type} · <LiabilityApr liability={l} withLabel />
             </span>
             {!unlinked && !l.unbilled_known && <span className="shrink-0 whitespace-nowrap text-warning">不含未出账</span>}
           </span>
           {isForeign && !unlinked && l.original_balance_minor != null && (
             <span className="num text-xs text-muted-foreground">
-              原币 {money(l.original_balance_minor, l.currency)}
+              原币 <WalletAmount minor={l.original_balance_minor} currency={l.currency} />
             </span>
           )}
           {l.note && <span className="text-xs text-muted-foreground">{l.note}</span>}
@@ -289,6 +306,10 @@ export default function AssetsLiabilitiesPage() {
     sheetBundle.data?.balances?.items && sheetBundle.data.balances.items.length > 0
       ? sheetBundle.data.balances.items
       : null;
+  // The grid derives its usage bar from the credit limit even when its amounts are masked.
+  const gridBalances = masked
+    ? liveAccountBalances?.map((row) => ({ ...row, last4: null, credit_limit_minor: null }))
+    : liveAccountBalances;
   const accounts = useAccounts(dataset, version);
   const accountAppearances = useEntityAppearances("account", version);
   const exposures = sheet.data?.currency_exposure;
@@ -357,6 +378,10 @@ export default function AssetsLiabilitiesPage() {
   const unlinked = s.liabilities.filter((l) => l.link_status === "unlinked");
   const ch = s.net_worth_change;
   const nwBadge = resolveNetWorthBadgeSpec(s.net_worth_series, ch.delta_minor);
+  const sparseTrend = s.net_worth_series.length < 3;
+  const hiddenChart = <p className="flex items-center gap-2 text-sm text-muted-foreground">
+    <EyeOff className="size-4" strokeWidth={1.75} aria-hidden />金额和比例已隐藏
+  </p>;
   const liquidRatio =
     now && now.assets_minor > 0
       ? Math.min(1, Math.max(0, now.liquid_minor / now.assets_minor))
@@ -435,7 +460,7 @@ export default function AssetsLiabilitiesPage() {
 
   const openAssetDetail = (asset: AssetValuation) => {
     const isForeign = Boolean(asset.currency && asset.currency !== "CNY");
-    const AssetIcon = ASSET_ICON[asset.asset_class] ?? ICONS.asset.cash;
+    const AssetIcon = ASSET_ICON[asset.asset_class] ?? Wallet;
     setDrill({
       selectedKey: `asset:${asset.asset_id}`,
       headerLeading: <EntityAvatar entityType="asset" entityId={asset.asset_id} fallbackQuery={asset.name} fallbackIcon={AssetIcon} size="lg" decorative />,
@@ -507,7 +532,7 @@ export default function AssetsLiabilitiesPage() {
             data-testid={`detail-checkin-asset-${asset.asset_id}`}
             className="min-h-11 sm:min-h-9"
           >
-            <Camera className="size-3.5" aria-hidden="true" />
+            <FileCheck2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             盘点与凭据
           </Button>
           <Button
@@ -531,7 +556,7 @@ export default function AssetsLiabilitiesPage() {
   const openLiabilityDetail = (liab: Liability) => {
     const isForeign = Boolean(liab.currency && liab.currency !== "CNY");
     const fxMissing = isLiabilityFxMissing(liab);
-    const LiabilityIcon = LIAB_ICON[liab.type] ?? ICONS.liability.other;
+    const LiabilityIcon = LIAB_ICON[liab.type] ?? Landmark;
     setDrill({
       selectedKey: `liability:${liab.liability_id}`,
       headerLeading: <EntityAvatar entityType="liability" entityId={liab.liability_id} fallbackQuery={liab.name} fallbackIcon={LiabilityIcon} size="lg" decorative />,
@@ -551,13 +576,13 @@ export default function AssetsLiabilitiesPage() {
                 缺少汇率快照
               </Badge>
             ) : (
-              money(liab.balance_minor)
+              <WalletAmount minor={liab.balance_minor} />
             )}
           </dd>
           {isForeign && liab.link_status !== "unlinked" && liab.original_balance_minor != null && (
             <>
               <dt className="text-muted-foreground">原币余额 ({liab.currency})</dt>
-              <dd className="num text-right">{money(liab.original_balance_minor, liab.currency)}</dd>
+              <dd className="num text-right"><WalletAmount minor={liab.original_balance_minor} currency={liab.currency} /></dd>
             </>
           )}
           {isForeign && liab.link_status !== "unlinked" && liab.fx_rate_num && liab.fx_rate_den && (
@@ -567,7 +592,7 @@ export default function AssetsLiabilitiesPage() {
             </>
           )}
           <dt className="text-muted-foreground">实际年化</dt>
-          <dd className="num text-right">{liab.apr == null ? (liab.type === "credit_card" ? "免息" : "—") : percent(liab.apr, 2)}</dd>
+          <dd className="num text-right"><LiabilityApr liability={liab} /></dd>
           <dt className="text-muted-foreground">未出账状态</dt>
           <dd className="text-right">{liab.unbilled_known ? "已含未出账" : "不含未出账"}</dd>
           {liab.due_on && (
@@ -650,7 +675,7 @@ export default function AssetsLiabilitiesPage() {
                     onClick={() =>
                       setWizardState({ open: true, kind: preset.kind, presetId: preset.id })
                     }
-                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-medium text-foreground shadow-xs transition-all hover:border-primary/40 hover:text-primary"
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:border-primary/40 hover:text-primary"
                   >
                     <Plus className="size-3.5 text-primary" aria-hidden="true" />
                     {preset.label}
@@ -710,12 +735,12 @@ export default function AssetsLiabilitiesPage() {
                     className="border-border bg-[color-mix(in_oklab,var(--paper)_58%,var(--card))] shadow-xs"
                   >
                     <KpiCell
-                      className="border-b bg-[color-mix(in_oklab,var(--primary)_4%,transparent)] sm:border-r xl:border-b-0 [&>div:first-child]:min-h-6 [&>div:first-child]:items-center"
+                      className={cn(kpiCell, "border-b bg-[color-mix(in_oklab,var(--primary)_4%,transparent)] sm:border-r xl:border-b-0")}
                       label="净值"
-                      icon={<Landmark className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                      icon={<Landmark {...kpiIcon} />}
                       value={money(now.net_worth_minor, "CNY", { whole: true })}
                       badge={
-                        nwBadge?.kind === "delta" ? (
+                        nwBadge?.kind === "delta" && !masked ? (
                           <DeltaBadge state={nwBadge.state} ratio={nwBadge.ratio} upIsGood />
                         ) : nwBadge?.kind === "baseline" ? (
                           <Badge
@@ -760,9 +785,9 @@ export default function AssetsLiabilitiesPage() {
                       }
                     />
                     <KpiCell
-                      className="border-b xl:border-r xl:border-b-0 [&>div:first-child]:min-h-6 [&>div:first-child]:items-center"
+                      className={cn(kpiCell, "border-b xl:border-r xl:border-b-0")}
                       label="资产"
-                      icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                      icon={<Wallet {...kpiIcon} />}
                       value={money(now.assets_minor, "CNY", { whole: true })}
                       badge={
                         staleAssets.length > 0 ? (
@@ -779,18 +804,18 @@ export default function AssetsLiabilitiesPage() {
                               {masked ? PRIVACY_MASK_TEXT : money(now.liquid_minor, "CNY", { whole: true })}
                             </span>
                           </span>
-                          {liquidRatio != null && (
+                          {liquidRatio != null && !masked && (
                             <div className="flex flex-col gap-1" data-testid="balance-liquidity-scale">
                               <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-muted">
                                 <div
-                                  className="h-full rounded-full bg-primary/80 transition-all"
-                                  style={{ width: masked ? "0%" : `${liquidRatio * 100}%` }}
+                                  className="h-full rounded-full bg-primary/80"
+                                  style={{ width: `${liquidRatio * 100}%` }}
                                 />
                               </div>
                               <div className="num flex items-center justify-between font-mono text-[11px] font-normal text-foreground/75">
                                 <span>0%</span>
                                 <span>
-                                  流动占比 {masked ? PRIVACY_MASK_TEXT : percent(liquidRatio, 1)}
+                                  流动占比 {percent(liquidRatio, 1)}
                                 </span>
                                 <span>100%</span>
                               </div>
@@ -805,9 +830,9 @@ export default function AssetsLiabilitiesPage() {
                       }
                     />
                     <KpiCell
-                      className="border-b sm:border-r sm:border-b-0 [&>div:first-child]:min-h-6 [&>div:first-child]:items-center"
+                      className={cn(kpiCell, "border-b sm:border-r sm:border-b-0")}
                       label="负债"
-                      icon={<Building2 className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                      icon={<Building2 {...kpiIcon} />}
                       value={money(now.liabilities_minor, "CNY", { whole: true })}
                       badge={unlinked.length ? <StatusBadge status="anomaly" reason={null} /> : undefined}
                       conclusion={unlinked.length ? `${unlinked.map((l) => l.name).join("、")}未接入：不知道 ≠ 0` : "全部已接入"}
@@ -825,9 +850,9 @@ export default function AssetsLiabilitiesPage() {
                       }
                     />
                     <KpiCell
-                      className="[&>div:first-child]:min-h-6 [&>div:first-child]:items-center"
+                      className={kpiCell}
                       label="四项健康指标"
-                      icon={<HeartPulse className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                      icon={<HeartPulse {...kpiIcon} />}
                       badge={
                         <Badge
                           variant="outline"
@@ -871,64 +896,94 @@ export default function AssetsLiabilitiesPage() {
                 </div>
               )}
 
-              <div className="ys-dock-stack-grid grid gap-4 xl:grid-cols-3">
-                <Section
-                  anchorId="balance-trend"
-                  size={cardSize}
-                  className="xl:col-span-2"
-                  title="净值曲线"
-                  icon={ChartLine}
-                  description="资产按类别叠在 0 上方，负债画在下方；支持时间窗口、扣除自用/锁定口径切换与盘点节点查看"
-                  action={snapshotAction}
-                >
-                  <NetWorthChart
-                    points={s.net_worth_series}
-                    dataset={dataset}
-                    highlightedClass={highlightedAssetClass}
-                  />
-                </Section>
-
-                <Section
-                  size={cardSize}
-                  title={<span className="max-md:text-balance">资产构成与币种敞口</span>}
-                  icon={ChartNoAxesCombined}
-                  description="可切换「按资产类别」对比 12 个月变化，或「按币种敞口」核对原币余额与折算汇率快照"
-                  action={
-                    s.assets.length > 0 ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="max-md:min-h-11"
-                        onClick={() => {
-                          const asset = s.assets[0];
-                          if (asset) openAssetDetail(asset);
-                        }}
-                      >
-                        看估值
-                      </Button>
-                    ) : undefined
-                  }
-                >
-                  <AllocationCompare
-                    series={s.net_worth_series}
-                    currencyExposure={s.currency_exposure}
-                    assets={s.assets}
-                    liabilities={s.liabilities}
-                    highlightedClass={highlightedAssetClass}
-                    onHoverClass={setHighlightedAssetClass}
-                  />
-                </Section>
-              </div>
-
-              <Section
-                anchorId="balance-attribution"
-                size={cardSize}
-                title="净值变动归因 · 财富桥"
-                icon={ArrowRightLeft}
-                description="拆解从期初净值到期末净值的驱动因素：储蓄流入、市场估值波动、资产折旧与负债增减"
-              >
-                <NetWorthBridgeChart bridge={bridge} />
-              </Section>
+              {(() => {
+                const trendCard = (
+                  <Section
+                    anchorId="balance-trend"
+                    size={sparseTrend ? "sm" : cardSize}
+                    className={cn(
+                      !(sparseTrend && !masked) && "xl:col-span-2",
+                      (sparseTrend || masked) &&
+                        "w-full min-h-0 gap-2 [&_[data-slot=card-header]>div:first-child]:min-w-32",
+                      !(sparseTrend && !masked) && (sparseTrend || masked) && "self-start",
+                    )}
+                    title="净值曲线"
+                    icon={ChartLine}
+                    description={sparseTrend || masked ? undefined : "资产按类别叠在 0 上方，负债画在下方。可切换时间和计算口径，查看盘点节点。"}
+                    action={snapshotAction}
+                  >
+                    <NetWorthChart
+                      points={s.net_worth_series}
+                      dataset={dataset}
+                      highlightedClass={highlightedAssetClass}
+                    />
+                  </Section>
+                );
+                const allocationCard = (
+                  <Section
+                    size={cardSize}
+                    className={sparseTrend && !masked ? "self-start" : undefined}
+                    title={<span className="max-md:text-balance">资产构成与币种敞口</span>}
+                    icon={ChartNoAxesCombined}
+                    description="可切换「按资产类别」对比 12 个月变化，或「按币种敞口」核对原币余额与折算汇率快照"
+                    action={
+                      s.assets.length > 0 ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="max-md:min-h-11"
+                          onClick={() => {
+                            const asset = s.assets[0];
+                            if (asset) openAssetDetail(asset);
+                          }}
+                        >
+                          看估值
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    {masked ? hiddenChart : <AllocationCompare
+                      series={s.net_worth_series}
+                      currencyExposure={s.currency_exposure}
+                      assets={s.assets}
+                      liabilities={s.liabilities}
+                      highlightedClass={highlightedAssetClass}
+                      onHoverClass={setHighlightedAssetClass}
+                    />}
+                  </Section>
+                );
+                const bridgeCard = (
+                  <Section
+                    anchorId="balance-attribution"
+                    size={sparseTrend ? "sm" : cardSize}
+                    title="净值变动归因 · 财富桥"
+                    icon={ArrowRightLeft}
+                    description={sparseTrend ? undefined : "查看储蓄、市值、折旧和负债对净值的影响"}
+                  >
+                    {masked ? hiddenChart : <NetWorthBridgeChart bridge={bridge} />}
+                  </Section>
+                );
+                if (sparseTrend && !masked) {
+                  return (
+                    <div className="ys-dock-stack-grid grid gap-4 xl:grid-cols-3">
+                      <div className="flex min-w-0 flex-col gap-4 xl:col-span-2">
+                        {trendCard}
+                        {bridgeCard}
+                      </div>
+                      {allocationCard}
+                    </div>
+                  );
+                }
+                return (
+                  <>
+                    <div className="ys-dock-stack-grid grid gap-4 xl:grid-cols-3">
+                      {trendCard}
+                      {allocationCard}
+                    </div>
+                    {bridgeCard}
+                  </>
+                );
+              })()}
 
               {s.health.some((h) => h.metrics.worst !== "unavailable") && (
                 <Section
@@ -938,10 +993,12 @@ export default function AssetsLiabilitiesPage() {
                   description="刻度为常见参考阈值与经验上限，按当前资产与负债顺序估算，不含收益与市值变动"
                   contentClassName="grid gap-x-8 gap-y-6 md:grid-cols-2"
                 >
-                  <HealthGauge title="负债率" formula="负债 ÷ 资产" format={(v) => percent(v, 1)} green={0.5} red={0.7} max={1} points={gauge("debt_ratio")} />
-                  <HealthGauge title="月供收入比" formula="每月要还 ÷ 税后到手" format={(v) => percent(v, 1)} green={0.3} red={0.5} max={0.8} points={gauge("dti")} />
-                  <HealthGauge title="应急金" formula="未划拨现金 ÷ (月支出 + 月供)" format={(v) => `${v.toFixed(1)} 个月`} green={6} red={3} higherIsBetter max={12} points={gauge("emergency_months")} />
-                  <HealthGauge title="流动性比例" formula="未划拨现金 ÷ 短期负债" format={(v) => `${v.toFixed(1)} 倍`} green={2} red={1} higherIsBetter max={10} points={gauge("liquidity_ratio")} />
+                  {masked ? hiddenChart : <>
+                    <HealthGauge title="负债率" formula="负债 ÷ 资产" format={(v) => percent(v, 1)} green={0.5} red={0.7} max={1} points={gauge("debt_ratio")} />
+                    <HealthGauge title="月供收入比" formula="每月要还 ÷ 税后到手" format={(v) => percent(v, 1)} green={0.3} red={0.5} max={0.8} points={gauge("dti")} />
+                    <HealthGauge title="应急金" formula="未划拨现金 ÷ (月支出 + 月供)" format={(v) => `${v.toFixed(1)} 个月`} green={6} red={3} higherIsBetter max={12} points={gauge("emergency_months")} />
+                    <HealthGauge title="流动性比例" formula="未划拨现金 ÷ 短期负债" format={(v) => `${v.toFixed(1)} 倍`} green={2} red={1} higherIsBetter max={10} points={gauge("liquidity_ratio")} />
+                  </>}
                 </Section>
               )}
             </>
@@ -974,14 +1031,14 @@ export default function AssetsLiabilitiesPage() {
             <>
               <SpatialAccountsGrid
                 items={
-                  liveAccountBalances ??
+                  gridBalances ??
                   wallet.map((w) => ({
                     account_id: w.account.account_id,
                     name: w.account.name,
                     account_type: w.account.account_type,
                     institution: w.account.institution,
                     currency: w.account.currency,
-                    last4: w.account.last4,
+                    last4: masked ? null : w.account.last4,
                     card_network: w.account.card_network,
                     status: w.account.status,
                     computed_balance_minor: w.balanceMinor,
@@ -1074,7 +1131,7 @@ export default function AssetsLiabilitiesPage() {
               </TableHeader>
               <TableBody>
                 {s.assets.map((a) => {
-                  const Icon = ASSET_ICON[a.asset_class] ?? ICONS.asset.cash;
+                  const Icon = ASSET_ICON[a.asset_class] ?? Wallet;
                   const isForeign = Boolean(a.currency && a.currency !== "CNY");
                   const isFxUnavailable = isForeign && a.valuation_status === "unavailable";
                   const isSelected = drill?.selectedKey === `asset:${a.asset_id}`;
@@ -1142,7 +1199,7 @@ export default function AssetsLiabilitiesPage() {
                           )}
                           {isForeign && a.original_value_minor != null && (
                             <span className="num text-2xs text-muted-foreground">
-                              {money(a.original_value_minor, a.currency)}
+                              <WalletAmount minor={a.original_value_minor} currency={a.currency} />
                             </span>
                           )}
                         </div>
@@ -1205,7 +1262,7 @@ export default function AssetsLiabilitiesPage() {
               </TableHeader>
               <TableBody>
                 {s.liabilities.map((l) => {
-                  const LiabilityIcon = LIAB_ICON[l.type] ?? ICONS.liability.other;
+                  const LiabilityIcon = LIAB_ICON[l.type] ?? Landmark;
                   const isForeign = Boolean(l.currency && l.currency !== "CNY");
                   const isSelected = drill?.selectedKey === `liability:${l.liability_id}`;
                   return (
@@ -1248,7 +1305,7 @@ export default function AssetsLiabilitiesPage() {
                       </TableCell>
                       <TableCell className="text-muted-foreground">{LIABILITY_TYPE_LABEL[l.type] ?? l.type}</TableCell>
                       <TableCell className="num text-right text-muted-foreground">
-                        {l.apr == null ? (l.type === "credit_card" ? "免息" : "—") : percent(l.apr, 2)}
+                        <LiabilityApr liability={l} />
                       </TableCell>
                       <TableCell className="text-right">
                         {l.link_status === "unlinked" ? (
@@ -1268,7 +1325,7 @@ export default function AssetsLiabilitiesPage() {
                             )}
                             {isForeign && l.original_balance_minor != null && (
                               <span className="num text-2xs text-muted-foreground">
-                                {money(l.original_balance_minor, l.currency)}
+                                <WalletAmount minor={l.original_balance_minor} currency={l.currency} />
                               </span>
                             )}
                             {!l.unbilled_known && <span className="text-xs text-warning">不含未出账</span>}

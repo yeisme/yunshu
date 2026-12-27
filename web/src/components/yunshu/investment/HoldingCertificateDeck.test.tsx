@@ -169,6 +169,34 @@ describe("HoldingCertificateDeck helpers & SSR contract", () => {
       expect(html.includes(token)).toBe(true);
     }
     expect(html.split("</button>").every((part) => (part.match(/<button\b/g)?.length ?? 0) <= 1)).toBe(true);
+    const back = html.split('data-back-kind="certificate"')[1]!.split("</button>")[0]!;
+    const icons = back.match(/<svg[^>]+data-ink="[^"]+"[^>]*>/g) ?? [];
+    expect(icons.map(tag => tag.match(/data-ink="([^"]+)"/)?.[1])).toEqual([
+      "scroll", "coins", "layers", "savings", "scale", "history", "schedule", "pie",
+    ]);
+    for (const icon of icons) {
+      expect(icon.includes("size-3.5")).toBe(true);
+      expect(icon.includes('stroke-width="1.75"')).toBe(true);
+      expect(icon.includes('aria-hidden="true"')).toBe(true);
+    }
+    expect(back.includes("手工盘点")).toBe(true);
+    expect(back.includes("¥19,000.00")).toBe(true);
+    expect(back.includes("组合市值占比")).toBe(true);
+  });
+
+  test("unlinked positions use the quote label and omit dividend and transaction marks when absent", () => {
+    const asset = makePosition({ linked_asset_id: undefined, dividend_total_minor: 0 });
+    const html = renderWithProviders(
+      <HoldingCertificateDeck items={buildHoldingCertificates([], [asset])} initialFlipped
+        tradesByInstrument={new Map([[asset.instrument_id, []]])} />,
+    );
+    expect(html.includes("行情")).toBe(true);
+    expect(html.includes("market_quote")).toBe(false);
+    expect(html.includes("累计分红")).toBe(false);
+    expect(html.includes('data-ink="savings"')).toBe(false);
+    expect(html.includes('data-ink="file-verified"')).toBe(true);
+    expect(html.includes('data-ink="receipt"')).toBe(true);
+    expect(html.includes("近期成交存根")).toBe(false);
   });
 
   test("manual holding without trades renders archival stub with sapling watermark, check-in stamp, and real portfolio weight bar without fabricating returns", () => {
@@ -288,6 +316,7 @@ describe("HoldingCertificateDeck helpers & SSR contract", () => {
     expect(recoveredHtml.includes("买入")).toBe(true);
     expect(recoveredHtml.includes("分红")).toBe(true);
     expect(recoveredHtml.includes("卖出")).toBe(true);
+    expect(recoveredHtml.match(/data-ink="schedule"/g)?.length).toBe(3);
   });
 
   test("privacy mode masks back-face cost, trade amounts, and portfolio weight bar width", () => {
@@ -302,6 +331,19 @@ describe("HoldingCertificateDeck helpers & SSR contract", () => {
       const html = renderWithProviders(<HoldingCertificateDeck items={items} initialFlipped />);
       expect(html.includes("¥")).toBe(false);
       expect(html.includes("width:0%")).toBe(true);
+      const position = makePosition();
+      const trade: InvestmentTradeRow = {
+        trade_id: "buy-1", instrument_id: position.instrument_id, trade_type: "buy", trade_date: "2026-11-10",
+        quantity_decimal: "5000", unit_price_minor: 380, amount_minor: 1900000, fee_minor: 500, currency: "CNY",
+        note: "", voided_at: null, created_at: "2026-11-10T09:30:00Z",
+      };
+      const traded = renderWithProviders(
+        <HoldingCertificateDeck items={buildHoldingCertificates([makeAsset()], [position])} initialFlipped
+          tradesByInstrument={new Map([[position.instrument_id, [trade]]])} />,
+      );
+      expect(traded.includes("买入")).toBe(true);
+      expect(traded.includes("width:0%")).toBe(true);
+      expect(/¥|12000 份|19,000|100\.0%|width:100%/.test(traded)).toBe(false);
     } finally {
       if (before === undefined) delete global.window;
       else global.window = before;

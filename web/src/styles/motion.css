@@ -1,52 +1,96 @@
-/* ============================================================================================
- * UI-SYSTEM-V3 动效词汇 · 入场（Enter）
- * 规范：spec/UI-SYSTEM-V3.md §1.2。其余时刻所在位置：
- *   发牌 Deal / 空闲 Idle / 翻面 Flip  → styles/objects.css
- *   翻阅 Scrub                          → objects/scrub-channel.ts（弹簧，JS 驱动）
- *   落印 Stamp                          → .ys-stamp（style.css，RubberStamp）
- *   补间 Tween                          → AnimatedAmount / 各图表 transition
- * 入场只用 opacity + translate（独立变换属性，不覆盖元素自身的 transform），纯合成层。
- * ========================================================================================== */
-
+/* 路由、空态、反馈共用的入场语汇。空态与成功反馈保留独立的上浮动作。 */
 @keyframes ys-enter-rise {
   from {
     opacity: 0;
     translate: 0 var(--enter-y, 8px);
   }
 }
-
-/* 路由内容：页面根容器的直接子区块在挂载时依次上浮淡入（40ms 交错，最多 6 段，之后同批出现）。
- * 数据刷新不会重挂载区块，所以只在进入页面 / 区块首次出现时播放一次。 */
-#main > * > * {
-  animation: ys-enter-rise var(--dur-enter) var(--ease-emphasized) both;
-}
-#main > * > :nth-child(2) {
-  animation-delay: 40ms;
-}
-#main > * > :nth-child(3) {
-  animation-delay: 80ms;
-}
-#main > * > :nth-child(4) {
-  animation-delay: 120ms;
-}
-#main > * > :nth-child(5) {
-  animation-delay: 160ms;
-}
-#main > * > :nth-child(6) {
-  animation-delay: 200ms;
-}
-#main > * > :nth-child(n + 7) {
-  animation-delay: 240ms;
-}
-
 html[data-motion="subtle"] {
   --enter-y: 4px;
 }
-html[data-motion="reduced"] #main > * > * {
-  animation: none;
+
+/* 只有页面负责方向位移。首屏纯淡入，最终释放 transform，避免长期改变 fixed 子元素的定位。 */
+.ys-nm-stage {
+  --page-step: 10px;
+  --page-enter: 240ms;
+  --block-enter: 150ms;
+  --block-delay: 30ms;
+  --page-x: 0px;
+  min-width: 0;
 }
-@media (prefers-reduced-motion: reduce) {
-  #main > * > * {
-    animation: none;
+.ys-nm-stage[data-direction="forward"] { --page-x: var(--page-step); }
+.ys-nm-stage[data-direction="back"] { --page-x: calc(-1 * var(--page-step)); }
+html[data-motion="subtle"] .ys-nm-stage,
+.ys-nm-stage[data-motion="subtle"] {
+  --page-step: 5px;
+  --page-enter: 120ms;
+  --block-enter: 75ms;
+  --block-delay: 15ms;
+}
+@keyframes ys-nm-page-in {
+  from { opacity: .6; transform: translate3d(var(--page-x), 0, 0); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ys-nm-section-in {
+  from { opacity: .8; }
+}
+
+/* 最多四批，150 + 3 × 30 = 240ms。低优先级让区块已有的独立动画优先。
+ * 不选中骨架、全局横幅和悬浮操作，也不对整个页面重复施加上浮。 */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) .ys-nm-stage:not([data-motion="reduced"]) > .ys-nm-page {
+    animation: ys-nm-page-in var(--page-enter) var(--ease-emphasized) backwards;
+  }
+  :where(html:not([data-motion="reduced"]) #main > .ys-nm-stage:not([data-motion="reduced"]) > .ys-nm-page > :is(div, section, article) > :is(section, article, div, aside):not(.fixed, .sr-only, [role="status"])) {
+    animation: ys-nm-section-in var(--block-enter) var(--ease-standard) backwards;
+    &:nth-child(2) { animation-delay: var(--block-delay); }
+    &:nth-child(3) { animation-delay: calc(2 * var(--block-delay)); }
+    &:nth-child(n + 4) { animation-delay: calc(3 * var(--block-delay)); }
+  }
+}
+
+/* 只移动可执行链接末尾的手绘箭头，收支方向图标保持静止。 */
+:root {
+  --link-shift: 1.5px;
+  --fold-open: 1.1;
+  --fold-press: .94;
+  --action-time: 160ms;
+}
+html[data-motion="subtle"] {
+  --link-shift: .75px;
+  --fold-open: 1.05;
+  --fold-press: .97;
+  --action-time: 80ms;
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) :is(a[href], button):not(:disabled, [aria-disabled="true"]) {
+    & > svg[data-ink="open"]:last-child {
+      transition: transform var(--action-time) var(--ease-spring-glide);
+    }
+    &:is(:hover, :focus-visible) > svg[data-ink="open"]:last-child {
+      transform: translate(var(--link-shift), calc(-1 * var(--link-shift)));
+    }
+  }
+  html:not([data-motion="reduced"]) .ys-summary-leaf .ys-fold-print {
+    transition: transform var(--action-time) var(--ease-spring-glide);
+  }
+  html:not([data-motion="reduced"]) .ys-summary-leaf:has(.ys-fold:is(:hover, :focus-visible)) .ys-fold-print {
+    transform: scale(var(--fold-open));
+  }
+  html:not([data-motion="reduced"]) .ys-summary-leaf:has(.ys-fold:active) .ys-fold-print {
+    transform: scale(var(--fold-press));
+    transition-duration: calc(var(--action-time) / 2);
+  }
+}
+/* 覆盖折角和卡片原有的触屏粘滞 hover。键盘焦点仍由独立的按钮轮廓承担。 */
+html[data-motion="reduced"] .ys-summary-leaf:has(.ys-fold) .ys-flip-face .ys-fold-print {
+  transition: none;
+  transform: none;
+}
+@media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) {
+  html .ys-summary-leaf:has(.ys-fold) .ys-flip-face .ys-fold-print,
+  html .ys-summary-leaf .ys-card-link:hover > svg[data-ink="open"] {
+    transition: none;
+    transform: none;
   }
 }

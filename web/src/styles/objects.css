@@ -493,11 +493,68 @@ html[data-motion="reduced"] .ys-vision-frame:hover {
 }
 
 /* —— 卡组画幅：横幅卡（卡包、钥匙卡、还款券、预算信封）旋转圆心更低，扇面更平 —— */
+.ys-deck[data-artifact="deck"] {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
+}
+.ys-deck .ys-deck-card {
+  /* 连续位置由 scrub-channel 驱动，不能再让 CSS 追逐每一帧。 */
+  transition-property: box-shadow;
+  will-change: auto;
+}
 .ys-deck[data-shape="landscape"] .ys-deck-card {
   transform-origin: 50% 150%;
 }
 .ys-deck[data-shape="landscape"] .ys-deck-fan {
   top: 1.25rem;
+}
+
+/* 钥匙卡组收起时的操作行不可收缩，限制在面板内换行，给窄屏切页留出边距。 */
+[data-testid="agents-hub-hero"] > div:has(> [data-testid="agents-deck-toggle"][aria-expanded="false"]) {
+  max-width: 100%;
+}
+
+/* 展开和收起会挂载不同根节点，直接使用各自的终态尺寸，避免插值舞台高度。 */
+@keyframes ys-wallet-in {
+  from { opacity: .75; transform: translate3d(0, var(--wallet-shift), 0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) [data-testid="wallet-card-deck"][data-collapsed] {
+    --wallet-shift: -4px;
+    animation: ys-wallet-in 200ms var(--ease-emphasized) backwards;
+  }
+  html:not([data-motion="reduced"]) [data-testid="wallet-card-deck"][data-collapsed="true"] {
+    --wallet-shift: 4px;
+  }
+  html[data-motion="subtle"] [data-testid="wallet-card-deck"][data-collapsed] {
+    --wallet-shift: -2px;
+    animation-duration: 100ms;
+  }
+  html[data-motion="subtle"] [data-testid="wallet-card-deck"][data-collapsed="true"] {
+    --wallet-shift: 2px;
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html[data-motion="subtle"] .ys-deck .ys-deck-nav-btn {
+    transition-duration: var(--action-time);
+  }
+  html[data-motion="subtle"] .ys-deck .ys-deck-nav-btn:hover:not(:disabled) {
+    transform: translateY(-50%) scale(1.03);
+  }
+  html[data-motion="subtle"] .ys-deck .ys-deck-nav-btn:active:not(:disabled) {
+    transform: translateY(-50%) scale(.975);
+  }
+}
+html[data-motion="reduced"] .ys-deck .ys-deck-nav-btn:not(:disabled) {
+  transform: translateY(-50%);
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce), (hover: none), (pointer: coarse) {
+  .ys-deck .ys-deck-nav-btn:not(:disabled) {
+    transform: translateY(-50%);
+    transition: none;
+  }
 }
 
 /* —— 主卡空闲光泽：只在主卡内部扫过（外层裁切，内层带位移），不越出卡面 —— */
@@ -562,12 +619,12 @@ html[data-motion="reduced"] .ys-vision-frame:hover {
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle] .ys-deck-card[data-offset="0"],
   html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle] [data-idle-target] {
-    animation: ys-obj-idle-float var(--dur-idle) ease-in-out infinite;
+    animation: ys-obj-idle-float var(--dur-idle) ease-in-out;
     animation-play-state: paused;
   }
   html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle] .ys-deck-card[data-offset="0"] .ys-deck-sheen-band,
   html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle] [data-idle-target] .ys-deck-sheen-band {
-    animation: ys-obj-idle-sheen 9s var(--ease-standard) infinite;
+    animation: ys-obj-idle-sheen 9s var(--ease-standard);
     animation-play-state: paused;
   }
   html:not([data-motion="reduced"]):not([data-motion="subtle"]) [data-idle="on"] .ys-deck-card[data-offset="0"],
@@ -653,7 +710,7 @@ html[data-motion="reduced"] .ys-vision-frame:hover {
   html:not([data-motion="reduced"]):not([data-motion="subtle"]) .ys-ghost-deck[data-idle] .ys-ghost-card[data-offset="0"] {
     animation:
       ys-ghost-deal 560ms var(--ease-spring-glide) 140ms both,
-      ys-obj-idle-float var(--dur-idle) ease-in-out 900ms infinite;
+      ys-obj-idle-float var(--dur-idle) ease-in-out 900ms;
     animation-play-state: running, paused;
   }
   html:not([data-motion="reduced"]):not([data-motion="subtle"]) .ys-ghost-deck[data-idle="on"] .ys-ghost-card[data-offset="0"] {
@@ -784,6 +841,91 @@ html[data-motion="reduced"] .ys-vision-frame:hover {
 .ys-flip-back { transform: rotateY(180deg) translateZ(1px); }
 .ys-flip[data-axis="X"] .ys-flip-back { transform: rotateX(180deg) translateZ(1px); }
 
+/* WKWebView 离屏快照可能把 preserve-3d 压平。静止时不绘制背向的一面；
+ * 完整翻面只在侧立附近交给原生背面裁切，回拨和拖动保持原生角度判断。 */
+.ys-flip:not([data-turning]) > .ys-flip-rotor > .ys-flip-face[inert] {
+  opacity: 0;
+}
+@keyframes ys-flip-face-in {
+  0%, 46% { opacity: 0; }
+  47%, 100% { opacity: 1; }
+}
+
+/* 纸张在侧立时最暗，接近桌面时落定。光带在面内移动，无需裁切面或 3D 转轴。 */
+@keyframes ys-flip-lift {
+  0%, 100% { transform: none; }
+  50% { transform: translate3d(0, var(--turn-lift), 0); }
+}
+@keyframes ys-flip-fold {
+  0%, 100% { opacity: 0; }
+  50% { opacity: var(--turn-strength); }
+}
+@keyframes ys-flip-light {
+  0% { opacity: 0; transform: translate3d(calc(-1 * var(--turn-x)), calc(-1 * var(--turn-y)), 0); }
+  32%, 68% { opacity: var(--turn-strength); }
+  100% { opacity: 0; transform: translate3d(var(--turn-x), var(--turn-y), 0); }
+}
+html[data-motion="subtle"] .ys-flip {
+  --dur-flip: 220ms;
+  --turn-lift: -1.5px;
+  --turn-strength: .45;
+  --turn-span: 24%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ys-flip {
+    --turn-time: var(--dur-flip);
+    --turn-lift: -3px;
+    --turn-strength: .9;
+    --turn-span: 48%;
+    --turn-x: var(--turn-span);
+    --turn-y: 0%;
+    --turn-inset: 0 25%;
+    --turn-angle: 105deg;
+  }
+  .ys-flip[data-axis="X"] {
+    --turn-x: 0%;
+    --turn-y: var(--turn-span);
+    --turn-inset: 25% 0;
+    --turn-angle: 15deg;
+  }
+  html:not([data-motion="reduced"]) .ys-flip[data-turning="true"] {
+    animation: ys-flip-lift var(--turn-time) var(--ease-standard);
+  }
+  html:not([data-motion="reduced"]) .ys-flip[data-full-turn="true"] > .ys-flip-rotor > .ys-flip-face {
+    animation: ys-flip-face-in var(--turn-time) linear both;
+    &[inert] { animation-direction: reverse; }
+  }
+  html:not([data-motion="reduced"]) .ys-flip[data-turning="true"] > .ys-flip-rotor > .ys-flip-face {
+    &::before, &::after {
+      content: "";
+      position: absolute;
+      pointer-events: none;
+      z-index: 4;
+      opacity: 0;
+      border-radius: var(--obj-radius, var(--radius-2xl));
+    }
+    &::before {
+      inset: 0;
+      background: linear-gradient(var(--turn-angle), transparent 12%, var(--paper-shadow-near) 68%, var(--paper-shadow-far));
+      animation: ys-flip-fold var(--turn-time) var(--ease-flip);
+    }
+    &::after {
+      inset: var(--turn-inset);
+      background: linear-gradient(var(--turn-angle), transparent 18%, color-mix(in oklab, var(--paper-highlight) 42%, transparent), transparent 82%);
+      animation: ys-flip-light var(--turn-time) var(--ease-flip);
+      animation-direction: var(--turn-sense, normal);
+    }
+  }
+  .ys-flip[data-flipped="false"] { --turn-sense: reverse; }
+}
+/* 部分 WKWebView 不识别透明度偏好，只有显式请求降低透明度时才移除扫光。 */
+@media (prefers-reduced-transparency: reduce) {
+  .ys-flip[data-turning="true"] > .ys-flip-rotor > .ys-flip-face::before,
+  .ys-flip[data-turning="true"] > .ys-flip-rotor > .ys-flip-face::after {
+    display: none;
+  }
+}
+
 /* —— 总览右栏 · 瓷质日格（UI-SYSTEM-V3 §2：实心色阶 = 金额、/ = 缺口、\ = 未来、今日朱砂下划线） —— */
 .ys-day-grid {
   display: grid;
@@ -875,7 +1017,7 @@ button.ys-day-cell:focus-visible {
   border-radius: 9999px;
   background-color: var(--seal-ink, var(--state-negative));
 }
-html[data-motion="reduced"] :is(.ys-flip-rotor, .ys-flip-face) { transform: none; transition: none; }
+html[data-motion="reduced"] .ys-flip :is(.ys-flip-rotor, .ys-flip-face) { transform: none; transition: none; }
 html[data-motion="reduced"] .ys-flip-face[inert] { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .ys-flip-rotor, .ys-flip-face, .ys-flip[data-axis="X"] .ys-flip-back { transform: none; transition: none; }

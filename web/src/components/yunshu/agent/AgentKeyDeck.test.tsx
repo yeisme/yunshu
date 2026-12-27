@@ -202,6 +202,28 @@ describe("AgentKeyDeck helpers", () => {
 });
 
 describe("AgentKeyDeck rendering & V3 craft contracts", () => {
+  test("permission, account and zone labels and up to three attributed events have compact ink icons", () => {
+    const kinds = ["plug", "command", "key", "send-page", "wallet"];
+    SAMPLE_CARDS.forEach((item, index) => {
+      const html = renderToStaticMarkup(<AgentKeyCardBack item={item} center />);
+      const icons = html.match(/<svg[^>]+data-ink="[^"]+"[^>]*>/g) ?? [];
+      expect(icons.map(tag => tag.match(/data-ink="([^"]+)"/)?.[1])).toEqual([
+        kinds[index], item.kind === "guest_pass" ? "ticket" : "wallet", "globe", "verified",
+        ...(item.recentAudit?.length ? ["clock", "clock", "clock"] : ["history"]),
+      ]);
+      for (const icon of icons) {
+        expect(icon.includes("size-3.5")).toBe(true);
+        expect(icon.includes('stroke-width="1.75"')).toBe(true);
+        expect(icon.includes('aria-hidden="true"')).toBe(true);
+      }
+      expect(html.includes("只读访客")).toBe(item.kind === "guest_pass");
+      expect(html.includes('dir="rtl"')).toBe(item.kind === "mcp");
+      expect(html.includes('title="yunshu.ledger.query"')).toBe(item.kind === "mcp");
+      expect(html.includes("本卡暂无可归属记录")).toBe(!item.recentAudit?.length);
+      expect(html.includes("第 4 条不应在背面显示")).toBe(false);
+    });
+  });
+
   test("renders landscape GhostDeck empty state when no keys exist", () => {
     const html = renderToStaticMarkup(
       <ThemeProvider>

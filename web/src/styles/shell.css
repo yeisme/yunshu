@@ -24,23 +24,17 @@
   inherits: false;
   initial-value: 0px;
 }
-@property --ripple-r {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-
 /* ---------------------------------------------------------------------------- 令牌 */
 :root {
   /* 浮层时长阶梯：tooltip < 菜单 / 选择 / 弹层 < 对话框 < 抽屉 / 检视器 */
   --dur-overlay-xs: 120ms;
   --dur-overlay-sm: 170ms;
   --dur-overlay-md: 240ms;
-  --dur-overlay-lg: 320ms;
+  --dur-overlay-lg: 280ms;
   --dur-exit-xs: 80ms;
   --dur-exit-sm: 110ms;
   --dur-exit-md: 150ms;
-  --dur-exit-lg: 200ms;
+  --dur-exit-lg: 180ms;
   --dur-ripple: 520ms;
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
 
@@ -71,11 +65,26 @@
   --skeleton-shine: color-mix(in oklab, white 6%, transparent);
 }
 html[data-motion="subtle"] {
-  --dur-overlay-md: 200ms;
-  --dur-overlay-lg: 260ms;
-  --dur-ripple: 380ms;
+  --dur-overlay-md: 120ms;
+  --dur-overlay-lg: 140ms;
+  --dur-exit-md: 75ms;
+  --dur-exit-lg: 90ms;
+  --dur-ripple: 260ms;
   --press-scale: 0.985;
   --press-scale-icon: 0.96;
+  --press-scale-wide: .995;
+}
+html[data-motion="reduced"] {
+  --press-scale: 1;
+  --press-scale-icon: 1;
+  --press-scale-wide: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  html:root {
+    --press-scale: 1;
+    --press-scale-icon: 1;
+    --press-scale-wide: 1;
+  }
 }
 
 /* ---------------------------------------------------------------------------- 台灯（静态环境光） */
@@ -94,7 +103,7 @@ html[data-motion="subtle"] {
 }
 
 /* ---------------------------------------------------------------------------- 壳层开场（只在应用启动时一次） */
-/* 层次：侧栏先到 → 顶栏 → 正文区块按 motion.css 的 40ms 交错上浮；移动端 Dock 最后从底部落位。 */
+/* 层次：侧栏先到 → 顶栏 → 正文按 motion.css 轻微交错；移动端 Dock 最后从底部落位。 */
 @keyframes ys-shell-in-side {
   from {
     opacity: 0;
@@ -131,42 +140,83 @@ html[data-motion="subtle"] {
 }
 @keyframes ys-title-in {
   from {
-    opacity: 0;
-    translate: 0 3px;
-    filter: blur(3px);
+    opacity: .6;
+    transform: translateY(var(--title-shift, 3px));
   }
-}
-.ys-title-swap {
-  animation: ys-title-in var(--dur-enter) var(--ease-emphasized) both;
 }
 .ys-spatial-command-pill {
   position: relative;
 }
-.ys-spatial-command-pill:active {
-  scale: 0.985;
-  transition-duration: var(--dur-press);
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) .ys-title-swap {
+    animation: ys-title-in 240ms var(--ease-emphasized);
+  }
+  html[data-motion="subtle"] .ys-title-swap {
+    --title-shift: 1.5px;
+    animation-duration: 120ms;
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) .ys-spatial-command-pill:active {
+    scale: var(--press-scale-wide);
+    transition-duration: calc(var(--action-time) / 2);
+  }
+  html:not([data-motion="reduced"]) .yunshu-topbar button:not(:disabled) :is([data-ink="plus"], [data-ink="search"]) {
+    transition: transform var(--action-time) var(--ease-spring-glide);
+  }
+  html:not([data-motion="reduced"]) .yunshu-topbar button:not(:disabled):is(:hover, :focus-visible) [data-ink="plus"] {
+    transform: translateY(calc(-1 * var(--link-shift)));
+  }
+  html:not([data-motion="reduced"]) .ys-spatial-command-pill:is(:hover, :focus-visible) [data-ink="search"] {
+    transform: translateX(var(--link-shift));
+  }
 }
 
 /* ---------------------------------------------------------------------------- 侧栏：书签滑块 */
-/* 选中态由 .ys-nav-indicator（style.css）这张「书签卡」弹簧滑过去承担；条目本身只换字色。 */
+/* 设置与主导航共用一张书签。宽度跟随胶囊布局，切换时只插值 transform。 */
+.ys-sidebar-capsule > .ys-nav-indicator {
+  transform: translate3d(0, var(--nav-y, 0px), 0) scaleY(var(--nav-press, 1));
+  transition: none;
+}
+.ys-sidebar-capsule > .ys-nav-indicator:not([hidden]) ~ * .ys-nav-pill[aria-current="page"] {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) .ys-sidebar-capsule > .ys-nav-indicator {
+    transition: transform 240ms var(--ease-spring-glide);
+  }
+  html[data-motion="subtle"] .ys-sidebar-capsule > .ys-nav-indicator {
+    transition-duration: 120ms;
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) .ys-sidebar-capsule:has(.ys-nav-pill[aria-current="page"]:active) > .ys-nav-indicator {
+    --nav-press: .96;
+  }
+  html[data-motion="subtle"] .ys-sidebar-capsule:has(.ys-nav-pill[aria-current="page"]:active) > .ys-nav-indicator {
+    --nav-press: .98;
+  }
+}
 .ys-nav-pill {
   transition:
     color var(--dur-micro) var(--ease-standard),
     background-color var(--dur-micro) var(--ease-standard),
-    scale var(--dur-panel) var(--ease-emphasized);
-}
-.ys-nav-pill:active {
-  scale: 0.97;
-  transition-duration: var(--dur-press);
+    transform var(--action-time) var(--ease-emphasized);
 }
 .ys-nav-pill > svg {
   transition:
-    translate var(--dur-panel) var(--ease-emphasized),
+    transform var(--action-time) var(--ease-emphasized),
     color var(--dur-micro) var(--ease-standard);
 }
-@media (hover: hover) and (pointer: fine) {
-  .ys-nav-pill:not([aria-current="page"]):hover > svg {
-    translate: 1.5px 0;
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) .ys-nav-pill:active {
+    transform: scale(var(--press-scale));
+    transition-duration: calc(var(--action-time) / 2);
+  }
+  html:not([data-motion="reduced"]) .ys-nav-pill:not([aria-current="page"]):hover > svg {
+    transform: translateX(var(--link-shift));
   }
 }
 
@@ -220,7 +270,7 @@ html[data-motion="subtle"] {
   opacity: 1;
 }
 
-/* 可点卡片：浮起 2px + 抬升阴影；按下回落（触屏同样有 :active 反馈） */
+/* 可点卡片：浮起 2px + 抬升阴影，按下回落。 */
 .ys-spatial-card-interactive {
   transition:
     box-shadow var(--dur-panel) var(--ease-standard),
@@ -228,30 +278,42 @@ html[data-motion="subtle"] {
     translate var(--dur-panel) var(--ease-emphasized),
     scale var(--dur-panel) var(--ease-emphasized);
 }
-@media (hover: hover) and (pointer: fine) {
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   html:not([data-motion="reduced"]) .ys-spatial-card-interactive:hover {
     translate: 0 -2px;
   }
-}
-.ys-spatial-card-interactive:active {
-  translate: 0 0;
-  scale: 0.995;
-  transition-duration: var(--dur-press);
+  html[data-motion="subtle"] .ys-spatial-card-interactive {
+    transition-duration: calc(var(--dur-panel) / 2);
+  }
+  html[data-motion="subtle"] .ys-spatial-card-interactive:hover {
+    translate: 0 -1px;
+  }
+  html:not([data-motion="reduced"]) .ys-spatial-card-interactive:active {
+    translate: 0 0;
+    scale: var(--press-scale-wide);
+    transition-duration: calc(var(--action-time) / 2);
+  }
 }
 
 /* 列表与表格保持静止，选中行在悬停时仍能辨认。 */
-.today-entry-row,
-[data-slot="table-row"] {
-  transition: background-color var(--dur-micro) var(--ease-standard);
+:is(.today-entry-row, [data-slot="table-row"], button[data-row][data-entry-id]):is(
+    [aria-current="true"], [aria-selected="true"], [data-selected="true"], [data-state="selected"]
+  ) {
+  background-color: var(--row-selected);
 }
-@media (hover: hover) {
-  .today-entry-row:where(:not([data-selected="true"])):hover,
-  [data-slot="table-row"]:where(:not([data-state="selected"], [data-selected="true"])):hover {
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) :is(.today-entry-row, [data-slot="table-row"], button[data-row][data-entry-id]) {
+    transition: background-color var(--action-time) var(--ease-standard);
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(.today-entry-row, [data-slot="table-row"], button[data-row][data-entry-id]):where(:not(
+      [aria-current="true"], [aria-selected="true"], [data-selected="true"], [data-state="selected"]
+    )):hover {
     background-color: var(--row-wash);
   }
 }
-.today-entry-row:active,
-[data-slot="table-row"]:active {
+:is(.today-entry-row, [data-slot="table-row"], button[data-row][data-entry-id]):active {
   background-color: var(--row-press);
 }
 
@@ -268,14 +330,13 @@ html[data-motion="subtle"] {
     [data-slot="toggle-group-item"],
     [data-slot="select-trigger"],
     [data-slot="date-picker-trigger"],
-    [data-slot="date-range-picker-trigger"],
-    .ys-subnav-btn
+    [data-slot="date-range-picker-trigger"]
   ) {
-  transition-property: color, background-color, border-color, box-shadow, opacity, scale, filter;
+  transition-property: color, background-color, border-color, box-shadow, opacity, scale;
   transition-duration: var(--dur-micro);
   transition-timing-function: var(--ease-standard);
 }
-:is([data-slot="button"], [data-slot="toggle"], [data-slot="toggle-group-item"], .ys-subnav-btn):active:not(
+:is([data-slot="button"], [data-slot="toggle"], [data-slot="toggle-group-item"]):active:not(
     :disabled,
     [aria-disabled="true"],
     [aria-haspopup]
@@ -289,30 +350,14 @@ html[data-motion="subtle"] {
 .w-full[data-slot="button"]:active:not(:disabled, [aria-disabled="true"]) {
   scale: var(--press-scale-wide);
 }
-[data-slot="button"]:is([data-variant="default"], [data-variant="destructive"]):active:not(:disabled, [aria-disabled="true"]) {
-  filter: brightness(0.94);
-}
-
 /* 涟漪：从按下点扩散（键盘触发从中心）；data-ripple 在 a / b 间交替以重启动画，无需强制回流。 */
 @keyframes ys-ripple-a {
-  from {
-    --ripple-r: 0px;
-    opacity: 1;
-  }
-  to {
-    --ripple-r: var(--ripple-max, 160px);
-    opacity: 0;
-  }
+  from { transform: scale(.2); opacity: 1; }
+  to { transform: scale(1); opacity: 0; }
 }
 @keyframes ys-ripple-b {
-  from {
-    --ripple-r: 0px;
-    opacity: 1;
-  }
-  to {
-    --ripple-r: var(--ripple-max, 160px);
-    opacity: 0;
-  }
+  from { transform: scale(.2); opacity: 1; }
+  to { transform: scale(1); opacity: 0; }
 }
 [data-ripple]::before {
   content: "";
@@ -320,24 +365,17 @@ html[data-motion="subtle"] {
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-  background: radial-gradient(circle var(--ripple-r) at var(--rx, 50%) var(--ry, 50%), var(--ripple-ink) 0 96%, transparent 100%);
+  transform-origin: var(--rx, 50%) var(--ry, 50%);
+  background: radial-gradient(circle var(--ripple-max, 160px) at var(--rx, 50%) var(--ry, 50%), var(--ripple-ink), transparent);
   opacity: 0;
 }
-[data-ripple="a"]::before {
-  animation: ys-ripple-a var(--dur-ripple) var(--ease-emphasized);
-}
-[data-ripple="b"]::before {
-  animation: ys-ripple-b var(--dur-ripple) var(--ease-emphasized);
-}
-
-/* 焦点：环在出现时从外向内收拢一次（只动 outline-offset，纯绘制、160ms）。 */
-@keyframes ys-focus-settle {
-  from {
-    outline-offset: 6px;
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) [data-ripple="a"]::before {
+    animation: ys-ripple-a var(--dur-ripple) var(--ease-emphasized);
   }
-}
-:is(.ys-nav-pill, .ys-subnav-btn, .ys-dock-tab, .ys-spatial-command-pill, .today-entry-row):focus-visible {
-  animation: ys-focus-settle var(--dur-micro) var(--ease-emphasized);
+  html:not([data-motion="reduced"]) [data-ripple="b"]::before {
+    animation: ys-ripple-b var(--dur-ripple) var(--ease-emphasized);
+  }
 }
 
 /* 禁用：去饱和 + 半透明，不再响应按压 / 涟漪 / 光 */
@@ -346,21 +384,9 @@ html[data-motion="subtle"] {
   box-shadow: none;
 }
 
-/* 忙碌：按钮上一道流光自右向左扫过（取代转圈图标）；忙碌时不按禁用态变灰。 */
-@keyframes ys-busy-sweep {
-  from {
-    background-position: 160% 0;
-  }
-  to {
-    background-position: -60% 0;
-  }
-}
+/* 忙碌时保留状态文案与光标，不在操作区循环闪动。 */
 :is(button, [role="button"])[aria-busy="true"] {
   cursor: progress;
-  background-image: linear-gradient(100deg, transparent 35%, color-mix(in oklab, currentColor 16%, transparent) 50%, transparent 65%);
-  background-size: 250% 100%;
-  background-repeat: no-repeat;
-  animation: ys-busy-sweep 1.15s linear infinite;
 }
 [data-slot="button"][aria-busy="true"]:disabled {
   opacity: 0.86;
@@ -461,11 +487,13 @@ html[data-motion="subtle"] {
   --tw-animation-duration: var(--dur-overlay-md);
   --tw-ease: var(--ease-emphasized);
   --tw-enter-translate-y: 6px;
+  --tw-enter-scale: .98;
 }
 :is([data-slot="dialog-content"], [data-slot="sheet-content"][data-floating="true"])[data-state="closed"] {
   --tw-animation-duration: var(--dur-exit-md);
   --tw-ease: var(--ease-exit);
   --tw-exit-translate-y: 4px;
+  --tw-exit-scale: .99;
 }
 [data-slot="sheet-content"]:not([data-floating="true"]) {
   --tw-animation-duration: var(--dur-overlay-lg);
@@ -474,6 +502,41 @@ html[data-motion="subtle"] {
 [data-slot="sheet-content"]:not([data-floating="true"])[data-state="closed"] {
   --tw-animation-duration: var(--dur-exit-lg);
   --tw-ease: var(--ease-exit);
+}
+/* Vaul 管理拖动、侧向与回弹，进出场与 Sheet 共用节奏。 */
+[data-slot="drawer-overlay"][data-vaul-overlay][data-vaul-snap-points="false"] {
+  animation-duration: var(--tw-animation-duration);
+  animation-timing-function: var(--tw-ease);
+}
+[data-slot="drawer-content"][data-vaul-drawer] {
+  animation-duration: var(--dur-overlay-lg);
+  animation-timing-function: var(--ease-emphasized);
+}
+[data-slot="drawer-content"][data-vaul-drawer][data-state="closed"] {
+  animation-duration: var(--dur-exit-lg);
+  animation-timing-function: var(--ease-exit);
+}
+html[data-motion="subtle"] :is([data-slot="dialog-content"], [data-slot="sheet-content"][data-floating="true"]) {
+  --tw-enter-translate-y: 3px;
+  --tw-enter-scale: .99;
+  --tw-exit-translate-y: 2px;
+  --tw-exit-scale: .995;
+}
+html[data-motion="reduced"] :is(
+  [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="drawer-content"],
+  [data-slot="dialog-overlay"], [data-slot="sheet-overlay"], [data-slot="drawer-overlay"]
+) {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="drawer-content"],
+    [data-slot="dialog-overlay"], [data-slot="sheet-overlay"], [data-slot="drawer-overlay"]
+  ) {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 /* ---------------------------------------------------------------------------- 状态：加载 / 空 / 错误 / 成功 */
@@ -496,7 +559,7 @@ html[data-motion="subtle"] {
   translate: -100% 0;
   pointer-events: none;
   background-image: linear-gradient(90deg, transparent, var(--skeleton-shine), transparent);
-  animation: ys-skeleton-sheen 1.5s var(--ease-standard) infinite;
+  animation: ys-skeleton-sheen 1.5s var(--ease-standard);
 }
 /* 整页骨架：120ms 后才淡入，快速加载时不闪一下 */
 @keyframes ys-fade-in {
@@ -589,10 +652,6 @@ html[data-motion="reduced"] [data-light]::after {
   [data-slot="skeleton"]::after {
     animation: none;
     opacity: 0;
-  }
-  :is(button, [role="button"])[aria-busy="true"] {
-    animation: none;
-    background-image: none;
   }
 }
 html[data-motion="reduced"] [data-slot="skeleton"]::after {
