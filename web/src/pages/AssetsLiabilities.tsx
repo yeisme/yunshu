@@ -896,67 +896,94 @@ export default function AssetsLiabilitiesPage() {
                 </div>
               )}
 
-              <div className="ys-dock-stack-grid grid gap-4 xl:grid-cols-3">
-                <Section
-                  anchorId="balance-trend"
-                  size={sparseTrend ? "sm" : cardSize}
-                  className={cn("xl:col-span-2", (sparseTrend || masked) &&
-                    "min-h-0 self-start gap-2 [&_[data-slot=card-header]>div:first-child]:min-w-32")}
-                  title="净值曲线"
-                  icon={ChartLine}
-                  description={sparseTrend || masked ? undefined : "资产按类别叠在 0 上方，负债画在下方。可切换时间和计算口径，查看盘点节点。"}
-                  action={snapshotAction}
-                >
-                  <NetWorthChart
-                    points={s.net_worth_series}
-                    dataset={dataset}
-                    highlightedClass={highlightedAssetClass}
-                  />
-                </Section>
-
-                <Section
-                  size={cardSize}
-                  className={sparseTrend && !masked ? "self-start xl:row-span-2" : undefined}
-                  title={<span className="max-md:text-balance">资产构成与币种敞口</span>}
-                  icon={ChartNoAxesCombined}
-                  description="可切换「按资产类别」对比 12 个月变化，或「按币种敞口」核对原币余额与折算汇率快照"
-                  action={
-                    s.assets.length > 0 ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="max-md:min-h-11"
-                        onClick={() => {
-                          const asset = s.assets[0];
-                          if (asset) openAssetDetail(asset);
-                        }}
-                      >
-                        看估值
-                      </Button>
-                    ) : undefined
-                  }
-                >
-                  {masked ? hiddenChart : <AllocationCompare
-                    series={s.net_worth_series}
-                    currencyExposure={s.currency_exposure}
-                    assets={s.assets}
-                    liabilities={s.liabilities}
-                    highlightedClass={highlightedAssetClass}
-                    onHoverClass={setHighlightedAssetClass}
-                  />}
-                </Section>
-
-                <Section
-                  anchorId="balance-attribution"
-                  size={sparseTrend ? "sm" : cardSize}
-                  className={sparseTrend && !masked ? "xl:col-span-2" : "xl:col-span-3"}
-                  title="净值变动归因 · 财富桥"
-                  icon={ArrowRightLeft}
-                  description={sparseTrend ? undefined : "查看储蓄、市值、折旧和负债对净值的影响"}
-                >
-                  {masked ? hiddenChart : <NetWorthBridgeChart bridge={bridge} />}
-                </Section>
-              </div>
+              {(() => {
+                const trendCard = (
+                  <Section
+                    anchorId="balance-trend"
+                    size={sparseTrend ? "sm" : cardSize}
+                    className={cn(
+                      !(sparseTrend && !masked) && "xl:col-span-2",
+                      (sparseTrend || masked) &&
+                        "w-full min-h-0 gap-2 [&_[data-slot=card-header]>div:first-child]:min-w-32",
+                      !(sparseTrend && !masked) && (sparseTrend || masked) && "self-start",
+                    )}
+                    title="净值曲线"
+                    icon={ChartLine}
+                    description={sparseTrend || masked ? undefined : "资产按类别叠在 0 上方，负债画在下方。可切换时间和计算口径，查看盘点节点。"}
+                    action={snapshotAction}
+                  >
+                    <NetWorthChart
+                      points={s.net_worth_series}
+                      dataset={dataset}
+                      highlightedClass={highlightedAssetClass}
+                    />
+                  </Section>
+                );
+                const allocationCard = (
+                  <Section
+                    size={cardSize}
+                    className={sparseTrend && !masked ? "self-start" : undefined}
+                    title={<span className="max-md:text-balance">资产构成与币种敞口</span>}
+                    icon={ChartNoAxesCombined}
+                    description="可切换「按资产类别」对比 12 个月变化，或「按币种敞口」核对原币余额与折算汇率快照"
+                    action={
+                      s.assets.length > 0 ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="max-md:min-h-11"
+                          onClick={() => {
+                            const asset = s.assets[0];
+                            if (asset) openAssetDetail(asset);
+                          }}
+                        >
+                          看估值
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    {masked ? hiddenChart : <AllocationCompare
+                      series={s.net_worth_series}
+                      currencyExposure={s.currency_exposure}
+                      assets={s.assets}
+                      liabilities={s.liabilities}
+                      highlightedClass={highlightedAssetClass}
+                      onHoverClass={setHighlightedAssetClass}
+                    />}
+                  </Section>
+                );
+                const bridgeCard = (
+                  <Section
+                    anchorId="balance-attribution"
+                    size={sparseTrend ? "sm" : cardSize}
+                    title="净值变动归因 · 财富桥"
+                    icon={ArrowRightLeft}
+                    description={sparseTrend ? undefined : "查看储蓄、市值、折旧和负债对净值的影响"}
+                  >
+                    {masked ? hiddenChart : <NetWorthBridgeChart bridge={bridge} />}
+                  </Section>
+                );
+                if (sparseTrend && !masked) {
+                  return (
+                    <div className="ys-dock-stack-grid grid gap-4 xl:grid-cols-3">
+                      <div className="flex min-w-0 flex-col gap-4 xl:col-span-2">
+                        {trendCard}
+                        {bridgeCard}
+                      </div>
+                      {allocationCard}
+                    </div>
+                  );
+                }
+                return (
+                  <>
+                    <div className="ys-dock-stack-grid grid gap-4 xl:grid-cols-3">
+                      {trendCard}
+                      {allocationCard}
+                    </div>
+                    {bridgeCard}
+                  </>
+                );
+              })()}
 
               {s.health.some((h) => h.metrics.worst !== "unavailable") && (
                 <Section
